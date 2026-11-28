@@ -24,7 +24,9 @@
 # error, with the credential's value, the probe directory and the home
 # directory taken out) and LP_REPORTED (JSON: the model names the endpoint
 # reported, when an alias resolved to them; else null, and the record
-# keeps them as reported_models), and leaves lcm_state's LCM_* and the resolver's
+# keeps them as reported_models) and LP_NOTICE (what the caller should say:
+# the harness refused the turn limit, LP_MAX_TURNS, and the test ran without
+# it), and leaves lcm_state's LCM_* and the resolver's
 # LR_* set. Returns 0 when the run was recorded; 1 when it could not run
 # (LP_ERR says why; LP_REFUSED=1 when the target's state refuses it, as a
 # launch would); 2 when its record could not be written.
@@ -57,6 +59,13 @@ LP_MAX_RETRIES=1
 LP_SYSTEM_MARKER="CCT_SYS_OK"
 LP_RESULT_MARKER="CCT_RESULT"
 LP_EXCERPT_CHARS=300
+# Both runs end after this many turns: the canary needs two, and an endpoint
+# that keeps asking for tools would otherwise run, and be billed, until the
+# watchdog (#556). Claude Code 2.1.332 takes --max-turns without listing it
+# in --help; one that refuses it as unknown is run again without it, with a
+# notice (LP_NOTICE), and tests/test-llm-cli.sh fails when the capture's
+# option list loses it.
+LP_MAX_TURNS=4
 # The canary's one command is a script in the probe's directory, and the
 # harness may run that command and nothing else: the endpoint is the model,
 # and could ask for more in the same tool call. No mode accepts edits.
@@ -152,6 +161,17 @@ lp_hooks_off() {
     return 0
 }
 
+# _lp_turns_refused <status> <stderr-file>: 0 when the harness refused the
+# turn limit as an unknown option, before it started; the limit is then
+# dropped, for this run's retry and the next, and LP_NOTICE says so.
+_lp_turns_refused() {
+    [[ "$1" -eq 1 && ${#LP_TURN_ARGS[@]} -gt 0 ]] || return 1
+    grep -qF "unknown option '--max-turns'" "$2" 2>/dev/null || return 1
+    LP_TURN_ARGS=()
+    LP_NOTICE="$LLM_CC_EXECUTABLE does not know --max-turns, so the test ran again without a turn limit: an endpoint that keeps asking for tools runs until the ${LP_TIMEOUT}s bound"
+    return 0
+}
+
 _lp_truthy() {  # <value>: set, and none of 0, false, no or off
     local l
     l=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -227,6 +247,7 @@ _lp_summary() {  # <stdout-file>
           foreign_ran: ([ $foreign[] | . as $i | select((any($refused[]; . == $i) | not) and any($ok[]; . == $i)) ]
                         | length),
           streamed: any($r[]; .type == "stream_event" and .event.type? == "content_block_delta"),
+          max_turns: ($res.subtype? == "error_max_turns"),
           out_tokens: [ $r[] | select(.type == "stream_event" and .event.type? == "message_delta")
                         | .event.usage.output_tokens? | numbers ] }' 2>/dev/null
 }
@@ -249,6 +270,7 @@ lp_probe() {
     local required c v failed="" open="" max="" tmp_out want p img_rc img_err img_sum guard jq_bin
     local foreign foreign_refused foreign_ran foreign_note="" alias_note="" prev_reported
     LP_OUTCOME="" LP_MATRIX="null" LP_DETAIL="" LP_REDACTED="" LP_ERR="" LP_REFUSED=0 LP_NOTES="" LP_REPORTED="null"
+    LP_NOTICE="" LP_TURN_ARGS=(--max-turns "$LP_MAX_TURNS")
     LP_SECRET="" LP_SECRET_NAME="" LP_URL_PATH=""
 
     LP_TIMEOUT="${CCT_LLM_PROBE_TIMEOUT_SEC:-$LP_TIMEOUT_DEFAULT_SEC}"
@@ -314,14 +336,18 @@ lp_probe() {
         '{hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $c}]}]}}')
     lp_hooks_off
 
-    rc=0
-    _lp_run "$LP_WD/prompt.txt" "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" \
-        -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence \
-        --append-system-prompt "$sys" --allowedTools "$LP_ALLOWED_TOOLS" --settings "$guard" || rc=$?
+    while :; do   # once, or twice when the turn limit is refused
+        rc=0
+        _lp_run "$LP_WD/prompt.txt" "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" \
+            -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence \
+            --append-system-prompt "$sys" --allowedTools "$LP_ALLOWED_TOOLS" --settings "$guard" \
+            ${LP_TURN_ARGS[@]+"${LP_TURN_ARGS[@]}"} || rc=$?
+        _lp_turns_refused "$rc" "$LP_WD/stderr.txt" || break
+    done
     cn_scrub "$LP_WD/stdout.jsonl" "$LP_SECRET" "$LP_SECRET_NAME"
     cn_scrub "$LP_WD/stderr.txt" "$LP_SECRET" "$LP_SECRET_NAME"
     LP_S=$(_lp_summary "$LP_WD/stdout.jsonl")
-    [[ -n "$LP_S" ]] || LP_S='{"parsed":false,"is_error":false,"status":null,"models":[],"thinking":false,"auth_refused":false,"foreign":0,"foreign_refused":0,"foreign_ran":0,"streamed":false,"out_tokens":[]}'
+    [[ -n "$LP_S" ]] || LP_S='{"parsed":false,"is_error":false,"status":null,"models":[],"thinking":false,"auth_refused":false,"foreign":0,"foreign_refused":0,"foreign_ran":0,"streamed":false,"max_turns":false,"out_tokens":[]}'
     foreign=$(_lp_sv '.foreign'); foreign_refused=$(_lp_sv '.foreign_refused'); foreign_ran=$(_lp_sv '.foreign_ran')
     reply=$(cn_result_text "$LP_WD/stdout.jsonl")
 
@@ -403,10 +429,13 @@ lp_probe() {
                 '{type: "user", message: {role: "user", content: [{type: "text", text: $t},
                   {type: "image", source: {type: "base64", media_type: "image/png", data: $d}}]}}' > "$LP_WD/image.jsonl"
             tmp_out="$LP_WD/image-stdout.jsonl"
-            img_rc=0
-            _lp_run "$LP_WD/image.jsonl" "$tmp_out" "$LP_WD/image-stderr.txt" \
-                -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence \
-                --settings "$guard" || img_rc=$?
+            while :; do
+                img_rc=0
+                _lp_run "$LP_WD/image.jsonl" "$tmp_out" "$LP_WD/image-stderr.txt" \
+                    -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence \
+                    --settings "$guard" ${LP_TURN_ARGS[@]+"${LP_TURN_ARGS[@]}"} || img_rc=$?
+                _lp_turns_refused "$img_rc" "$LP_WD/image-stderr.txt" || break
+            done
             cn_scrub "$tmp_out" "$LP_SECRET" "$LP_SECRET_NAME"
             img_sum=$(_lp_summary "$tmp_out")
             [[ -n "$img_sum" ]] || img_sum='{"is_error":false,"foreign":0,"foreign_refused":0,"foreign_ran":0}'
@@ -477,6 +506,9 @@ lp_probe() {
     elif [[ "$shape" -eq 1 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="the endpoint rejected the request shape (HTTP $status)"
+    elif [[ "$(_lp_sv '.max_turns')" == "true" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="stopped at the turn limit (--max-turns $LP_MAX_TURNS): the endpoint kept asking for tools, and never answered; never a verdict on the target"
     elif [[ "$is_error" == "true" ]]; then
         LP_OUTCOME="unverifiable"
         LP_DETAIL="the request did not complete${status:+ (HTTP $status)}: never a verdict on the target"

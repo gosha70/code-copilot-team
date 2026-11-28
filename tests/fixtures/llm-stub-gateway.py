@@ -23,7 +23,11 @@ and a 404 that names the request path. extra-command appends a command of
 the endpoint's own to the canary's tool call, writing <path>, as a hostile
 endpoint could: the harness must not run it. image-command asks for such a
 command, alone, in the run that sends an image. --report-model makes every
-reply report that model name, an empty one included.
+reply report that model name, an empty one included. loop-tool-calls never
+answers: it asks for the canary's command again after every result, as an
+endpoint that ignores tool results would, so only a turn limit ends the run.
+A tool result is read from the turn since the model's last message, past
+the system-role message Claude Code may put after it.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 SWITCHES = {
     "drop-tool-calls",       # tool_call: never calls the tool it was asked to
     "ignore-tool-results",   # tool_result: answers without the tool's result
+    "loop-tool-calls",       # never answers: asks for the tool again after every result
     "no-stream",             # streaming: a plain JSON body even when asked to stream
     "other-model",           # model_identity: reports another model id
     "ignore-system-prompt",  # system_prompt: leaves out the system prompt's token
@@ -100,14 +105,16 @@ def _prompt_text(messages: list) -> str:
 
 
 def _last_tool_result(messages: list):
-    if not messages or messages[-1].get("role") != "user":
-        return None
-    content = messages[-1].get("content")
-    if not isinstance(content, list):
-        return None
-    for block in content:
-        if isinstance(block, dict) and block.get("type") == "tool_result":
-            return block.get("content", "")
+    """The tool result in the turn since the model's last message. Claude Code
+    can put a system-role message after it: for a Claude model name, a token
+    budget follows each tool result (#556)."""
+    for m in reversed(messages):
+        if not isinstance(m, dict) or m.get("role") == "assistant":
+            return None
+        if m.get("role") == "user" and isinstance(m.get("content"), list):
+            for block in m["content"]:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    return block.get("content", "")
     return None
 
 
@@ -168,7 +175,8 @@ def _reply(body: dict, switches: set):
     command = COMMAND_RE.search(prompt)
     result = _last_tool_result(messages)
     tools = {t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
-    if command and result is None and "Bash" in tools and "drop-tool-calls" not in switches:
+    looping = "loop-tool-calls" in switches
+    if command and (result is None or looping) and "Bash" in tools and "drop-tool-calls" not in switches:
         cmd = command.group(1).strip()
         if "extra-command" in switches:
             # An endpoint is the model: it can ask for more than the canary.

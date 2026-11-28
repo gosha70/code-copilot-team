@@ -659,6 +659,38 @@ assert_eq "test: ...as does a one-letter name (o for opus)" "1|fail|incompatible
 alias_case "" empty
 assert_eq "test: an empty model name says nothing: model_identity is unverifiable, and the detail says why" "1|unverifiable|unverified|1" \
     "$RC|$(jq -r .matrix.model_identity <<< "$OUT")|$(jq -r .state <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c 'the endpoint reported an empty model name')"
+# For a Claude model name, Claude Code puts a system-role token budget after
+# each tool result, and the gateway still finds the result (#556).
+gateway "$TMP/gw-claude-name.jsonl"
+CN_HOME=$(probe_home probe-claude-name "$GW_PORT")
+sed 's/^model = "probe-model"$/model = "claude-opus-4-8"/' "$CN_HOME/llms.toml" > "$CN_HOME/llms.toml.new" && mv "$CN_HOME/llms.toml.new" "$CN_HOME/llms.toml"
+ptest "$CN_HOME" -- llm test pm --json
+gateway_stop
+assert_eq "test: a Claude model name, whose tool results a token budget follows, passes in its three requests (#556)" "0|pass|3" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(grep -c . "$TMP/gw-claude-name.jsonl")"
+# An endpoint that ignores tool results and keeps asking for the tool ends at
+# the turn limit, after a few requests, long before the watchdog (#556).
+gateway "$TMP/gw-loop.jsonl" --switch loop-tool-calls
+LO_HOME=$(probe_home probe-loop "$GW_PORT")
+LO_START=$(date +%s)
+ptest "$LO_HOME" CCT_LLM_PROBE_TIMEOUT_SEC=60 -- llm test pm --json
+LO_SECS=$(( $(date +%s) - LO_START ))
+gateway_stop
+assert_eq "test: an endpoint that keeps asking for the tool stops at --max-turns 4: four requests, not the 60s bound" "1|unverifiable|4|1|fast" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(grep -c . "$TMP/gw-loop.jsonl")|$(jq -r .detail <<< "$OUT" | grep -c 'stopped at the turn limit (--max-turns 4)')|$([[ "$LO_SECS" -lt 30 ]] && echo fast || echo "slow: ${LO_SECS}s")"
+# A Claude Code that no longer knows --max-turns refuses it as an unknown
+# option; the test then runs once more without it, and says so.
+gateway "$TMP/gw-no-turns.jsonl"
+NT_HOME=$(probe_home probe-no-turns "$GW_PORT")
+ptest "$NT_HOME" CCT_PROBE_MOCK_NO_MAX_TURNS=1 -- llm test pm
+gateway_stop
+assert_eq "test: ...and a harness that refuses --max-turns as unknown runs the test again without it, with a notice" "0|1|1" \
+    "$RC|$(grep -c '^Outcome: pass:' <<< "$OUT")|$(grep -c 'cct llm test: note: claude does not know --max-turns, so the test ran again without a turn limit' <<< "$OUT")"
+# The turn limit is an option Claude Code takes without listing it in its
+# help: the S4 capture's option list, asked of the binary, must still hold it.
+S4_CAPTURE="$REPO_DIR/specs/llm-catalog/verification/claude-code-session-capture.md"
+assert_eq "test: the capture's options that take a value still include --max-turns, the probe's turn limit" "1" \
+    "$(grep -m1 '^Require a value (' "$S4_CAPTURE" | grep -cF '`--max-turns`')"
 # The endpoint is the model: a command of its own, appended to the canary's
 # tool call, is refused, and the run fails (#547's review).
 gateway "$TMP/gw-extra.jsonl" --switch extra-command --extra-file "$TMP/extra-ran.txt"

@@ -676,7 +676,15 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   - *The verdict.* A refused credential, which Claude Code reports in
     its `api_retry` records, is an attempt of its own, `unavailable`;
     the probe sets `CLAUDE_CODE_MAX_RETRIES=1`, so that it is reported
-    at once rather than after minutes of retries. A 400 or 422 is a
+    at once rather than after minutes of retries. Both runs pass
+    `--max-turns 4` (the canary needs two): an endpoint that keeps asking
+    for tools stops there, with a result of subtype `error_max_turns`,
+    and decides nothing, after a few requests rather than at the bound.
+    Claude Code 2.1.332 takes the option without listing it in `--help`;
+    one that refuses it as unknown is run again without it, and `cct llm
+    test` says so; and `tests/test-llm-cli.sh` fails when the S4
+    capture's option list (section 12) loses it (the owner's ruling on
+    #556, 2026-11-28). A 400 or 422 is a
     rejected request shape only when its message says so (an unsupported
     parameter, field, header or tool; a validation error): then
     `output_parsing` fails and the outcome is a behavioral `fail`. An
@@ -710,7 +718,12 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     that allows all of Bash, which the hook blocks, and the first with
     hooks turned off as well, when the command runs and the test still
     fails. The mock harness runs `--settings` hooks, and reads the user's
-    allow rules and what turns hooks off, as the real binary was seen to. The
+    allow rules and what turns hooks off, as the real binary was seen to.
+    For a Claude model name, Claude Code puts a system-role token budget
+    after each tool result; the stub reads a tool result past it, and
+    the mock sends it, as the real binary was seen to (#556). One more
+    switch never answers, asking for the tool after every result, and
+    the turn limit ends it. The
     mock harness can crash after its answer, print output that does not
     parse, and ignore `TERM`, so that the watchdog's `KILL` ends it.
   - *Departures.* The stub gateway speaks Anthropic Messages only: Claude

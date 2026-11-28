@@ -682,6 +682,8 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
         echo "cct llm test: warning: --without-guard: hooks are off for this test ($LP_HOOKS_OFF), and with them the guard that stops the endpoint under test from running anything but this test's command: your permission rules alone decide what it may run. The test still fails if it asks for more." >&2
     fi
     lp_probe "$h" "$target" || rc=$?
+    # A harness that no longer knows the turn limit ran the test without it.
+    if [[ -n "${LP_NOTICE:-}" ]]; then echo "cct llm test: note: $LP_NOTICE." >&2; fi
     if [[ "$rc" -ne 0 ]]; then
         if [[ "$LP_REFUSED" == 1 ]]; then
             if [[ "$json" == 1 ]]; then
