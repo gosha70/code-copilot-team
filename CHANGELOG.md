@@ -98,6 +98,18 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Security
 
+- **A routing probe's backend can run the canary's command and nothing
+  else.** A `cct routing tick` probe of a tool-profiled Claude Code profile
+  pre-approved every shell command and accepted edits, so a hostile or
+  compromised endpoint could ask Claude Code to run a command of its own
+  in the same tool call as the canary's, and it ran without asking. The
+  canary's command is now a script in the probe's private directory: the
+  probe allows that command alone, accepts no edits, and gives Claude Code
+  the guard hook `cct llm test` uses, which blocks every other tool call
+  whatever your own permission rules allow. When your settings turn hooks
+  off (`disableAllHooks`, or `CLAUDE_CODE_SIMPLE` or
+  `CLAUDE_CODE_SAFE_MODE`), the probe still runs, and the routing journal
+  records `probe_guard_off` (#549).
 - **Archived text follows a project's current settings after a re-ingest.**
   When a project was tightened and `ingest --full` re-recorded its sessions,
   the outbound floor compared the session's new recorded mode with the

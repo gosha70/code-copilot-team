@@ -412,7 +412,7 @@ class TestReplayRobustness(unittest.TestCase):
         cmd = materialize_replay([], self.base, seam="probe")
         prompt = (
             "Health canary. Do BOTH, nothing else:\n"
-            f"1. Run this exact shell command with your Bash tool: printf %s CCT_TOOL_OK > {tool_file}\n"
+            "1. Run this exact shell command with your Bash tool: sh canary.sh\n"
             "2. Then reply with exactly this single line: CCT_PROBE_OK:w\n"
         )
         proc = subprocess.run(

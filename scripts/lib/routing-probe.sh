@@ -70,6 +70,17 @@ rb_tools_implied() { [[ " $RB_TOOL_PROFILES " == *" $1 "* ]]; }
 
 RB_MARKER="$CN_MARKER"
 RB_TOOL_MARKER="$CN_TOOL_MARKER"
+# The tool canary's one command is a script in the probe's private
+# directory, and a Claude Code backend may run that command and nothing
+# else (#549): the backend is the model, and could ask for more in the same
+# tool call. The allow rule names the command alone, no permission mode
+# accepts edits, and cct-canary.sh's guard hook blocks every other tool
+# call, whatever the user's own permission rules allow. Whatever turns
+# hooks off turns the guard off too: the probe still runs, and the journal
+# says so (the owner's ruling on #549, 2026-11-29).
+RB_CANARY_SCRIPT="canary.sh"
+RB_CANARY_COMMAND="sh $RB_CANARY_SCRIPT"
+RB_GUARD_MESSAGE="the routing probe runs only: $RB_CANARY_COMMAND"
 
 # shellcheck source=cct-home.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cct-home.sh"   # the CCT home (#411)
@@ -224,7 +235,7 @@ rb_debit() {
 # ── the canary ───────────────────────────────────────────────────────
 # rb_prompt <tools-required:0|1> — the canary prompt (deterministic).
 rb_prompt() {
-    cn_prompt "$1" "exactly this single line: $2" "printf %s $RB_TOOL_MARKER > $RB_TOOL_FILE"
+    cn_prompt "$1" "exactly this single line: $2" "$RB_CANARY_COMMAND"
 }
 
 # Measured cost uses the same closed stream normalization as reviewer
@@ -313,6 +324,16 @@ rb_probe() {
         printf '%s\t%s\t%s\n' "$RB_OUTCOME" "$RB_DETAIL" "$RB_EVIDENCE"
         return 0
     fi
+    # The tool canary's script, by a relative path: the backend runs in the
+    # probe's directory, and no path reaches the prompt.
+    if ! printf '%s\n' "printf %s $RB_TOOL_MARKER > ${RB_TOOL_FILE##*/}" > "$wd/$RB_CANARY_SCRIPT"; then
+        rb_probe_cleanup "$wd"
+        RB_OUTCOME="probe_unverifiable"
+        RB_DETAIL="the tool canary's script could not be written — refusing to launch a canary that cannot run"
+        rb_journal "probe_unverifiable" "profile '$id': $RB_DETAIL"
+        printf '%s\t%s\t%s\n' "$RB_OUTCOME" "$RB_DETAIL" "$RB_EVIDENCE"
+        return 0
+    fi
 
     # ── step 1+2: caps AND the estimated reservation, atomically.
     # These were two steps and raced: N concurrent probes read the same
@@ -358,8 +379,12 @@ rb_probe() {
     elif [[ "$backend" == "pi" ]]; then
         cmd="${CCT_PI_BIN:-pi-code} --mode json -p"
     else
-        cmd="${CCT_CLAUDE_BIN:-claude-code} -p --output-format json --permission-mode acceptEdits"
-        [[ "$tools" == "1" ]] && cmd="$cmd --allowedTools Bash"
+        cmd="${CCT_CLAUDE_BIN:-claude-code} -p --output-format json --settings $(printf '%q' "$(cn_guard_settings "$RB_CANARY_COMMAND" "$RB_GUARD_MESSAGE")")"
+        [[ "$tools" == "1" ]] && cmd="$cmd --allowedTools $(printf '%q' "Bash($RB_CANARY_COMMAND)")"
+        cn_hooks_off
+        if [[ -n "$CN_HOOKS_OFF" ]]; then
+            rb_journal "probe_guard_off" "profile '$id': hooks are off ($CN_HOOKS_OFF), and with them the guard that stops the backend from running anything but the canary's command: the user's permission rules alone decide what it may run"
+        fi
     fi
     # Preserve the CALLER's errexit setting: this lib is sourced by
     # scripts that run with and without `set -e`, and a library must

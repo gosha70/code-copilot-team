@@ -200,7 +200,13 @@ threshold used by wake and failback.
 
 - **Real probes** run a small inference through the profile's own
   credential and endpoint references. Tool-capable profiles must also
-  pass a minimal tool canary. Results are closed at `probe_pass`,
+  pass a minimal tool canary. Its one command is a script in the
+  probe's private directory, and a Claude Code backend may run it and
+  nothing else: the probe allows that command alone, accepts no edits,
+  and passes Claude Code a hook that blocks every other tool call
+  whatever your own permission rules allow. When your settings turn
+  hooks off, the probe still runs, and the journal records
+  `probe_guard_off`. Results are closed at `probe_pass`,
   `probe_fail`, `probe_unverifiable`, and the non-evidence
   `probe_deferred_caps`; missing or malformed evidence never becomes a
   provider failure. Every launch is reserved in the probe accounting

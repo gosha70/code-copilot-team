@@ -986,9 +986,9 @@ GR_TOOK=$(( $(date +%s) - GR_START ))
 gateway_stop
 assert_eq "test: ...and the LLM probe kills a harness that ignores TERM ten seconds after it, the run unverifiable" "1|unverifiable|fail|yes" \
     "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.clean_exit <<< "$OUT")|$([[ "$GR_TOOK" -ge 10 && "$GR_TOOK" -le 30 ]] && echo yes || echo "no (${GR_TOOK}s)")"
-ROUTING_PROMPT=$( ( source "$REPO_DIR/scripts/lib/routing-probe.sh"; RB_TOOL_FILE=/tmp/t; rb_prompt 1 CCT_PROBE_OK:abc ) )
-assert_eq "test: routing's canary prompt is byte for byte what it was before the shared primitives (D6)" \
-    "$(printf 'Health canary. Do BOTH, nothing else:\n1. Run this exact shell command with your Bash tool: printf %%s CCT_TOOL_OK > /tmp/t\n2. Then reply with exactly this single line: CCT_PROBE_OK:abc')" \
+ROUTING_PROMPT=$( ( source "$REPO_DIR/scripts/lib/routing-probe.sh"; rb_prompt 1 CCT_PROBE_OK:abc ) )
+assert_eq "test: routing's canary prompt comes from the shared primitives (D6), and names its script alone (#549)" \
+    "$(printf 'Health canary. Do BOTH, nothing else:\n1. Run this exact shell command with your Bash tool: sh canary.sh\n2. Then reply with exactly this single line: CCT_PROBE_OK:abc')" \
     "$ROUTING_PROMPT"
 
 # ── every --json document against the schema ──

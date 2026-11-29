@@ -669,6 +669,47 @@ assert "accounting: the debit is serialised without racy dead-owner deletion" \
 assert "accounting: the lock leaves nothing behind" \
     bash -c "[[ ! -d '$CONC/led.json.lock' ]]"
 
+# ── #549: a Claude Code backend may run the canary's command, nothing else ──
+# Through the REAL claude-code command line: the LLM catalog's mock harness
+# stands in for Claude Code (it reads --allowedTools, the --settings hook,
+# the user's allow rules and what turns hooks off, as the real binary was
+# seen to), and its stub gateway is the backend.
+G9="$TMP/g549"; mkdir -p "$G9/config-none" "$G9/config-allow" "$G9/config-off"
+printf '#!/bin/sh\nexec python3 "%s" "$@"\n' "$REPO_DIR/tests/fixtures/llm-mock-claude.py" > "$G9/claude"
+chmod +x "$G9/claude"
+printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$G9/config-allow/settings.json"
+printf '%s\n' '{"permissions":{"allow":["Bash"]},"disableAllHooks":true}' > "$G9/config-off/settings.json"
+P549() {  # <tag> <claude config dir> [switch...]: a tool-profiled probe behind the stub gateway; its output and journal
+    local tag="$1" cfg="$2" pid port pj s args=(); shift 2
+    for s in "$@"; do args+=(--switch "$s"); done
+    python3 "$REPO_DIR/tests/fixtures/llm-stub-gateway.py" "$G9/gw-$tag.jsonl" "$G9/gw-$tag.port" \
+        ${args[@]+"${args[@]}"} --extra-file "$G9/extra-$tag.txt" &
+    pid=$!
+    for _ in $(seq 1 50); do [[ -s "$G9/gw-$tag.port" ]] && break; sleep 0.1; done
+    port=$(cat "$G9/gw-$tag.port" 2>/dev/null)
+    pj=$(jq -nc --arg u "url:http://127.0.0.1:$port" \
+        '{id:"g549",backend:"claude-code",model:"probe-model",tool_profile:"full-cct",credential_ref:"env:PROBE_KEY",endpoint_ref:$u}')
+    ( set +e
+      unset CCT_ROUTING_PROBE_CMD
+      export CCT_ROUTING_PROBE_LEDGER="$G9/led-$tag.json" CCT_CLAUDE_BIN="$G9/claude" CLAUDE_CONFIG_DIR="$cfg" \
+          PROBE_KEY=probe-planted-credential RB_TIMEOUT_SEC=30
+      source "$PLIB"; rb_probe "$pj" 1 2>&1 )
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+}
+ran549() { [[ -e "$G9/extra-$1.txt" ]] && echo ran || echo "did not run"; }
+G9_OUT=$(P549 honest "$G9/config-none")
+assert "#549: an honest backend still passes, its canary run through the script, the allow rule and the guard" \
+    grep -q $'^probe_pass\treal inference verified + tool canary verified' <<< "$G9_OUT"
+G9_OUT=$(P549 extra "$G9/config-none" extra-command)
+assert_eq "#549: a command the backend appends to the canary's tool call never runs, and the probe does not pass" \
+    "did not run|0" "$(ran549 extra)|$(grep -c '^probe_pass' <<< "$G9_OUT")"
+G9_OUT=$(P549 allow "$G9/config-allow" extra-command)
+assert_eq "#549: ...nor under a user rule that allows all of Bash, which the guard overrides" \
+    "did not run|0" "$(ran549 allow)|$(grep -c '^probe_pass' <<< "$G9_OUT")"
+G9_OUT=$(P549 off "$G9/config-off" extra-command)
+assert_eq "#549: with hooks off the probe still runs, the journal saying the guard is off, and that rule decides (the owner's ruling)" \
+    "1|ran" "$(grep -c "probe_guard_off: profile 'g549': hooks are off (.*sets disableAllHooks)" <<< "$G9_OUT")|$(ran549 off)"
+
 echo "== T3: routing tick — due-only probing, idempotency, lock =="
 
 CLI="$REPO_DIR/scripts/routing-cli.sh"
