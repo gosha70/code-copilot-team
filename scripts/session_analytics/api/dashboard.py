@@ -13,7 +13,9 @@ from ..relational.db import Database
 from ..session_filter import keep_clause, noise_clause
 
 
-def kpis(db: Database, noise: Optional[NoiseConfig] = None) -> dict[str, Any]:
+def kpis(
+    db: Database, noise: Optional[NoiseConfig] = None, idle_cutoff_seconds: Optional[int] = None
+) -> dict[str, Any]:
     """Headline counters + distributions for the dashboard.
 
     With ``noise`` given, every number is over the sessions worth
@@ -23,6 +25,10 @@ def kpis(db: Database, noise: Optional[NoiseConfig] = None) -> dict[str, Any]:
     (tool usage, sentiment) are joined to the session so they exclude the
     same rows; a probe's tool calls must not top the chart the probe's
     session was hidden from.
+
+    ``totals.avg_active_seconds`` is over the sessions with active time
+    stored at ``idle_cutoff_seconds`` (None: the configured cutoff), and
+    ``totals.active_sessions`` says how many those are.
     """
     keep_sql, keep_params = keep_clause(noise, "s") if noise else ("1=1", ())
     noise_sql, noise_params = noise_clause(noise, "s") if noise else ("1=0", ())
@@ -35,13 +41,13 @@ def kpis(db: Database, noise: Optional[NoiseConfig] = None) -> dict[str, Any]:
         """,
         keep_params,
     ) or (0, 0, 0, 0, 0)
-    cutoff = int(load_config().idle_cutoff_seconds)
+    cutoff = int(idle_cutoff_seconds) if idle_cutoff_seconds is not None else int(load_config().idle_cutoff_seconds)
     active = db.query_one(
-        f"SELECT AVG(a.active_seconds) FROM copilot_session s "
+        f"SELECT AVG(a.active_seconds), COUNT(*) FROM copilot_session s "
         f"JOIN {C.TBL_SESSION_ACTIVITY} a ON a.session_id = s.id AND a.idle_cutoff_seconds = ? "
         f"WHERE {keep_sql}",
         (cutoff, *keep_params),
-    ) or (None,)
+    ) or (None, 0)
     excluded = db.query_one(
         f"SELECT COUNT(*) FROM copilot_session s WHERE {noise_sql}", noise_params
     ) or (0,)
@@ -126,6 +132,7 @@ def kpis(db: Database, noise: Optional[NoiseConfig] = None) -> dict[str, Any]:
             "errors": int(totals[3]),
             "avg_duration_seconds": float(totals[4] or 0),
             "avg_active_seconds": float(active[0]) if active[0] is not None else None,
+            "active_sessions": int(active[1] or 0),
             "active_cutoff_seconds": cutoff,
             "total_cost_usd": total_cost_usd,
             "cost_per_session": cost_per_session,

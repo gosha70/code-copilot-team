@@ -49,14 +49,31 @@ export function activeNote(
   cutoffSeconds: number | null | undefined,
   measured: number | null | undefined,
   unstamped: number | null | undefined,
+  outOfOrder?: number | null,
 ): string {
   const parts = [activeBasis(cutoffSeconds)];
   if (cutoffSeconds != null && measured != null && unstamped != null) {
-    parts.push(
-      `${measured.toLocaleString()} ${measured === 1 ? "gap" : "gaps"} measured, ${unstamped.toLocaleString()} skipped (no timestamp)`,
-    );
+    let rests = `${measured.toLocaleString()} ${measured === 1 ? "gap" : "gaps"} measured, ${unstamped.toLocaleString()} skipped (no timestamp)`;
+    if (outOfOrder != null && outOfOrder > 0) {
+      rests += `, ${outOfOrder.toLocaleString()} skipped (timestamps out of order)`;
+    }
+    parts.push(rests);
   }
   return parts.join(" · ");
+}
+
+/** The Overview average counts only sessions with a figure at the cutoff, so
+ *  say how many, next to a duration average that counts every session. */
+export function activeAverageNote(
+  average: number | null | undefined,
+  cutoffSeconds: number | null | undefined,
+  activeSessions: number | null | undefined,
+  sessions: number,
+): string {
+  if (average == null || cutoffSeconds == null) return activeBasis(null);
+  const basis = activeBasis(cutoffSeconds);
+  if (activeSessions == null) return `${basis}, averaged over the sessions shown that have one`;
+  return `${basis}, averaged over ${activeSessions.toLocaleString()} of ${sessions.toLocaleString()} sessions`;
 }
 
 export function versusProject(
@@ -280,6 +297,7 @@ export default function SessionHeader({
             data.active_cutoff_seconds,
             data.active_gaps_measured,
             data.active_gaps_unstamped,
+            data.active_gaps_negative,
           )}
         />
         <Stat

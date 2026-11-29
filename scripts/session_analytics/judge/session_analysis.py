@@ -449,9 +449,11 @@ def render_project(ctx: ProjectContext) -> str:
     return "\n".join(lines)
 
 
-def session_facts(db: Database, session_id: int, transcript: Transcript) -> str:
+def session_facts(
+    db: Database, session_id: int, transcript: Transcript, idle_cutoff_seconds: Optional[int] = None
+) -> str:
     """The numbers the judge should not have to infer from the text."""
-    cutoff = int(load_config().idle_cutoff_seconds)
+    cutoff = int(idle_cutoff_seconds) if idle_cutoff_seconds is not None else int(load_config().idle_cutoff_seconds)
     row = db.query_one(
         "SELECT copilot, model, project_path, turn_count, tool_call_count, "
         "error_count, duration_seconds, cli_version, cct_version, cct_sha, "

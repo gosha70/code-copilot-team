@@ -14,7 +14,7 @@ import {
   useApi,
 } from "@/components/ui";
 import DevelopersPanel from "@/components/DevelopersPanel";
-import { DURATION_BASIS, activeBasis, activeValue } from "@/components/SessionHeader";
+import { DURATION_BASIS, activeAverageNote, activeValue } from "@/components/SessionHeader";
 import HarnessPanel from "@/components/HarnessPanel";
 import {
   CostByOutcomeCard,
@@ -133,7 +133,12 @@ export default function DashboardPage() {
         <Stat
           label="Avg active time"
           value={activeValue(data.totals.avg_active_seconds)}
-          note={`${activeBasis(data.totals.avg_active_seconds == null ? null : data.totals.active_cutoff_seconds)}, averaged over the sessions shown that have one`}
+          note={activeAverageNote(
+            data.totals.avg_active_seconds,
+            data.totals.active_cutoff_seconds,
+            data.totals.active_sessions,
+            data.totals.sessions,
+          )}
         />
         <LatencyStat data={latency.data} error={latency.error} />
       </div>

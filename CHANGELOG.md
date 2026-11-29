@@ -14,12 +14,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
-  how many gaps it measured and skipped for a missing timestamp. The
-  Sessions list gains Duration and Active columns, both sortable, and the
-  Overview gains Avg active time, averaged over the sessions that have a
-  figure. The API carries `active_seconds` and `active_cutoff_seconds` on a
-  session (the session page adds `active_gaps_measured` and
-  `active_gaps_unstamped`) and `avg_active_seconds` on the Overview totals.
+  how many gaps it measured and skipped, for a missing timestamp and for a
+  timestamp earlier than the one before. The Sessions list gains Duration and
+  Active columns, both sortable, and the Overview gains Avg active time,
+  averaged over the sessions that have a figure and saying how many that is.
+  The API carries `active_seconds` and `active_cutoff_seconds` on a session
+  (the session page adds `active_gaps_measured`, `active_gaps_unstamped` and
+  `active_gaps_negative`) and `avg_active_seconds` and `active_sessions` on
+  the Overview totals. The cutoff is an optional argument, resolved once by
+  the Studio API and the MCP server.
   `session_facts` names wall clock and active time. Everything reads
   `session_activity` at the configured cutoff; a session with no row there
   shows as unknown, never as 0. `duration_seconds`, the noise rule and the

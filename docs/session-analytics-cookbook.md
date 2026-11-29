@@ -282,12 +282,16 @@ fills the new cutoff on the next open, again without a re-ingest.
 The figure is read at the configured cutoff, never recomputed, and shown
 beside wall clock, never in place of it. The session header has an Active
 time tile that says which cutoff it used and how many gaps it measured and
-skipped for a missing timestamp; the Sessions list has a sortable Active
-column next to Duration; the Overview has Avg active time, averaged over
-the sessions that have a figure. In the API, a session carries
-`active_seconds` and `active_cutoff_seconds` (the session page adds
-`active_gaps_measured` and `active_gaps_unstamped`), and the Overview
-totals carry `avg_active_seconds` and `active_cutoff_seconds`. The judge's
+skipped, for a missing timestamp and for a timestamp earlier than the one
+before; the Sessions list has a sortable Active column next to Duration; the
+Overview has Avg active time, averaged over the sessions that have a figure
+and saying how many that is ("412 of 480 sessions"). In the API, a session
+carries `active_seconds` and `active_cutoff_seconds` (the session page adds
+`active_gaps_measured`, `active_gaps_unstamped` and `active_gaps_negative`),
+and the Overview totals carry `avg_active_seconds`, `active_sessions` and
+`active_cutoff_seconds`. The server and the MCP server resolve the cutoff
+once at startup and pass it down; the functions take an optional
+`idle_cutoff_seconds` and read the configuration only when it is absent. The judge's
 session facts name both figures. A session with no row at the configured
 cutoff, because the cutoff changed since the store was last opened, reads
 `null` and shows as unknown, never as 0.

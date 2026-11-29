@@ -109,6 +109,8 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     from .._register import register_all
     register_all()
 
+    idle_cutoff = int(load_config().idle_cutoff_seconds)
+
     app = FastAPI(title="session-analytics Studio API", version="1.0")
     allowed_origins = studio_origins(ui_port)
     # The Studio runs on localhost:<ui_port>; allow it (local only). The same
@@ -1099,7 +1101,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     def dashboard_kpis() -> dict[str, Any]:
         conn = db()
         try:
-            return dashboard.kpis(conn, noise=load_config().noise)
+            return dashboard.kpis(conn, noise=load_config().noise, idle_cutoff_seconds=idle_cutoff)
         finally:
             conn.close()
 
@@ -1424,7 +1426,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         cfg = load_config()
         return AskContext(
             db=conn, kuzu_path=kuzu_path or cfg.kuzu_path, noise=cfg.noise,
-            outbound=OutboundPolicy.load(conn, cfg),
+            outbound=OutboundPolicy.load(conn, cfg), idle_cutoff_seconds=idle_cutoff,
         )
 
     @app.get("/api/ask")
@@ -1543,7 +1545,8 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
                 rows = mcp_tools.search_sessions(
                     conn, query or None, limit=limit, offset=offset,
                     noise=noise, include_noise=include_noise,
-                    sort=sort, descending=(order == "desc"), **filters,
+                    sort=sort, descending=(order == "desc"),
+                    idle_cutoff_seconds=idle_cutoff, **filters,
                 )
                 total = mcp_tools.count_sessions(
                     conn, query or None, noise=noise, include_noise=include_noise, **filters,
@@ -1636,7 +1639,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     def session_detail(session_id: int) -> dict[str, Any]:
         conn = db()
         try:
-            detail = mcp_tools.get_session_details(conn, session_id)
+            detail = mcp_tools.get_session_details(conn, session_id, idle_cutoff_seconds=idle_cutoff)
             if "error" in detail:
                 raise HTTPException(status_code=404, detail=detail["error"])
             return detail

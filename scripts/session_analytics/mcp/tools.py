@@ -61,8 +61,8 @@ _COST_COVERAGE_COLS = (
 _SESSION_SELECT_COLS = f"{_SESSION_COLS}, {_COST_ROLLUP_SQL}, {_TAG_SELECT_COLS}, {_COST_COVERAGE_COLS}"
 
 
-def _idle_cutoff() -> int:
-    return int(load_config().idle_cutoff_seconds)
+def _idle_cutoff(override: Optional[int] = None) -> int:
+    return int(override) if override is not None else int(load_config().idle_cutoff_seconds)
 
 
 def _active_value(column: str, cutoff: int) -> str:
@@ -213,6 +213,7 @@ def search_sessions(
     max_cost: Optional[float] = None,
     label: Optional[str] = None,
     harness: Optional[str] = None,
+    idle_cutoff_seconds: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Find sessions by keyword (project path / model) + optional filters.
 
@@ -230,13 +231,15 @@ def search_sessions(
     headers); the limit applies AFTER ordering, so "top 50 by errors"
     is what a sort by errors returns. ``offset`` skips that many rows of
     the same ordering; ``count_sessions`` says how many there are in all.
+    ``idle_cutoff_seconds`` is the cutoff whose stored active time is read;
+    the caller resolves it once, and None reads the configured one.
     """
     column = SESSION_SORT_COLUMNS.get(sort)
     if column is None:
         raise UnknownSortError(
             f"cannot sort sessions by {sort!r}; one of: {', '.join(SESSION_SORT_COLUMNS)}"
         )
-    cutoff = _idle_cutoff()
+    cutoff = _idle_cutoff(idle_cutoff_seconds)
     if sort == "active_seconds":
         column = _active_value("active_seconds", cutoff)
     where, params = _session_filters(
@@ -578,9 +581,12 @@ def archived_modes(db: Database, session_id: int) -> dict[int, Optional[str]]:
     }
 
 
-def get_session_details(db: Database, session_id: int) -> dict[str, Any]:
-    """Full turn/tool/error breakdown for one session."""
-    cutoff = _idle_cutoff()
+def get_session_details(
+    db: Database, session_id: int, idle_cutoff_seconds: Optional[int] = None
+) -> dict[str, Any]:
+    """Full turn/tool/error breakdown for one session. ``idle_cutoff_seconds``
+    is the cutoff whose stored active time is read (None: the configured one)."""
+    cutoff = _idle_cutoff(idle_cutoff_seconds)
     srow = db.query_one(
         f"SELECT {_session_select_cols(cutoff)} FROM copilot_session WHERE id = ?", (session_id,)
     )
@@ -588,12 +594,13 @@ def get_session_details(db: Database, session_id: int) -> dict[str, Any]:
         return {"error": f"session {session_id} not found"}
     session = _session_dict(srow)
     activity = db.query_one(
-        f"SELECT gaps_measured, gaps_unstamped FROM {C.TBL_SESSION_ACTIVITY} "
+        f"SELECT gaps_measured, gaps_unstamped, gaps_negative FROM {C.TBL_SESSION_ACTIVITY} "
         "WHERE session_id = ? AND idle_cutoff_seconds = ?",
         (session_id, cutoff),
     )
     session["active_gaps_measured"] = int(activity[0]) if activity else None
     session["active_gaps_unstamped"] = int(activity[1]) if activity else None
+    session["active_gaps_negative"] = int(activity[2]) if activity else None
 
     turns = db.query(
         f"""

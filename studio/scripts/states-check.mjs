@@ -790,20 +790,23 @@ try {
   if (!/no project path/.test(bare) || !/too few sessions of this project/.test(bare) || /×/.test(bare)) fail("header without a project/baseline still claims a comparison");
   else console.log("  ok  no project path / no baseline: nothing compared, nothing invented");
   // ── active time beside wall clock (#422) ───────────────────────────
-  const withActive = render(sh.default, { data: { ...detail, active_seconds: 3840, active_cutoff_seconds: 900, active_gaps_measured: 120, active_gaps_unstamped: 2 }, baseline: null });
-  const noActive = render(sh.default, { data: { ...detail, active_seconds: null, active_cutoff_seconds: null, active_gaps_measured: null, active_gaps_unstamped: null }, baseline: null });
-  const zeroActive = render(sh.default, { data: { ...detail, active_seconds: 0, active_cutoff_seconds: 900, active_gaps_measured: 0, active_gaps_unstamped: 0 }, baseline: null });
+  const withActive = render(sh.default, { data: { ...detail, active_seconds: 3840, active_cutoff_seconds: 900, active_gaps_measured: 120, active_gaps_unstamped: 2, active_gaps_negative: 3 }, baseline: null });
+  const noActive = render(sh.default, { data: { ...detail, active_seconds: null, active_cutoff_seconds: null, active_gaps_measured: null, active_gaps_unstamped: null, active_gaps_negative: null }, baseline: null });
+  const zeroActive = render(sh.default, { data: { ...detail, active_seconds: 0, active_cutoff_seconds: 900, active_gaps_measured: 0, active_gaps_unstamped: 0, active_gaps_negative: 0 }, baseline: null });
   const activeTile = (html) => html.slice(html.indexOf("Active time") - 200, html.indexOf("Active time") + 200);
   if (!withActive.includes("Active time") || !withActive.includes("1h 4m")) fail("the header does not show the active-time figure");
   else if (!withActive.includes("gaps over 15 min capped at 15 min") || !withActive.includes("120 gaps measured, 2 skipped (no timestamp)")) fail("the active-time tile does not say what it rests on");
   else if (!withActive.includes("wall clock, first entry to last")) fail("the wall-clock note went missing beside active time");
+  else if (!withActive.includes("3 skipped (timestamps out of order)") || zeroActive.includes("out of order") || noActive.includes("out of order")) fail("the out-of-order gaps must be said when there are some, and only then");
   else if (!activeTile(noActive).includes(">unknown<") || !activeTile(noActive).includes("not stored at the configured idle cutoff") || noActive.includes("gaps measured")) fail("a session without a figure must say unknown and claim nothing about its gaps");
   else if (!activeTile(zeroActive).includes(">0s<") || activeTile(zeroActive).includes("unknown")) fail("a zero figure must read 0s, not unknown");
   else if (sh.cutoffLabel(900) !== "15 min" || sh.cutoffLabel(90) !== "90s" || sh.activeNote(900, 1, 0) !== "gaps over 15 min capped at 15 min · 1 gap measured, 0 skipped (no timestamp)") fail("cutoff wording");
+  else if (sh.activeNote(900, 7, 1, 3) !== "gaps over 15 min capped at 15 min · 7 gaps measured, 1 skipped (no timestamp), 3 skipped (timestamps out of order)") fail("activeNote with out-of-order gaps");
+  else if (sh.activeAverageNote(171.8, 900, 412, 480) !== "gaps over 15 min capped at 15 min, averaged over 412 of 480 sessions" || sh.activeAverageNote(null, null, 0, 480) !== "not stored at the configured idle cutoff") fail("activeAverageNote");
   else if (sh.activeValue(null) !== "unknown" || sh.activeValue(undefined) !== "unknown" || sh.activeValue(0) !== "0s" || sh.activeValue(3840) !== "1h 4m") fail("activeValue");
   else console.log("  ok  active time: a figure with its cutoff and gap counts, a missing figure said unknown, a zero figure kept");
   const listSrc = readFileSync(join(STUDIO, "app/sessions/page.tsx"), "utf8");
-  if (!/label="Avg active time"[\s\S]{0,300}activeBasis\(/.test(overviewSrc)) fail("source: the Overview's Avg active time note is not built from activeBasis (#422)");
+  if (!/label="Avg active time"[\s\S]{0,300}activeAverageNote\(/.test(overviewSrc)) fail("source: the Overview's Avg active time note is not built from activeAverageNote (#422)");
   else if (!/<Th column="active_seconds"[^>]*label=\{`active time \(\$\{activeBasis\(activeCutoff\)\}\)`\}>Active<\/Th>/.test(listSrc)) fail("source: the Sessions list has no sortable Active column with the cutoff in its tooltip (#422)");
   else if (!/<Th column="duration_seconds"[^>]*DURATION_BASIS/.test(listSrc)) fail("source: the Sessions list Duration column does not state what it measures (#414)");
   else console.log("  ok  source: the Overview and the Sessions list carry the active-time figure and its cutoff");

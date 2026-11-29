@@ -144,6 +144,8 @@ export interface DashboardKpis {
     /** Averaged over the sessions with a figure at the configured idle
      *  cutoff; null when none has one. */
     avg_active_seconds?: number | null;
+    /** How many sessions the active average is over. */
+    active_sessions?: number;
     active_cutoff_seconds?: number;
     total_cost_usd: number;
     cost_per_session: number;
@@ -688,10 +690,12 @@ export interface SessionLatency {
 }
 
 export interface SessionDetail extends SessionRow {
-  /** What the active-time figure rests on: gaps measured, and gaps skipped
-   *  because a turn had no timestamp. Null with no stored figure. */
+  /** What the active-time figure rests on: gaps measured, gaps skipped
+   *  because a turn had no timestamp, and gaps skipped because a turn's
+   *  timestamp was earlier than the one before. Null with no stored figure. */
   active_gaps_measured?: number | null;
   active_gaps_unstamped?: number | null;
+  active_gaps_negative?: number | null;
   turns: TurnRow[];
   /** Current session-level feedback (#371 A3). */
   feedback: FeedbackRow[];
