@@ -2,12 +2,11 @@
 
 Date: 2026-11-29 00:14 EST
 
-Supersedes the 2026-11-28 09:35 record. Since then, the owner reviewed
-#557, the PR for #556, at 2860db2, with one finding to settle before
-merge and four nits.
+Supersedes the 2026-11-28 09:35 record. Since then, #557, the PR for
+#556, was reviewed at 2860db2, with one finding to settle before merge
+and four nits, which the owner asked to have addressed.
 
-Origin sources: the 09:35 record's, and the owner's review of #557,
-recorded in `origin/2026-11-26-s3-rulings.md`, section "2026-11-29".
+Origin sources: the 09:35 record's, and the review of #557, recorded in `origin/2026-11-26-s3-rulings.md`, section "2026-11-29".
 
 ## What the review asked, and where it stands
 

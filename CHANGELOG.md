@@ -71,7 +71,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   record keeps it; a later test that reports another passes too, and says
   the alias moved. Each run ends after four turns, so an endpoint that
   keeps asking for tools stops after a few requests; that stop decides
-  nothing, but a capability that already failed still fails the test. A
+  nothing, but a capability that already failed still fails the test, as
+  a command beyond the test's own does before a timeout, a crash or an
+  error. A
   Claude Code that refuses `--max-turns` runs the test without it, and
   says so, and `--json` gives `turn_limit` as `null`. Each
   run is cut off after 120 seconds (`CCT_LLM_PROBE_TIMEOUT_SEC`), and

@@ -33,7 +33,8 @@ received to that file, and the names of any whose value is a probe test's
 planted sentinel. Three switches make it misbehave as a harness can:
 CCT_PROBE_MOCK_CRASH=1 exits it with status 139, a SIGSEGV death as a shell
 reports it, after its answer (=image: only
-on a run whose prompt comes as stream-json, the probe's image run),
+on a run whose prompt comes as stream-json, the probe's image run; =start:
+just after its first record, before any request),
 CCT_PROBE_MOCK_GARBAGE=1 prints a line that is not JSON instead of its
 records, and CCT_PROBE_MOCK_IGNORE_TERM=1 ignores TERM, so that only the
 watchdog's KILL ends it. `--version` prints 2.1.332.
@@ -293,6 +294,8 @@ def main() -> int:
     hooks = [] if hooks_off(user) else \
         (load_settings(opts.get("--settings", "")).get("hooks") or {}).get("PreToolUse") or []
     emit({"type": "system", "subtype": "init", "model": model, "tools": [t["name"] for t in TOOLS]})
+    if crash == "start":
+        os._exit(128 + signal.SIGSEGV)   # the status a shell reports for a SIGSEGV death; no signal is raised
     if not base:
         synthetic(NOT_LOGGED_IN, "authentication_failed")
         return finish(NOT_LOGGED_IN, True, 1, 0)

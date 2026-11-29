@@ -21,8 +21,8 @@ RECORD="${1:-$HERE/claude-code-probe-capture.md}"
 GATEWAY="$REPO/tests/fixtures/llm-stub-gateway.py"
 CCT="$REPO/scripts/cct"
 LIMIT="${CAPTURE_TIMEOUT_SEC:-90}"
-HANG_LIMIT=15   # the time-out switch: the watchdog ends the run
-SWITCHES="drop-tool-calls ignore-tool-results loop-tool-calls no-stream other-model resolve-model resolve-model-moved ignore-system-prompt reject-shape reject-model reject-billing reject-auth exceed-limits time-out drop-reasoning ignore-images server-error not-found extra-command image-command image-loop"
+HANG_LIMIT=15   # the time-out and stall-after-tool switches: the watchdog ends the run
+SWITCHES="drop-tool-calls ignore-tool-results loop-tool-calls no-stream other-model resolve-model resolve-model-moved ignore-system-prompt reject-shape reject-model reject-billing reject-auth exceed-limits time-out drop-reasoning ignore-images server-error not-found extra-command image-command image-loop stall-after-tool error-after-tool"
 
 real_claude() {  # the first claude on PATH that is not a script
   local dir f
@@ -59,7 +59,7 @@ run_case() {  # <name> [<switches, space-separated>] [<model>] [<user settings>]
   mkdir -p "$h/home/.cct" "$h/tmp"
   if [[ -n "$settings" ]]; then mkdir -p "$h/home/.claude"; printf '%s\n' "$settings" > "$h/home/.claude/settings.json"; fi
   for s in $sw; do args+=(--switch "$s"); done
-  [[ "$sw" == time-out ]] && limit="$HANG_LIMIT"
+  [[ " $sw " == *" time-out "* || " $sw " == *" stall-after-tool "* ]] && limit="$HANG_LIMIT"
   python3 "$GATEWAY" "$h/gateway.jsonl" "$h/port" ${args[@]+"${args[@]}"} --extra-file "$h/extra-ran.txt" &
   GW_PID=$!
   for _ in $(seq 1 50); do [[ -s "$h/port" ]] && break; sleep 0.1; done
@@ -128,7 +128,7 @@ PY
 ALLOW_ALL_BASH='{"permissions":{"allow":["Bash"]}}'
 HOOKS_OFF='{"permissions":{"allow":["Bash"]},"disableAllHooks":true}'
 SAFE_MODE='{"permissions":{"allow":["Bash"]},"env":{"CLAUDE_CODE_SAFE_MODE":"1"}}'
-CASES="base model-1m claude-name $SWITCHES loop-extra allow-bash image-allow-bash hooks-off safe-mode"
+CASES="base model-1m claude-name $SWITCHES loop-extra stall-extra error-extra allow-bash image-allow-bash hooks-off safe-mode"
 LINES=""
 for c in $CASES; do
   case "$c" in
@@ -136,6 +136,8 @@ for c in $CASES; do
     model-1m)   LINES="$LINES$(run_case model-1m "" "probe-model[1m]")"$'\n' ;;
     claude-name) LINES="$LINES$(run_case claude-name "" "claude-opus-4-8")"$'\n' ;;
     loop-extra) LINES="$LINES$(run_case loop-extra "loop-tool-calls extra-command")"$'\n' ;;
+    stall-extra) LINES="$LINES$(run_case stall-extra "stall-after-tool extra-command")"$'\n' ;;
+    error-extra) LINES="$LINES$(run_case error-extra "error-after-tool extra-command")"$'\n' ;;
     allow-bash) LINES="$LINES$(run_case allow-bash extra-command "" "$ALLOW_ALL_BASH")"$'\n' ;;
     image-allow-bash) LINES="$LINES$(run_case image-allow-bash image-command "" "$ALLOW_ALL_BASH")"$'\n' ;;
     hooks-off)  LINES="$LINES$(run_case hooks-off extra-command "" "$HOOKS_OFF" --without-guard)"$'\n' ;;
@@ -151,7 +153,7 @@ done
   echo "Each run is \`cct llm test pm --json\` with the real \`claude\` first on PATH, in a throwaway home, behind"
   echo "\`tests/fixtures/llm-stub-gateway.py\` with the switch named, and the planted credential \`probe-planted-credential\`."
   echo "The llm declares reasoning and image input, and the binding \`max_output_tokens = 1000\`, so every capability applies."
-  echo "The time-out run's watchdog bound is ${HANG_LIMIT}s; the others' is ${LIMIT}s. The model-1m run asks for \`probe-model[1m]\`,"
+  echo "The time-out and stall-after-tool runs' watchdog bound is ${HANG_LIMIT}s; the others' is ${LIMIT}s. The model-1m run asks for \`probe-model[1m]\`,"
   echo "and the gateway's log below shows the model Claude Code sent for it. The allow-bash, hooks-off and safe-mode runs use the"
   echo "extra-command switch, and image-allow-bash the image-command switch, with a user settings file in the throwaway home:"
   echo "\`$ALLOW_ALL_BASH\` (allow-bash, image-allow-bash), \`$HOOKS_OFF\` (hooks-off), \`$SAFE_MODE\` (safe-mode)."
@@ -159,7 +161,9 @@ done
   echo "The claude-name run asks for \`claude-opus-4-8\`, a name Claude Code recognizes: it then puts a system-role token budget after each"
   echo "tool result (#556). Every run passes \`--max-turns $(bash -c "source '$REPO/scripts/lib/llm-probe.sh' 2>/dev/null; echo \$LP_MAX_TURNS")\`, which ends loop-tool-calls, whose endpoint asks for the tool after every result,"
   echo "and image-loop, whose endpoint does so in the image run. The loop-extra run uses loop-tool-calls and extra-command together:"
-  echo "a command beyond the canary's, asked for before the turn limit, still fails the run (#557's review)."
+  echo "a command beyond the canary's, asked for before the turn limit, still fails the run (#557's review). The stall-extra and"
+  echo "error-extra runs add extra-command to stall-after-tool and error-after-tool: one asked for before the watchdog or an error"
+  echo "ends the run fails it too (#557's verification)."
   echo ""
   echo "## The runs"
   echo ""

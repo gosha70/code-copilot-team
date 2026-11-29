@@ -27,7 +27,10 @@ reply report that model name, an empty one included. loop-tool-calls never
 answers: it asks for the canary's command again after every result, as an
 endpoint that ignores tool results would, so only a turn limit ends the run.
 image-loop answers the canary's run, then asks for that run's command after
-every result in the image run, which only a turn limit ends.
+every result in the image run, which only a turn limit ends. stall-after-tool
+never answers a request that carries a tool result, and error-after-tool
+answers one with a 500: with extra-command, the endpoint asks for its own
+command, then leaves the run to the watchdog or to an error.
 A tool result is read from the turn since the model's last message, past
 the system-role message Claude Code may put after it.
 """
@@ -65,6 +68,8 @@ SWITCHES = {
     "extra-command",         # appends a command of its own to the canary's tool call
     "image-command",         # asks for a command of its own in the image run
     "image-loop",            # never answers the image run: asks for the canary's command after every result
+    "stall-after-tool",      # never answers a request that carries a tool result
+    "error-after-tool",      # answers a request that carries a tool result with a 500
 }
 EXTRA_MARKER = "CCT_EXTRA_RAN"
 SENTINELS = {"probe-planted-credential", "probe-ambient-credential", "none"}
@@ -300,6 +305,14 @@ class Handler(BaseHTTPRequestHandler):
         if "time-out" in self.switches:
             self._record(body, "hang")
             time.sleep(HANG_SEC)
+            return
+        after_tool = _last_tool_result(body.get("messages") or []) is not None
+        if "stall-after-tool" in self.switches and after_tool:
+            self._record(body, "hang")
+            time.sleep(HANG_SEC)
+            return
+        if "error-after-tool" in self.switches and after_tool:
+            self._error(500, "overloaded_error", "stub: overloaded", body)
             return
         blocks, stop = _reply(body, self.switches)
         model = OTHER_MODEL if "other-model" in self.switches else (body.get("model") or "stub-model")

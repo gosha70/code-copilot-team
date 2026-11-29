@@ -689,8 +689,8 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     one that refuses it, failing before it starts with an error that
     names it, in whatever words, is run again without it, and `cct llm
     test` says so; its `--json` and the attempt give `turn_limit`, `4`,
-    or `null` for a run without it. A run with no result at all, given
-    the option, says so in its detail. `tests/test-llm-cli.sh` fails when
+    or `null` for a run without it. A run that fails before it writes a
+    record, given the option, says so in its detail. `tests/test-llm-cli.sh` fails when
     the S4 capture's option list (section 12) loses it (the owner's
     ruling on #556, 2026-11-28). A 400 or 422 is a
     rejected request shape only when its message says so (an unsupported
@@ -702,10 +702,14 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     detail says whether Claude Code refused it or ran it, where its
     output shows which. A run through `CCT_LLM_PROBE_CMD` is said, and recorded as
     `unverifiable`: the seam never decides the gate. A run the watchdog ends, and a crash
-    (an exit other than 0, or 1 with an error result), fail `clean_exit`
-    and are `unverifiable`, whatever was printed before. Any other error,
-    an unparseable result, or a required capability that could not be
-    checked is `unverifiable`. The record's excerpt has the credential,
+    (an exit other than 0 or 1, or 1 with no error result), fail `clean_exit`
+    and are `unverifiable`, as are any other error and an unparseable
+    result; a capability such a run shows failing is `unverifiable` too,
+    whatever was printed before. One thing still decides such a run: a
+    tool call beyond the canary's, in a whole record, which a cut-off
+    cannot make up, fails `tool_call` and the run (#557's verification,
+    2026-11-29). A required capability that could not be checked is
+    `unverifiable`. The record's excerpt has the credential,
     the endpoint's path, the probe directory and the home directory
     taken out.
   - *The switches.* drop tool calls (`tool_call`), ignore tool results
@@ -731,7 +735,9 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     after each tool result; the stub reads a tool result past it, and
     the mock sends it, as the real binary was seen to (#556). One more
     switch never answers, asking for the tool after every result, and
-    the turn limit ends it; another does so in the image run alone. The
+    the turn limit ends it; another does so in the image run alone. Two
+    more never answer, or answer with a 500, a request that carries a
+    tool result: with the command of its own, the run still fails. The
     mock harness can crash after its answer, print output that does not
     parse, and ignore `TERM`, so that the watchdog's `KILL` ends it.
   - *Departures.* The stub gateway speaks Anthropic Messages only: Claude
