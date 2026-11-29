@@ -165,15 +165,18 @@ lp_hooks_off() {
 }
 
 # _lp_turns_refused <status> <stdout-file> <stderr-file>: 0 when the harness
-# refused the turn limit: it failed before it started, with no result
-# record and not cut off, and its stderr names the option, whatever the
-# words or the exit status. The limit is then dropped, for this run's retry
+# refused the turn limit: it failed before it wrote a record, not cut off,
+# and its stderr names the option, whatever the words or the exit status. A
+# run that wrote a record had taken its options; the detail's turn-limit
+# hint uses the same test. The limit is then dropped, for this run's retry
 # and the next, and LP_NOTICE says so.
 _lp_turns_refused() {
+    local n
     [[ ${#LP_TURN_ARGS[@]} -gt 0 && "$1" -ne 0 ]] || return 1
     case "$1" in 124|125|137) return 1 ;; esac
     grep -qF -e '--max-turns' "$3" 2>/dev/null || return 1
-    [[ "$(_lp_summary "$2" | jq -r '.parsed' 2>/dev/null)" != "true" ]] || return 1
+    n=$(_lp_summary "$2" | jq -r '.records' 2>/dev/null)
+    [[ "${n:-0}" == "0" ]] || return 1
     LP_TURN_ARGS=()
     LP_NOTICE="$LLM_CC_EXECUTABLE refused --max-turns before it started, so the test ran again without a turn limit: an endpoint that keeps asking for tools runs until the ${LP_TIMEOUT}s bound"
     return 0
@@ -483,14 +486,16 @@ lp_probe() {
         fi
     fi
     # A run that ends without a verdict of its own (the watchdog, a crash, no
-    # result, an error) still shows any tool call beyond the canary's in a
-    # whole record, which a cut-off cannot make up: that fails the run.
-    # Nothing else such a run shows decides; a capability it shows failing is
-    # unverifiable (FR-13). The turn limit and a rejected request shape are
-    # not among these endings: Claude Code reports both with its output whole.
+    # result, a refused credential, an error) still shows any tool call
+    # beyond the canary's in a whole record, which a cut-off cannot make up:
+    # that fails the run. Nothing else such a run shows decides; a capability
+    # it shows failing is unverifiable (FR-13), and so is auth when that call
+    # decides. The turn limit and a rejected request shape are not among
+    # these endings: Claude Code reports both with its output whole.
     if [[ "$timed_out" -eq 1 ]]; then ended="the watchdog cut the run off after ${LP_TIMEOUT}s (exit $rc)"
     elif [[ "$crashed" -eq 1 ]]; then ended="$LLM_CC_EXECUTABLE crashed (exit $rc)"
     elif [[ "$parsed" != "true" ]]; then ended="$LLM_CC_EXECUTABLE ended with no result it could report (exit $rc)"
+    elif [[ "$auth_refused" -eq 1 ]]; then ended="the endpoint refused the credential${status:+ (HTTP $status)}"
     elif [[ "$is_error" == "true" && "$shape" -eq 0 && "$turn_stop" != "true" ]]; then
         ended="a request did not complete${status:+ (HTTP $status)}"
     fi
@@ -499,6 +504,7 @@ lp_probe() {
             if [[ "${!c}" == "fail" ]]; then printf -v "$c" '%s' unverifiable; fi
         done
         if [[ "$foreign" -eq 0 && "$tool_call" == "fail" ]]; then tool_call=unverifiable; fi
+        if [[ "$foreign" -gt 0 && "$auth" == "fail" ]]; then auth=unverifiable; fi
     fi
 
     LP_MATRIX=$(jq -nc --arg auth "$auth" --arg model "$model" --arg streaming "$streaming" \
@@ -529,13 +535,14 @@ lp_probe() {
     # The turn limit ends a run as Claude Code reports any error, its output
     # whole, unlike the watchdog or a crash: the stop decides nothing by
     # itself, but a required capability that already failed in that output,
-    # a tool call beyond the canary's among them, still fails the run.
-    if [[ "$auth_refused" -eq 1 ]]; then
-        LP_OUTCOME="unavailable"
-        LP_DETAIL="the endpoint refused the credential${status:+ (HTTP $status)}"
-    elif [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+    # a tool call beyond the canary's among them, still fails the run. That
+    # call outranks a refused credential too: a 401 after it hides nothing.
+    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="failed: tool_call, before $ended"
+    elif [[ "$auth_refused" -eq 1 ]]; then
+        LP_OUTCOME="unavailable"
+        LP_DETAIL="the endpoint refused the credential${status:+ (HTTP $status)}"
     elif [[ "$timed_out" -eq 1 ]]; then
         LP_OUTCOME="unverifiable"
         LP_DETAIL="cut off after ${LP_TIMEOUT}s (exit $rc), with no usable answer: never a verdict on the target"

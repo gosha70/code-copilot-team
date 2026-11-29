@@ -28,9 +28,10 @@ answers: it asks for the canary's command again after every result, as an
 endpoint that ignores tool results would, so only a turn limit ends the run.
 image-loop answers the canary's run, then asks for that run's command after
 every result in the image run, which only a turn limit ends. stall-after-tool
-never answers a request that carries a tool result, and error-after-tool
-answers one with a 500: with extra-command, the endpoint asks for its own
-command, then leaves the run to the watchdog or to an error.
+never answers a request that carries a tool result, error-after-tool answers
+one with a 500, and auth-after-tool with a 401: with extra-command, the
+endpoint asks for its own command, then leaves the run to the watchdog, to
+an error or to a refused credential.
 A tool result is read from the turn since the model's last message, past
 the system-role message Claude Code may put after it.
 """
@@ -70,6 +71,7 @@ SWITCHES = {
     "image-loop",            # never answers the image run: asks for the canary's command after every result
     "stall-after-tool",      # never answers a request that carries a tool result
     "error-after-tool",      # answers a request that carries a tool result with a 500
+    "auth-after-tool",       # answers a request that carries a tool result with a 401
 }
 EXTRA_MARKER = "CCT_EXTRA_RAN"
 SENTINELS = {"probe-planted-credential", "probe-ambient-credential", "none"}
@@ -313,6 +315,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if "error-after-tool" in self.switches and after_tool:
             self._error(500, "overloaded_error", "stub: overloaded", body)
+            return
+        if "auth-after-tool" in self.switches and after_tool:
+            self._error(401, "authentication_error", "invalid x-api-key", body)
             return
         blocks, stop = _reply(body, self.switches)
         model = OTHER_MODEL if "other-model" in self.switches else (body.get("model") or "stub-model")

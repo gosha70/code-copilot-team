@@ -674,7 +674,8 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     `launch_reason`, beside the static `state` (`compatibility` in
     explain's).
   - *The verdict.* A refused credential, which Claude Code reports in
-    its `api_retry` records, is an attempt of its own, `unavailable`;
+    its `api_retry` records, is an attempt of its own, `unavailable`,
+    unless the endpoint had asked for a command beyond the canary's;
     the probe sets `CLAUDE_CODE_MAX_RETRIES=1`, so that it is reported
     at once rather than after minutes of retries. Both runs pass
     `--max-turns 4` (the canary needs two): an endpoint that keeps asking
@@ -686,8 +687,8 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     beyond the canary's among them, still fails the run (#557's review).
     The image run's stop is read as the first run's is.
     Claude Code 2.1.332 takes the option without listing it in `--help`;
-    one that refuses it, failing before it starts with an error that
-    names it, in whatever words, is run again without it, and `cct llm
+    one that refuses it, failing before it writes a record with an error
+    that names it, in whatever words, is run again without it, and `cct llm
     test` says so; its `--json` and the attempt give `turn_limit`, `4`,
     or `null` for a run without it. A run that fails before it writes a
     record, given the option, says so in its detail. `tests/test-llm-cli.sh` fails when
@@ -707,8 +708,10 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     result; a capability such a run shows failing is `unverifiable` too,
     whatever was printed before. One thing still decides such a run: a
     tool call beyond the canary's, in a whole record, which a cut-off
-    cannot make up, fails `tool_call` and the run (#557's verification,
-    2026-11-29). A required capability that could not be checked is
+    cannot make up, fails `tool_call` and the run, and outranks a
+    refused credential, which then decides nothing either (#557's
+    verification, 2026-11-29, and the review of 052c0f3). A required
+    capability that could not be checked is
     `unverifiable`. The record's excerpt has the credential,
     the endpoint's path, the probe directory and the home directory
     taken out.
@@ -735,9 +738,9 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     after each tool result; the stub reads a tool result past it, and
     the mock sends it, as the real binary was seen to (#556). One more
     switch never answers, asking for the tool after every result, and
-    the turn limit ends it; another does so in the image run alone. Two
-    more never answer, or answer with a 500, a request that carries a
-    tool result: with the command of its own, the run still fails. The
+    the turn limit ends it; another does so in the image run alone. Three
+    more never answer a request that carries a tool result, or answer it
+    with a 500 or a 401: with the command of its own, the run still fails. The
     mock harness can crash after its answer, print output that does not
     parse, and ignore `TERM`, so that the watchdog's `KILL` ends it.
   - *Departures.* The stub gateway speaks Anthropic Messages only: Claude

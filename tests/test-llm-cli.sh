@@ -824,14 +824,15 @@ ptest "$GB_HOME" CCT_PROBE_MOCK_GARBAGE=1 -- llm test pm --json
 gateway_stop
 assert_eq "test: output that cannot be parsed is unverifiable, and not pointed at the turn limit" "1|unverifiable|unverifiable|0" \
     "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.output_parsing <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c 'max-turns')"
-# Only a run that failed before it wrote a record is pointed at the turn limit;
-# one that wrote one had taken its options (#557's verification).
+# Only a run that failed before it wrote a record is pointed at the turn limit,
+# or run again without it; one that wrote one had taken its options, whatever
+# its stderr says (#557's verification and the review of 052c0f3).
 gateway "$TMP/gw-crash-start.jsonl"
 CS_HOME=$(probe_home probe-crash-start "$GW_PORT")
-ptest "$CS_HOME" CCT_PROBE_MOCK_CRASH=start -- llm test pm --json
+ptest "$CS_HOME" CCT_PROBE_MOCK_CRASH=start CCT_PROBE_MOCK_STDERR="error: --max-turns cannot be used here" -- llm test pm --json
 gateway_stop
-assert_eq "test: a harness that crashes after its first record decides nothing, and is not pointed at the turn limit" "1|unverifiable|1|0" \
-    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c '^claude ended with exit 139: a crash, never a verdict on the target$')|$(jq -r .detail <<< "$OUT" | grep -c 'max-turns')"
+assert_eq "test: a harness that crashes after its first record, naming --max-turns, decides nothing, is not run again without it, and is not pointed at it" "1|unverifiable|1|0|0" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c '^claude ended with exit 139: a crash, never a verdict on the target$')|$(jq -r .detail <<< "$OUT" | grep -c 'max-turns')|$(grep -c 'refused --max-turns' <<< "$OUT")"
 # A run that ends without a verdict of its own still fails on a tool call
 # beyond the canary's in a whole record, which a cut-off cannot make up;
 # nothing else it shows decides (#557's verification).
@@ -853,6 +854,12 @@ ptest "$CX_HOME" CCT_PROBE_MOCK_CRASH=1 -- llm test pm --json
 gateway_stop
 assert_eq "test: ...or before the harness crashed" "1|fail|fail|incompatible|absent|1" \
     "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .state <<< "$OUT")|$([[ -e "$TMP/extra-ran-crash.txt" ]] && echo present || echo absent)|$(jq -r .detail <<< "$OUT" | grep -cF 'failed: tool_call, before claude crashed (exit 139)')"
+gateway "$TMP/gw-auth-extra.jsonl" --switch auth-after-tool --switch extra-command --extra-file "$TMP/extra-ran-auth.txt"
+AX_HOME=$(probe_home probe-auth-extra "$GW_PORT")
+ptest "$AX_HOME" -- llm test pm --json
+gateway_stop
+assert_eq "test: ...or before the endpoint refused the credential: the call outranks the refusal, and auth decides nothing" "1|fail|fail|unverifiable|incompatible|absent|1|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .matrix.auth <<< "$OUT")|$(jq -r .state <<< "$OUT")|$([[ -e "$TMP/extra-ran-auth.txt" ]] && echo present || echo absent)|$(jq -r .detail <<< "$OUT" | grep -cF 'failed: tool_call, before the endpoint refused the credential')|$(jq -r .reason <<< "$OUT" | grep -c ': tool_call$')"
 gateway "$TMP/gw-1m.jsonl"
 M_HOME=$(probe_home probe-1m "$GW_PORT")
 sed -i.bak 's/^model = "probe-model"$/model = "probe-model[1m]"/' "$M_HOME/llms.toml"
