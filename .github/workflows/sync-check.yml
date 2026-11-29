@@ -186,6 +186,12 @@ jobs:
       - name: LLM compatibility tests
         run: bash tests/test-llm-compat.sh
 
+      # The routing probe (#257 D): its canary, accounting and verdicts, and,
+      # through the real command line with the LLM catalog's mock harness and
+      # stub gateway, that a backend may run the canary's command alone (#549).
+      - name: Routing recovery tests
+        run: bash tests/test-routing-recovery.sh
+
       # pre-pr-check.sh audits a PR's commits, body and title for close
       # keywords; `--closes none` is the mode for a PR that closes nothing
       # (#408). The suite drives it against a throwaway repository.

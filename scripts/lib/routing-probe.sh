@@ -87,7 +87,8 @@ RB_GUARD_MESSAGE="the routing probe runs only: $RB_CANARY_COMMAND"
 # a backend that keeps asking for tools would otherwise run, and be billed,
 # until RB_TIMEOUT_SEC. Claude Code 2.1.332 takes --max-turns without listing
 # it in --help; one that refuses it before it starts is run again without
-# it, and the journal says so (as cct llm test does; #549's review).
+# it, under a bound of its own, and the journal says so (as cct llm test
+# does; #549's review).
 RB_MAX_TURNS=4
 
 # shellcheck source=cct-home.sh
