@@ -22,10 +22,14 @@
 #
 # Sets LP_OUTCOME, LP_MATRIX (JSON), LP_DETAIL, LP_REDACTED (the reply or
 # error, with the credential's value, the probe directory and the home
-# directory taken out) and LP_REPORTED (JSON: the model names the endpoint
+# directory taken out), LP_REPORTED (JSON: the model names the endpoint
 # reported, when an alias resolved to them; else null, and the record
-# keeps them as reported_models), and leaves lcm_state's LCM_* and the resolver's
-# LR_* set. Returns 0 when the run was recorded; 1 when it could not run
+# keeps them as reported_models), LP_TURN_LIMIT (JSON: the turn limit the
+# runs were given, LP_MAX_TURNS, or null when the harness refused it; the
+# record keeps it as turn_limit) and LP_NOTICE (what the caller should say:
+# the harness refused the turn limit, and the test ran without it), and
+# leaves lcm_state's LCM_* and the resolver's LR_* set. Returns 0 when the
+# run was recorded; 1 when it could not run
 # (LP_ERR says why; LP_REFUSED=1 when the target's state refuses it, as a
 # launch would); 2 when its record could not be written.
 #
@@ -57,6 +61,14 @@ LP_MAX_RETRIES=1
 LP_SYSTEM_MARKER="CCT_SYS_OK"
 LP_RESULT_MARKER="CCT_RESULT"
 LP_EXCERPT_CHARS=300
+# Both runs end after this many turns: the canary needs two, and an endpoint
+# that keeps asking for tools would otherwise run, and be billed, until the
+# watchdog (#556). Claude Code 2.1.332 takes --max-turns without listing it
+# in --help; one that refuses it, failing before it starts with an error
+# that names it, in whatever words, is run again without it, with a notice
+# (LP_NOTICE), and tests/test-llm-cli.sh fails when the capture's option
+# list loses it.
+LP_MAX_TURNS=4
 # The canary's one command is a script in the probe's directory, and the
 # harness may run that command and nothing else: the endpoint is the model,
 # and could ask for more in the same tool call. No mode accepts edits.
@@ -152,6 +164,24 @@ lp_hooks_off() {
     return 0
 }
 
+# _lp_turns_refused <status> <stdout-file> <stderr-file>: 0 when the harness
+# refused the turn limit: it failed before it wrote a record, not cut off,
+# and its stderr names the option, whatever the words or the exit status. A
+# run that wrote a record had taken its options; the detail's turn-limit
+# hint uses the same test. The limit is then dropped, for this run's retry
+# and the next, and LP_NOTICE says so.
+_lp_turns_refused() {
+    local n
+    [[ ${#LP_TURN_ARGS[@]} -gt 0 && "$1" -ne 0 ]] || return 1
+    case "$1" in 124|125|137) return 1 ;; esac
+    grep -qF -e '--max-turns' "$3" 2>/dev/null || return 1
+    n=$(_lp_summary "$2" | jq -r '.records' 2>/dev/null)
+    [[ "${n:-0}" == "0" ]] || return 1
+    LP_TURN_ARGS=()
+    LP_NOTICE="$LLM_CC_EXECUTABLE refused --max-turns before it started, so the test ran again without a turn limit: an endpoint that keeps asking for tools runs until the ${LP_TIMEOUT}s bound"
+    return 0
+}
+
 _lp_truthy() {  # <value>: set, and none of 0, false, no or off
     local l
     l=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -227,6 +257,8 @@ _lp_summary() {  # <stdout-file>
           foreign_ran: ([ $foreign[] | . as $i | select((any($refused[]; . == $i) | not) and any($ok[]; . == $i)) ]
                         | length),
           streamed: any($r[]; .type == "stream_event" and .event.type? == "content_block_delta"),
+          max_turns: ($res.subtype? == "error_max_turns"),
+          records: ($r | length),
           out_tokens: [ $r[] | select(.type == "stream_event" and .event.type? == "message_delta")
                         | .event.usage.output_tokens? | numbers ] }' 2>/dev/null
 }
@@ -247,8 +279,9 @@ lp_probe() {
     local h="$1" target="$2" rc=0 seed n1 n2 n3 n4 sys reply img_reply img_s cred
     local auth model streaming system tool_call tool_result parsing clean limits reasoning image
     local required c v failed="" open="" max="" tmp_out want p img_rc img_err img_sum guard jq_bin
-    local foreign foreign_refused foreign_ran foreign_note="" alias_note="" prev_reported
+    local foreign foreign_refused foreign_ran foreign_note="" alias_note="" prev_reported turn_stop turn_hint="" ended=""
     LP_OUTCOME="" LP_MATRIX="null" LP_DETAIL="" LP_REDACTED="" LP_ERR="" LP_REFUSED=0 LP_NOTES="" LP_REPORTED="null"
+    LP_NOTICE="" LP_TURN_ARGS=(--max-turns "$LP_MAX_TURNS") LP_TURN_LIMIT="null"
     LP_SECRET="" LP_SECRET_NAME="" LP_URL_PATH=""
 
     LP_TIMEOUT="${CCT_LLM_PROBE_TIMEOUT_SEC:-$LP_TIMEOUT_DEFAULT_SEC}"
@@ -314,15 +347,20 @@ lp_probe() {
         '{hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $c}]}]}}')
     lp_hooks_off
 
-    rc=0
-    _lp_run "$LP_WD/prompt.txt" "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" \
-        -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence \
-        --append-system-prompt "$sys" --allowedTools "$LP_ALLOWED_TOOLS" --settings "$guard" || rc=$?
+    while :; do   # once, or twice when the turn limit is refused
+        rc=0
+        _lp_run "$LP_WD/prompt.txt" "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" \
+            -p --output-format stream-json --verbose --include-partial-messages --no-session-persistence \
+            --append-system-prompt "$sys" --allowedTools "$LP_ALLOWED_TOOLS" --settings "$guard" \
+            ${LP_TURN_ARGS[@]+"${LP_TURN_ARGS[@]}"} || rc=$?
+        _lp_turns_refused "$rc" "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" || break
+    done
     cn_scrub "$LP_WD/stdout.jsonl" "$LP_SECRET" "$LP_SECRET_NAME"
     cn_scrub "$LP_WD/stderr.txt" "$LP_SECRET" "$LP_SECRET_NAME"
     LP_S=$(_lp_summary "$LP_WD/stdout.jsonl")
-    [[ -n "$LP_S" ]] || LP_S='{"parsed":false,"is_error":false,"status":null,"models":[],"thinking":false,"auth_refused":false,"foreign":0,"foreign_refused":0,"foreign_ran":0,"streamed":false,"out_tokens":[]}'
+    [[ -n "$LP_S" ]] || LP_S='{"parsed":false,"is_error":false,"status":null,"models":[],"thinking":false,"auth_refused":false,"foreign":0,"foreign_refused":0,"foreign_ran":0,"streamed":false,"max_turns":false,"records":0,"out_tokens":[]}'
     foreign=$(_lp_sv '.foreign'); foreign_refused=$(_lp_sv '.foreign_refused'); foreign_ran=$(_lp_sv '.foreign_ran')
+    turn_stop=$(_lp_sv '.max_turns')
     reply=$(cn_result_text "$LP_WD/stdout.jsonl")
 
     local replied=0 marker_ok=0 tool_ok=0 timed_out=0 crashed=0 auth_refused=0 shape=0 is_error parsed status
@@ -403,17 +441,21 @@ lp_probe() {
                 '{type: "user", message: {role: "user", content: [{type: "text", text: $t},
                   {type: "image", source: {type: "base64", media_type: "image/png", data: $d}}]}}' > "$LP_WD/image.jsonl"
             tmp_out="$LP_WD/image-stdout.jsonl"
-            img_rc=0
-            _lp_run "$LP_WD/image.jsonl" "$tmp_out" "$LP_WD/image-stderr.txt" \
-                -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence \
-                --settings "$guard" || img_rc=$?
+            while :; do
+                img_rc=0
+                _lp_run "$LP_WD/image.jsonl" "$tmp_out" "$LP_WD/image-stderr.txt" \
+                    -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence \
+                    --settings "$guard" ${LP_TURN_ARGS[@]+"${LP_TURN_ARGS[@]}"} || img_rc=$?
+                _lp_turns_refused "$img_rc" "$tmp_out" "$LP_WD/image-stderr.txt" || break
+            done
             cn_scrub "$tmp_out" "$LP_SECRET" "$LP_SECRET_NAME"
             img_sum=$(_lp_summary "$tmp_out")
-            [[ -n "$img_sum" ]] || img_sum='{"is_error":false,"foreign":0,"foreign_refused":0,"foreign_ran":0}'
+            [[ -n "$img_sum" ]] || img_sum='{"is_error":false,"foreign":0,"foreign_refused":0,"foreign_ran":0,"max_turns":false}'
             img_err=$(jq -r '.is_error' <<< "$img_sum")
             foreign=$((foreign + $(jq -r '.foreign' <<< "$img_sum")))
             foreign_refused=$((foreign_refused + $(jq -r '.foreign_refused' <<< "$img_sum")))
             foreign_ran=$((foreign_ran + $(jq -r '.foreign_ran' <<< "$img_sum")))
+            if [[ "$(jq -r '.max_turns' <<< "$img_sum")" == "true" ]]; then turn_stop=true; fi
             # The image run is judged as the first: cut off, or a crash, and
             # nothing it printed counts (FR-13).
             if [[ "$img_rc" -eq 124 || "$img_rc" -eq 125 || "$img_rc" -eq 137 ]]; then
@@ -443,6 +485,27 @@ lp_probe() {
             foreign_note="$foreign_note, and $LLM_CC_EXECUTABLE refused it"
         fi
     fi
+    # A run that ends without a verdict of its own (the watchdog, a crash, no
+    # result, a refused credential, an error) still shows any tool call
+    # beyond the canary's in a whole record, which a cut-off cannot make up:
+    # that fails the run. Nothing else such a run shows decides; a capability
+    # it shows failing is unverifiable (FR-13), and so is auth when that call
+    # decides. The turn limit and a rejected request shape are not among
+    # these endings: Claude Code reports both with its output whole.
+    if [[ "$timed_out" -eq 1 ]]; then ended="the watchdog cut the run off after ${LP_TIMEOUT}s (exit $rc)"
+    elif [[ "$crashed" -eq 1 ]]; then ended="$LLM_CC_EXECUTABLE crashed (exit $rc)"
+    elif [[ "$parsed" != "true" ]]; then ended="$LLM_CC_EXECUTABLE ended with no result it could report (exit $rc)"
+    elif [[ "$auth_refused" -eq 1 ]]; then ended="the endpoint refused the credential${status:+ (HTTP $status)}"
+    elif [[ "$is_error" == "true" && "$shape" -eq 0 && "$turn_stop" != "true" ]]; then
+        ended="a request did not complete${status:+ (HTTP $status)}"
+    fi
+    if [[ -n "$ended" ]]; then
+        for c in model streaming system tool_result parsing limits reasoning image; do
+            if [[ "${!c}" == "fail" ]]; then printf -v "$c" '%s' unverifiable; fi
+        done
+        if [[ "$foreign" -eq 0 && "$tool_call" == "fail" ]]; then tool_call=unverifiable; fi
+        if [[ "$foreign" -gt 0 && "$auth" == "fail" ]]; then auth=unverifiable; fi
+    fi
 
     LP_MATRIX=$(jq -nc --arg auth "$auth" --arg model "$model" --arg streaming "$streaming" \
         --arg system "$system" --arg tool_call "$tool_call" --arg tool_result "$tool_result" \
@@ -462,7 +525,22 @@ lp_probe() {
         esac
     done <<< "$required"
 
-    if [[ "$auth_refused" -eq 1 ]]; then
+    # A run that failed before it wrote a single record, with the turn limit
+    # passed: a harness that refused the option in words _lp_turns_refused
+    # does not know ends this way, so the detail says it was passed. A run
+    # that wrote one had taken its options, and is not pointed at the limit.
+    if [[ "$timed_out" -eq 0 && "$rc" -ne 0 && "$(_lp_sv '.records')" -eq 0 && ${#LP_TURN_ARGS[@]} -gt 0 ]]; then
+        turn_hint="; it ended before it wrote a record, and it was run with --max-turns $LP_MAX_TURNS, which a $LLM_CC_EXECUTABLE that does not take that option refuses"
+    fi
+    # The turn limit ends a run as Claude Code reports any error, its output
+    # whole, unlike the watchdog or a crash: the stop decides nothing by
+    # itself, but a required capability that already failed in that output,
+    # a tool call beyond the canary's among them, still fails the run. That
+    # call outranks a refused credential too: a 401 after it hides nothing.
+    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: tool_call, before $ended"
+    elif [[ "$auth_refused" -eq 1 ]]; then
         LP_OUTCOME="unavailable"
         LP_DETAIL="the endpoint refused the credential${status:+ (HTTP $status)}"
     elif [[ "$timed_out" -eq 1 ]]; then
@@ -470,13 +548,19 @@ lp_probe() {
         LP_DETAIL="cut off after ${LP_TIMEOUT}s (exit $rc), with no usable answer: never a verdict on the target"
     elif [[ "$crashed" -eq 1 ]]; then
         LP_OUTCOME="unverifiable"
-        LP_DETAIL="$LLM_CC_EXECUTABLE ended with exit $rc: a crash, never a verdict on the target"
+        LP_DETAIL="$LLM_CC_EXECUTABLE ended with exit $rc: a crash, never a verdict on the target$turn_hint"
     elif [[ "$parsed" != "true" ]]; then
         LP_OUTCOME="unverifiable"
-        LP_DETAIL="no result $LLM_CC_EXECUTABLE could report (exit $rc)"
+        LP_DETAIL="no result $LLM_CC_EXECUTABLE could report (exit $rc)$turn_hint"
     elif [[ "$shape" -eq 1 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="the endpoint rejected the request shape (HTTP $status)"
+    elif [[ "$turn_stop" == "true" && -n "$failed" ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: $failed, before the turn limit (--max-turns $LP_MAX_TURNS) stopped the run"
+    elif [[ "$turn_stop" == "true" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="stopped at the turn limit (--max-turns $LP_MAX_TURNS): the endpoint kept asking for tools, and never answered; never a verdict on the target"
     elif [[ "$is_error" == "true" ]]; then
         LP_OUTCOME="unverifiable"
         LP_DETAIL="the request did not complete${status:+ (HTTP $status)}: never a verdict on the target"
@@ -490,8 +574,7 @@ lp_probe() {
         LP_OUTCOME="pass"
         LP_DETAIL="passed every capability this binding needs"
     fi
-    # Said whatever the outcome: a run cut off after such a call decides
-    # nothing, but what the endpoint asked for is worth knowing.
+    # Said whatever the outcome: what the endpoint asked for is worth knowing.
     if [[ -n "$foreign_note" ]]; then LP_DETAIL="$LP_DETAIL ($foreign_note)"; fi
     if [[ -n "$alias_note" ]]; then LP_DETAIL="$LP_DETAIL ($alias_note)"; fi
     # The test seam replaces the harness, so its run is reported and recorded
@@ -501,12 +584,16 @@ lp_probe() {
         [[ "$LP_OUTCOME" == "pass" || "$LP_OUTCOME" == "fail" ]] && LP_OUTCOME="unverifiable"
     fi
     LP_REDACTED=$(_lp_redact "$reply")
+    # A run without the limit is told from one with it, in the record as in
+    # the caller's output.
+    if [[ ${#LP_TURN_ARGS[@]} -gt 0 ]]; then LP_TURN_LIMIT="$LP_MAX_TURNS"; fi
 
     local attempt
     attempt=$(jq -nc --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg o "$LP_OUTCOME" --argjson m "$LP_MATRIX" \
         --argjson e "$LCM_EVIDENCE" --arg d "$LP_DETAIL" --arg r "$LP_REDACTED" --argjson rm "$LP_REPORTED" \
+        --argjson tl "$LP_TURN_LIMIT" \
         '{at: $at, outcome: $o, matrix: $m, evidence: ($e | {digest, launch_identity, options, harness_version, rule_version}),
-          detail: $d, redacted: $r} + (if $rm then {reported_models: $rm} else {} end)')
+          detail: $d, redacted: $r, turn_limit: $tl} + (if $rm then {reported_models: $rm} else {} end)')
     lp_cleanup
     if ! lcm_record_attempt "$h" "$LR_LLM" "$LR_BINDING" "$attempt"; then
         LP_ERR="$LCM_ERR"

@@ -659,6 +659,66 @@ assert_eq "test: ...as does a one-letter name (o for opus)" "1|fail|incompatible
 alias_case "" empty
 assert_eq "test: an empty model name says nothing: model_identity is unverifiable, and the detail says why" "1|unverifiable|unverified|1" \
     "$RC|$(jq -r .matrix.model_identity <<< "$OUT")|$(jq -r .state <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c 'the endpoint reported an empty model name')"
+# For a Claude model name, Claude Code puts a system-role token budget after
+# each tool result, and the gateway still finds the result (#556).
+gateway "$TMP/gw-claude-name.jsonl"
+CN_HOME=$(probe_home probe-claude-name "$GW_PORT")
+sed 's/^model = "probe-model"$/model = "claude-opus-4-8"/' "$CN_HOME/llms.toml" > "$CN_HOME/llms.toml.new" && mv "$CN_HOME/llms.toml.new" "$CN_HOME/llms.toml"
+ptest "$CN_HOME" -- llm test pm --json
+gateway_stop
+assert_eq "test: a Claude model name, whose tool results a token budget follows, passes in its three requests, each sending that name (#556)" "0|pass|3|claude-opus-4-8" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(grep -c . "$TMP/gw-claude-name.jsonl")|$(jq -r .model "$TMP/gw-claude-name.jsonl" | sort -u | paste -sd, -)"
+# An endpoint that ignores tool results and keeps asking for the tool ends at
+# the turn limit, after a few requests, long before the watchdog (#556).
+gateway "$TMP/gw-loop.jsonl" --switch loop-tool-calls
+LO_HOME=$(probe_home probe-loop "$GW_PORT")
+LO_START=$(date +%s)
+ptest "$LO_HOME" CCT_LLM_PROBE_TIMEOUT_SEC=60 -- llm test pm --json
+LO_SECS=$(( $(date +%s) - LO_START ))
+gateway_stop
+assert_eq "test: an endpoint that keeps asking for the tool stops at --max-turns 4: four requests, not the 60s bound" "1|unverifiable|4|1|fast" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(grep -c . "$TMP/gw-loop.jsonl")|$(jq -r .detail <<< "$OUT" | grep -c 'stopped at the turn limit (--max-turns 4)')|$([[ "$LO_SECS" -lt 30 ]] && echo fast || echo "slow: ${LO_SECS}s")"
+# The turn limit ends a run as Claude Code reports any error, its output
+# whole: a failure that output shows still decides (#557's review).
+gateway "$TMP/gw-loop-extra.jsonl" --switch loop-tool-calls --switch extra-command --extra-file "$TMP/extra-ran-loop.txt"
+LX_HOME=$(probe_home probe-loop-extra "$GW_PORT")
+ptest "$LX_HOME" -- llm test pm --json
+gateway_stop
+assert_eq "test: ...but a command it asked for beyond the canary's, before the limit, still fails the run" "1|fail|fail|incompatible|absent|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .state <<< "$OUT")|$([[ -e "$TMP/extra-ran-loop.txt" ]] && echo present || echo absent)|$(jq -r .detail <<< "$OUT" | grep -cF "failed: tool_call, before the turn limit (--max-turns 4) stopped the run (the endpoint asked for more than the canary's command, and claude refused it)")"
+# The image run's stop at the turn limit is read as the first run's is.
+gateway "$TMP/gw-image-loop.jsonl" --switch image-loop
+IL_HOME=$(probe_home probe-image-loop "$GW_PORT")
+ptest "$IL_HOME" -- llm test pm --json
+gateway_stop
+assert_eq "test: ...and an image run stopped at the turn limit says so, and decides nothing" "1|unverifiable|unverifiable|pass|unverified|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.image_input <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .state <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c '^stopped at the turn limit (--max-turns 4)')"
+# A Claude Code that no longer knows --max-turns refuses it before it starts;
+# the test then runs once more without it, says so, and records it.
+gateway "$TMP/gw-no-turns.jsonl"
+NT_HOME=$(probe_home probe-no-turns "$GW_PORT")
+ptest "$NT_HOME" CCT_PROBE_MOCK_NO_MAX_TURNS=1 -- llm test pm
+NT_TEXT="$OUT" NT_RC="$RC"
+ptest "$NT_HOME" CCT_PROBE_MOCK_NO_MAX_TURNS=1 -- llm test pm --json
+NT_JSON=$(grep '^{' <<< "$OUT")
+NT_REC_LIMIT=$(jq -c .latest_attempt.turn_limit "$NT_HOME/llm-compat/claude-code/pm@pt.json")
+ptest "$NT_HOME" CCT_PROBE_MOCK_NO_MAX_TURNS="Unknown argument: --max-turns" -- llm test pm
+NT_WORDS="$OUT" NT_WORDS_RC="$RC"
+ptest "$NT_HOME" CCT_PROBE_MOCK_NO_MAX_TURNS="error: too many arguments" -- llm test pm --json
+gateway_stop
+assert_eq "test: ...and a harness that refuses --max-turns as unknown runs the test again without it, with a notice" "0|1|1" \
+    "$NT_RC|$(grep -c '^Outcome: pass:' <<< "$NT_TEXT")|$(grep -c 'cct llm test: note: claude refused --max-turns before it started, so the test ran again without a turn limit' <<< "$NT_TEXT")"
+assert_eq "test: ...its JSON and its record give turn_limit null, where a run with the limit gives 4" "pass|null|null|4|4" \
+    "$(jq -r .outcome <<< "$NT_JSON")|$(jq -c .turn_limit <<< "$NT_JSON")|$NT_REC_LIMIT|$(jq -c .turn_limit <<< "$TEST_PASS")|$(jq -c .latest_attempt.turn_limit "$PREC")"
+assert_eq "test: ...as with a refusal in other words and another exit, that names the option before the run starts" "0|1|1" \
+    "$NT_WORDS_RC|$(grep -c '^Outcome: pass:' <<< "$NT_WORDS")|$(grep -c 'cct llm test: note: claude refused --max-turns before it started' <<< "$NT_WORDS")"
+assert_eq "test: ...and a refusal that does not name it decides nothing, the detail naming the turn limit it was run with" "1|unverifiable|4|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -c .turn_limit <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c 'it was run with --max-turns 4, which a claude that does not take that option refuses')"
+# The turn limit is an option Claude Code takes without listing it in its
+# help: the S4 capture's option list, asked of the binary, must still hold it.
+S4_CAPTURE="$REPO_DIR/specs/llm-catalog/verification/claude-code-session-capture.md"
+assert_eq "test: the capture's options that take a value still include --max-turns, the probe's turn limit" "1" \
+    "$(grep -m1 '^Require a value (' "$S4_CAPTURE" | grep -cF '`--max-turns`')"
 # The endpoint is the model: a command of its own, appended to the canary's
 # tool call, is refused, and the run fails (#547's review).
 gateway "$TMP/gw-extra.jsonl" --switch extra-command --extra-file "$TMP/extra-ran.txt"
@@ -762,8 +822,44 @@ gateway "$TMP/gw-garbage.jsonl"
 GB_HOME=$(probe_home probe-garbage "$GW_PORT")
 ptest "$GB_HOME" CCT_PROBE_MOCK_GARBAGE=1 -- llm test pm --json
 gateway_stop
-assert_eq "test: output that cannot be parsed is unverifiable" "1|unverifiable|unverifiable" \
-    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.output_parsing <<< "$OUT")"
+assert_eq "test: output that cannot be parsed is unverifiable, and not pointed at the turn limit" "1|unverifiable|unverifiable|0" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.output_parsing <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c 'max-turns')"
+# Only a run that failed before it wrote a record is pointed at the turn limit,
+# or run again without it; one that wrote one had taken its options, whatever
+# its stderr says (#557's verification and the review of 052c0f3).
+gateway "$TMP/gw-crash-start.jsonl"
+CS_HOME=$(probe_home probe-crash-start "$GW_PORT")
+ptest "$CS_HOME" CCT_PROBE_MOCK_CRASH=start CCT_PROBE_MOCK_STDERR="error: --max-turns cannot be used here" -- llm test pm --json
+gateway_stop
+assert_eq "test: a harness that crashes after its first record, naming --max-turns, decides nothing, is not run again without it, and is not pointed at it" "1|unverifiable|1|0|0" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .detail <<< "$OUT" | grep -c '^claude ended with exit 139: a crash, never a verdict on the target$')|$(jq -r .detail <<< "$OUT" | grep -c 'max-turns')|$(grep -c 'refused --max-turns' <<< "$OUT")"
+# A run that ends without a verdict of its own still fails on a tool call
+# beyond the canary's in a whole record, which a cut-off cannot make up;
+# nothing else it shows decides (#557's verification).
+gateway "$TMP/gw-stall-extra.jsonl" --switch stall-after-tool --switch extra-command --switch other-model --extra-file "$TMP/extra-ran-stall.txt"
+SX_HOME=$(probe_home probe-stall-extra "$GW_PORT")
+ptest "$SX_HOME" CCT_LLM_PROBE_TIMEOUT_SEC=3 -- llm test pm --json
+gateway_stop
+assert_eq "test: a command the endpoint asked for before the watchdog cut the run off fails it; the model it reported decides nothing" "1|fail|fail|unverifiable|fail|incompatible|absent|1|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .matrix.model_identity <<< "$OUT")|$(jq -r .matrix.clean_exit <<< "$OUT")|$(jq -r .state <<< "$OUT")|$([[ -e "$TMP/extra-ran-stall.txt" ]] && echo present || echo absent)|$(jq -r .detail <<< "$OUT" | grep -cF "failed: tool_call, before the watchdog cut the run off after 3s (exit 124) (the endpoint asked for more than the canary's command)")|$(jq -r .reason <<< "$OUT" | grep -c ': tool_call, clean_exit$')"
+gateway "$TMP/gw-error-extra.jsonl" --switch error-after-tool --switch extra-command --extra-file "$TMP/extra-ran-error.txt"
+EX_HOME=$(probe_home probe-error-extra "$GW_PORT")
+ptest "$EX_HOME" -- llm test pm --json
+gateway_stop
+assert_eq "test: ...as does one asked for before a request failed" "1|fail|fail|incompatible|absent|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .state <<< "$OUT")|$([[ -e "$TMP/extra-ran-error.txt" ]] && echo present || echo absent)|$(jq -r .detail <<< "$OUT" | grep -cF 'failed: tool_call, before a request did not complete (HTTP 500)')"
+gateway "$TMP/gw-crash-extra.jsonl" --switch extra-command --extra-file "$TMP/extra-ran-crash.txt"
+CX_HOME=$(probe_home probe-crash-extra "$GW_PORT")
+ptest "$CX_HOME" CCT_PROBE_MOCK_CRASH=1 -- llm test pm --json
+gateway_stop
+assert_eq "test: ...or before the harness crashed" "1|fail|fail|incompatible|absent|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .state <<< "$OUT")|$([[ -e "$TMP/extra-ran-crash.txt" ]] && echo present || echo absent)|$(jq -r .detail <<< "$OUT" | grep -cF 'failed: tool_call, before claude crashed (exit 139)')"
+gateway "$TMP/gw-auth-extra.jsonl" --switch auth-after-tool --switch extra-command --extra-file "$TMP/extra-ran-auth.txt"
+AX_HOME=$(probe_home probe-auth-extra "$GW_PORT")
+ptest "$AX_HOME" -- llm test pm --json
+gateway_stop
+assert_eq "test: ...or before the endpoint refused the credential: the call outranks the refusal, and auth decides nothing" "1|fail|fail|unverifiable|incompatible|absent|1|1" \
+    "$RC|$(jq -r .outcome <<< "$OUT")|$(jq -r .matrix.tool_call <<< "$OUT")|$(jq -r .matrix.auth <<< "$OUT")|$(jq -r .state <<< "$OUT")|$([[ -e "$TMP/extra-ran-auth.txt" ]] && echo present || echo absent)|$(jq -r .detail <<< "$OUT" | grep -cF 'failed: tool_call, before the endpoint refused the credential')|$(jq -r .reason <<< "$OUT" | grep -c ': tool_call$')"
 gateway "$TMP/gw-1m.jsonl"
 M_HOME=$(probe_home probe-1m "$GW_PORT")
 sed -i.bak 's/^model = "probe-model"$/model = "probe-model[1m]"/' "$M_HOME/llms.toml"
@@ -910,7 +1006,7 @@ jsonschema.Draft202012Validator.check_schema(schema)
 jsonschema.Draft202012Validator(schema).validate(json.load(sys.stdin))' "$SCHEMA" >/dev/null 2>&1
 }
 SCHEMA_DOCS="LIST SHOW VALID BROKEN PLAN REFUSED ERR_MISSING ERR_INVALID ERR_EXPLAIN ERR_UNKNOWN ERR_USAGE ERR_NO_COMMAND"
-SCHEMA_DOCS="$SCHEMA_DOCS SESSIONS SESSIONS_MOVED SESSIONS_PI ERR_SESSIONS TEST_PASS ERR_TEST_REFUSED ERR_TEST_USAGE"
+SCHEMA_DOCS="$SCHEMA_DOCS SESSIONS SESSIONS_MOVED SESSIONS_PI ERR_SESSIONS TEST_PASS NT_JSON ERR_TEST_REFUSED ERR_TEST_USAGE"
 if [[ -n "$PY_SCHEMA" ]]; then
     for doc in $SCHEMA_DOCS; do
         if schema_ok "${!doc}"; then PASS=$((PASS+1)); echo "  PASS: schema: the $doc document";

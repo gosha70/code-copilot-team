@@ -682,6 +682,9 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
         echo "cct llm test: warning: --without-guard: hooks are off for this test ($LP_HOOKS_OFF), and with them the guard that stops the endpoint under test from running anything but this test's command: your permission rules alone decide what it may run. The test still fails if it asks for more." >&2
     fi
     lp_probe "$h" "$target" || rc=$?
+    # A harness that refused the turn limit ran the test without it: said
+    # here, and given as turn_limit under --json.
+    if [[ -n "${LP_NOTICE:-}" ]]; then echo "cct llm test: note: $LP_NOTICE." >&2; fi
     if [[ "$rc" -ne 0 ]]; then
         if [[ "$LP_REFUSED" == 1 ]]; then
             if [[ "$json" == 1 ]]; then
@@ -710,9 +713,9 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
     if [[ "$json" == 1 ]]; then
         envelope test "$(jq -nc --arg f "$CATALOG" --arg t "$target" --arg l "$LR_LLM" --arg b "$LR_BINDING" \
             --arg h "$h" --arg o "$LP_OUTCOME" --arg d "$LP_DETAIL" --argjson m "$LP_MATRIX" \
-            --arg s "$LCM_STATE" --arg r "$LCM_REASON" --argjson e "$LCM_EVIDENCE" \
+            --arg s "$LCM_STATE" --arg r "$LCM_REASON" --argjson e "$LCM_EVIDENCE" --argjson tl "$LP_TURN_LIMIT" \
             '{catalog: $f, target: $t, llm: $l, binding: $b, harness: $h, outcome: $o, detail: $d,
-              matrix: $m, state: $s, reason: $r, evidence: $e}')"
+              matrix: $m, turn_limit: $tl, state: $s, reason: $r, evidence: $e}')"
     else
         echo "Tested $target on $h: $LLM_CC_LABEL"
         echo ""

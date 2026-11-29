@@ -69,26 +69,32 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   resolves, as `opus` comes back as `claude-opus-4-8-20261001`, passes
   when the reported name holds the requested one as whole parts, and the
   record keeps it; a later test that reports another passes too, and says
-  the alias moved. Each run is cut off after 120 seconds
-  (`CCT_LLM_PROBE_TIMEOUT_SEC`), and nothing of the credential is kept.
-  The endpoint under test answers as the model, so Claude Code may run
-  only the test's own script: a hook blocks any other tool call, whatever
-  your permission rules allow, and the test fails if the endpoint asks for
-  one. The test refuses, naming the cause, when your settings turn hooks
-  off (`disableAllHooks`), or `CLAUDE_CODE_SIMPLE` or
-  `CLAUDE_CODE_SAFE_MODE` is set; `--without-guard` runs it anyway,
-  unguarded. A Claude Code launch with `--llm`, or a resume that restores
-  a session's target, now goes ahead only on a target whose test passed.
-  `cct llm list`, `cct llm show` and `cct harness explain` show that
-  tested state, in their `--json` as `launch_state` beside the static
-  `state`. `--allow-unverified` launches an untested target, with a notice
-  that the session's stamp records, and never an incompatible one, whose
-  latest test failed with nothing changed since. A test that passed on an
-  older Claude Code still counts, with a notice; any other change since, a
-  tuning option or the rule table included, needs a new test. **Upgrade
-  note:** no target has a test yet, so the first `--llm` launch after
-  upgrading is refused, naming `cct llm test` and `--allow-unverified`.
-  Part of #400.
+  the alias moved. Each run ends after four turns, so an endpoint that
+  keeps asking for tools stops after a few requests; that stop decides
+  nothing, but a capability that already failed still fails the test, as
+  a command beyond the test's own does before a timeout, a crash, an
+  error or a refused credential. A
+  Claude Code that refuses `--max-turns` runs the test without it, and
+  says so, and `--json` gives `turn_limit` as `null`. Each
+  run is cut off after 120 seconds (`CCT_LLM_PROBE_TIMEOUT_SEC`), and
+  nothing of the credential is kept. The endpoint under test answers as
+  the model, so Claude Code may run only the test's own script: a hook
+  blocks any other tool call, whatever your permission rules allow, and
+  the test fails if the endpoint asks for one. The test refuses, naming
+  the cause, when your settings turn hooks off (`disableAllHooks`), or
+  `CLAUDE_CODE_SIMPLE` or `CLAUDE_CODE_SAFE_MODE` is set;
+  `--without-guard` runs it anyway, unguarded. A Claude Code launch with
+  `--llm`, or a resume that restores a session's target, now goes ahead
+  only on a target whose test passed. `cct llm list`, `cct llm show` and
+  `cct harness explain` show that tested state, in their `--json` as
+  `launch_state` beside the static `state`. `--allow-unverified` launches
+  an untested target, with a notice that the session's stamp records, and
+  never an incompatible one, whose latest test failed with nothing changed
+  since. A test that passed on an older Claude Code still counts, with a
+  notice; any other change since, a tuning option or the rule table
+  included, needs a new test. **Upgrade note:** no target has a test yet,
+  so the first `--llm` launch after upgrading is refused, naming `cct llm
+  test` and `--allow-unverified`. Part of #400.
 
 ### Security
 

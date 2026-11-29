@@ -674,9 +674,26 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     `launch_reason`, beside the static `state` (`compatibility` in
     explain's).
   - *The verdict.* A refused credential, which Claude Code reports in
-    its `api_retry` records, is an attempt of its own, `unavailable`;
+    its `api_retry` records, is an attempt of its own, `unavailable`,
+    unless the endpoint had asked for a command beyond the canary's;
     the probe sets `CLAUDE_CODE_MAX_RETRIES=1`, so that it is reported
-    at once rather than after minutes of retries. A 400 or 422 is a
+    at once rather than after minutes of retries. Both runs pass
+    `--max-turns 4` (the canary needs two): an endpoint that keeps asking
+    for tools stops there, with a result of subtype `error_max_turns`,
+    after a few requests rather than at the bound. That stop decides
+    nothing by itself; but Claude Code ends the run as it reports any
+    error, its output whole, unlike the watchdog or a crash, so a
+    required capability that already failed in that output, a tool call
+    beyond the canary's among them, still fails the run (#557's review).
+    The image run's stop is read as the first run's is.
+    Claude Code 2.1.332 takes the option without listing it in `--help`;
+    one that refuses it, failing before it writes a record with an error
+    that names it, in whatever words, is run again without it, and `cct llm
+    test` says so; its `--json` and the attempt give `turn_limit`, `4`,
+    or `null` for a run without it. A run that fails before it writes a
+    record, given the option, says so in its detail. `tests/test-llm-cli.sh` fails when
+    the S4 capture's option list (section 12) loses it (the owner's
+    ruling on #556, 2026-11-28). A 400 or 422 is a
     rejected request shape only when its message says so (an unsupported
     parameter, field, header or tool; a validation error): then
     `output_parsing` fails and the outcome is a behavioral `fail`. An
@@ -686,10 +703,16 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     detail says whether Claude Code refused it or ran it, where its
     output shows which. A run through `CCT_LLM_PROBE_CMD` is said, and recorded as
     `unverifiable`: the seam never decides the gate. A run the watchdog ends, and a crash
-    (an exit other than 0, or 1 with an error result), fail `clean_exit`
-    and are `unverifiable`, whatever was printed before. Any other error,
-    an unparseable result, or a required capability that could not be
-    checked is `unverifiable`. The record's excerpt has the credential,
+    (an exit other than 0 or 1, or 1 with no error result), fail `clean_exit`
+    and are `unverifiable`, as are any other error and an unparseable
+    result; a capability such a run shows failing is `unverifiable` too,
+    whatever was printed before. One thing still decides such a run: a
+    tool call beyond the canary's, in a whole record, which a cut-off
+    cannot make up, fails `tool_call` and the run, and outranks a
+    refused credential, which then decides nothing either (#557's
+    verification, 2026-11-29, and the review of 052c0f3). A required
+    capability that could not be checked is
+    `unverifiable`. The record's excerpt has the credential,
     the endpoint's path, the probe directory and the home directory
     taken out.
   - *The switches.* drop tool calls (`tool_call`), ignore tool results
@@ -710,7 +733,14 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     that allows all of Bash, which the hook blocks, and the first with
     hooks turned off as well, when the command runs and the test still
     fails. The mock harness runs `--settings` hooks, and reads the user's
-    allow rules and what turns hooks off, as the real binary was seen to. The
+    allow rules and what turns hooks off, as the real binary was seen to.
+    For a Claude model name, Claude Code puts a system-role token budget
+    after each tool result; the stub reads a tool result past it, and
+    the mock sends it, as the real binary was seen to (#556). One more
+    switch never answers, asking for the tool after every result, and
+    the turn limit ends it; another does so in the image run alone. Three
+    more never answer a request that carries a tool result, or answer it
+    with a 500 or a 401: with the command of its own, the run still fails. The
     mock harness can crash after its answer, print output that does not
     parse, and ignore `TERM`, so that the watchdog's `KILL` ends it.
   - *Departures.* The stub gateway speaks Anthropic Messages only: Claude

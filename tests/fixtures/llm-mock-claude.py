@@ -33,10 +33,19 @@ received to that file, and the names of any whose value is a probe test's
 planted sentinel. Three switches make it misbehave as a harness can:
 CCT_PROBE_MOCK_CRASH=1 exits it with status 139, a SIGSEGV death as a shell
 reports it, after its answer (=image: only
-on a run whose prompt comes as stream-json, the probe's image run),
+on a run whose prompt comes as stream-json, the probe's image run; =start:
+just after its first record, before any request, printing
+CCT_PROBE_MOCK_STDERR on stderr first when that is set),
 CCT_PROBE_MOCK_GARBAGE=1 prints a line that is not JSON instead of its
 records, and CCT_PROBE_MOCK_IGNORE_TERM=1 ignores TERM, so that only the
 watchdog's KILL ends it. `--version` prints 2.1.332.
+With --max-turns <n> it stops after n requests that each asked for a tool,
+with a result of subtype error_max_turns, as Claude Code 2.1.332 was seen
+to; without it, after 10, a cap of its own, where Claude Code has none; CCT_PROBE_MOCK_NO_MAX_TURNS=1 rejects that option as an unknown one, as
+a Claude Code that dropped it would, and any other value is printed in
+that error's place, with exit 2, a refusal worded otherwise. For a Claude model name, each request
+after a tool result ends with a system-role message giving a token budget,
+as Claude Code does (#556).
 """
 
 from __future__ import annotations
@@ -71,7 +80,11 @@ CRASH_AFTER_ANSWER = False
 RULE_RE = re.compile(r"([A-Za-z]+)(?:\(([^)]*)\))?")
 DENIALS: list = []
 VALUED = {"--output-format", "--input-format", "--append-system-prompt", "--allowedTools",
-          "--permission-mode", "--settings"}
+          "--permission-mode", "--settings", "--max-turns"}
+# Claude Code recognizes a Claude model in the name, prefixes included, and
+# then follows each tool result with a token budget (#556).
+CLAUDE_MODEL_RE = re.compile(r"claude-[a-z]+-[0-9]")
+TOKEN_BUDGET = "<total_tokens>14999985 tokens left</total_tokens>"
 HOOK_TIMEOUT_SEC = 60
 HOOK_BLOCK_EXIT = 2
 HOOKS_OFF_VARS = ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE")
@@ -244,6 +257,13 @@ def main() -> int:
     if argv == ["--version"]:
         print(VERSION)
         return 0
+    refusal = os.environ.get("CCT_PROBE_MOCK_NO_MAX_TURNS")
+    if refusal and "--max-turns" in argv:
+        if refusal == "1":
+            print("error: unknown option '--max-turns'", file=sys.stderr)
+            return 1
+        print(refusal, file=sys.stderr)
+        return 2
     global CRASH_AFTER_ANSWER
     opts = parse_args(argv)
     log_env()
@@ -275,15 +295,25 @@ def main() -> int:
     hooks = [] if hooks_off(user) else \
         (load_settings(opts.get("--settings", "")).get("hooks") or {}).get("PreToolUse") or []
     emit({"type": "system", "subtype": "init", "model": model, "tools": [t["name"] for t in TOOLS]})
+    if crash == "start":
+        if os.environ.get("CCT_PROBE_MOCK_STDERR"):
+            print(os.environ["CCT_PROBE_MOCK_STDERR"], file=sys.stderr, flush=True)
+        os._exit(128 + signal.SIGSEGV)   # the status a shell reports for a SIGSEGV death; no signal is raised
     if not base:
         synthetic(NOT_LOGGED_IN, "authentication_failed")
         return finish(NOT_LOGGED_IN, True, 1, 0)
 
     turns, output_tokens = 0, 0
-    while turns < MAX_TURNS:
+    limit = int(opts["--max-turns"]) if opts.get("--max-turns") else MAX_TURNS
+    budget = [{"role": "system", "content": [{"type": "text", "text": TOKEN_BUDGET}]}] \
+        if CLAUDE_MODEL_RE.search(model) else []
+    while turns < limit:
         turns += 1
+        after_tool = bool(messages) and messages[-1].get("role") == "user" \
+            and isinstance(messages[-1].get("content"), list) \
+            and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in messages[-1]["content"])
         body = {"model": model, "max_tokens": max_tokens, "stream": True,
-                "system": [{"type": "text", "text": system}], "messages": messages,
+                "system": [{"type": "text", "text": system}], "messages": messages + (budget if after_tool else []),
                 "tools": TOOLS, "thinking": {"type": "adaptive"}}
         attempt = 0
         while True:
@@ -336,7 +366,10 @@ def main() -> int:
         emit({"type": "user", "message": {"role": "user", "content": results}})
         messages = messages + [{"role": "assistant", "content": message.get("content", [])},
                                {"role": "user", "content": results}]
-    return finish("error: too many turns", True, turns, output_tokens)
+    # The turn limit, as Claude Code 2.1.332 reports it: no result text.
+    emit({"type": "result", "subtype": "error_max_turns", "is_error": True, "num_turns": turns + 1,
+          "usage": {"output_tokens": output_tokens}, "permission_denials": DENIALS})
+    return 1
 
 
 if __name__ == "__main__":
