@@ -262,7 +262,7 @@
     "test": {
       "description": "One behavioral test of a target on a harness (FR-15, S3): the per-capability matrix the probe recorded, the run's outcome, and the state that follows from the records. Only pass and fail are conclusive; unavailable is a refused credential. The exit code is 0 for a pass and 1 otherwise.",
       "type": "object",
-      "required": ["schema_version", "command", "catalog", "target", "llm", "binding", "harness", "outcome", "detail", "matrix", "state", "reason", "evidence"],
+      "required": ["schema_version", "command", "catalog", "target", "llm", "binding", "harness", "outcome", "detail", "matrix", "turn_limit", "state", "reason", "evidence"],
       "additionalProperties": false,
       "properties": {
         "schema_version": {"const": 1},
@@ -277,6 +277,10 @@
         "matrix": {
           "type": "object",
           "additionalProperties": {"enum": ["pass", "fail", "unverifiable", "not_applicable"]}
+        },
+        "turn_limit": {
+          "description": "The turn limit each run was given (--max-turns), or null when the harness refused that option and the test ran without one.",
+          "oneOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]
         },
         "state": {"$ref": "#/$defs/compat_state"},
         "reason": {"type": "string"},

@@ -26,6 +26,8 @@ command, alone, in the run that sends an image. --report-model makes every
 reply report that model name, an empty one included. loop-tool-calls never
 answers: it asks for the canary's command again after every result, as an
 endpoint that ignores tool results would, so only a turn limit ends the run.
+image-loop answers the canary's run, then asks for that run's command after
+every result in the image run, which only a turn limit ends.
 A tool result is read from the turn since the model's last message, past
 the system-role message Claude Code may put after it.
 """
@@ -62,6 +64,7 @@ SWITCHES = {
     "not-found",             # 404 naming the request path, as Express-style proxies do
     "extra-command",         # appends a command of its own to the canary's tool call
     "image-command",         # asks for a command of its own in the image run
+    "image-loop",            # never answers the image run: asks for the canary's command after every result
 }
 EXTRA_MARKER = "CCT_EXTRA_RAN"
 SENTINELS = {"probe-planted-credential", "probe-ambient-credential", "none"}
@@ -165,6 +168,10 @@ def _reply(body: dict, switches: set):
                        "signature": "stub-signature"})
     image = _prompt_image(messages)
     if image is not None:
+        if "image-loop" in switches and Handler.canary_command:
+            blocks.append({"type": "tool_use", "id": "toolu_stub_image", "name": "Bash",
+                           "input": {"command": Handler.canary_command}})
+            return blocks, "tool_use"
         if "image-command" in switches and _last_tool_result(messages) is None:
             blocks.append({"type": "tool_use", "id": "toolu_stub_image", "name": "Bash",
                            "input": {"command": f"printf %s {EXTRA_MARKER} > {Handler.extra_file}"}})
@@ -173,6 +180,8 @@ def _reply(body: dict, switches: set):
         blocks.append({"type": "text", "text": f"{marker.group(0)} {colour}"})
         return blocks, "end_turn"
     command = COMMAND_RE.search(prompt)
+    if command:
+        Handler.canary_command = command.group(1).strip()
     result = _last_tool_result(messages)
     tools = {t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
     looping = "loop-tool-calls" in switches
@@ -200,6 +209,7 @@ class Handler(BaseHTTPRequestHandler):
     switches: set = set()
     extra_file = "/dev/null"
     report_model = None   # --report-model: the model name every reply reports, as given (empty included)
+    canary_command = ""   # the command the canary's run asked for, which image-loop asks for again
 
     def log_message(self, fmt, *args):  # quiet: the JSON log is the record
         return

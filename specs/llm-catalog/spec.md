@@ -679,12 +679,20 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     at once rather than after minutes of retries. Both runs pass
     `--max-turns 4` (the canary needs two): an endpoint that keeps asking
     for tools stops there, with a result of subtype `error_max_turns`,
-    and decides nothing, after a few requests rather than at the bound.
+    after a few requests rather than at the bound. That stop decides
+    nothing by itself; but Claude Code ends the run as it reports any
+    error, its output whole, unlike the watchdog or a crash, so a
+    required capability that already failed in that output, a tool call
+    beyond the canary's among them, still fails the run (#557's review).
+    The image run's stop is read as the first run's is.
     Claude Code 2.1.332 takes the option without listing it in `--help`;
-    one that refuses it as unknown is run again without it, and `cct llm
-    test` says so; and `tests/test-llm-cli.sh` fails when the S4
-    capture's option list (section 12) loses it (the owner's ruling on
-    #556, 2026-11-28). A 400 or 422 is a
+    one that refuses it, failing before it starts with an error that
+    names it, in whatever words, is run again without it, and `cct llm
+    test` says so; its `--json` and the attempt give `turn_limit`, `4`,
+    or `null` for a run without it. A run with no result at all, given
+    the option, says so in its detail. `tests/test-llm-cli.sh` fails when
+    the S4 capture's option list (section 12) loses it (the owner's
+    ruling on #556, 2026-11-28). A 400 or 422 is a
     rejected request shape only when its message says so (an unsupported
     parameter, field, header or tool; a validation error): then
     `output_parsing` fails and the outcome is a behavioral `fail`. An
@@ -723,7 +731,7 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     after each tool result; the stub reads a tool result past it, and
     the mock sends it, as the real binary was seen to (#556). One more
     switch never answers, asking for the tool after every result, and
-    the turn limit ends it. The
+    the turn limit ends it; another does so in the image run alone. The
     mock harness can crash after its answer, print output that does not
     parse, and ignore `TERM`, so that the watchdog's `KILL` ends it.
   - *Departures.* The stub gateway speaks Anthropic Messages only: Claude

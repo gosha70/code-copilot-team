@@ -40,7 +40,8 @@ watchdog's KILL ends it. `--version` prints 2.1.332.
 With --max-turns <n> it stops after n requests that each asked for a tool,
 with a result of subtype error_max_turns, as Claude Code 2.1.332 was seen
 to; without it, after 10, a cap of its own, where Claude Code has none; CCT_PROBE_MOCK_NO_MAX_TURNS=1 rejects that option as an unknown one, as
-a Claude Code that dropped it would. For a Claude model name, each request
+a Claude Code that dropped it would, and any other value is printed in
+that error's place, with exit 2, a refusal worded otherwise. For a Claude model name, each request
 after a tool result ends with a system-role message giving a token budget,
 as Claude Code does (#556).
 """
@@ -254,9 +255,13 @@ def main() -> int:
     if argv == ["--version"]:
         print(VERSION)
         return 0
-    if os.environ.get("CCT_PROBE_MOCK_NO_MAX_TURNS") == "1" and "--max-turns" in argv:
-        print("error: unknown option '--max-turns'", file=sys.stderr)
-        return 1
+    refusal = os.environ.get("CCT_PROBE_MOCK_NO_MAX_TURNS")
+    if refusal and "--max-turns" in argv:
+        if refusal == "1":
+            print("error: unknown option '--max-turns'", file=sys.stderr)
+            return 1
+        print(refusal, file=sys.stderr)
+        return 2
     global CRASH_AFTER_ANSWER
     opts = parse_args(argv)
     log_env()
