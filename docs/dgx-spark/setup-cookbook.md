@@ -330,7 +330,7 @@ export CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000
 
 All five model variables are required. Claude Code asks for `sonnet`/`haiku`/`opus` by name; an unpinned tier 404s against a server that has never heard of it, and it reads as a network failure rather than a config one.
 
-These exports configure every Claude Code session started from that shell. To run one session on this model and leave the others alone, put the gateway in the LLM catalog instead and start it with `cct start --llm gateway-qwen`: the launcher sets the same variables for that session only. [The LLM catalog](../llm-catalog.md) describes the file, and its example carries this target.
+These exports configure every Claude Code session started from that shell. To run one session on this model and leave the others alone, put the gateway in the LLM catalog instead and start it with `cct start --llm gateway-qwen`: the launcher sets the same variables for that session only. [The LLM catalog](../llm-catalog.md) describes the file, and its example carries this target. In a catalog copied from 2.1.0's example, the same target is called `spark-qwen`; that id now names vLLM reached directly.
 
 ### Gateways that reject dynamic tool blocks
 
@@ -349,6 +349,13 @@ text-completion healthcheck never sees it. The retry without tool-search
 fields that Claude Code 2.1.305+ performs after a 400/422 does not cover this
 block, and a session whose history already carries it keeps failing when
 resumed or forked.
+
+vLLM's own `/v1/messages` rejects the `tool_reference` block that tool
+search adds: vLLM `0.28.1rc1.dev486` answered HTTP 400
+`Unexpected item type in content.` to it. In one bare-config run, Claude
+Code 2.1.332 retried without the reference and the session went on; the
+exports below keep the block out rather than rely on that retry, and the
+LLM catalog's `rejects-dynamic-tools` quirk sets them for one session.
 
 What works is the documented fallback for gateways that reject pre-release
 schema fields, started in a **fresh** session:
@@ -390,7 +397,7 @@ curl -s http://<dgx-spark-ip>:8001/v1/messages \
        ]}' | jq '{stop_reason, types: [.content[].type]}'
 ```
 
-- **PASS** — a `tool_use` block is present. The native path is safe on this build; drop the bridge. In the LLM catalog that path is the example's `spark-qwen` target, whose endpoint is vLLM itself.
+- **PASS** — a `tool_use` block is present. The native path is safe on this build; drop the bridge, and keep tool search off with the exports in [Gateways that reject dynamic tool blocks](#gateways-that-reject-dynamic-tool-blocks): vLLM `0.28.1rc1` answers HTTP 400 to its block. In the LLM catalog that path is the example's `spark-qwen` target, whose endpoint is vLLM itself and whose `rejects-dynamic-tools` quirk sets those exports for one session; in a catalog copied from 2.1.0's example, `spark-qwen` is still the gateway target.
 - **FAIL** — `end_turn` with only `text`. Keep LiteLLM.
 
 Do not infer the answer from the vLLM version. Recent builds carry inline-system normalization that may already fix it, and the upstream PR is still open — **run the test against the build you actually installed**, and re-run it after every Claude Code update.

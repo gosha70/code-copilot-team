@@ -161,7 +161,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `tool_reference` block). The target behind a gateway stays, renamed
   `gateway-qwen`, for a server that speaks only OpenAI's protocols or a
   vLLM build that fails the DGX Spark cookbook's trailing-system test.
-  `docs/llm-catalog.md` and the cookbook say which to use.
+  `docs/llm-catalog.md` and the cookbook say which to use. A catalog
+  copied from 2.1.0's example keeps the old meaning: its `spark-qwen`
+  still reaches the gateway.
 
 ### Fixed
 

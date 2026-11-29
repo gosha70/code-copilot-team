@@ -287,11 +287,11 @@ catalog.sh` and `tests/test-llm-launch.sh`.
 
 3. **Refused before the harness starts.** A target whose endpoint
    speaks only the OpenAI Responses protocol is bound to Claude Code.
-   `claude-code --llm spark-qwen .` exits before `claude` is executed
-   with: "`spark-qwen@spark-claude` is `unsupported` on claude-code:
-   endpoint `spark-responses` speaks openai-responses, claude-code
-   speaks anthropic-messages". `cct llm compatibility spark-qwen`
-   shows the same table.
+   `claude-code --llm responses-qwen .` exits before `claude` is
+   executed with: "`responses-qwen@responses-claude` is `unsupported`
+   on claude-code: endpoint `spark-responses` speaks openai-responses,
+   claude-code speaks anthropic-messages". `cct llm compatibility
+   responses-qwen` shows the same table.
 
 4. **Probe before trusting.** `cct llm test deepseek-pro --harness
    claude-code` runs a headless Claude Code session through the
