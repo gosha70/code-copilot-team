@@ -65,20 +65,26 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   what each capability did: the credential, the model the endpoint
   reports, streaming, the system prompt, a tool call and its result, the
   output, a clean exit, the binding's `max_output_tokens`, and reasoning
-  and image input where the llm declares them. Each run is cut off after
-  120 seconds (`CCT_LLM_PROBE_TIMEOUT_SEC`), and nothing of the credential
-  is kept. The endpoint under test answers as the model, so Claude Code
-  may run only the test's own script: a hook blocks any other tool call,
-  whatever your permission rules allow, and the test fails if the endpoint
-  asks for one. The test refuses, naming the cause, when your settings
-  turn hooks off (`disableAllHooks`), or `CLAUDE_CODE_SIMPLE` or
+  and image input where the llm declares them. A model alias the endpoint
+  resolves, as `opus` comes back as `claude-opus-4-8-20261001`, passes
+  when the reported name holds the requested one as whole parts, and the
+  record keeps it; a later test that reports another passes too, and says
+  the alias moved. Each run is cut off after 120 seconds
+  (`CCT_LLM_PROBE_TIMEOUT_SEC`), and nothing of the credential is kept.
+  The endpoint under test answers as the model, so Claude Code may run
+  only the test's own script: a hook blocks any other tool call, whatever
+  your permission rules allow, and the test fails if the endpoint asks for
+  one. The test refuses, naming the cause, when your settings turn hooks
+  off (`disableAllHooks`), or `CLAUDE_CODE_SIMPLE` or
   `CLAUDE_CODE_SAFE_MODE` is set; `--without-guard` runs it anyway,
   unguarded. A Claude Code launch with `--llm`, or a resume that restores
   a session's target, now goes ahead only on a target whose test passed.
-  `--allow-unverified` launches an untested target, with a notice that the
-  session's stamp records, and never an incompatible one, whose latest
-  test failed with nothing changed since. A test that passed on an older
-  Claude Code still counts, with a notice; any other change since, a
+  `cct llm list`, `cct llm show` and `cct harness explain` show that
+  tested state, in their `--json` as `launch_state` beside the static
+  `state`. `--allow-unverified` launches an untested target, with a notice
+  that the session's stamp records, and never an incompatible one, whose
+  latest test failed with nothing changed since. A test that passed on an
+  older Claude Code still counts, with a notice; any other change since, a
   tuning option or the rule table included, needs a new test. **Upgrade
   note:** no target has a test yet, so the first `--llm` launch after
   upgrading is refused, naming `cct llm test` and `--allow-unverified`.
@@ -167,6 +173,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **`ask` no longer returns a path from an opted-out project on Windows.** The
+  check that drops a graph value naming an opted-out project looked for the
+  project's path followed by a literal `/`, so a file inside the project,
+  written with backslashes as Windows stores it, was not recognised and went to
+  the Ask model. `OutboundPolicy.names_project` now decides it by whole path
+  components after `os.path.normcase(os.path.normpath(...))`, so either slash
+  style, a trailing separator and (on Windows and macOS) letter case name the
+  same project, and a path inside a longer value (`Edited C:/Users/me/repo/a.py`,
+  a `file:///` URL, a long-path prefix) is named too. Export's check for a
+  benchmark run directory uses it too, in place of its own copy. Closes #548.
 - **A lock that cannot be taken no longer removes another writer's.** The
   six shell locks of #530 removed their lock directory after the last of
   their failed attempts to create an owner file. By then the directory
