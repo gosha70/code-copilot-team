@@ -146,18 +146,13 @@ lp_hooks_off() {
 }
 
 # _lp_turns_refused <status> <stdout-file> <stderr-file>: 0 when the harness
-# refused the turn limit: it failed before it wrote a record, not cut off,
-# and its stderr names the option, whatever the words or the exit status. A
-# run that wrote a record had taken its options; the detail's turn-limit
-# hint uses the same test. The limit is then dropped, for this run's retry
-# and the next, and LP_NOTICE says so.
+# refused the turn limit (cct-canary.sh's cn_refused_option: it failed
+# before it wrote a record, not cut off, and its stderr names the option);
+# the detail's turn-limit hint asks the same of a run. The limit is then
+# dropped, for this run's retry and the next, and LP_NOTICE says so.
 _lp_turns_refused() {
-    local n
-    [[ ${#LP_TURN_ARGS[@]} -gt 0 && "$1" -ne 0 ]] || return 1
-    case "$1" in 124|125|137) return 1 ;; esac
-    grep -qF -e '--max-turns' "$3" 2>/dev/null || return 1
-    n=$(_lp_summary "$2" | jq -r '.records' 2>/dev/null)
-    [[ "${n:-0}" == "0" ]] || return 1
+    [[ ${#LP_TURN_ARGS[@]} -gt 0 ]] || return 1
+    cn_refused_option "$1" "$2" "$3" --max-turns || return 1
     LP_TURN_ARGS=()
     LP_NOTICE="$LLM_CC_EXECUTABLE refused --max-turns before it started, so the test ran again without a turn limit: an endpoint that keeps asking for tools runs until the ${LP_TIMEOUT}s bound"
     return 0

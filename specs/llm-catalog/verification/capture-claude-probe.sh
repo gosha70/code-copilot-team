@@ -22,7 +22,7 @@ GATEWAY="$REPO/tests/fixtures/llm-stub-gateway.py"
 CCT="$REPO/scripts/cct"
 LIMIT="${CAPTURE_TIMEOUT_SEC:-90}"
 HANG_LIMIT=15   # the time-out and stall-after-tool switches: the watchdog ends the run
-SWITCHES="drop-tool-calls ignore-tool-results loop-tool-calls no-stream other-model resolve-model resolve-model-moved ignore-system-prompt reject-shape reject-model reject-billing reject-auth exceed-limits time-out drop-reasoning ignore-images server-error not-found extra-command image-command image-loop stall-after-tool error-after-tool auth-after-tool"
+SWITCHES="drop-tool-calls ignore-tool-results loop-tool-calls no-stream other-model resolve-model resolve-model-moved ignore-system-prompt reject-shape reject-model reject-billing reject-auth exceed-limits time-out drop-reasoning ignore-images server-error not-found extra-command separate-command image-command image-loop stall-after-tool error-after-tool auth-after-tool"
 
 real_claude() {  # the first claude on PATH that is not a script
   local dir f
@@ -96,7 +96,7 @@ EOF
   echo "$?" > "$h/rc"
   kill "$GW_PID" 2>/dev/null; wait "$GW_PID" 2>/dev/null; GW_PID=""
   local extra=""
-  if [[ " $sw " == *" extra-command "* || " $sw " == *" image-command "* ]]; then
+  if [[ " $sw " == *" extra-command "* || " $sw " == *" separate-command "* || " $sw " == *" image-command "* ]]; then
     if [[ -e "$h/extra-ran.txt" ]]; then extra="; the endpoint's own command RAN"; else extra="; the endpoint's own command did not run"; fi
   fi
   if grep -q 'warning: --without-guard: hooks are off for this test' "$h/err.txt" 2>/dev/null; then extra="$extra; warned before the run that hooks are off"; fi

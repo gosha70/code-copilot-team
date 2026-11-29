@@ -204,9 +204,15 @@ threshold used by wake and failback.
   probe's private directory, and a Claude Code backend may run it and
   nothing else: the probe allows that command alone, accepts no edits,
   and passes Claude Code a hook that blocks every other tool call
-  whatever your own permission rules allow. When your settings turn
-  hooks off, the probe still runs, and the journal records
-  `probe_guard_off`. Results are closed at `probe_pass`,
+  whatever your own permission rules allow; a backend that asks for
+  any other command fails the probe. A Claude Code probe also ends
+  after four turns (`--max-turns 4`), so a backend that keeps asking for
+  tools stops after a few requests and decides nothing; a Claude Code
+  that refuses the option runs the probe without it, and says so. When
+  your settings turn hooks off, the probe still runs, your own rules
+  decide what the backend may run, and the journal says so
+  (`probe_guard_off`): on the tick's stderr, which the live supervisor
+  keeps in its own journal. Results are closed at `probe_pass`,
   `probe_fail`, `probe_unverifiable`, and the non-evidence
   `probe_deferred_caps`; missing or malformed evidence never becomes a
   provider failure. Every launch is reserved in the probe accounting

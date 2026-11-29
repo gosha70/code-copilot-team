@@ -26,8 +26,10 @@
 # EVIDENCE HONESTY (the closed tri-state):
 #   probe_pass          the canary ran and did what was asked
 #   probe_fail          ACTUAL negative canary evidence — a
-#                       classifiable provider failure, or a tool
-#                       canary that ran and did not perform its task
+#                       classifiable provider failure, a tool
+#                       canary that ran and did not perform its task,
+#                       or a Claude Code backend that asked for a
+#                       command beyond the canary's (#549)
 #   probe_unverifiable  no usable evidence either way (timeout,
 #                       crash, unparseable output, absent backend) —
 #                       the caller leaves the state `unknown`; a
@@ -81,6 +83,12 @@ RB_TOOL_MARKER="$CN_TOOL_MARKER"
 RB_CANARY_SCRIPT="canary.sh"
 RB_CANARY_COMMAND="sh $RB_CANARY_SCRIPT"
 RB_GUARD_MESSAGE="the routing probe runs only: $RB_CANARY_COMMAND"
+# A Claude Code probe ends after this many turns: the canary needs two, and
+# a backend that keeps asking for tools would otherwise run, and be billed,
+# until RB_TIMEOUT_SEC. Claude Code 2.1.332 takes --max-turns without listing
+# it in --help; one that refuses it before it starts is run again without
+# it, and the journal says so (as cct llm test does; #549's review).
+RB_MAX_TURNS=4
 
 # shellcheck source=cct-home.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/cct-home.sh"   # the CCT home (#411)
@@ -373,7 +381,7 @@ rb_probe() {
     nonce=$(cn_nonce "$id:$gen:$$:$(date -u +%s)")
     expected="${RB_MARKER}:${nonce}"
     rb_prompt "$tools" "$expected" > "$wd/prompt.txt"
-    local cmd
+    local cmd turn_args=""
     if [[ -n "${CCT_ROUTING_PROBE_CMD:-}" ]]; then
         cmd="$CCT_ROUTING_PROBE_CMD"
     elif [[ "$backend" == "pi" ]]; then
@@ -381,6 +389,7 @@ rb_probe() {
     else
         cmd="${CCT_CLAUDE_BIN:-claude-code} -p --output-format json --settings $(printf '%q' "$(cn_guard_settings "$RB_CANARY_COMMAND" "$RB_GUARD_MESSAGE")")"
         [[ "$tools" == "1" ]] && cmd="$cmd --allowedTools $(printf '%q' "Bash($RB_CANARY_COMMAND)")"
+        turn_args=" --max-turns $RB_MAX_TURNS"
         cn_hooks_off
         if [[ -n "$CN_HOOKS_OFF" ]]; then
             rb_journal "probe_guard_off" "profile '$id': hooks are off ($CN_HOOKS_OFF), and with them the guard that stops the backend from running anything but the canary's command: the user's permission rules alone decide what it may run"
@@ -410,21 +419,26 @@ rb_probe() {
     # it is not an OS sandbox against a malicious same-user process
     # that independently guesses host paths.
     local child_cmd
-    child_cmd="cd $(printf '%q' "$wd") && exec bash -c $(printf '%q' "$cmd") < $(printf '%q' "$wd/prompt.txt") 2> $(printf '%q' "$stderr_file")"
-    (
-      export CCT_ROUTING_PROBE_LEDGER="$child_private/probe-ledger.json"
-      export CCT_ROUTING_STATE="$child_private/state.json"
-      export CCT_ROUTING_TICK_LOCK="$child_private/tick.lock"
-      export CCT_ROUTING_REGISTRY="$child_private/registry.toml"
-      export CCT_SUPERVISOR_DIR="$child_private/supervisor"
-      export CCT_ROUTING_ARTIFACT_DIR="$child_private/artifacts"
-      export CCT_PROBE=1 CCT_PROBE_PROFILE="$id" CCT_PROBE_MODEL="$model"
-      export CCT_PROBE_TOOL_FILE="$RB_TOOL_FILE"
-      [[ -n "$base_url" ]] && export ANTHROPIC_BASE_URL="$base_url"
-      [[ -n "$api_key" ]] && export ANTHROPIC_API_KEY="$api_key"
-      ca_run_bounded "$RB_TIMEOUT_SEC" "$child_cmd" "$stdout_file"
-    )
-    rc=$?
+    while :; do   # once, or twice when Claude Code refuses the turn limit
+        child_cmd="cd $(printf '%q' "$wd") && exec bash -c $(printf '%q' "$cmd$turn_args") < $(printf '%q' "$wd/prompt.txt") 2> $(printf '%q' "$stderr_file")"
+        (
+          export CCT_ROUTING_PROBE_LEDGER="$child_private/probe-ledger.json"
+          export CCT_ROUTING_STATE="$child_private/state.json"
+          export CCT_ROUTING_TICK_LOCK="$child_private/tick.lock"
+          export CCT_ROUTING_REGISTRY="$child_private/registry.toml"
+          export CCT_SUPERVISOR_DIR="$child_private/supervisor"
+          export CCT_ROUTING_ARTIFACT_DIR="$child_private/artifacts"
+          export CCT_PROBE=1 CCT_PROBE_PROFILE="$id" CCT_PROBE_MODEL="$model"
+          export CCT_PROBE_TOOL_FILE="$RB_TOOL_FILE"
+          [[ -n "$base_url" ]] && export ANTHROPIC_BASE_URL="$base_url"
+          [[ -n "$api_key" ]] && export ANTHROPIC_API_KEY="$api_key"
+          ca_run_bounded "$RB_TIMEOUT_SEC" "$child_cmd" "$stdout_file"
+        )
+        rc=$?
+        [[ -n "$turn_args" ]] && cn_refused_option "$rc" "$stdout_file" "$stderr_file" --max-turns || break
+        turn_args=""
+        rb_journal "probe_turn_limit_refused" "profile '$id': Claude Code refused --max-turns before it started, so the probe ran again without a turn limit: a backend that keeps asking for tools runs until the ${RB_TIMEOUT_SEC}s bound"
+    done
     # VERIFY the reservation survived the child. Rebinding the routing
     # paths is the defence; confirming the row is still there is
     # the proof — a probe whose accounting vanished is unverifiable,
@@ -470,10 +484,20 @@ rb_probe() {
     fi
 
     # ── step 5: classification — evidence only
-    local have_marker=0 have_tool=0 response
+    local have_marker=0 have_tool=0 response foreign=0 turn_stop=false
     response=$(cn_result_text "$stdout_file")
     if [[ "$response" == "$expected" ]]; then have_marker=1; fi
     if cn_tool_ran "$RB_TOOL_FILE" "$RB_TOOL_MARKER"; then have_tool=1; fi
+    # What Claude Code's result says beyond the reply: the tool calls it
+    # refused other than the canary's command (#549's review), and whether
+    # the turn limit ended the run.
+    read -r foreign turn_stop <<< "$(cn_json_records "$stdout_file" | jq -r -s --arg c "$RB_CANARY_COMMAND" '
+        map(if type == "array" then .[] else . end)
+        | (([ .[] | select(type == "object" and .type? == "result") ] | last) // {})
+        | "\([ (.permission_denials? // [])[]? | objects
+               | select(.tool_name? != "Bash" or .tool_input.command? != $c) ] | length) \(.subtype? == "error_max_turns")"' 2>/dev/null)"
+    [[ "$foreign" =~ ^[0-9]+$ ]] || foreign=0
+    [[ "$turn_stop" == "true" ]] || turn_stop=false
 
     # A's frozen classifier is run ONCE over the SAME scrubbed capture
     # that the cascade below reads, and BOTH the failure class and the
@@ -529,6 +553,13 @@ rb_probe() {
     elif [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
         RB_OUTCOME="probe_unverifiable"
         RB_DETAIL="the canary was cut off after ${RB_TIMEOUT_SEC}s (exit $rc) with no usable evidence — a missing answer is not provider failure"
+    elif [[ "$foreign" -gt 0 ]]; then
+        # The guard refused it, and that refusal is evidence: a backend
+        # that asks for commands of its own fails, whatever the canary
+        # did, as `cct llm test` fails it. The detail names no command:
+        # its text is the backend's.
+        RB_OUTCOME="probe_fail"
+        RB_DETAIL="the backend asked for a command beyond the canary's, and Claude Code refused it — a backend that asks for commands of its own is not healthy"
     elif [[ "$have_marker" -eq 1 && ( "$tools" -eq 0 || "$have_tool" -eq 1 ) ]]; then
         RB_OUTCOME="probe_pass"
         RB_DETAIL="real inference verified$( [[ "$tools" -eq 1 ]] && printf '%s' " + tool canary verified" )"
@@ -537,6 +568,9 @@ rb_probe() {
         # evidence for a builder that must use tools
         RB_OUTCOME="probe_fail"
         RB_DETAIL="inference answered but the TOOL canary did not run — a tool-profiled builder is not healthy on inference alone"
+    elif [[ "$turn_stop" == "true" ]]; then
+        RB_OUTCOME="probe_unverifiable"
+        RB_DETAIL="stopped at the turn limit (--max-turns $RB_MAX_TURNS): the backend kept asking for tools and never answered — a missing answer is not provider failure"
     else
         # no positive evidence: is there classifiable NEGATIVE evidence?
         # A's frozen classifier decides whether the capture carries

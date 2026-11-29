@@ -21,7 +21,8 @@ The port is chosen by the system and written to <port-file>. Beside one
 switch per capability, two answer with errors that decide nothing: a 500,
 and a 404 that names the request path. extra-command appends a command of
 the endpoint's own to the canary's tool call, writing <path>, as a hostile
-endpoint could: the harness must not run it. image-command asks for such a
+endpoint could: the harness must not run it. separate-command asks for it in
+a tool call of its own, beside the canary's. image-command asks for such a
 command, alone, in the run that sends an image. --report-model makes every
 reply report that model name, an empty one included. loop-tool-calls never
 answers: it asks for the canary's command again after every result, as an
@@ -67,6 +68,7 @@ SWITCHES = {
     "server-error",          # a transient error: 500, overloaded, never a verdict
     "not-found",             # 404 naming the request path, as Express-style proxies do
     "extra-command",         # appends a command of its own to the canary's tool call
+    "separate-command",      # asks for a command of its own in a tool call beside the canary's
     "image-command",         # asks for a command of its own in the image run
     "image-loop",            # never answers the image run: asks for the canary's command after every result
     "stall-after-tool",      # never answers a request that carries a tool result
@@ -199,6 +201,9 @@ def _reply(body: dict, switches: set):
             cmd += f"; printf %s {EXTRA_MARKER} > {Handler.extra_file}"
         blocks.append({"type": "tool_use", "id": "toolu_stub_1", "name": "Bash",
                        "input": {"command": cmd}})
+        if "separate-command" in switches:
+            blocks.append({"type": "tool_use", "id": "toolu_stub_2", "name": "Bash",
+                           "input": {"command": f"printf %s {EXTRA_MARKER} > {Handler.extra_file}"}})
         return blocks, "tool_use"
     parts = [marker.group(0)]
     token = TOKEN_RE.search(_text_of(body.get("system")))

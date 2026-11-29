@@ -106,10 +106,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   canary's command is now a script in the probe's private directory: the
   probe allows that command alone, accepts no edits, and gives Claude Code
   the guard hook `cct llm test` uses, which blocks every other tool call
-  whatever your own permission rules allow. When your settings turn hooks
-  off (`disableAllHooks`, or `CLAUDE_CODE_SIMPLE` or
-  `CLAUDE_CODE_SAFE_MODE`), the probe still runs, and the routing journal
-  records `probe_guard_off` (#549).
+  whatever your own permission rules allow; a backend that asks for any
+  other command fails the probe. A Claude Code probe also ends after four
+  turns, so a backend that keeps asking for tools stops after a few
+  requests. When your settings turn hooks off (`disableAllHooks`, or
+  `CLAUDE_CODE_SIMPLE` or `CLAUDE_CODE_SAFE_MODE`), the probe still runs,
+  and the tick's journal on stderr records `probe_guard_off` (#549).
 - **Archived text follows a project's current settings after a re-ingest.**
   When a project was tightened and `ingest --full` re-recorded its sessions,
   the outbound floor compared the session's new recorded mode with the

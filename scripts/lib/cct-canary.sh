@@ -15,6 +15,9 @@
 #                                that lets <command> through the Bash tool
 #                                and blocks every other tool call
 #   cn_hooks_off                 CN_HOOKS_OFF: what turns that hook off
+#   cn_refused_option <status> <stdout-file> <stderr-file> <option>
+#                                0 when the harness refused <option>
+#                                before it wrote a record
 #   cn_json_records <file>       the backend's JSON records, one per line
 #   cn_result_text <file>        only the reply the backend wrote
 #   cn_scrub <file> <secret> <name>
@@ -90,6 +93,19 @@ cn_hooks_off() {
         if cn_truthy "${!v:-}"; then CN_HOOKS_OFF="${CN_HOOKS_OFF:+$CN_HOOKS_OFF; }$v is set in this environment"; fi
     done
     return 0
+}
+
+# cn_refused_option <status> <stdout-file> <stderr-file> <option>: 0 when the
+# harness refused <option>: it failed, not cut off (124, 125 or 137, the
+# bounded runner's), before it wrote a record, and its stderr names the
+# option, whatever the words or the exit status. A run that wrote a record
+# had taken its options. Both probes drop the turn limit on this (#556,
+# #549).
+cn_refused_option() {
+    [[ "$1" -ne 0 ]] || return 1
+    case "$1" in 124|125|137) return 1 ;; esac
+    grep -qF -e "$4" "$3" 2>/dev/null || return 1
+    [[ "$(cn_json_records "$2" | grep -c .)" -eq 0 ]]
 }
 
 cn_truthy() {  # <value>: set, and none of 0, false, no or off
