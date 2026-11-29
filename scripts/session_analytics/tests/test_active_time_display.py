@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import unittest
 from unittest import mock
 
@@ -12,6 +13,12 @@ from session_analytics.judge import session_analysis as sa
 from session_analytics.mcp import tools as T
 from session_analytics.relational.db import Database
 from session_analytics.tests.support import CLAUDE_CODE_ROOT, RegistryResetTestCase, packaged_config
+from session_analytics.tests.test_session_analysis import _TUNING_OK, _CannedJudge
+
+_FASTAPI = (
+    importlib.util.find_spec("fastapi") is not None
+    and importlib.util.find_spec("httpx") is not None
+)
 
 ROW = (
     f"SELECT active_seconds, gaps_measured, gaps_unstamped FROM {C.TBL_SESSION_ACTIVITY} "
@@ -225,6 +232,116 @@ class TestTheCutoffIsAnArgument(_Store):
         high = self.add_session("high", 500.0, cutoff=300)
         ids = [s["id"] for s in T.search_sessions(self.db, sort="active_seconds", idle_cutoff_seconds=300, limit=50)]
         self.assertEqual(ids[:2], [high, low])
+
+
+class TestOneCutoffThroughout(_Store):
+    def stored_at(self, cutoff: int) -> int:
+        return self.db.query_one(
+            f"SELECT COUNT(*) FROM {C.TBL_SESSION_ACTIVITY} WHERE idle_cutoff_seconds = ?", (cutoff,)
+        )[0]
+
+    def test_ingest_stores_at_the_cutoff_it_is_given_not_the_configured_one(self) -> None:
+        self.db.execute(f"DELETE FROM {C.TBL_SESSION_ACTIVITY}")
+        self.db.commit()
+        with packaged_config({cfgmod.ENV_IDLE_CUTOFF: "300"}):
+            ingest(
+                dsn=self.dsn, copilots=[C.COPILOT_CLAUDE_CODE], root=CLAUDE_CODE_ROOT,
+                full=True, idle_cutoff_seconds=900,
+            )
+        self.assertGreater(self.stored_at(900), 0)
+        self.assertEqual(self.stored_at(300), 0)
+
+    def test_ingest_without_a_cutoff_stores_at_the_configured_one(self) -> None:
+        self.db.execute(f"DELETE FROM {C.TBL_SESSION_ACTIVITY}")
+        self.db.commit()
+        with packaged_config({cfgmod.ENV_IDLE_CUTOFF: "300"}):
+            ingest(dsn=self.dsn, copilots=[C.COPILOT_CLAUDE_CODE], root=CLAUDE_CODE_ROOT, full=True)
+        self.assertGreater(self.stored_at(300), 0)
+        self.assertEqual(self.stored_at(900), 0)
+
+    def test_the_judge_is_told_the_cutoff_it_is_given(self) -> None:
+        judge = _CannedJudge(_TUNING_OK)
+        with packaged_config({cfgmod.ENV_IDLE_CUTOFF: "300"}):
+            sa.analyze_session(
+                self.db, self.pk, C.ANALYSIS_KIND_TUNING, judge=judge, force=True, idle_cutoff_seconds=900,
+            )
+        self.assertIn("active time (each gap capped at 15 min)", judge.prompts[0])
+        self.assertNotIn("capped at 5 min", judge.prompts[0])
+
+
+@unittest.skipUnless(_FASTAPI, "fastapi/httpx not installed; API tests skipped (covered in CI)")
+class TestServerKeepsItsCutoff(_Store):
+    def setUp(self) -> None:
+        super().setUp()
+        from fastapi.testclient import TestClient
+
+        from session_analytics.api.server import create_app
+
+        self.client = TestClient(create_app(self.dsn), base_url="http://127.0.0.1:8765")
+
+    def sessions(self, **params) -> dict:
+        return self.client.get("/api/sessions", params={"include_noise": "true", **params}).json()
+
+    def test_the_list_carries_the_cutoff_even_when_the_page_has_no_figure(self) -> None:
+        self.assertEqual(self.sessions()["active_cutoff_seconds"], 900)
+        empty = self.sessions(limit=1, offset=1000)
+        self.assertEqual(empty["sessions"], [])
+        self.assertEqual(empty["active_cutoff_seconds"], 900)
+        self.db.execute(f"DELETE FROM {C.TBL_SESSION_ACTIVITY}")
+        self.db.commit()
+        page = self.sessions()
+        self.assertTrue(all(s["active_cutoff_seconds"] is None for s in page["sessions"]))
+        self.assertEqual(page["active_cutoff_seconds"], 900)
+
+    def test_a_config_changed_while_it_runs_does_not_change_what_it_reads(self) -> None:
+        with packaged_config({cfgmod.ENV_IDLE_CUTOFF: "300"}):
+            A.ensure_activity(self.db)
+            self.assertEqual(self.sessions()["active_cutoff_seconds"], 900)
+            detail = self.client.get(f"/api/sessions/{self.pk}").json()
+            self.assertEqual(detail["active_cutoff_seconds"], 900)
+            overview = self.client.get("/api/dashboard/kpis").json()
+            self.assertEqual(overview["totals"]["active_cutoff_seconds"], 900)
+
+    def test_the_ingest_it_starts_stores_at_its_cutoff(self) -> None:
+        import time
+
+        stats = mock.Mock(sessions_ingested=0, sessions_skipped=0, sessions_not_selected=0)
+        with packaged_config({cfgmod.ENV_IDLE_CUTOFF: "300"}), mock.patch(
+            "session_analytics.ingest.pipeline.ingest", return_value=stats
+        ) as spy:
+            r = self.client.post("/api/pipeline/run/ingest", json={"load": {"copilots": ["claude-code"]}})
+            self.assertEqual(r.status_code, 200, r.text)
+            for _ in range(100):
+                job = self.client.get("/api/pipeline/status").json()["steps"][0]["job"]
+                if job["state"] != "running":
+                    break
+                time.sleep(0.05)
+            self.assertEqual(job["state"], "done", job)
+        self.assertEqual(spy.call_args.kwargs["idle_cutoff_seconds"], 900)
+
+    def test_the_judge_it_starts_is_told_the_cutoff_its_pages_show(self) -> None:
+        from session_analytics.judge.registry import register_judge
+
+        prompts: list[str] = []
+
+        class _Fake:
+            judge_id = "fake"
+
+            def __init__(self, model: str = "") -> None:
+                self._model = model or "fake-default"
+
+            def rate_turn(self, ctx, rubric):  # pragma: no cover
+                raise NotImplementedError
+
+            def complete(self, prompt: str, *, timeout: int = 120) -> str:
+                prompts.append(prompt)
+                return _TUNING_OK
+
+        register_judge("fake", _Fake)
+        with packaged_config({cfgmod.ENV_IDLE_CUTOFF: "300"}):
+            r = self.client.post(f"/api/sessions/{self.pk}/analysis/tuning", json={"judge": "fake:x"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("active time (each gap capped at 15 min)", prompts[0])
 
 
 if __name__ == "__main__":

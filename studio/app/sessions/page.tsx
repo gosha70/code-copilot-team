@@ -51,7 +51,7 @@ function Sessions() {
     [listKey, offset],
     REFRESH_MS
   );
-  const activeCutoff = data?.sessions.find((s) => s.active_cutoff_seconds != null)?.active_cutoff_seconds ?? null;
+  const activeCutoff = data?.active_cutoff_seconds ?? null;
   // The list can shrink under the reader (a refresh, a re-ingest); a
   // page past the end goes back to the last one that has rows.
   useEffect(() => {

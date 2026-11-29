@@ -808,6 +808,7 @@ try {
   const listSrc = readFileSync(join(STUDIO, "app/sessions/page.tsx"), "utf8");
   if (!/label="Avg active time"[\s\S]{0,300}activeAverageNote\(/.test(overviewSrc)) fail("source: the Overview's Avg active time note is not built from activeAverageNote (#422)");
   else if (!/<Th column="active_seconds"[^>]*label=\{`active time \(\$\{activeBasis\(activeCutoff\)\}\)`\}>Active<\/Th>/.test(listSrc)) fail("source: the Sessions list has no sortable Active column with the cutoff in its tooltip (#422)");
+  else if (!/const activeCutoff = data\?\.active_cutoff_seconds \?\? null;/.test(listSrc)) fail("source: the Active column's cutoff is not read from the response, so a page with no figure loses it (#422)");
   else if (!/<Th column="duration_seconds"[^>]*DURATION_BASIS/.test(listSrc)) fail("source: the Sessions list Duration column does not state what it measures (#414)");
   else console.log("  ok  source: the Overview and the Sessions list carry the active-time figure and its cutoff");
   // ── the harness stamp on the header (#371 A4a) ─────────────────────

@@ -22,7 +22,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   (the session page adds `active_gaps_measured`, `active_gaps_unstamped` and
   `active_gaps_negative`) and `avg_active_seconds` and `active_sessions` on
   the Overview totals. The cutoff is an optional argument, resolved once by
-  the Studio API and the MCP server.
+  the Studio API and the MCP server, and passed on to the ingest and the judge
+  the Studio server starts; the sessions list returns it once at the top.
   `session_facts` names wall clock and active time. Everything reads
   `session_activity` at the configured cutoff; a session with no row there
   shows as unknown, never as 0. `duration_seconds`, the noise rule and the

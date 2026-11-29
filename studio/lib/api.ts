@@ -305,6 +305,9 @@ export interface SessionsResponse {
   /** How many the same filters would add with include_noise. */
   excluded_noise: number;
   include_noise: boolean;
+  /** The idle cutoff every row's active time is read at, whether or not
+   *  this page has a figure. */
+  active_cutoff_seconds?: number;
   sort: SessionSort;
   order: "asc" | "desc";
   /** The values the filters can take, over the same population as the

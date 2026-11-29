@@ -276,7 +276,10 @@ it, and a store from before it (schema 12) is filled in place the next
 time it is opened, with no re-ingest. The cutoff is
 `sessions.idle_cutoff_seconds` (`CCT_SA_SESSIONS_IDLE_CUTOFF_SECONDS`,
 default 900, i.e. 15 minutes); rows are kept per cutoff, so changing it
-fills the new cutoff on the next open, again without a re-ingest.
+fills the new cutoff on the next open, again without a re-ingest. A running
+Studio server and MCP server keep the cutoff they started with, and the
+ingest Studio starts stores at that cutoff, so a changed cutoff reaches them
+when they are restarted.
 `duration_seconds` keeps its meaning, and the noise rule still reads it.
 
 The figure is read at the configured cutoff, never recomputed, and shown

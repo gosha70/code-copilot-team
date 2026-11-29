@@ -547,8 +547,13 @@ def analyze_session(
     judge: TurnJudge,
     force: bool = False,
     timeout: int = ANALYSIS_TIMEOUT_SECONDS,
+    idle_cutoff_seconds: Optional[int] = None,
 ) -> dict[str, Any]:
     """Run one analysis kind for one session and store the outcome.
+
+    ``idle_cutoff_seconds`` is the cutoff whose active time the judge's
+    facts name (None: the configured one); the server passes the one its
+    pages show, so the judge and the page agree.
 
     Returns the stored row as a dict (see ``get_analysis``). A transport
     failure RAISES — the caller decides whether that is a 503 or a CLI
@@ -573,7 +578,7 @@ def analyze_session(
     )
     project = project_context(db, session_id)
     prompt = spec.prompts[kind].format(
-        facts=session_facts(db, session_id, transcript),
+        facts=session_facts(db, session_id, transcript, idle_cutoff_seconds),
         project=render_project(project),
         transcript=transcript.text,
     )

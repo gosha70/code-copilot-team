@@ -703,7 +703,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             register_all()
             st = ingest(
                 dsn=store, copilots=copilots, full=False, selection=selection,
-                **configured_options(load_config()),
+                idle_cutoff_seconds=idle_cutoff, **configured_options(load_config()),
             )
             msg = f"ingested {st.sessions_ingested} sessions"
             if st.sessions_skipped:
@@ -1567,6 +1567,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
                 "order": order,
                 "excluded_noise": excluded,
                 "include_noise": include_noise,
+                "active_cutoff_seconds": idle_cutoff,
                 "facets": mcp_tools.session_facets(conn, noise=noise, include_noise=include_noise),
             }
         finally:
@@ -1726,6 +1727,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             try:
                 row = sa.analyze_session(
                     conn, session_id, kind, judge=judge, force=req.force,
+                    idle_cutoff_seconds=idle_cutoff,
                 )
             except sa.SessionOptedOut:
                 # Not a judge failure: the project is opted out, so nothing
