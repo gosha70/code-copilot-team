@@ -105,8 +105,13 @@ def ingest(
     project_id_rules: Optional[Sequence[ProjectIdRule]] = None,
     heartbeat_cwd: Optional[Path] = None,
     selection: Optional[IngestSelection] = None,
+    idle_cutoff_seconds: Optional[int] = None,
 ) -> IngestStats:
     """Run ingestion for the selected copilots into ``dsn``.
+
+    ``idle_cutoff_seconds`` is the cutoff active time is stored at (#422);
+    a server passes the one it reads sessions at, and None reads the
+    configured one.
 
     ``copilots`` defaults to every registered adapter. ``root`` overrides the
     configured source root for ALL selected copilots (mainly for tests /
@@ -269,7 +274,7 @@ def ingest(
             _log.info(
                 "ingest %s: %d ingested, %d skipped", copilot, c_ingested, c_skipped
             )
-        ensure_activity(db)
+        ensure_activity(db, idle_cutoff_seconds)
         stats.unpriced_models = dict(unpriced.counts)
         if unpriced.counts:
             _log.warning(

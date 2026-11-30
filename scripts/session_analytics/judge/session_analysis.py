@@ -449,27 +449,33 @@ def render_project(ctx: ProjectContext) -> str:
     return "\n".join(lines)
 
 
-def session_facts(db: Database, session_id: int, transcript: Transcript) -> str:
+def session_facts(
+    db: Database, session_id: int, transcript: Transcript, idle_cutoff_seconds: Optional[int] = None
+) -> str:
     """The numbers the judge should not have to infer from the text."""
+    cutoff = int(idle_cutoff_seconds) if idle_cutoff_seconds is not None else int(load_config().idle_cutoff_seconds)
     row = db.query_one(
         "SELECT copilot, model, project_path, turn_count, tool_call_count, "
         "error_count, duration_seconds, cli_version, cct_version, cct_sha, "
         "instructions_digest, providers_digest, harness_mixed, "
-        "(SELECT SUM(cost_usd) FROM copilot_turn WHERE session_id = copilot_session.id) "
+        "(SELECT SUM(cost_usd) FROM copilot_turn WHERE session_id = copilot_session.id), "
+        f"(SELECT a.active_seconds FROM {C.TBL_SESSION_ACTIVITY} a "
+        "WHERE a.session_id = copilot_session.id AND a.idle_cutoff_seconds = ?) "
         "FROM copilot_session WHERE id = ?",
-        (session_id,),
+        (cutoff, session_id),
     )
     if row is None:
         return ""
     (
         copilot, model, project, turns, tools, errors, duration,
         cli_version, cct_version, cct_sha, instructions_digest,
-        providers_digest, harness_mixed, cost,
+        providers_digest, harness_mixed, cost, active,
     ) = row
     lines = [
         f"copilot: {copilot}; model: {model or 'unknown'}; project: {project}",
         f"turns: {turns}; tool calls: {tools}; errors: {errors}; "
-        f"duration (wall clock, first entry to last): {_fmt_duration(duration)}; cost: "
+        f"duration (wall clock, first entry to last): {_fmt_duration(duration)}; "
+        f"active time (each gap capped at {_fmt_cutoff(cutoff)}): {_fmt_duration(active)}; cost: "
         + (f"${float(cost):.2f}" if cost is not None else "not priced"),
     ]
     # The harness the session ran under (#371 A4): stamped by the copilot
@@ -515,6 +521,10 @@ def session_facts(db: Database, session_id: int, transcript: Transcript) -> str:
     return "\n".join(lines)
 
 
+def _fmt_cutoff(seconds: int) -> str:
+    return f"{seconds // 60} min" if seconds % 60 == 0 else f"{seconds}s"
+
+
 def _fmt_duration(seconds: Any) -> str:
     if seconds is None:
         return "unknown"
@@ -537,8 +547,13 @@ def analyze_session(
     judge: TurnJudge,
     force: bool = False,
     timeout: int = ANALYSIS_TIMEOUT_SECONDS,
+    idle_cutoff_seconds: Optional[int] = None,
 ) -> dict[str, Any]:
     """Run one analysis kind for one session and store the outcome.
+
+    ``idle_cutoff_seconds`` is the cutoff whose active time the judge's
+    facts name (None: the configured one); the server passes the one its
+    pages show, so the judge and the page agree.
 
     Returns the stored row as a dict (see ``get_analysis``). A transport
     failure RAISES — the caller decides whether that is a 503 or a CLI
@@ -563,7 +578,7 @@ def analyze_session(
     )
     project = project_context(db, session_id)
     prompt = spec.prompts[kind].format(
-        facts=session_facts(db, session_id, transcript),
+        facts=session_facts(db, session_id, transcript, idle_cutoff_seconds),
         project=render_project(project),
         transcript=transcript.text,
     )

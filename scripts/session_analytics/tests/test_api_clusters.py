@@ -96,7 +96,7 @@ class TestClustersEndpointPrerequisites(unittest.TestCase):
 
     def test_unset_path_is_a_prerequisite(self) -> None:
         with mock.patch("session_analytics.api.server.load_config") as lc:
-            lc.return_value = mock.Mock(kuzu_path="")
+            lc.return_value = mock.Mock(kuzu_path="", idle_cutoff_seconds=900)
             r = _client("").get("/api/clusters")
         self.assertEqual(r.status_code, 503)
         self.assertIn("(unset)", r.json()["detail"]["error"])

@@ -65,6 +65,7 @@ class AskContext:
     # The outbound floor (#457): everything a tool returns is sent to the
     # Ask model. Loaded per question by the caller; None loads it per call.
     outbound: Optional[OutboundPolicy] = None
+    idle_cutoff_seconds: Optional[int] = None
 
 
 ToolFn = Callable[[AskContext, Mapping[str, Any]], dict[str, Any]]
@@ -195,6 +196,7 @@ def find_sessions(ctx: AskContext, args: Mapping[str, Any]) -> dict[str, Any]:
             limit=limit,
             noise=ctx.noise,
             sort=sort,
+            idle_cutoff_seconds=ctx.idle_cutoff_seconds,
         )
     except (mcp_tools.UnknownSortError, mcp_tools.UnknownTagError) as exc:
         raise BadArgumentsError(str(exc)) from None
@@ -210,7 +212,7 @@ def session_summary(ctx: AskContext, args: Mapping[str, Any]) -> dict[str, Any]:
     policy = _policy(ctx)
     if not policy.keeps(sid):
         return _opted_out(sid)
-    details = mcp_tools.get_session_details(ctx.db, sid)
+    details = mcp_tools.get_session_details(ctx.db, sid, idle_cutoff_seconds=ctx.idle_cutoff_seconds)
     if "error" in details:
         return {"error": details["error"]}
     analyses = all_analyses(ctx.db, sid)
@@ -492,7 +494,7 @@ def _brief(props: Mapping[str, Any]) -> dict[str, Any]:
 def overview(ctx: AskContext, args: Mapping[str, Any]) -> dict[str, Any]:
     from ..api import dashboard
 
-    k = dashboard.kpis(ctx.db, ctx.noise)
+    k = dashboard.kpis(ctx.db, ctx.noise, idle_cutoff_seconds=ctx.idle_cutoff_seconds)
     return {key: k[key] for key in ("totals", "by_copilot", "tool_usage") if key in k}
 
 

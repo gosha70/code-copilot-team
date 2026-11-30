@@ -17,13 +17,17 @@ from . import resources, tools
 SERVER_NAME = "session-analytics"
 
 
-def build_server(dsn: str, kuzu_path: str = ""):
+def build_server(dsn: str, kuzu_path: str = "", idle_cutoff_seconds: Optional[int] = None):
     """Construct (but do not run) a FastMCP server bound to ``dsn``.
 
     ``kuzu_path`` is the CALLER'S resolved graph path (#287 T3): the
     ``similar_sessions`` and ``session_clusters`` tools read stored
     SIMILAR_TO edges from it, non-creating — an empty/absent path
     yields a prerequisite result, never a freshly created store.
+
+    ``idle_cutoff_seconds`` is the cutoff whose stored active time the
+    session tools read; ``run`` resolves it once at startup, and None
+    reads the configured one on each call.
     """
     from mcp.server.fastmcp import FastMCP  # lazy: only needed to serve
 
@@ -79,7 +83,7 @@ def build_server(dsn: str, kuzu_path: str = ""):
                     date_from=date_from or None, date_to=date_to or None, limit=limit,
                     tag=tag or None, developer=developer or None, model=model or None,
                     tool=tool or None, min_cost=min_cost, max_cost=max_cost, label=label or None,
-                    harness=harness or None,
+                    harness=harness or None, idle_cutoff_seconds=idle_cutoff_seconds,
                 )
                 if policy.keeps(s["id"])
             ]
@@ -181,7 +185,7 @@ def build_server(dsn: str, kuzu_path: str = ""):
             policy = _policy(db)
             if not policy.keeps(session_id):
                 return _refused(session_id)
-            details = tools.get_session_details(db, session_id)
+            details = tools.get_session_details(db, session_id, idle_cutoff_seconds=idle_cutoff_seconds)
             if "error" in details:
                 return details
             # Archived text is judged by its row's own recorded mode: after a
@@ -355,5 +359,5 @@ def run(dsn: str = "", kuzu_path: str = "") -> None:
     finally:
         bootstrap.close()
 
-    server = build_server(resolved, resolved_kuzu)
+    server = build_server(resolved, resolved_kuzu, int(load_config().idle_cutoff_seconds))
     server.run()  # FastMCP defaults to stdio transport
