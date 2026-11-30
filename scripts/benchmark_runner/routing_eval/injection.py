@@ -56,6 +56,12 @@ TIMEOUT_EXIT_CODE = 124
 #: is part of the contract, not an accident.
 _DEFAULT_OUTCOME = "success"
 
+#: The only tool request the probe replay accepts: routing-probe.sh's
+#: RB_CANARY_COMMAND, the canary script it writes into the probe's
+#: directory (#549). The probe-seam tests drive the real rb_prompt through
+#: the replay, so a change on either side fails them.
+_CANARY_COMMAND = "sh canary.sh"
+
 
 def preset_digest(config: ScenarioConfig) -> str:
     """The digest that makes the preset part of the reuse fingerprint.
@@ -286,19 +292,19 @@ def materialize_replay(
         # "Then reply with exactly this single line:" for tool-required).
         #
         # The tool leg NEVER executes prompt text. rb_prompt's canary is
-        # a closed shape — `printf %s CCT_TOOL_OK > $CCT_PROBE_TOOL_FILE`
-        # — so the replay validates the request against exactly that
-        # shape (marker constant, path equal to the exported
-        # CCT_PROBE_TOOL_FILE) and then writes the marker itself. Any
-        # other tool request fails closed: stdin is untrusted text, and
-        # a mock that bash-runs it is a shell-execution boundary no test
-        # harness should own.
+        # a closed shape — `sh canary.sh`, the script routing-probe.sh
+        # writes into the probe's directory (RB_CANARY_COMMAND, #549) — so
+        # the replay validates the request against exactly that shape
+        # (with CCT_PROBE_TOOL_FILE exported) and then writes the marker
+        # itself. Any other tool request fails closed: stdin is untrusted
+        # text, and a mock that bash-runs it is a shell-execution boundary
+        # no test harness should own.
         default_body = (
             'prompt="$(cat)"\n'
             "expected=\"$(printf '%s\\n' \"$prompt\" | sed -n 's/.*[Rr]eply with exactly this single line: //p' | tail -1)\"\n"
             "toolreq=\"$(printf '%s\\n' \"$prompt\" | sed -n 's/.*Run this exact shell command with your Bash tool: //p' | tail -1)\"\n"
             'if [[ -n "$toolreq" ]]; then\n'
-            '  if [[ -n "${CCT_PROBE_TOOL_FILE:-}" && "$toolreq" == "printf %s CCT_TOOL_OK > ${CCT_PROBE_TOOL_FILE}" ]]; then\n'
+            f'  if [[ -n "${{CCT_PROBE_TOOL_FILE:-}}" && "$toolreq" == {shlex.quote(_CANARY_COMMAND)} ]]; then\n'
             '    printf %s CCT_TOOL_OK > "${CCT_PROBE_TOOL_FILE}"\n'
             "  else\n"
             '    echo "replay: tool request does not match the closed canary shape — refusing to execute prompt text" >&2\n'

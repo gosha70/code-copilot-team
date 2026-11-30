@@ -76,7 +76,21 @@ at `unknown`, and only a passed canary may say more.
   can never satisfy it. Non-JSON notice lines cannot discard an
   otherwise valid structured result or measured cost. The probe child
   gets credential values in its environment only and no active
-  accounting/state path capability.
+  accounting/state path capability. The tool canary's one command is a
+  script in the probe's private directory, and a Claude Code backend
+  may run that command and nothing else: the allow rule names it alone,
+  no permission mode accepts edits, and a PreToolUse guard hook blocks
+  every other tool call, whatever the user's own permission rules allow
+  (#549); a backend whose result shows a refused call beyond the
+  canary's is `probe_fail`, whatever the canary did. A Claude Code probe
+  ends after four turns (`--max-turns 4`): a backend that keeps asking
+  for tools stops there, `probe_unverifiable`; a Claude Code that refuses
+  the option before it writes a record runs the probe again without it,
+  and the journal says so (`probe_turn_limit_refused`). When hooks are
+  off for the probe, the guard is off with them: the probe still runs,
+  and the journal records `probe_guard_off`, on the tick's stderr, which
+  the live supervisor keeps in its own journal (the owner's rulings,
+  2026-11-29).
 - **FR-D3 (recovery timing precedence).** `next_probe_at` derives, in
   order: provider-supplied reset time; `Retry-After`; subscription
   `rate_limits.*.resets_at` when available; bounded exponential

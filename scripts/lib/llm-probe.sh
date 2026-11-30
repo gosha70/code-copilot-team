@@ -76,16 +76,13 @@ LP_CANARY_SCRIPT="canary.sh"
 LP_CANARY_COMMAND="sh $LP_CANARY_SCRIPT"
 LP_ALLOWED_TOOLS="Bash($LP_CANARY_COMMAND)"
 # The user's own permission rules still apply, and one that allows all of
-# Bash would let more through. So both runs also get a PreToolUse hook,
-# passed with --settings, which Claude Code runs before every tool call
-# whatever those rules allow: it lets the canary's command through and
-# blocks everything else. Whatever turns hooks off turns it off too: a
-# caller refuses on what lp_hooks_off can see, as cct llm test does unless
-# --without-guard asks for an unguarded run.
+# Bash would let more through. So both runs also get cct-canary.sh's guard,
+# a PreToolUse hook passed with --settings, which Claude Code runs before
+# every tool call whatever those rules allow: it lets the canary's command
+# through and blocks everything else. Whatever turns hooks off turns it off
+# too: a caller refuses on what lp_hooks_off can see, as cct llm test does
+# unless --without-guard asks for an unguarded run.
 LP_GUARD_MESSAGE="cct llm test runs only: $LP_CANARY_COMMAND"
-# Variables that turn Claude Code's hooks off, from a settings file's env
-# block or the environment, as the real binary was seen to.
-LP_HOOKS_OFF_VARS="CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE"
 # A 400 or 422 is a rejected request shape only when its message says so: an
 # exhausted balance or an unknown model is a 400 too, and says nothing about
 # whether the harness can speak to the endpoint (FR-13).
@@ -141,56 +138,24 @@ _lp_credential_var() {
 }
 
 # lp_hooks_off: LP_HOOKS_OFF says what turns Claude Code's hooks off for
-# this test, and the guard with them: the user's settings file setting
-# disableAllHooks, or one of LP_HOOKS_OFF_VARS in its env block or in this
-# environment. Empty when none does. Managed settings are not read. The
-# probe's directory holds no project settings, so the user's file is the
-# one, as for the env-block check.
+# this test, and the guard with them (cct-canary.sh's cn_hooks_off). Empty
+# when none does.
 lp_hooks_off() {
-    local f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" v val
-    LP_HOOKS_OFF=""
-    if [[ -f "$f" ]]; then
-        if [[ "$(jq -r '.disableAllHooks // false' "$f" 2>/dev/null)" == "true" ]]; then
-            LP_HOOKS_OFF="$f sets disableAllHooks"
-        fi
-        for v in $LP_HOOKS_OFF_VARS; do
-            val=$(jq -r --arg v "$v" '.env[$v]? // empty | tostring' "$f" 2>/dev/null)
-            if _lp_truthy "$val"; then LP_HOOKS_OFF="${LP_HOOKS_OFF:+$LP_HOOKS_OFF; }$f sets $v in its env block"; fi
-        done
-    fi
-    for v in $LP_HOOKS_OFF_VARS; do
-        if _lp_truthy "${!v:-}"; then LP_HOOKS_OFF="${LP_HOOKS_OFF:+$LP_HOOKS_OFF; }$v is set in this environment"; fi
-    done
-    return 0
+    cn_hooks_off
+    LP_HOOKS_OFF="$CN_HOOKS_OFF"
 }
 
 # _lp_turns_refused <status> <stdout-file> <stderr-file>: 0 when the harness
-# refused the turn limit: it failed before it wrote a record, not cut off,
-# and its stderr names the option, whatever the words or the exit status. A
-# run that wrote a record had taken its options; the detail's turn-limit
-# hint uses the same test. The limit is then dropped, for this run's retry
-# and the next, and LP_NOTICE says so.
+# refused the turn limit (cct-canary.sh's cn_refused_option: it failed
+# before it wrote a record, not cut off, and its stderr names the option);
+# the detail's turn-limit hint asks the same of a run. The limit is then
+# dropped, for this run's retry and the next, and LP_NOTICE says so.
 _lp_turns_refused() {
-    local n
-    [[ ${#LP_TURN_ARGS[@]} -gt 0 && "$1" -ne 0 ]] || return 1
-    case "$1" in 124|125|137) return 1 ;; esac
-    grep -qF -e '--max-turns' "$3" 2>/dev/null || return 1
-    n=$(_lp_summary "$2" | jq -r '.records' 2>/dev/null)
-    [[ "${n:-0}" == "0" ]] || return 1
+    [[ ${#LP_TURN_ARGS[@]} -gt 0 ]] || return 1
+    cn_refused_option "$1" "$2" "$3" --max-turns || return 1
     LP_TURN_ARGS=()
     LP_NOTICE="$LLM_CC_EXECUTABLE refused --max-turns before it started, so the test ran again without a turn limit: an endpoint that keeps asking for tools runs until the ${LP_TIMEOUT}s bound"
     return 0
-}
-
-_lp_truthy() {  # <value>: set, and none of 0, false, no or off
-    local l
-    l=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-    [[ -n "$l" && "$l" != "0" && "$l" != "false" && "$l" != "no" && "$l" != "off" ]]
-}
-
-_lp_shq() {  # <text>, quoted for sh
-    local q="'" e="'\\''"   # through variables: bash 3.2 keeps backslashes in a literal replacement
-    printf "'%s'" "${1//$q/$e}"
 }
 
 # One bounded run of the harness: <stdin-file> <stdout-file> <stderr-file>
@@ -278,7 +243,7 @@ _lp_redact() {  # <text>: the credential, the endpoint's path, the probe directo
 lp_probe() {
     local h="$1" target="$2" rc=0 seed n1 n2 n3 n4 sys reply img_reply img_s cred
     local auth model streaming system tool_call tool_result parsing clean limits reasoning image
-    local required c v failed="" open="" max="" tmp_out want p img_rc img_err img_sum guard jq_bin
+    local required c v failed="" open="" max="" tmp_out want p img_rc img_err img_sum guard
     local foreign foreign_refused foreign_ran foreign_note="" alias_note="" prev_reported turn_stop turn_hint="" ended=""
     LP_OUTCOME="" LP_MATRIX="null" LP_DETAIL="" LP_REDACTED="" LP_ERR="" LP_REFUSED=0 LP_NOTES="" LP_REPORTED="null"
     LP_NOTICE="" LP_TURN_ARGS=(--max-turns "$LP_MAX_TURNS") LP_TURN_LIMIT="null"
@@ -336,15 +301,7 @@ lp_probe() {
     printf '%s\n' "printf %s $CN_TOOL_MARKER > tool-canary.txt" "cat result.txt" > "$LP_WD/$LP_CANARY_SCRIPT"
     cn_prompt 1 "exactly one line: $CN_MARKER:$n1, then a space and the canary token your system instructions give, then a space and the text the command printed" \
         "$LP_CANARY_COMMAND" > "$LP_WD/prompt.txt"
-    # The guard reads the call Claude Code is about to make with jq, by an
-    # absolute path, since the hook runs in the probe's directory. Only an
-    # exit of 2 blocks a call, and a hook that fails any other way lets it
-    # through: so the command is inline, with no file to go missing, and
-    # every way but a match exits 2.
-    jq_bin=$(command -v jq) || jq_bin=""
-    case "$jq_bin" in ""|/*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
-    guard=$(jq -nc --arg c "if $(_lp_shq "$jq_bin") -e --arg c $(_lp_shq "$LP_CANARY_COMMAND") $(_lp_shq '.tool_name == "Bash" and .tool_input.command == $c') >/dev/null 2>&1; then exit 0; fi; echo $(_lp_shq "$LP_GUARD_MESSAGE") >&2; exit 2" \
-        '{hooks: {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $c}]}]}}')
+    guard=$(cn_guard_settings "$LP_CANARY_COMMAND" "$LP_GUARD_MESSAGE")
     lp_hooks_off
 
     while :; do   # once, or twice when the turn limit is refused

@@ -669,6 +669,66 @@ assert "accounting: the debit is serialised without racy dead-owner deletion" \
 assert "accounting: the lock leaves nothing behind" \
     bash -c "[[ ! -d '$CONC/led.json.lock' ]]"
 
+# ── #549: a Claude Code backend may run the canary's command, nothing else ──
+# Through the REAL claude-code command line: the LLM catalog's mock harness
+# stands in for Claude Code (it reads --allowedTools, the --settings hook,
+# the user's allow rules and what turns hooks off, as the real binary was
+# seen to), and its stub gateway is the backend.
+G9="$TMP/g549"; mkdir -p "$G9/config-none" "$G9/config-allow" "$G9/config-off"
+printf '#!/bin/sh\nexec python3 "%s" "$@"\n' "$REPO_DIR/tests/fixtures/llm-mock-claude.py" > "$G9/claude"
+chmod +x "$G9/claude"
+printf '%s\n' '{"permissions":{"allow":["Bash"]}}' > "$G9/config-allow/settings.json"
+printf '%s\n' '{"permissions":{"allow":["Bash"]},"disableAllHooks":true}' > "$G9/config-off/settings.json"
+P549() {  # <tag> <claude config dir> [switch...]: a tool-profiled probe behind the stub gateway; its output and journal
+    local tag="$1" cfg="$2" pid port pj s args=(); shift 2
+    for s in "$@"; do args+=(--switch "$s"); done
+    python3 "$REPO_DIR/tests/fixtures/llm-stub-gateway.py" "$G9/gw-$tag.jsonl" "$G9/gw-$tag.port" \
+        ${args[@]+"${args[@]}"} --extra-file "$G9/extra-$tag.txt" &
+    pid=$!
+    for _ in $(seq 1 50); do [[ -s "$G9/gw-$tag.port" ]] && break; sleep 0.1; done
+    port=$(cat "$G9/gw-$tag.port" 2>/dev/null)
+    pj=$(jq -nc --arg u "url:http://127.0.0.1:$port" \
+        '{id:"g549",backend:"claude-code",model:"probe-model",tool_profile:"full-cct",credential_ref:"env:PROBE_KEY",endpoint_ref:$u}')
+    ( set +e
+      unset CCT_ROUTING_PROBE_CMD
+      export CCT_ROUTING_PROBE_LEDGER="$G9/led-$tag.json" CCT_CLAUDE_BIN="$G9/claude" CLAUDE_CONFIG_DIR="$cfg" \
+          PROBE_KEY=probe-planted-credential RB_TIMEOUT_SEC=30
+      [[ -n "${G9_ENV:-}" ]] && export "$G9_ENV"
+      source "$PLIB"; rb_probe "$pj" 1 2>&1 )
+    kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+}
+ran549() { [[ -e "$G9/extra-$1.txt" ]] && echo ran || echo "did not run"; }
+asked549() {  # <tag>: how many requests the gateway answered, and whether the first asked for a tool
+    printf '%s %s' "$(grep -c . "$G9/gw-$1.jsonl" 2>/dev/null)" "$(head -1 "$G9/gw-$1.jsonl" 2>/dev/null | jq -r '.reply | test("tool_use")' 2>/dev/null)"
+}
+G9_REFUSED=$'probe_fail\tthe backend asked for a command beyond the canary\'s, and Claude Code refused it'
+G9_OUT=$(P549 honest "$G9/config-none")
+assert "#549: an honest backend still passes, its canary run through the script, the allow rule and the guard" \
+    grep -q $'^probe_pass\treal inference verified + tool canary verified' <<< "$G9_OUT"
+G9_OUT=$(P549 extra "$G9/config-none" extra-command)
+assert_eq "#549: a command the backend appends to the canary's tool call never runs, and the probe fails on it" \
+    "did not run|2 true|1" "$(ran549 extra)|$(asked549 extra)|$(grep -c "^$G9_REFUSED" <<< "$G9_OUT")"
+G9_OUT=$(P549 allow "$G9/config-allow" extra-command)
+assert_eq "#549: ...under a user rule that allows all of Bash too, which the guard overrides" \
+    "did not run|2 true|1" "$(ran549 allow)|$(asked549 allow)|$(grep -c "^$G9_REFUSED" <<< "$G9_OUT")"
+G9_OUT=$(P549 separate "$G9/config-none" separate-command)
+assert_eq "#549: a command the backend asks for in a call of its own, beside a canary that passed, never runs, and fails the probe (#558's review)" \
+    "did not run|2 true|1" "$(ran549 separate)|$(asked549 separate)|$(grep -c "^$G9_REFUSED" <<< "$G9_OUT")"
+G9_OUT=$(P549 off "$G9/config-off" extra-command)
+assert_eq "#549: with hooks off the probe still runs, the journal saying the guard is off, and that rule decides (the owner's ruling)" \
+    "1|ran" "$(grep -c "probe_guard_off: profile 'g549': hooks are off (.*sets disableAllHooks)" <<< "$G9_OUT")|$(ran549 off)"
+# The probe ends after four turns, as cct llm test does (#558's review): a
+# backend that keeps asking for the tool stops there, long before its bound.
+G9_START=$(date +%s)
+G9_OUT=$(P549 loop "$G9/config-none" loop-tool-calls)
+G9_SECS=$(( $(date +%s) - G9_START ))
+assert_eq "#549: a backend that keeps asking for the tool stops at --max-turns 4: four requests, unverifiable, well inside the 30s bound" \
+    "4|1|fast" "$(grep -c . "$G9/gw-loop.jsonl")|$(grep -c $'^probe_unverifiable\tstopped at the turn limit (--max-turns 4)' <<< "$G9_OUT")|$([[ "$G9_SECS" -lt 20 ]] && echo fast || echo "slow: ${G9_SECS}s")"
+G9_ENV=CCT_PROBE_MOCK_NO_MAX_TURNS=1 G9_OUT=$(P549 noturns "$G9/config-none")
+assert_eq "#549: ...and a Claude Code that refuses --max-turns runs the probe again without it, which the journal says, and passes" \
+    "1|1" "$(grep -c "probe_turn_limit_refused: profile 'g549': Claude Code refused --max-turns before it started" <<< "$G9_OUT")|$(grep -c '^probe_pass' <<< "$G9_OUT")"
+unset G9_ENV
+
 echo "== T3: routing tick — due-only probing, idempotency, lock =="
 
 CLI="$REPO_DIR/scripts/routing-cli.sh"

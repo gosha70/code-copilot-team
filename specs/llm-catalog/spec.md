@@ -728,8 +728,9 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     an unknown model, and one for an exhausted balance. Two report a
     dated model id that contains the requested name, the second a later
     one, as when an alias moves: both pass. One appends a command of its own
-    to the canary's tool call, which must not run, and another asks for
-    one in the image run. The capture runs them again under a user rule
+    to the canary's tool call, which must not run; another asks for one in
+    a call beside the canary's (#549); and another asks for one in the
+    image run. The capture runs them again under a user rule
     that allows all of Bash, which the hook blocks, and the first with
     hooks turned off as well, when the command runs and the test still
     fails. The mock harness runs `--settings` hooks, and reads the user's

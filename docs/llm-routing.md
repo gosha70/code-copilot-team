@@ -200,7 +200,25 @@ threshold used by wake and failback.
 
 - **Real probes** run a small inference through the profile's own
   credential and endpoint references. Tool-capable profiles must also
-  pass a minimal tool canary. Results are closed at `probe_pass`,
+  pass a minimal tool canary. Its one command is a script in the
+  probe's private directory, and a Claude Code backend may run it and
+  nothing else: the probe allows that command alone, accepts no edits,
+  and passes Claude Code a hook that blocks every other tool call
+  whatever your own permission rules allow; a backend that asks for
+  any other command fails the probe, and goes into cooldown, even for a
+  well-meant one such as reading the script first or running it as
+  `bash canary.sh`. When a backend you trust sits in cooldown, the
+  profile's recorded reason and the journal's `probe_result` line say
+  whether that was why: "the backend asked for a command beyond the
+  canary's". A Claude Code probe also ends
+  after four turns (`--max-turns 4`), so a backend that keeps asking for
+  tools stops after a few requests and decides nothing; a Claude Code
+  that refuses the option runs the probe without it, under a bound of its
+  own, so that probe can take twice the bound, and says so. When
+  your settings turn hooks off, the probe still runs, your own rules
+  decide what the backend may run, and the journal says so
+  (`probe_guard_off`): on the tick's stderr, which the live supervisor
+  keeps in its own journal. Results are closed at `probe_pass`,
   `probe_fail`, `probe_unverifiable`, and the non-evidence
   `probe_deferred_caps`; missing or malformed evidence never becomes a
   provider failure. Every launch is reserved in the probe accounting
