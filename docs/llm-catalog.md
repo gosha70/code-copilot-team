@@ -128,9 +128,13 @@ Every alias is set so that a subagent or a background request asking for `sonnet
 
 For a `managed` provider only `ANTHROPIC_MODEL` and the tuning are set, and the gateway variables above are removed instead, so the session is Anthropic's even from a shell configured for a gateway. `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and the other forms of Claude Code's own credentials are left alone there: they are how Claude Code itself signs in.
 
-Removed from every selected launch: the credential variable the binding does not use, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`, the Bedrock, Vertex, Foundry and other provider switches with their base URLs, `CLAUDE_CODE_USE_GATEWAY`, `ANTHROPIC_UNIX_SOCKET`, and any of the three tuning variables the binding does not set.
+Removed from every selected launch: the credential variable the binding does not use, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_EXTRA_BODY` (Claude Code merges it into every request body, so a `model` field in it replaces the model you selected), the Bedrock, Vertex, Foundry and other provider switches with their base URLs, `CLAUDE_CODE_USE_GATEWAY`, `ANTHROPIC_UNIX_SOCKET`, and any of the three tuning variables the binding does not set.
 
 Removed from a launch on an `api` endpoint as well, Claude Code's own credentials in every form it reads: `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_OAUTH_REFRESH_TOKEN`, `CLAUDE_CODE_GATEWAY_TOKEN`, the file-descriptor forms `CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR`, `CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR` and `CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR`, and the workload-identity token, `ANTHROPIC_IDENTITY_TOKEN` and `ANTHROPIC_IDENTITY_TOKEN_FILE`. They are for Anthropic: when no other credential is set, Claude Code sends its login token, and a key or token handed over by file descriptor, to whatever base URL it is given, and with a federation rule it posts the identity token to that base URL's token endpoint.
+
+Removed from a launch of a `managed` provider as well: `ANTHROPIC_PROFILE`. A managed launch sets no credential, so an inherited profile decides the session, and it goes to the profile's own `base_url` and posts the profile's token exchange there. On an `api` endpoint a profile does nothing, because the launch always sets a credential, so it is left alone.
+
+Every other variable Claude Code reads is left alone until a test shows it altering the selected target, and a name in the binary is not a test. `specs/llm-catalog/verification/claude-code-env-capture.md` records the ones decided so far, from `capture-claude-env.sh`; `CLAUDE_CODE_API_BASE_URL` redirected nothing in either kind of launch and stays.
 
 A command the launcher types into a new cmux workspace or tmux session carries only the launcher, the target and Claude Code's own flags. The launcher runs again inside that pane, and the credential is read there.
 
