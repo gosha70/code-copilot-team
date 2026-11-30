@@ -18,6 +18,7 @@ origin:
     - specs/llm-catalog/origin/2026-11-19-launch-first-ruling.md
     - specs/llm-catalog/origin/2026-11-25-s4-rulings.md
     - specs/llm-catalog/origin/2026-11-26-s3-rulings.md
+    - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -571,7 +572,14 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   slice's departure 3). The table is `shared/llm/compat-rules.json`;
   its Codex and Pi rows carry S0's captures. A declared quirk
   is configuration, never evidence. Changing the table changes
-  `rule_version`, which degrades `supported` to `unverified`.
+  `rule_version`, which degrades `supported` to `unverified`. *S6 note
+  (2026-11-30), on the owner's ruling of that day
+  (`origin/2026-11-30-s6-rulings.md`):* from S6's capture, the `codex`
+  row requires neither `model_identity` nor `limit_controls`: Codex shows
+  neither the model the endpoint reports nor an output cap
+  (`verification/codex-capture.md`, sections 4 and 12), so both read
+  `not_applicable` for Codex. The table is version 3, and a target tested
+  under version 2 reads `unverified` until tested again.
 - **FR-15 Behavioral probe.** `cct llm test <target> --harness <h>`
   is the controlled probe path: it may execute a target that is
   statically supported and available even while its state is
@@ -806,6 +814,26 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   or `unverified` under `--allow-unverified`, which `bypassed` records;
   a resume's refresh writes the gate of that launch. The gate runs where
   the launch-identity check runs, so both processes compute the state.
+  *S6 note (2026-11-30), on the owner's ruling of that day
+  (`origin/2026-11-30-s6-rulings.md`):* Codex names a session itself and
+  no option names it (`verification/codex-capture.md`, section 6), so a
+  launch writes its stamp under a launch id of its own,
+  `llm-sessions/codex/launch-<launch id>.json` with `session_id` null,
+  before Codex runs. At the next resume or `cct llm sessions --harness
+  codex` it is matched to Codex's session file,
+  `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, whose first
+  record names the id, the provider `cct-<binding>`, the working directory
+  (the physical path) and the start time, in UTC (section 9). A launch's
+  candidates are the sessions of its provider and project that started from
+  its stamp to the next stamp of the same binding and project, both ends
+  included, to the second. It claims one only when that session is its one
+  candidate and it is that session's one claimant, so two launches never
+  claim one session, and an ambiguous match claims nothing and is listed as
+  such; a claimed stamp is re-keyed `<session id>.json`. The session
+  evidence is that file: a reply (an assistant message) promotes the stamp,
+  and the effective model is the model of the turn that gave the last
+  reply, as Codex records it, since it never records the model the endpoint
+  reports.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no
   `--llm`: restore the stamped binding when a stamp exists, else
@@ -851,6 +879,13 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   inside a session can open a stamped session on the current
   session's target. The launcher runs only at launch and cannot check
   it, so the guide says to resume a stamped session from the shell.
+  *S6 note (2026-11-30):* for Codex an exact id is a UUID after `resume`,
+  `exec resume` or `fork`; `--last` (after which Codex reads a word as the
+  prompt), no id (the picker) and a session's name are what Claude Code's
+  `--continue` and picker are, refused with `--llm` and run with the
+  notice without it, and `fork <id>` is the fork. The arguments are read
+  with codex-cli 0.147.0's options that take a value
+  (`verification/codex-capture.md`, section 14).
 - **FR-19 Restored target is re-resolved.** A restored stamp goes
   through the same resolver and compatibility gate as a fresh `--llm`.
   A launch-identity digest that differs from the stamp's (another
@@ -933,7 +968,33 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CODEX_HOME` overrides and the
   provider-switch variables the capture identifies. Until the slice
   lands a `codex` launch with `--llm` refuses with "adapter not
-  implemented".
+  implemented". *S6 notes (2026-11-30), on the owner's rulings of that
+  day (`origin/2026-11-30-s6-rulings.md`):* `codex-code` puts the
+  overrides right after `codex`, ahead of the user's arguments and
+  subcommand, and the capture shows Codex honouring them there for `exec`
+  and `exec resume`, and in its TUI for a new session, `resume <id>` and
+  `fork <id>` (`verification/codex-capture.md`, section 8). Nothing is
+  written for Codex, so the plan's `overlay` is empty and its `argv`
+  holds the overrides. Beside `--llm` it refuses an argument that would
+  change the model or provider (`-m`, `--oss`, `--local-provider`,
+  `--remote`, a `-c` of `model`, `model_provider` or `model_providers.*`),
+  `-C`/`--cd`, which would move the session away from its stamp's project,
+  a subcommand that starts no session, and a `-c` after the subcommand:
+  Codex then drops every `-c` given before it, the overrides' included
+  (section 15). The user's `CODEX_HOME` is used. Clear-list, under
+  D-S4-env: `CODEX_API_KEY` for a binding with no credential, since with
+  no `env_key` Codex sends it to the endpoint as its Bearer token, and
+  nothing for one with a credential, whose named variable Codex sends
+  instead; `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_ORGANIZATION` and
+  `OPENAI_PROJECT` never reach the endpoint (sections 7 and 13). The probe (FR-15)
+  for Codex runs `codex exec --json --ephemeral`, every `-c` of its own
+  beside the overrides, before `exec`, with the guard as
+  `-c hooks.PreToolUse` under `--dangerously-bypass-hook-trust` and `-c
+  features.hooks=true`, with the user's `CODEX_HOME`: the user's own
+  enabled hooks run unreviewed for that run, and the guide says so. Codex
+  has no turn limit, so the guard stops it past four tool calls, and the
+  probe records the stop as the turn limit, `unverifiable`, as ruled for
+  Claude Code on 2026-11-28 (`verification/codex-probe-capture.md`).
 - **FR-22 Pi.** With `--llm`: `--provider cct-<binding> --model
   <remote>` against a provider entry CCT supplies. How the entry is
   supplied is decided by the slice's first task, a capture comparing

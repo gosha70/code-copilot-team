@@ -12,6 +12,31 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Codex takes `--llm`.** `codex-code`, installed by
+  `./scripts/setup.sh --codex`, runs `codex` with your arguments, unchanged, and
+  with `--llm <target>` runs the session on a catalog target: the model,
+  provider and endpoint go to Codex as `-m` and `-c` overrides right after
+  `codex`, ahead of your arguments, for an interactive session, `exec`,
+  `resume <id>` and `fork <id>` alike. Nothing is written to Codex's
+  configuration and nothing is exported; `cct harness explain codex --llm
+  <target>` prints the overrides. A `codex` binding needs an
+  `openai-responses` endpoint, and takes `reasoning_effort`. A launch is
+  refused before Codex runs when the target has not passed a test (unless
+  `--allow-unverified`), when an argument would change the model or
+  provider it selects, for a `-c` after the subcommand (Codex would drop
+  the selection's), when Codex would pick the session (`resume --last`, the
+  picker, a name), and for `-C`. A binding with no credential removes
+  `CODEX_API_KEY`, which Codex would otherwise send to its endpoint. Codex names its sessions itself, so a
+  launch is stamped under a launch id and matched to the session Codex
+  started at the next resume or `cct llm sessions --harness codex`; two
+  sessions that fit one launch are never guessed between. A session resumed
+  by its id keeps its target. `cct llm test <target> --harness codex` runs
+  `codex exec` on the canary with a guard hook that stops it after four tool
+  calls; for that run, any hook enabled in your own Codex configuration also
+  runs without its trust review, and the test says so. Codex shows neither
+  the model the endpoint reports nor an output cap, so those two
+  capabilities are not applicable to it. Part of #400.
+
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
   how many gaps it measured and skipped, for a missing timestamp and for a
@@ -156,6 +181,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Changed
 
+- **The LLM rule table is version 3: test your targets again.** The table's
+  `codex` row no longer requires `model_identity` or `limit_controls`, which
+  Codex cannot show, and a changed table changes its version (FR-14). A
+  target whose test passed under version 2 reads `unverified` until `cct llm
+  test <target>` passes again; until then its launch needs
+  `--allow-unverified`. Part of #400.
 - **`session-analytics export` applies each project's current settings.** A
   project opted out (`ingest: "off"`) or tightened to a stricter redaction
   mode after its sessions were ingested was exported as stored, planted

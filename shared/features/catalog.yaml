@@ -435,7 +435,7 @@ features:
     adapters:
       claude-code: enforced
       pi: unsupported
-      codex: unsupported
+      codex: enforced
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
