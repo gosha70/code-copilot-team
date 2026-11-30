@@ -10,9 +10,12 @@
 #            rule version, the gate (none before S3), the project and the
 #            times. Names only, never a value.
 #   SESSION  the launcher generates the session id and passes it with
-#            --session-id (D9): the harness's id is the stamp's key.
+#            --session-id (D9): the harness's id is the stamp's key. Codex
+#            names its own, so its launch is stamped under a launch id and
+#            matched to the session later (below).
 #   PROMOTE  "established", with the effective model, only from the
-#            harness's own evidence: Claude Code's transcript for that id.
+#            harness's own evidence: Claude Code's transcript for that id,
+#            Codex's session file (below).
 #   RESUME   the rules FR-18 sets for each way a session is started or
 #            continued, and FR-19's for a restored target, applied before
 #            anything runs.
@@ -87,18 +90,27 @@ lss_read() {
 # on, with LSS_NOTICE when something is worth one line; 3 refused, with
 # LSS_REFUSAL and the remedy lines in LSS_REMEDY (one per line).
 lss_rules() {
-    local h="$1" target rc
+    local h="$1" target rc who="Claude Code" by_id="--resume <session-id>" list="'cct llm sessions'" fork
     LSS_NOTICE="" LSS_REFUSAL="" LSS_REMEDY=""
     target="$LR_LLM@$LR_BINDING"
+    fork="--resume $LSS_RESUME_ID --fork-session"
+    if [[ "$h" == "${LLM_CX_HARNESS:-codex}" ]]; then
+        who="Codex" by_id="resume <session-id>" list="'cct llm sessions --harness codex'" fork="fork $LSS_RESUME_ID"
+    fi
     case "$LSS_MODE" in
         new) return 0 ;;
         continue|linked|picker)
             case "$LSS_MODE" in
-                continue) LSS_REFUSAL="$LSS_CONT_FLAG resumes whichever session Claude Code picks (it wins over --resume), so the selection would be ignored or switch a session's model" ;;
+                continue)
+                    if [[ "$who" == "Codex" ]]; then
+                        LSS_REFUSAL="$LSS_CONT_FLAG takes whichever session Codex picks (its most recent), so the selection would be ignored or switch a session's model"
+                    else
+                        LSS_REFUSAL="$LSS_CONT_FLAG resumes whichever session Claude Code picks (it wins over --resume), so the selection would be ignored or switch a session's model"
+                    fi ;;
                 linked)   LSS_REFUSAL="$LSS_LINKED_FLAG resumes a session Claude Code finds for itself, so the selection would be ignored or switch a session's model" ;;
-                *)        LSS_REFUSAL="the resume picker lets Claude Code choose the session, so the selection would be ignored or switch a session's model" ;;
+                *)        LSS_REFUSAL="the resume picker lets $who choose the session, so the selection would be ignored or switch a session's model" ;;
             esac
-            LSS_REMEDY="Resume one session by its id: --resume <session-id> --llm $target ('cct llm sessions' lists them)."$'\n'"Or start a new session with --llm $target."
+            LSS_REMEDY="Resume one session by its id: $by_id --llm $target ($list lists them)."$'\n'"Or start a new session with --llm $target."
             return 3 ;;
         fork)
             # A new session: any target, stamped under the fork's own id.
@@ -109,18 +121,18 @@ lss_rules() {
     if [[ "$rc" -eq 2 ]]; then LSS_REFUSAL="$LSS_ERR"; return 3; fi
     if [[ "$rc" -eq 1 ]]; then
         LSS_REFUSAL="session $LSS_RESUME_ID has no stamp, so the target it was started with is unknown"
-        LSS_REMEDY="Resume it without --llm, as it was started, or fork it onto $target: --resume $LSS_RESUME_ID --fork-session --llm $target."
+        LSS_REMEDY="Resume it without --llm, as it was started, or fork it onto $target: $fork --llm $target."
         return 3
     fi
     if [[ "$LSS_STAMP_TARGET" != "$target" ]]; then
         LSS_REFUSAL="session $LSS_RESUME_ID was started with $LSS_STAMP_TARGET, not $target"
-        LSS_REMEDY="Resume it with --llm $LSS_STAMP_TARGET, or without --llm to restore that target."$'\n'"Or fork it onto $target: --resume $LSS_RESUME_ID --fork-session --llm $target."
+        LSS_REMEDY="Resume it with --llm $LSS_STAMP_TARGET, or without --llm to restore that target."$'\n'"Or fork it onto $target: $fork --llm $target."
         return 3
     fi
     lr_digests_once || true
     if [[ "$(jq -r '.digests.launch_identity // ""' <<< "$LSS_STAMP")" != "$LR_DIGEST_LAUNCH" ]]; then
         LSS_REFUSAL="the launch identity of $target changed since session $LSS_RESUME_ID was stamped (its provider, endpoint, protocol, auth header, model, credential or quirks): resuming would switch the session's model or endpoint mid-session"
-        LSS_REMEDY="Start a new session with --llm $target, or fork this one: --resume $LSS_RESUME_ID --fork-session --llm $target."
+        LSS_REMEDY="Start a new session with --llm $target, or fork this one: $fork --llm $target."
         return 3
     fi
     if [[ "$(jq -r '.digests.options // ""' <<< "$LSS_STAMP")" != "$LR_DIGEST_OPTIONS" ]]; then
@@ -228,6 +240,132 @@ lss_effective_model() {
         | grep . || return 1
 }
 
+# ── Codex: a session Codex names (#559; the owner's ruling of 2026-11-30) ──
+# Codex chooses a session's id and no option sets it, so a launch writes its
+# stamp under a launch id of its own: launch-<launch id>.json, status
+# "attempted", session_id null. The stamp is matched later to Codex's session
+# file, $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, whose first
+# record, session_meta, gives the id, the provider (cct-<binding>), the
+# working directory and the start time, and is re-keyed to Codex's id: the
+# stamp <id>.json, promoted when the file holds a reply. A launch's
+# candidates are the sessions of its provider and project that started from
+# its stamp to the next stamp of the same binding and project, both ends
+# included, to the second. It claims one only when that session is its one
+# candidate and it is that session's one claimant, so two launches never
+# claim one session, and an ambiguous match claims nothing.
+
+LSS_LAUNCH_PREFIX="launch-"
+
+lss_codex_home() { printf '%s\n' "${CODEX_HOME:-$HOME/.codex}"; }
+
+# lss_stamp_launch <harness> <launch-id> [<forked-from>]: the stamp of a
+# session the harness will name, under the launch's own id. 1 with LSS_ERR.
+lss_stamp_launch() {
+    local json
+    LSS_ERR=""
+    if ! json=$(_lss_stamp_json "$1" "$2" attempted "${3:-}"); then LSS_ERR="$json"; return 1; fi
+    json=$(jq -c --arg l "$2" '.session_id = null | .launch_id = $l' <<< "$json")
+    sf_dir "$(lss_dir "$1")" || { LSS_ERR="$SF_ERR"; return 1; }
+    sf_write "$(lss_path "$1" "$LSS_LAUNCH_PREFIX$2")" "$json" || { LSS_ERR="$SF_ERR"; return 1; }
+}
+
+# _lss_codex_sessions <since, UTC>: one JSON object for each session file of
+# Codex from that day on, a day early since the folders are named in local
+# time: {start (UTC, to the second), id, provider, cwd}.
+_lss_codex_sessions() {
+    local root since d
+    root="$(lss_codex_home)/sessions"
+    [[ -d "$root" ]] || return 0
+    since=$(date -u -j -v-1d -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%Y%m%d 2>/dev/null \
+        || date -u -d "${1%Z} -1 day" +%Y%m%d 2>/dev/null) || since=0
+    for d in "$root"/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]; do
+        [[ -d "$d" ]] || continue
+        [[ "$(printf '%s' "${d#"$root"/}" | tr -d /)" -ge "$since" ]] || continue
+        set -- "$d"/rollout-*.jsonl
+        [[ -e "$1" ]] || continue
+        awk 'FNR == 1' "$@" 2>/dev/null
+    done | jq -c 'select(type == "object" and .type == "session_meta") | .payload
+        | {start: ((.timestamp // "") | tostring | .[0:19]), id: (.id // "" | tostring),
+           provider: (.model_provider // "" | tostring), cwd: (.cwd // "" | tostring)}' 2>/dev/null
+}
+
+# _lss_codex_file <session-id>: Codex's session file for that id.
+_lss_codex_file() {
+    local f
+    for f in "$(lss_codex_home)/sessions"/*/*/*/rollout-*-"$1".jsonl; do
+        if [[ -f "$f" && ! -L "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+    done
+    return 1
+}
+
+# lss_codex_effective_model <session-id>: the model of the turn that gave the
+# session's last reply (Codex records the model it was set to, in each turn's
+# turn_context, and never the one the endpoint reports), or nothing (no
+# session file, no reply). A line Codex is still writing is skipped.
+lss_codex_effective_model() {
+    local f
+    f=$(_lss_codex_file "$1") || return 1
+    jq -Rnr 'reduce (inputs | fromjson? | select(type == "object")) as $e ({m: null, r: null};
+        if $e.type == "turn_context" then .m = ($e.payload.model // null)
+        elif $e.type == "response_item" and $e.payload.type == "message" and $e.payload.role == "assistant" then .r = .m
+        else . end) | .r // empty' "$f" 2>/dev/null | grep . || return 1
+}
+
+_lss_claim_update() {  # an sf_update command: <stamp>; nothing replaced
+    local cur
+    cur=$(cat)
+    if [[ -n "$cur" ]]; then printf 'the session already has a stamp'; return 1; fi
+    printf '%s' "$1"
+}
+
+# lss_codex_match: match the stamps still under a launch id to the sessions
+# they started, as above: each claimed session's stamp is written under its
+# id, and promoted when its file holds a reply, and the launch's stamp
+# removed. LSS_AMBIGUOUS lists the launch ids whose candidates were
+# ambiguous.
+lss_codex_match() {
+    local h="${LLM_CX_HARNESS:-codex}" dir f stamps since sessions claims kind lid sid file stamp json model
+    LSS_AMBIGUOUS=""
+    dir=$(lss_dir "$h")
+    set -- "$dir/$LSS_LAUNCH_PREFIX"*.json
+    [[ -e "$1" ]] || return 0
+    stamps=$(for f in "$dir"/*.json; do
+                 sf_read "$f" 2>/dev/null | jq -c --arg f "$f" 'select(type == "object")
+                     | {file: $f, lid: (.launch_id // null), sid: (.session_id // null), binding: (.binding // ""),
+                        project: (.project // ""), created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
+             done | jq -sc .)
+    since=$(jq -r '[.[] | select(.sid == null and .lid != null) | .created] | min // empty' <<< "$stamps")
+    [[ -n "$since" ]] || return 0
+    sessions=$(_lss_codex_sessions "${since}Z" | jq -sc .)
+    claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" --arg pre "${LLM_CX_PROVIDER_PREFIX:-cct-}" '
+        [$st[] | select(.sid != null) | .sid] as $taken
+        | [$st[] | select(.sid == null and .lid != null) as $l
+            | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created]
+               | min // "9999") as $next
+            | {lid: $l.lid, file: $l.file,
+               cands: [$se[] | select(.provider == ($pre + $l.binding) and .cwd == $l.project
+                                      and .start >= $l.created and .start <= $next)
+                             | .id as $i | select(any($taken[]; . == $i) | not) | $i] | unique}] as $launches
+        | (reduce ($launches[] | .cands[]) as $c ({}; .[$c] += 1)) as $claimants
+        | $launches[]
+        | if (.cands | length) == 1 and $claimants[.cands[0]] == 1 then ["claim", .lid, .cands[0], .file]
+          elif (.cands | length) == 0 then empty
+          else ["ambiguous", .lid, "", .file] end
+        | @tsv')
+    while IFS=$'\t' read -r kind lid sid file; do
+        [[ -n "$kind" ]] || continue
+        if [[ "$kind" == ambiguous ]]; then LSS_AMBIGUOUS="${LSS_AMBIGUOUS:+$LSS_AMBIGUOUS }$lid"; continue; fi
+        [[ "$sid" =~ $LSS_UUID_RE ]] || continue
+        stamp=$(sf_read "$file" 2>/dev/null) || continue
+        model=$(lss_codex_effective_model "$sid") || model=""
+        json=$(jq -c --arg s "$sid" --arg m "$model" --arg t "$(lss_now)" '.session_id = $s
+            | if $m == "" then . else .status = "established" | .effective_model = $m | .established_at = $t end' <<< "$stamp") || continue
+        sf_update "$(lss_path "$h" "$sid")" _lss_claim_update "$json" || continue
+        rm -f "$file"
+    done <<< "$claims"
+    return 0
+}
+
 _lss_promote_update() {  # an sf_update command: <model> <time>, the stamp on stdin
     local cur
     cur=$(cat)
@@ -238,13 +376,18 @@ _lss_promote_update() {  # an sf_update command: <model> <time>, the stamp on st
 
 # lss_promote <harness> <session-id>: promote a stamp to "established", with
 # the effective model, when the harness's transcript for that id has an
-# assistant message. 0 promoted or already established; 1 no evidence yet.
+# assistant message (Codex: its session file has a reply). 0 promoted or
+# already established; 1 no evidence yet.
 lss_promote() {
     local rc=0 project model
     lss_read "$1" "$2" || rc=$?
     [[ "$rc" -eq 0 ]] || return 1
     project=$(jq -r '.project // ""' <<< "$LSS_STAMP")
-    model=$(lss_effective_model "$project" "$2") || return 1
+    if [[ "$1" == "${LLM_CX_HARNESS:-codex}" ]]; then
+        model=$(lss_codex_effective_model "$2") || return 1
+    else
+        model=$(lss_effective_model "$project" "$2") || return 1
+    fi
     [[ "$(jq -r '.status' <<< "$LSS_STAMP")" == established && "$(jq -r '.effective_model // ""' <<< "$LSS_STAMP")" == "$model" ]] && return 0
     sf_update "$(lss_path "$1" "$2")" _lss_promote_update "$model" "$(lss_now)" || { LSS_ERR="$SF_ERR"; return 1; }
 }

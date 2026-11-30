@@ -56,6 +56,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/llm-catalog.sh"
 # shellcheck source=lib/llm-adapters/claude-code.sh
 source "$SCRIPT_DIR/lib/llm-adapters/claude-code.sh"
+# shellcheck source=lib/llm-adapters/codex.sh
+source "$SCRIPT_DIR/lib/llm-adapters/codex.sh"
 # shellcheck source=lib/llm-resolve.sh
 source "$SCRIPT_DIR/lib/llm-resolve.sh"
 # shellcheck source=lib/cct-statefile.sh
@@ -446,7 +448,7 @@ cmd_explain() {  # <harness> <target> <json> <project-dir>
         if [[ -n "$LR_ENDPOINT_ID" ]]; then
             echo "  endpoint  ${LR_ORIGIN:-endpoint $LR_ENDPOINT_ID}, $LR_PROTOCOL"
         else
-            echo "  endpoint  none: Claude Code's own login"
+            if [[ "$h" == "$LLM_CC_HARNESS" ]]; then echo "  endpoint  none: Claude Code's own login"; else echo "  endpoint  none: $h's own login"; fi
         fi
         echo "  model     $LR_MODEL"
         echo "  state     $(launch_text "$LR_STATE" "$LR_REASON")"
@@ -464,9 +466,13 @@ cmd_explain() {  # <harness> <target> <json> <project-dir>
             else
                 echo "    $name"
             fi
-        done <<< "$LLM_CC_ASSIGN"
+        done <<< "$LR_PLAN_ASSIGN"
         echo "  removes"
-        printf '%s\n' $LLM_CC_CLEAR | awk 'NF && !seen[$0]++' | while IFS= read -r line; do echo "    $line"; done
+        printf '%s\n' $LR_PLAN_CLEAR | awk 'NF && !seen[$0]++' | while IFS= read -r line; do echo "    $line"; done
+        if [[ "$LR_PLAN_ARGV" != "[]" ]]; then
+            echo "  args      after $LR_PLAN_EXE, ahead of yours (a URL by its origin)"
+            jq -r '.[]' <<< "$LR_PLAN_ARGV" | paste -d' ' - - | while IFS= read -r line; do echo "    $line"; done
+        fi
         lr_digests
         echo "  digests   catalog ${LR_DIGEST_CATALOG:0:12}  launch identity ${LR_DIGEST_LAUNCH:0:12}  options ${LR_DIGEST_OPTIONS:0:12}"
     fi
@@ -561,12 +567,31 @@ cmd_compatibility() {  # <target or empty> <harness or empty> <json>
 # (supported; S3).
 cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     local json="$1" h="$2" only="$3" dir f id rc worst=0 catalog_err="" eligible reason t project jrows='[]'
+    local jlaunch='[]' resume_cmd="claude-code --resume <session>" item amb
     dir=$(lss_dir "$h")
     CATALOG="$(lc_catalog_path)"
     if [[ ! -e "$CATALOG" ]]; then
         catalog_err="there is no LLM catalog at $CATALOG"
     elif ! lc_validate "$CATALOG" >/dev/null 2>&1; then
         catalog_err="the LLM catalog is not valid (cct llm validate): $CATALOG"
+    fi
+    # Codex names its sessions: each launch's stamp is matched to the session
+    # it started first (llm-sessions.sh), and the launches still unmatched
+    # are listed apart, the ambiguous ones said.
+    if [[ "$h" == "$LLM_CX_HARNESS" ]]; then
+        resume_cmd="codex-code resume <session>"
+        lss_codex_match
+        amb=$(printf '%s\n' $LSS_AMBIGUOUS | jq -R . | jq -sc 'map(select(. != ""))')
+        for f in "$dir/$LSS_LAUNCH_PREFIX"*.json; do
+            [[ -f "$f" ]] || continue
+            id=$(basename "$f" .json); id="${id#"$LSS_LAUNCH_PREFIX"}"
+            item=$(sf_read "$f" 2>/dev/null | jq -c --arg id "$id" --arg only "$only" --argjson amb "$amb" '
+                select(type == "object" and ($only == "" or .project == $only))
+                | {launch_id: $id, target: "\(.llm)@\(.binding)", llm, binding, project, created_at,
+                   forked_from, ambiguous: ($amb | index($id) != null)}' 2>/dev/null) || item=""
+            if [[ -n "$item" ]]; then jlaunch=$(jq -c --argjson i "$item" '. + [$i]' <<< "$jlaunch"); fi
+        done
+        jlaunch=$(jq -c 'sort_by(.created_at) | reverse' <<< "$jlaunch")
     fi
     for f in "$dir"/*.json; do
         id=$(basename "$f" .json)
@@ -590,7 +615,8 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
         elif [[ "$LR_STATE" != "unverified" ]]; then
             reason="$t is $LR_STATE on $h: $LR_REASON"
         else
-            rc=0; llm_cc_settings_conflicts "$project" || rc=$?
+            rc=0
+            if [[ "$h" == "$LLM_CC_HARNESS" ]]; then llm_cc_settings_conflicts "$project" || rc=$?; fi
             lr_digests || true
             if [[ "$rc" -eq 1 ]]; then
                 reason="a Claude Code settings file sets a variable this launch must control ($(head -1 <<< "$LLM_CC_SETTINGS_REFUSED"))"
@@ -601,7 +627,7 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
             else
                 case "$LCM_STATE" in   # the launcher's gate (S3)
                     supported)  eligible=true ;;
-                    unverified) reason="$t has not passed a test on $h: $LCM_REASON (cct llm test $t; or resume with --allow-unverified)" ;;
+                    unverified) reason="$t has not passed a test on $h: $LCM_REASON (cct llm test $t$([[ "$h" == "$LLM_CC_HARNESS" ]] || printf ' --harness %s' "$h"); or resume with --allow-unverified)" ;;
                     *)          reason="$t is $LCM_STATE on $h: $LCM_REASON" ;;
                 esac
             fi
@@ -614,24 +640,31 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     done
     jrows=$(jq -c 'sort_by(.refreshed_at) | reverse' <<< "$jrows")
     if [[ "$json" == 1 ]]; then
-        envelope sessions "$(jq -nc --arg h "$h" --arg d "$dir" --argjson s "$jrows" \
-            '{harness: $h, sessions_dir: $d, sessions: $s}')"
+        envelope sessions "$(jq -nc --arg h "$h" --arg d "$dir" --argjson s "$jrows" --argjson l "$jlaunch" \
+            '{harness: $h, sessions_dir: $d, sessions: $s} + (if $h == "codex" then {unmatched_launches: $l} else {} end)')"
         return "$worst"
     fi
     if [[ "$(jq length <<< "$jrows")" -eq 0 ]]; then
         echo "No $h session started with --llm${only:+ in $only} has a stamp yet ($dir)."
-        return "$worst"
-    fi
-    echo "$h sessions started with --llm${only:+ in $only}, newest first (stamps: $dir)"
-    ROWS=$(jq -r --arg us "$CT_US" '.[] | [.session_id, .target, (.effective_model // .requested_model // "-"),
-        (.status // "-"), (if .resume.eligible then "yes" else "no" end), (.project // "-")] | join($us)' <<< "$jrows")
-    _print_rows "SESSION${CT_US}TARGET${CT_US}MODEL${CT_US}STATUS${CT_US}RESUME${CT_US}PROJECT"
-    if jq -e 'any(.[]; .resume.eligible | not)' >/dev/null <<< "$jrows"; then
+    else
+        echo "$h sessions started with --llm${only:+ in $only}, newest first (stamps: $dir)"
+        ROWS=$(jq -r --arg us "$CT_US" '.[] | [.session_id, .target, (.effective_model // .requested_model // "-"),
+            (.status // "-"), (if .resume.eligible then "yes" else "no" end), (.project // "-")] | join($us)' <<< "$jrows")
+        _print_rows "SESSION${CT_US}TARGET${CT_US}MODEL${CT_US}STATUS${CT_US}RESUME${CT_US}PROJECT"
+        if jq -e 'any(.[]; .resume.eligible | not)' >/dev/null <<< "$jrows"; then
+            echo ""
+            jq -r '.[] | select(.resume.eligible | not) | "Not resumable now: \(.session_id): \(.resume.reason)"' <<< "$jrows"
+        fi
         echo ""
-        jq -r '.[] | select(.resume.eligible | not) | "Not resumable now: \(.session_id): \(.resume.reason)"' <<< "$jrows"
+        echo "Resume one by its id, on the target it was started with: $resume_cmd"
     fi
-    echo ""
-    echo "Resume one by its id, on the target it was started with: claude-code --resume <session>"
+    if [[ "$(jq length <<< "$jlaunch")" -gt 0 ]]; then
+        echo ""
+        echo "Launches with --llm not matched to a Codex session (each is matched by its provider, project and start time):"
+        jq -r '.[] | "  launch \(.launch_id)  \(.target)  \(.created_at)  \(.project): "
+            + (if .ambiguous then "more than one Codex session fits it, so none is claimed; fork the one you want onto a target: codex-code --llm \(.target) fork <session>"
+               else "no Codex session fits it yet (Codex had not started one, or ran with --ephemeral)" end)' <<< "$jlaunch"
+    fi
     return "$worst"
 }
 
@@ -642,7 +675,7 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
 # nothing runs. Interrupted, the harness's process group is reaped and the
 # probe's private directory removed.
 cmd_test() {  # <target> <harness> <json> <without-guard>
-    local target="$1" h="$2" json="$3" without_guard="${4:-0}" rc=0 c
+    local target="$1" h="$2" json="$3" without_guard="${4:-0}" rc=0 c exe
     load_catalog test "$json" || return $?
     if ! lcm_load_rules; then
         if [[ "$json" == 1 ]]; then json_error test "$LCM_ERR"; else echo "cct llm: $LCM_ERR" >&2; fi
@@ -651,8 +684,11 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
     # The guard is a Claude Code hook: with hooks off, the endpoint under test
     # could run whatever the user's permission rules allow, as the real binary
     # was seen to. That refuses the test, naming the cause, before anything
-    # runs, unless --without-guard asks for an unguarded run.
-    lp_hooks_off
+    # runs, unless --without-guard asks for an unguarded run. Codex's guard
+    # turns hooks on for its run (llm-probe.sh), so nothing is checked here.
+    LP_HOOKS_OFF=""
+    exe="$LLM_CC_EXECUTABLE"
+    if [[ "$h" == "$LLM_CX_HARNESS" ]]; then exe="$LLM_CX_EXECUTABLE"; else lp_hooks_off; fi
     if [[ -n "$LP_HOOKS_OFF" && "$without_guard" != 1 ]]; then
         c="hooks are off for this test ($LP_HOOKS_OFF), and with them the guard that stops the endpoint under test from running anything but this test's command"
         if [[ "$json" == 1 ]]; then
@@ -676,7 +712,10 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
     trap 'lp_cleanup; rm -f "$CA_ACTIVE_GROUP_FILE"' EXIT
     [[ "$json" == 1 ]] || echo "Testing $target on $h (up to ${CCT_LLM_PROBE_TIMEOUT_SEC:-$LP_TIMEOUT_DEFAULT_SEC}s)..." >&2
     if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then
-        echo "cct llm test: note: CCT_LLM_PROBE_CMD is set, so it runs in place of $LLM_CC_EXECUTABLE, and the run is recorded as unverifiable: it decides nothing." >&2
+        echo "cct llm test: note: CCT_LLM_PROBE_CMD is set, so it runs in place of $exe, and the run is recorded as unverifiable: it decides nothing." >&2
+    fi
+    if [[ "$h" == "$LLM_CX_HARNESS" && "$json" != 1 ]]; then
+        echo "cct llm test: note: $exe runs with --dangerously-bypass-hook-trust, for the guard: any hook enabled in your Codex configuration runs for this test without its trust review." >&2
     fi
     if [[ -n "$LP_HOOKS_OFF" ]]; then
         echo "cct llm test: warning: --without-guard: hooks are off for this test ($LP_HOOKS_OFF), and with them the guard that stops the endpoint under test from running anything but this test's command: your permission rules alone decide what it may run. The test still fails if it asks for more." >&2
@@ -717,7 +756,7 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
             '{catalog: $f, target: $t, llm: $l, binding: $b, harness: $h, outcome: $o, detail: $d,
               matrix: $m, turn_limit: $tl, state: $s, reason: $r, evidence: $e}')"
     else
-        echo "Tested $target on $h: $LLM_CC_LABEL"
+        echo "Tested $target on $h: $LR_PLAN_LABEL"
         echo ""
         printf "%-18s  %s\n" "CAPABILITY" "RESULT"
         jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<< "$LP_MATRIX" | while IFS=$'\t' read -r cap res; do
@@ -802,6 +841,9 @@ case "$cmd" in
         [[ -n "$t" ]] || usage_error test "usage: cct llm test <target> [--harness <h>] [--without-guard] [--json]"
         if [[ " $LC_HARNESSES " != *" $h "* ]]; then
             usage_error test "cct llm test: unknown harness '$h' (one of: ${LC_HARNESSES// /, })"
+        fi
+        if [[ "$wg" == 1 && "$h" != "$LLM_CC_HARNESS" ]]; then
+            usage_error test "cct llm test: --without-guard is for Claude Code, whose hooks a setting can turn off; $h's guard turns hooks on for the test"
         fi
         cmd_test "$t" "$h" "$JSON" "$wg"
         ;;

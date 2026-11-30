@@ -30,8 +30,8 @@
 # the only writer, for the probe.
 #
 # Needs cct-home.sh, cct-endpoint.sh, llm-catalog.sh,
-# llm-adapters/claude-code.sh, llm-resolve.sh and cct-statefile.sh sourced
-# first; jq.
+# llm-adapters/claude-code.sh (and llm-adapters/codex.sh for Codex),
+# llm-resolve.sh and cct-statefile.sh sourced first; jq.
 #
 # bash 3.2 compatible.
 
@@ -101,7 +101,8 @@ lcm_harness_version() {
     local exe out
     LCM_HV=""
     case "$1" in
-        "$LLM_CC_HARNESS") exe="$LLM_CC_EXECUTABLE" ;;
+        "${LLM_CC_HARNESS:-claude-code}") exe="${LLM_CC_EXECUTABLE:-claude}" ;;
+        "${LLM_CX_HARNESS:-codex}") exe="${LLM_CX_EXECUTABLE:-codex}" ;;
         *) return 1 ;;
     esac
     LCM_EXE="$exe"
@@ -111,7 +112,8 @@ lcm_harness_version() {
         return
     fi
     if command -v "$exe" >/dev/null 2>&1; then
-        out=$("$exe" --version 2>/dev/null | head -1) || out=""
+        # The first x.y.z it prints: codex can print a warning first.
+        out=$("$exe" --version 2>/dev/null) || out=""
         if [[ "$out" =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then LCM_HV="${BASH_REMATCH[1]}"; else LCM_HV="unknown"; fi
     fi
     _LCM_HV_FOR="$1"

@@ -196,7 +196,7 @@ viol "llm: an unknown key" "[llms.m] unknown key 'temperature'" 's/^model = "mod
 # ── Bindings ──
 viol "binding: harness is required" "[bindings.own-b] harness is required" '/^\[bindings\.own-b\]/,$ {/^harness/d;}'
 viol "binding: harness outside the set" "harness 'cursor' is not accepted" '/^\[bindings\.own-b\]/,$ s/^harness = "claude-code"/harness = "cursor"/'
-viol "binding: a harness with no launcher yet" "harness 'codex' has no --llm launcher in this version" '/^\[bindings\.own-b\]/,$ s/^harness = "claude-code"/harness = "codex"/'
+viol "binding: a harness with no launcher yet" "harness 'pi' has no --llm launcher in this version" '/^\[bindings\.own-b\]/,$ s/^harness = "claude-code"/harness = "pi"/'
 viol "binding: llm is required" "[bindings.own-b] llm is required" '/^llm = "own"/d'
 viol "binding: an undefined llm" "llm 'ghost' is not defined" 's/^llm = "own"/llm = "ghost"/'
 viol "binding: endpoint is required for an api provider" "endpoint is required: llm 'm' belongs to the api provider 'p'" '/^endpoint = "e"/d'

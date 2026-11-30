@@ -455,6 +455,7 @@ def check_adapters(repo: Path, report: Report, only: str | None) -> None:
     """Delegate. An adapter's own diagnostics are the authority on it."""
     probes = {
         "claude-code": (["claude-code", "help"], "the launcher"),
+        "codex": (["codex-code", "--version"], "the launcher"),
         "pi": (["pi-code", "doctor"], "pi-code doctor"),
     }
     known = sorted(p.name for p in (repo / "adapters").iterdir() if p.is_dir()) if (repo / "adapters").is_dir() else []

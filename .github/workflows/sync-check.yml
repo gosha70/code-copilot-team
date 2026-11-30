@@ -185,6 +185,10 @@ jobs:
 
       - name: LLM compatibility tests
         run: bash tests/test-llm-compat.sh
+      # #400 S6: Codex on the catalog, through codex-code and `cct llm test
+      # --harness codex`, with the mock codex behind the stub gateway.
+      - name: LLM Codex tests
+        run: bash tests/test-llm-codex.sh
 
       # The routing probe (#257 D): its canary, accounting and verdicts, and,
       # through the real command line with the LLM catalog's mock harness and
