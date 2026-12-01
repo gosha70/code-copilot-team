@@ -1074,10 +1074,14 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   far, on 2.1.332: `CLAUDE_CODE_EXTRA_BODY` is cleared on every selected
   launch (it replaced the selected model, with the
   `rejects-dynamic-tools` quirk's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`
-  too); `ANTHROPIC_PROFILE` is cleared on a managed launch, which sets no
-  credential, and kept on an api launch, where it does nothing because
-  a credential is always set; `CLAUDE_CODE_API_BASE_URL` redirected
-  nothing in either and is kept.
+  too; its other fields go with it, and the managed decision is inferred
+  from the api runs); `ANTHROPIC_PROFILE` is kept on both: it does
+  nothing on an api launch, where a credential is always set, and on a
+  managed launch it is one of Claude Code's own sign-in forms, so an
+  inherited profile deciding the session is what a profile is for (review
+  of #563, 2026-12-01); `CLAUDE_CODE_API_BASE_URL` redirected nothing in
+  either and is kept, its managed evidence covering the first connection
+  only.
 
 ## Constraints / What NOT to Build
 

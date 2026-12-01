@@ -206,17 +206,17 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `docs/llm-catalog.md` and the cookbook say which to use. A catalog
   copied from 2.1.0's example keeps the old meaning: its `spark-qwen`
   still reaches the gateway.
-- **A `--llm` launch clears `CLAUDE_CODE_EXTRA_BODY`, and a managed one
-  `ANTHROPIC_PROFILE`.** Claude Code merges `CLAUDE_CODE_EXTRA_BODY` into
-  every request body, so a `model` field in it replaced the model a launch
-  selected, with or without the `rejects-dynamic-tools` quirk. A managed
-  launch sets no credential, so an inherited `ANTHROPIC_PROFILE` sent the
-  session to the profile's own `base_url` and posted its token exchange
-  there. On an `api` endpoint the profile does nothing, since the launch
-  always sets a credential, and it stays; `CLAUDE_CODE_API_BASE_URL`
-  redirected nothing in either kind of launch and stays too. These are the
-  first three of #540's 71 variables, each decided by a run of Claude Code
-  2.1.332 against a stub (`capture-claude-env.sh`). Part of #540.
+- **A `--llm` launch clears `CLAUDE_CODE_EXTRA_BODY`.** Claude Code merges
+  `CLAUDE_CODE_EXTRA_BODY` into every request body, so a `model` field in
+  it replaced the model a launch selected, with or without the
+  `rejects-dynamic-tools` quirk. It is cleared whole: anyone who passed
+  other fields through it, such as a routing or metadata field for their
+  endpoint, loses them on a `--llm` launch, and no binding key sets them
+  yet. `ANTHROPIC_PROFILE` and `CLAUDE_CODE_API_BASE_URL` were tested and
+  stay on both kinds of launch; a profile is one of Claude Code's own
+  sign-in forms. These are the first three of #540's 71 variables, each
+  decided by a run of Claude Code 2.1.332 against a stub
+  (`capture-claude-env.sh`). Part of #540.
 
 ### Fixed
 
