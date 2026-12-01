@@ -412,14 +412,23 @@ _lss_pi_file() {  # <session-id>: Pi's session file for that id
     return 1
 }
 
-# lss_pi_effective_model <session-id>: the model of the session's last reply,
-# or nothing (no session file, no reply). An assistant message that ended in
-# an error or was aborted is not a reply. A line Pi is still writing is
-# skipped.
+# lss_pi_effective_model <session-id> [<forked-from>]: the model of the
+# session's last reply, or nothing (no session file, no reply). An assistant
+# message that ended in an error or was aborted is not a reply. A line Pi is
+# still writing is skipped. A fork's file holds its source's entries first,
+# copied with their ids (the S7 capture, section 12): an entry whose id the
+# source's file holds is not the fork's, and a reply among them does not
+# count. With the source's file gone nothing tells them apart, so nothing
+# counts.
 lss_pi_effective_model() {
-    local f
+    local f src skip="[]"
     f=$(_lss_pi_file "$1") || return 1
-    jq -Rnr '[inputs | fromjson? | select(type == "object" and .type == "message")
+    if [[ -n "${2:-}" ]]; then
+        src=$(_lss_pi_file "$2") || return 1
+        skip=$(jq -Rnc '[inputs | fromjson? | select(type == "object") | .id? | strings] | unique' "$src" 2>/dev/null) || return 1
+    fi
+    jq -Rnr --argjson skip "$skip" '[inputs | fromjson? | select(type == "object" and .type == "message")
+              | select((.id // null) as $i | $i == null or (any($skip[]; . == $i) | not))
               | .message | select(.role == "assistant" and (.stopReason == "stop" or .stopReason == "toolUse" or .stopReason == "length"))
               | .model // empty] | last // empty' "$f" 2>/dev/null | grep . || return 1
 }
@@ -444,7 +453,7 @@ lss_promote() {
     if [[ "$1" == "${LLM_CX_HARNESS:-codex}" ]]; then
         model=$(lss_codex_effective_model "$2" "$(jq -r '.forked_from // ""' <<< "$LSS_STAMP")") || return 1
     elif [[ "$1" == "${LLM_PI_HARNESS:-pi}" ]]; then
-        model=$(lss_pi_effective_model "$2") || return 1
+        model=$(lss_pi_effective_model "$2" "$(jq -r '.forked_from // ""' <<< "$LSS_STAMP")") || return 1
     else
         model=$(lss_effective_model "$project" "$2") || return 1
     fi

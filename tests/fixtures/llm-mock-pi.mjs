@@ -45,8 +45,10 @@
 //   0 either way.
 // - Unless --no-session it writes the session file
 //   <agent dir>/sessions/--<cwd, / as ->--/<time>_<id>.jsonl: a session
-//   record, model_change, and a message record per message; --session-id
-//   names it, and an existing one is appended to.
+//   record, model_change, and a message record per message, each with an
+//   id; --session-id names it, and an existing one is appended to; a
+//   --fork's file names its parent (parentSession) and holds the parent's
+//   entries first, as Pi copies them.
 // With CCT_MOCK_PI_LOG set, each run first appends a JSON line there: its
 // argv, working directory and the names of the variables it was given.
 // `--version` prints "0.83.0". The mock stops after MAX_TURNS, a cap of its
@@ -55,7 +57,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -122,12 +124,26 @@ function sessionStore(agentDir, opts, cwd) {
   const found = readdirSync(dir).find((n) => n.endsWith(`_${id}.jsonl`));
   const path = found ? join(dir, found) : join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}_${id}.jsonl`);
   if (!found) {
-    if (opts["session-id"]) {
+    const parent = opts.fork ? readdirSync(dir).find((n) => n.endsWith(`_${opts.fork}.jsonl`)) : null;
+    if (opts["session-id"] && !parent) {
       process.stderr.write(`Warning: No project session found with id '${id}'; creating a new session with that id.\n`);
     }
-    appendFileSync(path, JSON.stringify({ type: "session", version: 3, id, timestamp: new Date().toISOString(), cwd }) + "\n");
+    const header = { type: "session", version: 3, id, timestamp: new Date().toISOString(), cwd };
+    if (parent) header.parentSession = join(dir, parent);
+    appendFileSync(path, JSON.stringify(header) + "\n");
+    // A fork holds its parent's entries first, ids and times unchanged
+    // (pi-capture.md, section 12).
+    if (parent) {
+      for (const line of readFileSync(join(dir, parent), "utf8").split("\n")) {
+        let rec = null;
+        try { rec = JSON.parse(line); } catch { /* blank or partial */ }
+        if (rec && rec.type !== "session") appendFileSync(path, `${line}\n`);
+      }
+    }
   }
-  return { id, write(rec) { appendFileSync(path, JSON.stringify({ ...rec, timestamp: new Date().toISOString() }) + "\n"); } };
+  return { id, write(rec) {
+    appendFileSync(path, JSON.stringify({ ...rec, id: randomBytes(4).toString("hex"), timestamp: new Date().toISOString() }) + "\n");
+  } };
 }
 
 async function loadExtensions(agentDir, opts) {

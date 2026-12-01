@@ -364,6 +364,16 @@ run launcher "$H" -- --llm pm@pc --allow-unverified --fork "$SID" -p forked
 FID=$(sed -nE 's/^\[pi-code\] session ([0-9a-f-]{36}) \(resume it with .*/\1/p' <<< "$ERR")
 assert_eq "fork: a new session from a stamped one, on another target, with an id the launcher chose" "0|--fork $SID|$FID|$SID|pm@pc" \
     "$RC|$(last_argv | jq -r '.[index("--fork"):index("--fork") + 2] | join(" ")')|$(last_argv | jq -r '.[index("--session-id") + 1]')|$(jq -r .forked_from "$H/.cct/llm-sessions/pi/$FID.json")|$(jq -r '"\(.llm)@\(.binding)"' "$H/.cct/llm-sessions/pi/$FID.json")"
+# A fork's file holds its source's entries first, their ids unchanged
+# (pi-capture.md, section 12): a reply copied from there is not the fork's.
+gateway_stop
+run launcher "$H" -- --llm pm@pc --allow-unverified --fork "$SID" -p "no answer comes"
+F2=$(sed -nE 's/^\[pi-code\] session ([0-9a-f-]{36}) \(resume it with .*/\1/p' <<< "$ERR")
+F2_FILE=$(ls "$H"/.pi/agent/sessions/*/*_"$F2".jsonl 2>/dev/null | head -1)
+run cct "$H" -- llm sessions --harness pi --json
+assert_eq "fork: one that answered is established by its own reply; one whose request failed is not, by the replies it copied" \
+    "established|attempted|copied" \
+    "$(jq -r --arg f "$FID" '.sessions[] | select(.session_id == $f) | .status' <<< "$OUT")|$(jq -r --arg f "$F2" '.sessions[] | select(.session_id == $f) | .status' <<< "$OUT")|$([[ -n "$F2_FILE" && "$(grep -c '"stopReason":"stop"' "$F2_FILE")" -gt 0 ]] && echo copied || echo none)"
 run launcher "$H" -- --continue -p x
 assert_eq "native --continue: runs, with the notice that nothing checks its LLM" "1" "$(grep -c 'this resumes a session Pi picks, with no check of the LLM' <<< "$ERR")"
 
