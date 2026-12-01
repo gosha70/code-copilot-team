@@ -339,6 +339,9 @@ cmd_list() {
     echo ""
     echo "STATE is what a launch gets: supported launches; unverified needs a passing \`cct llm test <target>\` first, or --allow-unverified; the rest are refused. \`cct llm compatibility\` says why."
     echo "Start a session on one:  cct start --llm <target> [path]"
+    if jq -e 'any(.[]; .harness == "codex")' >/dev/null <<< "$jrows"; then
+        echo "On a codex target:       codex-code --llm <target>   (its test: cct llm test <target> --harness codex)"
+    fi
     return 0
 }
 

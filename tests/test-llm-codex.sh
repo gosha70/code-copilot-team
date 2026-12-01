@@ -433,6 +433,11 @@ assert_eq "test: a passed target launches without --allow-unverified" "0|support
     "$RC|$(jq -r '"\(.gate.state) \(.gate.bypassed)"' "$(ls "$PH/.cct/llm-sessions/codex/"launch-*.json | head -1)")"
 run cct "$PH" -- llm test pm@cx --harness codex --without-guard
 assert_eq "test: --without-guard is Claude Code's alone" "2|1" "$RC|$(grep -c 'is for Claude Code' <<< "$ERR")"
+run cct "$PH" -- llm compatibility --harness codex --json
+assert_eq "compatibility: the codex targets, the tested one supported and the rest each saying why" "pm@cx=supported pm@cy=unverified pm@cm=unsupported pm@ck=unsupported own=unsupported lm=unverified" \
+    "$(jq -r '[.targets[] | "\(.target)=\(.state)"] | join(" ")' <<< "$OUT")"
+run cct "$PH" -- llm list
+assert_contains "list: a catalog with codex targets says how to start one" "$OUT" "On a codex target:       codex-code --llm <target>   (its test: cct llm test <target> --harness codex)"
 gateway_stop
 
 PROBE_N=0
