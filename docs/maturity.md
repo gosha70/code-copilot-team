@@ -49,7 +49,7 @@ how that adapter delivers the feature, not how good the adapter is:
 | `codex` | **Enforced** | 7 | 9 | 1 | 3 |
 | `cursor` | Advisory | 0 | 9 | 8 | 3 |
 | `github-copilot` | Advisory | 0 | 9 | 8 | 3 |
-| `pi` | **Enforced** | 8 | 7 | 1 | 4 |
+| `pi` | **Enforced** | 9 | 7 | 0 | 4 |
 | `windsurf` | Advisory | 0 | 5 | 12 | 3 |
 <!-- generated:end enforcement-tiers -->
 

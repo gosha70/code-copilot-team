@@ -434,7 +434,7 @@ features:
     since: v2.1.0
     adapters:
       claude-code: enforced
-      pi: unsupported
+      pi: enforced
       codex: enforced
       cursor: unsupported
       github-copilot: unsupported

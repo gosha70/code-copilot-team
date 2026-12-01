@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# capture-pi.sh — S0 capture of the installed Pi CLI for #400 (FR-22, D11).
+# capture-pi.sh — S0 capture of the installed Pi CLI for #400 (FR-22, D11),
+# with S7's sections (#562): the one-launch extension the owner ruled for on
+# 2026-12-01 (adapters/pi/runtime/llm/provider.js), its output cap, the
+# ambient variables beside it, sessions resumed and forked by the id the
+# launcher chose, and the model Pi records.
 #
 # Runs the installed `pi` headless in a throwaway home against two local
 # stub endpoints (capture-stub.py beside this script) and records what
@@ -7,7 +11,9 @@
 # its agent directory. No real provider, no real credential: the only
 # credentials are planted sentinels, and every run sets PI_OFFLINE=1. The
 # record names the CLI version it ran against, so a newer Pi is
-# re-captured by running this script again.
+# re-captured by running this script again. The probe's guard and turn
+# limit need tool calls, which these stubs never ask for: they are in
+# capture-pi-probe.sh's record.
 #
 # Usage: capture-pi.sh [record.md]   (default: pi-capture.md beside it)
 # Needs: pi, python3, perl (for the per-run time limit).
@@ -16,6 +22,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RECORD="${1:-$HERE/pi-capture.md}"
 STUB="$HERE/capture-stub.py"
+REPO="$(cd "$HERE/../../.." && pwd)"
+EXT="$REPO/adapters/pi/runtime/llm"
 LIMIT="${CAPTURE_TIMEOUT_SEC:-90}"
 
 command -v pi >/dev/null || { echo "pi not found on PATH" >&2; exit 2; }
@@ -93,11 +101,11 @@ run() {
 }
 
 summary() {  # summary <label>
-  python3 - "$W/runs" "$1" "$(dirname "$DOCS")" "$H" "$W" <<'PY'
+  python3 - "$W/runs" "$1" "$(dirname "$DOCS")" "$H" "$W" "$REPO" <<'PY'
 import json, os, sys
-d, label, package, home, work = sys.argv[1:6]
-def scrub(text):  # no local path in the record: the package, the home and the work dir abbreviated
-    return text.replace(package, "<pi package>").replace(home, "~").replace(work, "<work>")
+d, label, package, home, work, repo = sys.argv[1:7]
+def scrub(text):  # no local path in the record: the package, the home, the work dir and this checkout abbreviated
+    return text.replace(package, "<pi package>").replace(home, "~").replace(work, "<work>").replace(repo, "<repo>")
 read = lambda ext: scrub(open(os.path.join(d, f"{label}.{ext}"), encoding="utf-8", errors="replace").read())
 rc = read("rc").strip()
 session, models, text, errors = None, set(), "", []
@@ -129,7 +137,9 @@ for stub in ("A", "B"):
     if not reqs:
         print(f"- stub {stub}: no request")
     for r in reqs:
-        print(f"- stub {stub}: {r['method']} {r['path']} | protocol {r['protocol']} | model {r['model']!r} | auth {r['auth'] or 'none'}")
+        cap = r.get("max_tokens")
+        print(f"- stub {stub}: {r['method']} {r['path']} | protocol {r['protocol']} | model {r['model']!r} | auth {r['auth'] or 'none'}"
+              f" | max_tokens {'none' if cap is None else cap}")
 err = [l.strip() for l in read("err").splitlines() if l.strip()]
 if err:
     print("- stderr: " + " / ".join(err[:3])[:300])
@@ -217,9 +227,141 @@ DIST="$(dirname "$DOCS")/dist"
 WRITES="$(for f in core/settings-manager.js core/auth-storage.js; do
   grep -nE 'writeFileSync\(|renameSync\(|lockSync\(' "$DIST/$f" 2>/dev/null | sed -E "s#^([0-9]+):[[:space:]]*#  - \`$f:\1\`: \`#; s#\$#\`#"; done)"
 
+# ── S7: the one-launch extension (the owner's ruling of 2026-12-01) ──
+# prov <id> <api> <baseUrl> <apiKey, or - for none> [key=<json value> ...]:
+# the CCT_PI_PROVIDER assignment a launch makes for provider.js.
+prov() {
+  python3 - "$@" <<'PY'
+import json, sys
+pid, api, url, key, *more = sys.argv[1:]
+p = {"id": pid, "baseUrl": url, "api": api, "model": "capture-model"}
+if key != "-":
+    p["apiKey"] = key
+for kv in more:
+    k, v = kv.split("=", 1)
+    p[k] = json.loads(v)
+print("CCT_PI_PROVIDER=" + json.dumps(p, separators=(",", ":")))
+PY
+}
+header_line() {  # header_line <label>: the header names stub A saw beyond the transport's, per request
+  python3 - "$W/runs/$1.A" <<'PY'
+import json, sys
+plain = {"accept", "accept-encoding", "accept-language", "connection", "content-length", "content-type", "host",
+         "sec-fetch-mode", "user-agent", "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access"}
+for line in open(sys.argv[1]):
+    if line.strip():
+        r = json.loads(line)
+        rest = [h for h in r["header_names"] if h not in plain and not h.startswith("x-stainless-")]
+        print("- stub A headers beyond the transport's: " + (", ".join(f"`{h}`" for h in rest) or "none"))
+PY
+}
+
+# P9: provider.js on each protocol, and with authHeader.
+run p9chat "$KEY" "$(prov cct-x openai-completions "http://127.0.0.1:$A_PORT/v1" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p9resp "$KEY" "$(prov cct-x openai-responses "http://127.0.0.1:$A_PORT/v1" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p9msg "$KEY" "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p9bearer "$KEY" "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" '$CCT_CAPTURE_KEY' authHeader=true)" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+# No key, and the placeholder key a binding with no credential gets.
+run p9nokey "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" -)" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p9placeholder "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" cct-no-credential)" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+# The user's models.json defining the same id on stub B.
+python3 - "$USER_AGENT/models.json" "$B_PORT" <<'PY'
+import json, sys
+path, port = sys.argv[1], sys.argv[2]
+data = json.load(open(path))
+data["providers"]["cct-x"] = {"baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions",
+                              "apiKey": "$USER_LOCAL_KEY", "models": [{"id": "capture-model"}]}
+json.dump(data, open(path, "w"), indent=2)
+PY
+run p9shadow "$KEY" "$(prov cct-x openai-completions "http://127.0.0.1:$A_PORT/v1" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+cp "$W/user-models.orig.json" "$USER_AGENT/models.json"
+SETTINGS_BEFORE="$(digest "$USER_AGENT/settings.json")"
+# The extension loaded with no CCT_PI_PROVIDER: a launch without --llm.
+run p9native "$KEY" -- -e "$EXT/provider.js" --no-session "say ok"
+P9_MODELS="$( [[ "$(digest "$USER_AGENT/models.json")" == "$(digest "$W/user-models.orig.json")" ]] && echo unchanged || echo CHANGED)"
+P9_SETTINGS="$( [[ "$(digest "$USER_AGENT/settings.json")" == "$SETTINGS_BEFORE" ]] && echo unchanged || echo CHANGED)"
+
+# P10: the output cap. A bare registration with no maxTokens, then provider.js without and with one.
+cat > "$W/bare-provider.js" <<'JS'
+export default function (pi) {
+  const p = JSON.parse(process.env.CCT_PI_PROVIDER);
+  pi.registerProvider(p.id, { baseUrl: p.baseUrl, api: p.api, apiKey: p.apiKey, models: [{ id: p.model, name: p.model,
+    reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] });
+}
+JS
+run p10bare "$KEY" "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" '$CCT_CAPTURE_KEY')" -- \
+  -e "$W/bare-provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p10default "$KEY" "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p10cap "$KEY" "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" '$CCT_CAPTURE_KEY' maxTokens=2000)" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+
+# P11: ambient variables beside the extension's provider: one at a time on
+# Chat Completions, then every one together on each protocol.
+for v in OPENAI_ORG_ID=capture-ambient-org OPENAI_PROJECT_ID=capture-ambient-project OPENAI_ORGANIZATION=capture-ambient-org; do
+  run "p11chat-${v%%=*}" "$KEY" "$v" "$(prov cct-x openai-completions "http://127.0.0.1:$A_PORT/v1" '$CCT_CAPTURE_KEY')" -- \
+    -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+done
+AMBIENT=(OPENAI_API_KEY=capture-ambient-credential OPENAI_BASE_URL=http://127.0.0.1:9/ambient OPENAI_ORG_ID=capture-ambient-org
+  OPENAI_PROJECT_ID=capture-ambient-project OPENAI_ORGANIZATION=capture-ambient-org ANTHROPIC_API_KEY=capture-ambient-credential
+  ANTHROPIC_AUTH_TOKEN=capture-ambient-credential ANTHROPIC_OAUTH_TOKEN=capture-ambient-credential
+  ANTHROPIC_BASE_URL=http://127.0.0.1:9/ambient "ANTHROPIC_CUSTOM_HEADERS=x-capture-ambient: 1")
+run p11all-chat "$KEY" "${AMBIENT[@]}" "$(prov cct-x openai-completions "http://127.0.0.1:$A_PORT/v1" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p11all-resp "$KEY" "${AMBIENT[@]}" "$(prov cct-x openai-responses "http://127.0.0.1:$A_PORT/v1" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+run p11all-msg "$KEY" "${AMBIENT[@]}" "$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+
+# P12: sessions by the launcher's id: new, an exact resume, a prefix,
+# a fork to an id the launcher chose, and a fork with none.
+SA="$W/agent-sessions"
+mkdir -p "$SA"
+S12A="0c0a1e5e-0000-4000-8000-0000000000a1"
+S12B="0c0a1e5e-0000-4000-8000-0000000000a2"
+P12PROV="$(prov cct-x anthropic-messages "http://127.0.0.1:$A_PORT" '$CCT_CAPTURE_KEY')"
+s12() { local label="$1"; shift; run "$label" "$KEY" "PI_CODING_AGENT_DIR=$SA" "$P12PROV" -- -e "$EXT/provider.js" --provider cct-x --model capture-model "$@"; }
+s12 p12new --session-id "$S12A" "say ok"
+s12 p12exact --session "$S12A" "again"
+s12 p12prefix1 --session "${S12A:0:8}" "again"
+s12 p12fork --fork "$S12A" --session-id "$S12B" "forked"
+s12 p12forkonly --fork "$S12A" "forked again"
+s12 p12prefix2 --session "${S12A:0:8}" "again"
+# P13: an endpoint that reports another model than the one asked for: the
+# stub gateway's other-model switch, which reports stub-other-model.
+python3 "$REPO/tests/fixtures/llm-stub-gateway.py" "$W/G.jsonl" "$W/G.port" --switch other-model &
+STUB_PIDS+=("$!")
+disown "$!" 2>/dev/null || true
+for _ in $(seq 1 50); do [[ -s "$W/G.port" ]] && break; sleep 0.1; done
+[[ -s "$W/G.port" ]] || { echo "the stub gateway did not start" >&2; exit 2; }
+run p13 "$KEY" "$(prov cct-x anthropic-messages "http://127.0.0.1:$(cat "$W/G.port")" '$CCT_CAPTURE_KEY')" -- \
+  -e "$EXT/provider.js" --no-session --provider cct-x --model capture-model "say ok"
+P13_REQUESTED="$(python3 -c 'import json,sys; print(", ".join(sorted({json.loads(l)["model"] for l in open(sys.argv[1]) if l.strip()})))' "$W/G.jsonl")"
+P13_SEEN="$(grep -c 'stub-other-model' "$W/runs/p13.out" || true)"
+
+P12_FILES="$(python3 - "$SA" "$H" "$W" <<'PY'
+import glob, json, os, sys
+root, home, work = sys.argv[1:4]
+for f in sorted(glob.glob(os.path.join(root, "sessions", "*", "*.jsonl"))):
+    head = json.loads(open(f).readline())
+    parent = head.get("parentSession")
+    if parent:
+        parent = "`" + os.path.basename(parent) + "`"
+    n = sum(1 for _ in open(f))
+    print(f"- `{os.path.basename(f)}`: {n} records; header id `{head.get('id')}`; parentSession {parent or 'none'}")
+PY
+)"
+
 # ── the record ───────────────────────────────────────────────────────
 {
-  echo "# Capture — Pi CLI for #400 (S0)"
+  echo "# Capture — Pi CLI for #400 (S0, S7)"
   echo
   echo "Generated by \`capture-pi.sh\` on $(date -u +%Y-%m-%d) (UTC) against **pi ${VERSION:-(version unknown)}** ($(uname -sr))."
   echo "Re-run the script to re-capture a newer CLI; this file is its output."
@@ -317,6 +459,59 @@ WRITES="$(for f in core/settings-manager.js core/auth-storage.js; do
   echo "${WRITES:-  - none found}"
   echo
   echo "A \`writeFileSync\` to a path that is a symlink writes the file the link names; a \`renameSync\` onto it would replace the link. \`proper-lockfile\` with \`realpath: false\` takes its lock beside the path as given, so a session run through an overlay locks beside the overlay's link, not beside the user's file."
+  echo
+  echo "## 9. The one-launch extension (S7: the owner's ruling of 2026-12-01)"
+  echo
+  echo "\`pi -e <repo>/adapters/pi/runtime/llm/provider.js --provider cct-x --model capture-model\`, with \`CCT_PI_PROVIDER\` naming the provider as JSON: its id, endpoint, api, model and \`apiKey\` (\`\$CCT_CAPTURE_KEY\`, which Pi reads from that variable). The user's own setup is as above."
+  echo
+  for p in chat resp msg; do
+    case "$p" in chat) api=openai-completions ;; resp) api=openai-responses ;; msg) api=anthropic-messages ;; esac
+    echo "### \`api = \"$api\"\`"; echo; summary "p9$p"; echo
+  done
+  echo "### \`anthropic-messages\` with \`authHeader: true\`"; echo; summary p9bearer; echo
+  echo "### No \`apiKey\`"; echo; summary p9nokey; echo
+  echo "### The placeholder key \`cct-no-credential\`"; echo; summary p9placeholder; echo
+  echo "### The user's \`models.json\` also defining \`cct-x\`, on stub B"; echo; summary p9shadow; echo
+  echo "### The extension loaded with no \`CCT_PI_PROVIDER\` (a launch without \`--llm\`)"; echo; summary p9native; echo
+  echo "- the user's \`models.json\` across these runs (the \`cct-x\` entry above put back): $P9_MODELS; \`settings.json\`: $P9_SETTINGS"
+  echo
+  echo "## 10. The output cap"
+  echo
+  echo "### A registration whose model has no \`maxTokens\`"; echo; summary p10bare; echo
+  echo "### \`provider.js\`, no \`maxTokens\` in \`CCT_PI_PROVIDER\`"; echo; summary p10default; echo
+  echo "### \`provider.js\` with \`maxTokens: 2000\`"; echo; summary p10cap; echo
+  echo "## 11. Ambient variables beside the extension's provider"
+  echo
+  echo "One variable at a time on \`openai-completions\`, then all of them together on each protocol: \`${AMBIENT[*]}\`."
+  echo
+  for v in OPENAI_ORG_ID OPENAI_PROJECT_ID OPENAI_ORGANIZATION; do
+    echo "### \`$v\`, \`openai-completions\`"; echo; summary "p11chat-$v"; header_line "p11chat-$v"; echo
+  done
+  for p in chat resp msg; do
+    case "$p" in chat) api=openai-completions ;; resp) api=openai-responses ;; msg) api=anthropic-messages ;; esac
+    echo "### All of them, \`$api\`"; echo; summary "p11all-$p"; header_line "p11all-$p"; echo
+  done
+  echo "## 12. Sessions by the id the launcher chose"
+  echo
+  echo "Each run loads \`provider.js\` with \`--provider cct-x\`, under its own \`PI_CODING_AGENT_DIR\`."
+  echo
+  echo "### \`--session-id $S12A\`, new"; echo; summary p12new; echo
+  echo "### \`--session $S12A\`"; echo; summary p12exact; echo
+  echo "### \`--session ${S12A:0:8}\`, a prefix only that session has"; echo; summary p12prefix1; echo
+  echo "### \`--fork $S12A --session-id $S12B\`"; echo; summary p12fork; echo
+  echo "### \`--fork $S12A\` alone"; echo; summary p12forkonly; echo
+  echo "### \`--session ${S12A:0:8}\` again, a prefix that two sessions now share"; echo; summary p12prefix2; echo
+  echo "Session files after these runs (\`parentSession\` holds the parent's path; its file name is shown):"
+  echo
+  echo "$P12_FILES"
+  echo
+  echo "## 13. The model Pi records"
+  echo
+  echo "\`provider.js\` on \`anthropic-messages\`, against \`tests/fixtures/llm-stub-gateway.py\` with its \`other-model\` switch: the endpoint answers as \`stub-other-model\`, whatever model it was asked for."
+  echo
+  summary p13
+  echo "- the model each request asked for: \`${P13_REQUESTED:-none}\`"
+  echo "- lines of Pi's output that name \`stub-other-model\`: ${P13_SEEN:-0}"
 } > "$RECORD"
 
 echo "wrote $RECORD (pi ${VERSION:-version unknown})"

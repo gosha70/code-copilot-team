@@ -19,6 +19,7 @@ origin:
     - specs/llm-catalog/origin/2026-11-25-s4-rulings.md
     - specs/llm-catalog/origin/2026-11-26-s3-rulings.md
     - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
+    - specs/llm-catalog/origin/2026-12-01-s7-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -579,7 +580,14 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   neither the model the endpoint reports nor an output cap
   (`verification/codex-capture.md`, sections 4 and 12), so both read
   `not_applicable` for Codex. The table is version 3, and a target tested
-  under version 2 reads `unverified` until tested again.
+  under version 2 reads `unverified` until tested again. *S7 note
+  (2026-12-01), on the owner's ruling of that day
+  (`origin/2026-12-01-s7-rulings.md`):* from S7's capture, the `pi` row
+  does not require `model_identity`: Pi records only the model it was set
+  to, never the one the endpoint reports, so it reads `not_applicable` for
+  Pi; `limit_controls` stays, since a registered model's `maxTokens` reaches
+  the request (`verification/pi-capture.md`, section 10). The table is
+  version 4.
 - **FR-15 Behavioral probe.** `cct llm test <target> --harness <h>`
   is the controlled probe path: it may execute a target that is
   statically supported and available even while its state is
@@ -834,6 +842,16 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   and the effective model is the model of the turn that gave the last
   reply, as Codex records it, since it never records the model the endpoint
   reports.
+  *S7 note (2026-12-01):* Pi creates a session with the id
+  `--session-id <id>` names (`verification/pi-capture.md`, sections 3 and
+  12), so a Pi launch is stamped under the id it chooses, as Claude Code's
+  is (D9), and the id goes ahead of the user's arguments. A fork is
+  `--fork <id> --session-id <new>`, stamped under the new id. The session
+  evidence is Pi's session file, `<agent dir>/sessions/--<cwd>--/<time>_<id>.jsonl`,
+  or under `PI_CODING_AGENT_SESSION_DIR`: an assistant message that ended
+  as a reply (`stop`, `toolUse` or `length`) promotes the stamp, and the
+  effective model is the model Pi records for it, the one it was set to.
+  `--no-session` saves nothing, so it has no stamp.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no
   `--llm`: restore the stamped binding when a stamp exists, else
@@ -886,6 +904,14 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   notice without it, and `fork <id>` is the fork. The arguments are read
   with codex-cli 0.147.0's options that take a value
   (`verification/codex-capture.md`, section 14).
+  *S7 note (2026-12-01):* for Pi an exact id is a full session id after
+  `--session`; `--continue`, `--resume` (the picker), and a `--session` or
+  `--fork` value that is not a full id (Pi completes a prefix itself,
+  section 12) are what Claude Code's `--continue` and picker are, refused
+  with `--llm` and run with the notice without it. `--fork <id>` is the
+  fork. Pi resumes the session `--session-id` names when one has that id
+  (section 4), so a `--session-id` naming a stamped session is a resume by
+  its id; any other is refused with `--llm`.
 - **FR-19 Restored target is re-resolved.** A restored stamp goes
   through the same resolver and compatibility gate as a fresh `--llm`.
   A launch-identity digest that differs from the stamp's (another
@@ -1013,6 +1039,47 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   enumerates them. The slice carries the stamp, exact-id resume and
   native contracts (FR-17–19, FR-27); until it lands a `pi` launch
   with `--llm` refuses with "adapter not implemented".
+  *S7 notes (2026-12-01), on the owner's rulings of that day
+  (`origin/2026-12-01-s7-rulings.md`):* D11 is a one-launch extension.
+  `pi-code` puts `-e <runtime>/llm/provider.js --provider cct-<binding>
+  --model <remote>` (and `--thinking <level>` when the binding sets one)
+  ahead of the user's arguments, and the extension registers the provider
+  from `CCT_PI_PROVIDER`, names and a URL as JSON: the id, `baseUrl`, Pi's
+  `api` (the catalog's `openai-chat` is Pi's `openai-completions`),
+  `apiKey` as `$<credential_env>`, the model, and the llm's `reasoning`,
+  `input` and `context_window`. The extension removes the variable from
+  its process once read. Nothing is written to the agent directory, and
+  a `cct-<binding>` entry in the user's `models.json` does not redirect the
+  launch (`verification/pi-capture.md`, section 9). Pi sends the key as
+  `x-api-key` on Anthropic Messages and as a Bearer token on the OpenAI
+  protocols, so an `x-api-key` endpoint on an OpenAI protocol is
+  `unsupported`, and a Bearer endpoint on Anthropic Messages gets
+  `authHeader: true`, which adds the Bearer token; Pi runs no model
+  without a key, so an endpoint with no credential gets the placeholder
+  `cct-no-credential`; a `managed` provider is `unsupported`. Binding keys:
+  `thinking` (Pi's levels) and `max_output_tokens`, the registered model's
+  `maxTokens`; a registered model has no default, and went out with no cap
+  at all, so the extension gives it Pi's own, 16384 (section 10).
+  Clear-list, under D-S4-env: `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` on
+  the OpenAI protocols, which Pi sends to the endpoint as headers, and
+  nothing else: no built-in provider's credential or base URL variable
+  reaches a registered provider's endpoint (section 11), and
+  `PI_CODING_AGENT_DIR` is the user's agent directory, which the ruling
+  uses as it is. Without `--llm` the launcher passes no extension of the
+  catalog's. The probe (FR-15) for Pi runs `pi -p --mode json
+  --no-session` with the provider extension, the user's own extensions
+  loaded as a launch loads them, and the guard as an extension of CCT's
+  (`llm/guard.js`): it lets the canary's command through Pi's `bash` tool,
+  blocks every other call (an error in its handler blocks the call too),
+  and after four turns in which the endpoint asked for a tool (Pi retries
+  a failed request as a run of its own, whose turns do not count) writes a
+  marker and aborts the run, which the probe records as the turn limit,
+  `unverifiable`. Pi exits 0 when the endpoint fails, so the probe reads
+  the run's last message, whose `stopReason` is `error` and whose
+  `errorMessage` starts with the status in the protocol's wording: `401
+  <body>` on Anthropic Messages, `401: <error>` on Chat Completions, and
+  `OpenAI API error (401): <error>` on Responses
+  (`verification/pi-probe-capture.md`).
 - **FR-23 Kiro.** A managed-model-only launcher `adapters/kiro/bin/
   kiro-code` (slice E): with `--llm`, `--model <llm.model>`; resume by
   `--resume-id`; the provider is `managed` with `credential_mode =
@@ -1253,7 +1320,16 @@ before slice D builds; the approved spec's history stays in git.
   overlay is preferred if it preserves Pi behaviour. The earlier
   "merge a `cct-` key" recommendation was withdrawn: it assumed
   ownership of a key the user may already own. **Deferred to slice
-  D's capture; ruled at that slice's Task 0, not here.**
+  D's capture; ruled at that slice's Task 0, not here.** **Ruled
+  2026-12-01 by the owner, at S7's Task 0: a one-launch extension**
+  (`pi -e`) that registers `cct-<binding>` from names and a URL in the
+  environment, the user's agent directory used as it is. The capture
+  showed the overlay working, but Pi rewrites `auth.json` when it
+  refreshes an OAuth token and locks it beside the path it is given, so
+  an overlay's linked `auth.json` is not locked against a native session;
+  the owned merge writes the user's file. Evidence:
+  `origin/2026-12-01-s7-rulings.md`, `verification/pi-capture.md`
+  (sections 4, 8 and 9); FR-22's S7 notes.
 - **D12 Kiro.** In scope as a managed-model-only launcher (FR-23) in
   slice E, after a capture of the installed CLI; a Kiro rules/hooks
   adapter remains a separate decision. The earlier deferral was

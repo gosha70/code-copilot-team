@@ -37,6 +37,30 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   the model the endpoint reports nor an output cap, so those two
   capabilities are not applicable to it. Part of #400.
 
+- **Pi takes `--llm`.** `pi-code`, installed by `./scripts/setup.sh --pi`,
+  runs `pi` as before, and with `--llm <target>` runs the session on a
+  catalog target, through Anthropic Messages, Chat Completions or Responses.
+  The launch registers the target as a provider for that launch alone, with
+  an extension CCT ships (`-e …/llm/provider.js --provider cct-<binding>
+  --model <model>`, ahead of your arguments), from names and a URL in
+  `CCT_PI_PROVIDER`: Pi reads the key from your own variable, and nothing is
+  written to your Pi agent directory. `cct harness explain pi --llm
+  <target>` prints it. A `pi` binding takes `max_output_tokens` and
+  `thinking`. On an OpenAI protocol the launch removes `OPENAI_ORG_ID` and
+  `OPENAI_PROJECT_ID`, which Pi would send to the endpoint as headers. A
+  launch is refused before Pi runs when the target has not passed a test
+  (unless `--allow-unverified`), when an argument would change the
+  provider, model or key it selects, when Pi would pick the session
+  (`--continue`, `--resume`, a prefix to `--session` or `--fork`), and for
+  a `--session-id` of your own: the launcher chooses the session's id and
+  stamps it, so `pi-code --session <id>` resumes a session on its own
+  target and `--fork <id>` starts a new one on any. `cct llm test <target> --harness
+  pi` runs `pi -p` on the canary with a guard extension that blocks every
+  other tool call and ends the run after four turns that ask for a tool;
+  your own Pi extensions load for that run, as in a launch. Pi records only
+  the model it was set to, so `model_identity` is not applicable to it.
+  Part of #400.
+
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
   how many gaps it measured and skipped, for a missing timestamp and for a
@@ -181,12 +205,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Changed
 
-- **The LLM rule table is version 3: test your targets again.** The table's
+- **The LLM rule table is version 4: test your targets again.** The table's
   `codex` row no longer requires `model_identity` or `limit_controls`, which
-  Codex cannot show, and a changed table changes its version (FR-14). A
-  target whose test passed under version 2 reads `unverified` until `cct llm
-  test <target>` passes again; until then its launch needs
-  `--allow-unverified`. Part of #400.
+  Codex cannot show, its `pi` row no longer requires `model_identity`, which
+  Pi cannot show, and a changed table changes its version (FR-14). A target
+  whose test passed under version 2 reads `unverified` until `cct llm test
+  <target>` passes again; until then its launch needs `--allow-unverified`.
+  Part of #400.
 - **`session-analytics export` applies each project's current settings.** A
   project opted out (`ingest: "off"`) or tightened to a stricter redaction
   mode after its sessions were ingested was exported as stored, planted
