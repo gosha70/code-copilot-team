@@ -58,6 +58,10 @@
 set -euo pipefail
 
 PI_CODE_VERSION="2.1.0"
+# Baked by adapters/pi/setup.sh at install time: the checkout this launcher
+# was installed from, whose libraries `--llm` loads (#400 S7). CCT_REPO_DIR
+# always wins.
+CCT_REPO_DIR_DEFAULT=""
 # Authoritative runtime provenance version (read by `pi-code provenance`). The
 # launcher owns it; a managed install has no package.json, so env is the source.
 export CCT_VERSION="$PI_CODE_VERSION"
@@ -687,6 +691,8 @@ PEER_ENABLED=""      # "" = unset (neither --peer-review nor --peer-review-off)
 PEER_PROVIDER=""
 PEER_SCOPE="both"
 PI_ARGS=()
+LLM_TARGET=""
+LLM_ALLOW_UNVERIFIED=0
 
 # `worktree run` provisions AND launches inside the worktree (one shot).
 if [[ "${1:-}" == "worktree" && "${2:-}" == "run" ]]; then
@@ -802,10 +808,14 @@ while [[ $# -gt 0 ]]; do
     --peer-review-off)    PEER_ENABLED=false; shift ;;
     --peer-review-scope)  PEER_SCOPE="${2:?--peer-review-scope requires code|design|both}"; shift 2 ;;
     --peer-review-scope=*) PEER_SCOPE="${1#*=}"; shift ;;
-    --llm|--llm=*)
-      # #400: refused until the Pi adapter lands (slice S7), never forwarded to pi.
-      err "--llm is not implemented for pi-code yet: the Pi adapter is a later slice of #400 (docs/llm-catalog.md)"
-      exit 3 ;;
+    --llm)
+      if [[ -z "${2:-}" || "${2:0:1}" == "-" ]]; then err "--llm requires a target (cct llm list shows them)"; exit 1; fi
+      LLM_TARGET="$2"; shift 2 ;;
+    --llm=*)
+      LLM_TARGET="${1#*=}"
+      if [[ -z "$LLM_TARGET" ]]; then err "--llm requires a target (cct llm list shows them)"; exit 1; fi
+      shift ;;
+    --allow-unverified) LLM_ALLOW_UNVERIFIED=1; shift ;;
     -*)            PI_ARGS+=("$1"); shift ;;   # unknown option → forward to pi
     *)
       if [[ -z "$PROJECT_PATH" && -d "$1" ]]; then
@@ -854,6 +864,236 @@ if [[ -n "${CCT_LOCKED_PROJECT_PATH:-}" ]]; then
   unset CCT_LOCKED_PROJECT_PATH   # do not leak the internal lock into pi's env
 fi
 
+
+# ── Per-launch LLM selection (#400 FR-22, D11; slice S7, #562) ──────
+# `pi-code --llm <target>` runs this session on a target from the LLM
+# catalog (${CCT_HOME:-~/.cct}/llms.toml; `cct llm list` shows it): the
+# owner ruled on 2026-12-01 that a one-launch extension supplies it, so pi
+# gets `-e <runtime>/llm/provider.js --provider cct-<binding> --model
+# <remote>` ahead of the user's arguments, and the extension registers the
+# provider from CCT_PI_PROVIDER (names and a URL; Pi reads the key from the
+# variable it names). The user's agent directory is used as it is; nothing
+# is written to it. Refused before pi runs (exit 3, with the reason and the
+# way out): a target that is not launchable (FR-12: supported; unverified
+# only with --allow-unverified), an argument that would change the provider,
+# model or key (--provider, --model, --models, --api-key), and a session Pi
+# picks (--continue, --resume, a partial --session id; FR-18). The launcher
+# chooses a new session's id, and a fork's, and stamps it before pi runs
+# (D9, FR-17). Without --llm none of this runs; a session resumed by its id
+# keeps the target its stamp names (FR-18, FR-19).
+LLM_EXIT_REFUSED=3
+LLM_GATE_NOTICE=""
+PI_UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+# pi 0.83.0's options that take a value (`pi --help`): every other option
+# takes none.
+PI_OPTS_VALUE=" --provider --model --api-key --system-prompt --append-system-prompt --mode --session --session-id --fork --session-dir --name -n --models --tools -t --exclude-tools --thinking --extension -e "
+
+llm_refuse() {  # <reason> [<remedy line>...]
+  printf '[pi-code] --llm %s refused: %s\n' "$LLM_TARGET" "$1" >&2
+  shift
+  local line
+  for line in "$@"; do printf '  %s\n' "$line" >&2; done
+  exit "$LLM_EXIT_REFUSED"
+}
+
+llm_repo() {  # -> the checkout whose libraries --llm loads, or nothing
+  local repo="${CCT_REPO_DIR:-$CCT_REPO_DIR_DEFAULT}"
+  if [[ -z "$repo" || ! -f "$repo/scripts/lib/llm-catalog.sh" ]]; then
+    # Fallback: this launcher is a checkout's own copy.
+    repo="$(cd "$(dirname "$SELF_PATH")/../../.." 2>/dev/null && pwd)" || repo=""
+  fi
+  [[ -n "$repo" && -f "$repo/scripts/lib/llm-catalog.sh" ]] || return 1
+  printf '%s\n' "$repo"
+}
+
+llm_load_libs() {  # <repo>
+  local lib
+  # The catalog's libraries are written for `set -e` and not for `set -u`,
+  # as the other launchers run them.
+  set +u
+  for lib in llm-catalog llm-adapters/claude-code llm-adapters/codex llm-adapters/pi llm-resolve cct-statefile llm-compat llm-sessions; do
+    # shellcheck source=/dev/null
+    source "$1/scripts/lib/$lib.sh"
+  done
+}
+
+# pi_classify <pi arguments...>: how the launch starts its session.
+#   PI_SESSION_MODE  new | exact (--session <uuid>) | fork (--fork <uuid>) |
+#                    continue (--continue) | picker (--resume, or --session or
+#                    --fork with a partial id or a path) | given (--session-id)
+#   PI_SESSION_ID    the session a resume or fork names, lower case, and a
+#                    --session-id that is a full id
+#   PI_SESSION_FLAG  the flag as written
+#   PI_NO_SESSION    1 with --no-session
+pi_classify() {
+  local a v given="" gid="" cont="" picker="" fork="" sess=""
+  PI_SESSION_MODE="new" PI_SESSION_ID="" PI_SESSION_FLAG="" PI_NO_SESSION=0
+  while [[ $# -gt 0 ]]; do
+    a="$1"; shift
+    case "$a" in
+      --) break ;;
+      --no-session) PI_NO_SESSION=1 ;;
+      -c|--continue) cont="${cont:-$a}" ;;
+      -r|--resume) picker="${picker:-$a}" ;;
+      --session-id)
+        v="${1:-}"; [[ $# -gt 0 ]] && shift
+        if [[ -z "$given" ]]; then given="$a" gid="$v"; fi ;;
+      --session-id=*) if [[ -z "$given" ]]; then given="--session-id" gid="${a#*=}"; fi ;;
+      --fork|--session)
+        v="${1:-}"; [[ $# -gt 0 ]] && shift
+        if [[ "$a" == --fork ]]; then fork="$v"; else sess="$v"; fi ;;
+      --fork=*) fork="${a#*=}" ;;
+      --session=*) sess="${a#*=}" ;;
+      *) if [[ "$PI_OPTS_VALUE" == *" $a "* && $# -gt 0 ]]; then shift; fi ;;
+    esac
+  done
+  if [[ -n "$given" ]]; then
+    PI_SESSION_MODE="given" PI_SESSION_FLAG="$given"
+    if [[ "$gid" =~ $PI_UUID_RE ]]; then PI_SESSION_ID=$(printf '%s' "$gid" | tr 'A-F' 'a-f'); fi
+  elif [[ -n "$cont" ]]; then PI_SESSION_MODE="continue" PI_SESSION_FLAG="$cont"
+  elif [[ -n "$picker" ]]; then PI_SESSION_MODE="picker" PI_SESSION_FLAG="$picker"
+  elif [[ -n "$fork" ]]; then
+    PI_SESSION_FLAG="--fork"
+    if [[ "$fork" =~ $PI_UUID_RE ]]; then PI_SESSION_MODE="fork" PI_SESSION_ID=$(printf '%s' "$fork" | tr 'A-F' 'a-f'); else PI_SESSION_MODE="picker"; fi
+  elif [[ -n "$sess" ]]; then
+    PI_SESSION_FLAG="--session"
+    if [[ "$sess" =~ $PI_UUID_RE ]]; then PI_SESSION_MODE="exact" PI_SESSION_ID=$(printf '%s' "$sess" | tr 'A-F' 'a-f'); else PI_SESSION_MODE="picker"; fi
+  fi
+  return 0
+}
+
+# Pi resumes the session --session-id names when one has that id, and
+# creates it only when none does (verification/pi-capture.md, sections 3
+# and 4), so a --session-id naming a stamped session is a resume by its id.
+pi_given_is_resume() {  # after pi_classify, with the libraries loaded
+  [[ "$PI_SESSION_MODE" == given && -n "$PI_SESSION_ID" ]] || return 1
+  [[ -e "$(lss_path "$LLM_PI_HARNESS" "$PI_SESSION_ID")" ]]
+}
+
+# FR-12, D7 (S3): the gate, in the environment the session runs in.
+llm_gate() {
+  local rc=0 target="$LR_LLM@$LR_BINDING" h="$LLM_PI_HARNESS"
+  LLM_GATE_NOTICE="" LSS_GATE_BYPASSED=false
+  lcm_state "$h" "$target" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then llm_refuse "the compatibility state of $target cannot be computed: ${LCM_ERR:-unknown}"; fi
+  LSS_GATE_STATE="$LCM_STATE" LSS_GATE_TARGET="$h:$target"
+  case "$LCM_STATE" in
+    supported)
+      if [[ -n "$LCM_TESTED_ON" ]]; then
+        LLM_GATE_NOTICE="it passed its test on $LCM_EXE $LCM_TESTED_ON; $LCM_EXE is now $LCM_HV, which has not been tested: cct llm test $target --harness $h tests it again"
+      fi ;;
+    unverified)
+      if [[ "$LLM_ALLOW_UNVERIFIED" != 1 ]]; then
+        llm_refuse "$target has not passed a test on $h: $LCM_REASON" \
+          "Test it: cct llm test $target --harness $h" \
+          "Or launch it untested: add --allow-unverified."
+      fi
+      LSS_GATE_BYPASSED=true
+      LLM_GATE_NOTICE="untested, launched with --allow-unverified: $LCM_REASON" ;;
+    incompatible)
+      llm_refuse "$target is incompatible with $h: $LCM_REASON" \
+        "--allow-unverified does not apply to it. Fix the endpoint or the binding, then test it again: cct llm test $target --harness $h" ;;
+    *)
+      llm_refuse "$target is $LCM_STATE on $h: $LCM_REASON" ;;
+  esac
+}
+
+# Everything a --llm launch checks before pi runs, then its stamp: sets
+# LLM_LAUNCH_ARGS, the arguments to put ahead of the user's.
+llm_prepare() {
+  local repo catalog rc=0 line remedies=() id
+  repo=$(llm_repo) || llm_refuse "cannot locate the code-copilot-team checkout (scripts/lib/llm-catalog.sh)" \
+    "Set CCT_REPO_DIR to your checkout, or re-run adapters/pi/setup.sh from it."
+  llm_load_libs "$repo"
+  catalog="$(lc_catalog_path)"
+  if [[ ! -e "$catalog" ]]; then
+    llm_refuse "there is no LLM catalog at $catalog" \
+      "Copy shared/templates/llm/llms.toml.example from your checkout there and edit it (docs/llm-catalog.md)."
+  fi
+  lc_validate "$catalog" >/dev/null || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    printf '[pi-code] --llm %s refused: the LLM catalog is not valid (%s)\n' "$LLM_TARGET" "$catalog" >&2
+    { lc_validate "$catalog" || true; } | sed 's/^/  /' >&2
+    exit "$LLM_EXIT_REFUSED"
+  fi
+  if ! lr_resolve "$LLM_PI_HARNESS" "$LLM_TARGET" "$PWD"; then llm_refuse "$LR_REFUSAL"; fi
+  if [[ "$LLM_PI_STATE" != "unverified" ]]; then
+    llm_refuse "$LR_LLM@$LR_BINDING is $LLM_PI_STATE on $LLM_PI_HARNESS: $LLM_PI_REASON"
+  fi
+  if ! llm_pi_conflict ${PI_ARGS[@]+"${PI_ARGS[@]}"}; then
+    llm_refuse "'$LLM_PI_CONFLICT' would change the provider, model or key --llm $LLM_TARGET selects" \
+      "Drop it, or choose another target: cct llm list shows them."
+  fi
+  pi_classify ${PI_ARGS[@]+"${PI_ARGS[@]}"}
+  if pi_given_is_resume; then
+    PI_SESSION_MODE="exact"
+  elif [[ "$PI_SESSION_MODE" == given ]]; then
+    llm_refuse "--session-id is not accepted with --llm: the launcher chooses the session's id and stamps it before pi starts" \
+      "Drop --session-id: the id is printed at start, and pi-code --session <id> resumes the session on its target."
+  fi
+  LSS_MODE="$PI_SESSION_MODE" LSS_RESUME_ID="$PI_SESSION_ID" LSS_CONT_FLAG="$PI_SESSION_FLAG" LSS_LINKED_FLAG="" LSS_ID_GIVEN=0
+  lss_rules "$LLM_PI_HARNESS" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    while IFS= read -r line; do [[ -n "$line" ]] && remedies+=("$line"); done <<< "$LSS_REMEDY"
+    llm_refuse "$LSS_REFUSAL" ${remedies[@]+"${remedies[@]}"}
+  fi
+  if [[ -n "$LSS_NOTICE" ]]; then printf '[pi-code] note: %s\n' "$LSS_NOTICE" >&2; fi
+  llm_gate
+  # The provider extension is the checkout's, as the libraries are.
+  if ! llm_pi_argv "$repo/adapters/pi/runtime"; then llm_refuse "$LLM_PI_REASON"; fi
+  printf '[pi-code] --llm %s: %s%s\n' "$LLM_TARGET" "$LLM_PI_LABEL" "${LLM_GATE_NOTICE:+ ($LLM_GATE_NOTICE)}" >&2
+  LLM_LAUNCH_ARGS=("${LLM_PI_ARGV[@]}")
+  if [[ "$PI_NO_SESSION" == 1 ]]; then
+    printf '[pi-code] --no-session: the session is not saved, so it has no stamp\n' >&2
+  else
+    case "$LSS_MODE" in
+      new|fork)
+        id=$(lss_new_id) || llm_refuse "cannot generate a session id (uuidgen, /proc/sys/kernel/random/uuid or python3 is needed)"
+        if [[ "$LSS_MODE" == fork ]]; then
+          lss_stamp_new "$LLM_PI_HARNESS" "$id" "$LSS_RESUME_ID" || llm_refuse "cannot write the stamp of session $id: $LSS_ERR"
+        else
+          lss_stamp_new "$LLM_PI_HARNESS" "$id" || llm_refuse "cannot write the stamp of session $id: $LSS_ERR"
+        fi
+        LLM_LAUNCH_ARGS+=(--session-id "$id") ;;
+      exact)
+        id="$LSS_RESUME_ID"
+        lss_promote "$LLM_PI_HARNESS" "$id" || true
+        lss_stamp_refresh "$LLM_PI_HARNESS" "$id" || llm_refuse "cannot refresh the stamp of session $id: $LSS_ERR" ;;
+    esac
+    printf '[pi-code] session %s (resume it with pi-code --session %s)\n' "$id" "$id" >&2
+  fi
+  llm_pi_apply
+}
+
+# FR-18 for a launch without --llm: a session resumed by its id
+# (--session <uuid>, or --session-id naming a stamped session) keeps the
+# target its stamp names; one Pi picks gets a one-line notice, only where
+# --llm stamps exist.
+llm_restore_target() {
+  local repo rc=0
+  pi_classify ${PI_ARGS[@]+"${PI_ARGS[@]}"}
+  case "$PI_SESSION_MODE" in exact|continue|picker|given) ;; *) return 0 ;; esac
+  repo=$(llm_repo) || return 0
+  llm_load_libs "$repo"
+  [[ -d "$(lss_dir "$LLM_PI_HARNESS")" ]] || return 0
+  if [[ "$PI_SESSION_MODE" == given ]]; then
+    pi_given_is_resume || return 0
+    PI_SESSION_MODE="exact"
+  fi
+  if [[ "$PI_SESSION_MODE" == exact ]]; then
+    LLM_TARGET="(the target of session $PI_SESSION_ID)"   # names the launch in a refusal until it is read
+    lss_read "$LLM_PI_HARNESS" "$PI_SESSION_ID" || rc=$?
+    case "$rc" in
+      0) LLM_TARGET="$LSS_STAMP_TARGET"
+         printf '[pi-code] session %s was started with --llm %s: resuming it on that target.\n' "$PI_SESSION_ID" "$LLM_TARGET" >&2 ;;
+      1) LLM_TARGET="" ;;
+      *) llm_refuse "$LSS_ERR" ;;
+    esac
+  else
+    printf '[pi-code] note: this resumes a session Pi picks, with no check of the LLM it was started with; resume by id (pi-code --session <session-id>) for that check.\n' >&2
+  fi
+}
+
 # ── Launch ──────────────────────────────────────────────────
 if ! PI_BIN="$(resolve_pi)"; then
   err "upstream pi not found on PATH."
@@ -872,6 +1112,15 @@ if [[ -n "$PROJECT_PATH" ]]; then
   cd "$PROJECT_PATH" || { err "cannot cd to project: $PROJECT_PATH"; exit 66; }
 fi
 
+# --llm, or a resume that restores a stamped session's target (#400 S7).
+LLM_LAUNCH_ARGS=()
+if [[ -z "$LLM_TARGET" ]]; then llm_restore_target; fi
+if [[ -z "$LLM_TARGET" && "$LLM_ALLOW_UNVERIFIED" == 1 ]]; then
+  err "--allow-unverified applies only to a launch with --llm <target>, or to a resume of a session started with one"
+  exit 1
+fi
+if [[ -n "$LLM_TARGET" ]]; then llm_prepare; fi
+
 diag "pi:       $PI_BIN (version ${PV:-unknown})"
 diag "profile:  $PROFILE"
 diag "project:  ${PROJECT_PATH:-$PWD}"
@@ -884,7 +1133,7 @@ if $NO_CCT; then
   warn "--no-cct: starting UNENFORCED pi (no CCT runtime, gates, or policies)."
   # ${a[@]+"${a[@]}"} — bash 3.2 (macOS /bin/bash) treats "${a[@]}" on an
   # empty array as unbound under `set -u`.
-  exec "$PI_BIN" ${PI_ARGS[@]+"${PI_ARGS[@]}"}
+  exec "$PI_BIN" ${LLM_LAUNCH_ARGS[@]+"${LLM_LAUNCH_ARGS[@]}"} ${PI_ARGS[@]+"${PI_ARGS[@]}"}
 fi
 
 if [[ -z "$RUNTIME_ENTRY" ]]; then
@@ -921,4 +1170,4 @@ if [[ "$PEER_ENABLED" == "true" ]]; then
   [[ -n "$PEER_PROVIDER" ]] && export CCT_PEER_PROVIDER="$PEER_PROVIDER"
   export CCT_PEER_REVIEW_SCOPE="$PEER_SCOPE"
 fi
-exec "$PI_BIN" --extension "$RUNTIME_ENTRY" ${PI_ARGS[@]+"${PI_ARGS[@]}"}
+exec "$PI_BIN" --extension "$RUNTIME_ENTRY" ${LLM_LAUNCH_ARGS[@]+"${LLM_LAUNCH_ARGS[@]}"} ${PI_ARGS[@]+"${PI_ARGS[@]}"}

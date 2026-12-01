@@ -58,6 +58,8 @@ source "$SCRIPT_DIR/lib/llm-catalog.sh"
 source "$SCRIPT_DIR/lib/llm-adapters/claude-code.sh"
 # shellcheck source=lib/llm-adapters/codex.sh
 source "$SCRIPT_DIR/lib/llm-adapters/codex.sh"
+# shellcheck source=lib/llm-adapters/pi.sh
+source "$SCRIPT_DIR/lib/llm-adapters/pi.sh"
 # shellcheck source=lib/llm-resolve.sh
 source "$SCRIPT_DIR/lib/llm-resolve.sh"
 # shellcheck source=lib/cct-statefile.sh
@@ -342,6 +344,9 @@ cmd_list() {
     if jq -e 'any(.[]; .harness == "codex")' >/dev/null <<< "$jrows"; then
         echo "On a codex target:       codex-code --llm <target>   (its test: cct llm test <target> --harness codex)"
     fi
+    if jq -e 'any(.[]; .harness == "pi")' >/dev/null <<< "$jrows"; then
+        echo "On a pi target:          pi-code --llm <target>      (its test: cct llm test <target> --harness pi)"
+    fi
     return 0
 }
 
@@ -476,6 +481,9 @@ cmd_explain() {  # <harness> <target> <json> <project-dir>
             echo "  args      after $LR_PLAN_EXE, ahead of yours (a URL by its origin)"
             jq -r '.[]' <<< "$LR_PLAN_ARGV" | paste -d' ' - - | while IFS= read -r line; do echo "    $line"; done
         fi
+        if [[ "$h" == "$LLM_PI_HARNESS" ]]; then
+            echo "  registers $LLM_PI_PROVIDER through $LLM_PI_VAR_PROVIDER: api ${LLM_PI_API:--}, ${LR_ORIGIN:-the endpoint}/…, key ${LLM_PI_KEY:--}$([[ "$LLM_PI_AUTH_HEADER" == true ]] && printf ', also as a Bearer token')"
+        fi
         lr_digests
         echo "  digests   catalog ${LR_DIGEST_CATALOG:0:12}  launch identity ${LR_DIGEST_LAUNCH:0:12}  options ${LR_DIGEST_OPTIONS:0:12}"
     fi
@@ -581,6 +589,7 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     # Codex names its sessions: each launch's stamp is matched to the session
     # it started first (llm-sessions.sh), and the launches still unmatched
     # are listed apart, the ambiguous ones said.
+    if [[ "$h" == "$LLM_PI_HARNESS" ]]; then resume_cmd="pi-code --session <session>"; fi
     if [[ "$h" == "$LLM_CX_HARNESS" ]]; then
         resume_cmd="codex-code resume <session>"
         lss_codex_match
@@ -688,10 +697,14 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
     # could run whatever the user's permission rules allow, as the real binary
     # was seen to. That refuses the test, naming the cause, before anything
     # runs, unless --without-guard asks for an unguarded run. Codex's guard
-    # turns hooks on for its run (llm-probe.sh), so nothing is checked here.
+    # turns hooks on for its run, and Pi's is an extension of CCT's
+    # (llm-probe.sh), so nothing is checked for them here.
     LP_HOOKS_OFF=""
-    exe="$LLM_CC_EXECUTABLE"
-    if [[ "$h" == "$LLM_CX_HARNESS" ]]; then exe="$LLM_CX_EXECUTABLE"; else lp_hooks_off; fi
+    case "$h" in
+        "$LLM_CX_HARNESS") exe="$LLM_CX_EXECUTABLE" ;;
+        "$LLM_PI_HARNESS") exe="$LLM_PI_EXECUTABLE" ;;
+        *) exe="$LLM_CC_EXECUTABLE"; lp_hooks_off ;;
+    esac
     if [[ -n "$LP_HOOKS_OFF" && "$without_guard" != 1 ]]; then
         c="hooks are off for this test ($LP_HOOKS_OFF), and with them the guard that stops the endpoint under test from running anything but this test's command"
         if [[ "$json" == 1 ]]; then

@@ -15,7 +15,7 @@
 #            matched to the session later (below).
 #   PROMOTE  "established", with the effective model, only from the
 #            harness's own evidence: Claude Code's transcript for that id,
-#            Codex's session file (below).
+#            Codex's or Pi's session file (below).
 #   RESUME   the rules FR-18 sets for each way a session is started or
 #            continued, and FR-19's for a restored target, applied before
 #            anything runs.
@@ -96,14 +96,16 @@ lss_rules() {
     fork="--resume $LSS_RESUME_ID --fork-session"
     if [[ "$h" == "${LLM_CX_HARNESS:-codex}" ]]; then
         who="Codex" by_id="resume <session-id>" list="'cct llm sessions --harness codex'" fork="fork $LSS_RESUME_ID"
+    elif [[ "$h" == "${LLM_PI_HARNESS:-pi}" ]]; then
+        who="Pi" by_id="--session <session-id>" list="'cct llm sessions --harness pi'" fork="--fork $LSS_RESUME_ID"
     fi
     case "$LSS_MODE" in
         new) return 0 ;;
         continue|linked|picker)
             case "$LSS_MODE" in
                 continue)
-                    if [[ "$who" == "Codex" ]]; then
-                        LSS_REFUSAL="$LSS_CONT_FLAG takes whichever session Codex picks (its most recent), so the selection would be ignored or switch a session's model"
+                    if [[ "$who" != "Claude Code" ]]; then
+                        LSS_REFUSAL="$LSS_CONT_FLAG takes whichever session $who picks (its most recent), so the selection would be ignored or switch a session's model"
                     else
                         LSS_REFUSAL="$LSS_CONT_FLAG resumes whichever session Claude Code picks (it wins over --resume), so the selection would be ignored or switch a session's model"
                     fi ;;
@@ -366,6 +368,37 @@ lss_codex_match() {
     return 0
 }
 
+# ── Pi: its session file (#562) ──
+# Pi takes the launcher's id (--session-id), so its stamps are keyed by it,
+# as Claude Code's are. The session file is
+# <agent dir>/sessions/--<cwd>--/<time>_<id>.jsonl (PI_CODING_AGENT_DIR, else
+# ~/.pi/agent; PI_CODING_AGENT_SESSION_DIR in place of <agent dir>/sessions).
+# Each message record names the provider and the model Pi was set to, which
+# is the one it records: never the one the endpoint reports.
+
+lss_pi_agent_dir() { printf '%s\n' "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"; }
+
+_lss_pi_file() {  # <session-id>: Pi's session file for that id
+    local root f
+    root="${PI_CODING_AGENT_SESSION_DIR:-$(lss_pi_agent_dir)/sessions}"
+    for f in "$root"/*_"$1".jsonl "$root"/*/*_"$1".jsonl; do
+        if [[ -f "$f" && ! -L "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+    done
+    return 1
+}
+
+# lss_pi_effective_model <session-id>: the model of the session's last reply,
+# or nothing (no session file, no reply). An assistant message that ended in
+# an error or was aborted is not a reply. A line Pi is still writing is
+# skipped.
+lss_pi_effective_model() {
+    local f
+    f=$(_lss_pi_file "$1") || return 1
+    jq -Rnr '[inputs | fromjson? | select(type == "object" and .type == "message")
+              | .message | select(.role == "assistant" and (.stopReason == "stop" or .stopReason == "toolUse" or .stopReason == "length"))
+              | .model // empty] | last // empty' "$f" 2>/dev/null | grep . || return 1
+}
+
 _lss_promote_update() {  # an sf_update command: <model> <time>, the stamp on stdin
     local cur
     cur=$(cat)
@@ -376,7 +409,7 @@ _lss_promote_update() {  # an sf_update command: <model> <time>, the stamp on st
 
 # lss_promote <harness> <session-id>: promote a stamp to "established", with
 # the effective model, when the harness's transcript for that id has an
-# assistant message (Codex: its session file has a reply). 0 promoted or
+# assistant message (Codex, Pi: its session file has a reply). 0 promoted or
 # already established; 1 no evidence yet.
 lss_promote() {
     local rc=0 project model
@@ -385,6 +418,8 @@ lss_promote() {
     project=$(jq -r '.project // ""' <<< "$LSS_STAMP")
     if [[ "$1" == "${LLM_CX_HARNESS:-codex}" ]]; then
         model=$(lss_codex_effective_model "$2") || return 1
+    elif [[ "$1" == "${LLM_PI_HARNESS:-pi}" ]]; then
+        model=$(lss_pi_effective_model "$2") || return 1
     else
         model=$(lss_effective_model "$project" "$2") || return 1
     fi

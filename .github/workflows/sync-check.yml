@@ -189,6 +189,10 @@ jobs:
       # --harness codex`, with the mock codex behind the stub gateway.
       - name: LLM Codex tests
         run: bash tests/test-llm-codex.sh
+      # #400 S7: Pi on the catalog, through pi-code and `cct llm test --harness
+      # pi`, with the mock pi (a Node script) behind the stub gateway.
+      - name: LLM Pi tests
+        run: bash tests/test-llm-pi.sh
 
       # The routing probe (#257 D): its canary, accounting and verdicts, and,
       # through the real command line with the LLM catalog's mock harness and

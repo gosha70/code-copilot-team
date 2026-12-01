@@ -8,12 +8,13 @@
 //   discovers in <agent dir>/extensions (unless --no-extensions): the
 //   extension's default export gets an API with registerProvider(id, config)
 //   and on(event, handler). A registered provider wins over a `models.json`
-//   one of the same id.
+//   one of the same id. A TypeScript extension (`.ts`, as pi-code's CCT
+//   runtime is) is not loaded: Node runs no TypeScript on its own.
 // - `--provider <id> --model <id>` (else settings.json's defaults) picks the
 //   provider and model; an unknown provider is `Error: Unknown provider
 //   "<id>". ...`, exit 1. A key is the provider's apiKey with $VAR and
 //   ${VAR} read from the environment ($$ a literal $), or --api-key; none is
-//   "No API key found for the selected model.", exit 1.
+//   "No API key found for <provider>.", exit 1 (pi-capture.md, section 9).
 // - It sends the turn to the provider's api: anthropic-messages (POST
 //   <baseUrl>/v1/messages, the key as x-api-key, plus Authorization: Bearer
 //   with authHeader), openai-responses (<baseUrl>/responses) or
@@ -27,14 +28,21 @@
 // - Before each turn it runs the turn_start handlers, whose ctx.abort() ends
 //   the run ("Request aborted"); before each tool call the tool_call
 //   handlers, whose {block: true, reason} or error blocks it (its result is
-//   the reason, isError true); an unblocked bash call runs in its working
-//   directory.
+//   the reason, isError true), and an unblocked bash call runs in its
+//   working directory; after each turn the turn_end handlers, with the
+//   turn's message and toolResults.
 // - `-p --mode json` prints Pi's events (session, agent_start, turn_start,
 //   message_start/update/end, tool_execution_start/end, turn_end,
-//   agent_end, agent_settled). An HTTP error ends the run with an assistant
-//   message whose stopReason is "error" and errorMessage "<status> <body>";
-//   a reply that does not stream is retried three times, then ends the same
-//   way. Pi exits 0 either way.
+//   agent_end, auto_retry_start/end, agent_settled). An HTTP error ends the
+//   run with an assistant message whose stopReason is "error" and whose
+//   errorMessage starts with the status, worded by the api: "<status>
+//   <body>" (anthropic-messages), "<status>: <error>" (openai-completions),
+//   "OpenAI API error (<status>): <error>" (openai-responses), the body's
+//   JSON compact and <error> its `error` object. A 5xx, and a reply that
+//   does not stream, are retried three times, each retry a new agent run
+//   (agent_end, auto_retry_start, agent_start, turn_start), with no delay of
+//   Pi's own backoff, then end the same way (pi-probe-capture.md). Pi exits
+//   0 either way.
 // - Unless --no-session it writes the session file
 //   <agent dir>/sessions/--<cwd, / as ->--/<time>_<id>.jsonl: a session
 //   record, model_change, and a message record per message; --session-id
@@ -54,13 +62,13 @@ import { pathToFileURL } from "node:url";
 
 const VERSION = "0.83.0";
 const MAX_TURNS = 50;
-const STREAM_RETRIES = 3;
+const RETRIES = 3;
 const SHELL_TOOL = "bash";
 const DEFAULT_THINKING = "medium";
 const ANTHROPIC_THINKING_BUDGET = 1024;
 const TOOL_TIMEOUT_MS = 60000;
 const CRASH_STATUS = 139;
-const NO_KEY = "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key.";
+const noKey = (id) => `No API key found for ${id}.\n\nUse /login to log into a provider via OAuth or API key. See:\ndocs/providers.md`;
 const VALUED = new Set(["-e", "--extension", "--provider", "--model", "--session-id", "--session", "--fork",
   "--session-dir", "--name", "-n", "--mode", "--system-prompt", "--append-system-prompt", "--thinking",
   "--api-key", "--tools", "-t", "--models", "--exclude-tools"]);
@@ -135,7 +143,7 @@ async function loadExtensions(agentDir, opts) {
   if (!opts["no-extensions"] && existsSync(discovered)) {
     for (const n of readdirSync(discovered).sort()) if (/\.m?js$/.test(n)) paths.push(join(discovered, n));
   }
-  paths.push(...opts.ext);
+  paths.push(...opts.ext.filter((p) => !p.endsWith(".ts")));
   for (const p of paths) {
     const mod = await import(pathToFileURL(resolve(p)).href);
     await mod.default(api);
@@ -185,9 +193,10 @@ async function sse(res) {
   return out;
 }
 
-// The streamed reply as {thinking, text, calls: [{id, name, input}], done}.
+// The streamed reply as {thinking, text, calls: [{id, name, input}], done,
+// output}: output is the output tokens the endpoint reported.
 function readReply(api, events) {
-  const r = { thinking: "", text: "", calls: [], done: false };
+  const r = { thinking: "", text: "", calls: [], done: false, output: 0 };
   if (api === "anthropic-messages") {
     const blocks = [];
     for (const e of events) {
@@ -197,7 +206,10 @@ function readReply(api, events) {
         if (e.delta.type === "text_delta") b.text = (b.text || "") + e.delta.text;
         if (e.delta.type === "thinking_delta") b.thinking = (b.thinking || "") + e.delta.thinking;
         if (e.delta.type === "input_json_delta") b.json += e.delta.partial_json;
-      } else if (e.type === "message_delta" && e.delta.stop_reason) r.done = true;
+      } else if (e.type === "message_delta") {
+        if (e.delta.stop_reason) r.done = true;
+        if (e.usage && typeof e.usage.output_tokens === "number") r.output = e.usage.output_tokens;
+      }
     }
     for (const b of blocks.filter(Boolean)) {
       if (b.type === "text") r.text += b.text || "";
@@ -210,6 +222,7 @@ function readReply(api, events) {
     const done = events.find((e) => e.type === "response.completed");
     if (!done) return r;
     r.done = true;
+    r.output = (done.response.usage || {}).output_tokens || 0;
     for (const item of done.response.output || []) {
       if (item.type === "message") r.text += (item.content || []).map((c) => c.text || "").join("");
       if (item.type === "reasoning") r.thinking += (item.summary || []).map((s) => s.text || "").join("");
@@ -230,9 +243,20 @@ function readReply(api, events) {
       if (t.function?.arguments) c.args += t.function.arguments;
     }
     if (choice.finish_reason) r.done = true;
+    if (e.usage && typeof e.usage.completion_tokens === "number") r.output = e.usage.completion_tokens;
   }
   r.calls = calls.filter(Boolean).map((c) => ({ id: c.id, name: c.name, input: JSON.parse(c.args || "{}") }));
   return r;
+}
+
+// The errorMessage Pi gives an HTTP error, as the S7 capture records it.
+function httpError(api, status, raw) {
+  let body = null;
+  try { body = JSON.parse(raw); } catch { /* not JSON: as it came */ }
+  if (api === "anthropic-messages") return `${status} ${body === null ? raw : JSON.stringify(body)}`;
+  const inner = body !== null && typeof body === "object" && body.error !== undefined ? body.error : body;
+  const text = inner === null ? raw : JSON.stringify(inner);
+  return api === "openai-responses" ? `OpenAI API error (${status}): ${text}` : `${status}: ${text}`;
 }
 
 function streamError(api) {
@@ -270,7 +294,7 @@ async function main() {
   const store = sessionStore(agentDir, opts, cwd);
   emit(json, { type: "session", version: 3, id: store.id || randomUUID(), timestamp: new Date().toISOString(), cwd });
   if (!key) {
-    process.stderr.write(`${NO_KEY}\n`);
+    process.stderr.write(`${noKey(providerId)}\n`);
     return 1;
   }
   store.write({ type: "model_change", provider: providerId, modelId });
@@ -291,54 +315,73 @@ async function main() {
   emit(json, { type: "agent_start" });
   store.write({ type: "message", message: { role: "user", content: [{ type: "text", text: prompt }] } });
   let aborted = false;
+  let retries = 0;
+  let retrying = false;
+  const ctx = { abort() { aborted = true; } };
+  const turnEnd = async (message, toolResults) => {
+    emit(json, { type: "turn_end" });
+    for (const h of handlers.turn_end || []) await h({ type: "turn_end", message, toolResults }, ctx);
+  };
   for (let turn = 0; turn < MAX_TURNS; turn++) {
+    if (retrying) {
+      emit(json, { type: "auto_retry_start" });
+      emit(json, { type: "agent_start" });
+      retrying = false;
+    }
     emit(json, { type: "turn_start" });
-    const ctx = { abort() { aborted = true; } };
-    for (const h of handlers.turn_start || []) await h({ type: "turn_start" }, ctx);
+    for (const h of handlers.turn_start || []) await h({ type: "turn_start", turnIndex: turn }, ctx);
     const assistant = { role: "assistant", api: provider.api, provider: providerId, model: model.id, content: [] };
     if (aborted) {
-      emit(json, { type: "message_end", message: { ...assistant, stopReason: "aborted", errorMessage: "Request aborted" } });
-      emit(json, { type: "turn_end" });
+      const msg = { ...assistant, stopReason: "aborted", errorMessage: "Request aborted" };
+      emit(json, { type: "message_end", message: msg });
+      await turnEnd(msg, []);
       break;
     }
     let reply = null;
     let failure = "";
-    for (let attempt = 0; attempt <= STREAM_RETRIES; attempt++) {
-      const req = requestFor(provider, model, opts, history, system, key);
-      let res;
-      try {
-        res = await fetch(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body) });
-      } catch (err) {
-        failure = String(err.message || err);
-        break;
-      }
-      if (!res.ok) {
-        // Pi reports a JSON body as it re-serializes it, compact.
-        const raw = await res.text();
-        let body = raw;
-        try { body = JSON.stringify(JSON.parse(raw)); } catch { /* not JSON: as it came */ }
-        failure = `${res.status} ${body}`;
-        break;
-      }
+    let retryable = false;
+    const req = requestFor(provider, model, opts, history, system, key);
+    let res = null;
+    try {
+      res = await fetch(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body) });
+    } catch (err) {
+      failure = String(err.message || err);
+    }
+    if (res && !res.ok) {
+      failure = httpError(provider.api, res.status, await res.text());
+      retryable = res.status >= 500;
+    } else if (res) {
       const events = (res.headers.get("content-type") || "").startsWith("text/event-stream") ? await sse(res) : [];
       if (!events.length) await res.text().catch(() => "");
       const r = readReply(provider.api, events);
-      if (r.done) { reply = r; break; }
-      failure = streamError(provider.api);
-      if (attempt < STREAM_RETRIES) emit(json, { type: "auto_retry_start" });
+      if (r.done) {
+        reply = r;
+      } else {
+        failure = streamError(provider.api);
+        retryable = true;
+      }
     }
     if (!reply) {
       const msg = { ...assistant, stopReason: "error", errorMessage: failure };
       emit(json, { type: "message_start", message: msg });
       emit(json, { type: "message_end", message: msg });
       store.write({ type: "message", message: msg });
-      emit(json, { type: "turn_end" });
+      await turnEnd(msg, []);
+      if (retryable && retries < RETRIES) {
+        // Pi retries the request as a new agent run of its own.
+        emit(json, { type: "agent_end" });
+        retries += 1;
+        retrying = true;
+        turn -= 1;
+        continue;
+      }
       break;
     }
     if (reply.thinking) assistant.content.push({ type: "thinking", thinking: reply.thinking });
     if (reply.text) assistant.content.push({ type: "text", text: reply.text });
     for (const c of reply.calls) assistant.content.push({ type: "toolCall", id: c.id, name: c.name, arguments: c.input });
     assistant.stopReason = reply.calls.length ? "toolUse" : "stop";
+    assistant.usage = { input: 10, output: reply.output, cacheRead: 0, cacheWrite: 0, totalTokens: 10 + reply.output };
     emit(json, { type: "message_start", message: { ...assistant, content: [], stopReason: "pending" } });
     emit(json, { type: "message_update", assistantMessageEvent: { type: reply.calls.length ? "toolcall_end" : "text_end" } });
     emit(json, { type: "message_end", message: assistant });
@@ -377,7 +420,7 @@ async function main() {
       emit(json, { type: "message_start", message: toolResult });
       emit(json, { type: "message_end", message: toolResult });
       store.write({ type: "message", message: toolResult });
-      results.push({ id: c.id, text, call: c });
+      results.push({ id: c.id, text, call: c, isError });
     }
     history.push({
       anthropic: turnAnthropic,
@@ -398,10 +441,12 @@ async function main() {
         chat: [],
       });
     }
-    emit(json, { type: "turn_end" });
+    await turnEnd(assistant, results.map((r) => ({ toolCallId: r.id, toolName: r.call.name, isError: r.isError,
+      content: [{ type: "text", text: r.text }] })));
     if (!reply.calls.length) break;
   }
   emit(json, { type: "agent_end" });
+  if (retries > 0) emit(json, { type: "auto_retry_end" });
   emit(json, { type: "agent_settled" });
   if (process.env.CCT_PROBE_MOCK_PI_CRASH === "1") process.exit(CRASH_STATUS);   // the status a shell reports for a SIGSEGV death; no signal is raised
   return 0;

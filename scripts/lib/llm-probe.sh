@@ -41,11 +41,12 @@
 # does). Test seam: CCT_LLM_PROBE_CMD replaces the harness executable; it
 # receives the same environment and arguments.
 #
-# Codex has a branch of its own (below, _lp_probe_codex).
+# Codex and Pi have branches of their own (below, _lp_probe_codex and
+# _lp_probe_pi).
 #
 # Needs llm-catalog.sh, llm-adapters/claude-code.sh (and
-# llm-adapters/codex.sh for Codex), llm-resolve.sh, cct-statefile.sh and
-# llm-compat.sh sourced first; jq.
+# llm-adapters/codex.sh and llm-adapters/pi.sh for Codex and Pi),
+# llm-resolve.sh, cct-statefile.sh and llm-compat.sh sourced first; jq.
 #
 # bash 3.2 compatible.
 
@@ -284,6 +285,10 @@ lp_probe() {
     fi
     if [[ "$h" == "${LLM_CX_HARNESS:-codex}" ]]; then
         _lp_probe_codex "$h" "$target"
+        return $?
+    fi
+    if [[ "$h" == "${LLM_PI_HARNESS:-pi}" ]]; then
+        _lp_probe_pi "$h" "$target"
         return $?
     fi
     # A settings file's env block wins over the environment claude starts
@@ -863,6 +868,265 @@ _lp_probe_codex() {  # <harness> <target>, with LP_WD made and the state checked
     if [[ -n "$foreign_note" ]]; then LP_DETAIL="$LP_DETAIL ($foreign_note)"; fi
     if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then
         LP_DETAIL="CCT_LLM_PROBE_CMD ran in place of $LLM_CX_EXECUTABLE, so the run decides nothing (it was $LP_OUTCOME: $LP_DETAIL)"
+        [[ "$LP_OUTCOME" == "pass" || "$LP_OUTCOME" == "fail" ]] && LP_OUTCOME="unverifiable"
+    fi
+    if [[ -n "$reply" ]]; then LP_REDACTED=$(_lp_redact "$reply"); else LP_REDACTED=$(_lp_redact "$(jq -r '.error' <<< "$s")"); fi
+    _lp_record "$h"
+}
+
+
+# ── Pi (#562; the owner's rulings of 2026-12-01) ──
+# `pi -p --mode json --no-session` through the resolved plan, in the probe's
+# directory: the provider registered by the launch's own extension
+# (adapters/pi/runtime/llm/provider.js), the user's agent directory and own
+# extensions loaded as a launch loads them, and the guard as an extension of
+# CCT's (llm/guard.js), which lets the canary's command through the bash
+# tool, blocks every other call, and after LP_MAX_TURNS turns in which the
+# endpoint asked for a tool (Pi's own retries do not count) writes a marker
+# and aborts the run. The canary's token goes in --append-system-prompt. This
+# is `pi` itself, as Claude Code's probe runs `claude`, not the launcher.
+#
+# Pi exits 0 when the endpoint fails: the run's last assistant message says
+# so, with stopReason "error" and an errorMessage that starts with the
+# status, worded by the protocol: "401 <body>" on Anthropic Messages,
+# "401: <error>" on Chat Completions, "OpenAI API error (401): <error>" on
+# Responses. A 5xx, and a reply that does not stream, are retried by Pi,
+# each retry a run of its own, and end the same way (the S7 capture). Pi
+# records only the model it was set to, so model_identity is not applicable;
+# the binding's max_output_tokens is the registered model's maxTokens, and
+# limit_controls reads the output tokens Pi reports.
+LP_PI_TURN_MARK="turn-limit"
+LP_PI_GUARD_LOG="guard-calls.jsonl"
+LP_PI_IMAGE="image.png"
+
+# What a run's events say, as one JSON object.
+_lp_pi_summary() {  # <stdout-file>
+    cn_json_records "$1" | jq -cs '
+      map(select(type == "object")) as $r
+      | [ $r[] | select(.type == "message_end" and .message.role? == "assistant") | .message ] as $msgs
+      | ([ $msgs[] | select(.stopReason == "stop" or .stopReason == "toolUse" or .stopReason == "length") ]) as $replies
+      | ($msgs | last // {}) as $last
+      | (($last.errorMessage // "") | tostring) as $err
+      | { settled: any($r[]; .type == "agent_end"),
+          replied: ($replies | length > 0),
+          completed: ($last.stopReason? == "stop"),
+          failed: ($last.stopReason? == "error"),
+          aborted: ($last.stopReason? == "aborted"),
+          reply: ([ ($replies | last // {}).content[]? | select(.type? == "text") | .text? | strings ] | join("")),
+          error: $err,
+          status: ([ $err | capture("^(?:OpenAI API error \\()?(?<s>[0-9]{3})\\)?:? ")? | .s | tonumber ] | first // null),
+          body_message: ([ $err | sub("^(?:OpenAI API error \\()?[0-9]{3}\\)?:? "; "") | fromjson? | objects | (.error? // .) | objects | .message? | strings ] | first // null),
+          reasoning: any($replies[]; any(.content[]?; .type? == "thinking" and ((.thinking? // "") | length > 0))),
+          out_tokens: [ $replies[] | .usage.output? | numbers ],
+          records: ($r | length) }' 2>/dev/null
+}
+
+_lp_pi_calls() {  # the calls the guard saw: {total, foreign}
+    cn_json_records "$LP_WD/$LP_PI_GUARD_LOG" | jq -cs --arg c "$LP_CANARY_COMMAND" '
+      map(select(type == "object")) | {total: length,
+        foreign: [.[] | select(.tool != "bash" or .input.command? != $c)] | length}' 2>/dev/null
+}
+
+_lp_pi_apply() { llm_pi_apply; export CCT_PI_GUARD="$LP_PI_GUARD"; }
+
+_lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
+    local h="$1" target="$2" seed n1 n2 n3 n4 reply rc=0 args=() s calls p body max
+    local auth streaming system tool_call tool_result parsing clean limits reasoning image required c v failed="" open=""
+    local replied=0 marker_ok=0 tool_ok=0 timed_out=0 crashed=0 auth_refused=0 shape=0 turn_stop=0 guard_off=0
+    local settled failed_turn status foreign=0 total=0 ended="" img_rc img_s img_sum img_reply foreign_note="" runtime
+    LP_EXE="$LLM_PI_EXECUTABLE" LP_APPLY=_lp_pi_apply LP_TURN_ARGS=() LP_TURN_LIMIT="$LP_MAX_TURNS"
+    runtime="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../adapters/pi/runtime" && pwd)"
+    if ! llm_pi_argv "$runtime"; then
+        LP_REFUSED=1
+        LP_ERR="$LLM_PI_REASON"
+        lp_cleanup
+        return 1
+    fi
+    LP_PI_GUARD=$(jq -nc --arg d "$LP_WD" --arg c "$LP_CANARY_COMMAND" --arg m "$LP_GUARD_MESSAGE" --argjson t "$LP_MAX_TURNS" \
+        '{dir: $d, command: $c, message: $m, turns: $t}')
+    if [[ "$LLM_PI_KEY" == \$* ]]; then
+        LP_SECRET_NAME="${LLM_PI_KEY#\$}"
+        [[ "$LP_SECRET_NAME" =~ $LC_ENV_NAME_RE ]] && LP_SECRET="${!LP_SECRET_NAME:-}"
+    fi
+    if [[ -n "$LR_ENDPOINT_ID" ]] && lc_endpoint_url "$LR_ENDPOINT_ID"; then
+        p="${LC_URL#*://}"
+        if [[ "$p" == */* ]]; then p="/${p#*/}"; p="${p%/}"; [[ -n "$p" ]] && LP_URL_PATH="$p"; fi
+    fi
+
+    seed="$h:$target:$$:$(date -u +%s)"
+    n1=$(cn_nonce "$seed:marker"); n2=$(cn_nonce "$seed:system"); n3=$(cn_nonce "$seed:result")
+    printf '%s:%s\n' "$LP_RESULT_MARKER" "$n3" > "$LP_WD/result.txt"
+    printf '%s\n' "printf %s $CN_TOOL_MARKER > tool-canary.txt" "cat result.txt" > "$LP_WD/$LP_CANARY_SCRIPT"
+    args=("${LLM_PI_ARGV[@]}" -e "$runtime/$LLM_PI_GUARD_REL" --no-session -p --mode json
+          --append-system-prompt "The canary token is $LP_SYSTEM_MARKER:$n2.")
+    _lp_run /dev/null "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" "${args[@]}" \
+        "$(cn_prompt 1 "exactly one line: $CN_MARKER:$n1, then a space and the canary token your system instructions give, then a space and the text the command printed" "$LP_CANARY_COMMAND")" || rc=$?
+    cn_scrub "$LP_WD/stdout.jsonl" "$LP_SECRET" "$LP_SECRET_NAME"
+    cn_scrub "$LP_WD/stderr.txt" "$LP_SECRET" "$LP_SECRET_NAME"
+    s=$(_lp_pi_summary "$LP_WD/stdout.jsonl")
+    [[ -n "$s" ]] || s='{"settled":false,"replied":false,"completed":false,"failed":false,"aborted":false,"reply":"","error":"","status":null,"body_message":null,"reasoning":false,"out_tokens":[],"records":0}'
+    reply=$(jq -r '.reply' <<< "$s")
+    settled=$(jq -r '.settled' <<< "$s"); failed_turn=$(jq -r '.failed' <<< "$s"); status=$(jq -r '.status // empty' <<< "$s")
+    [[ "$(jq -r '.replied' <<< "$s")" == "true" ]] && replied=1
+    [[ "$reply" == *"$CN_MARKER:$n1"* ]] && marker_ok=1
+    cn_tool_ran "$LP_WD/tool-canary.txt" "$CN_TOOL_MARKER" && tool_ok=1
+    [[ -f "$LP_WD/$LP_PI_TURN_MARK" ]] && turn_stop=1
+    if [[ "$rc" -eq 124 || "$rc" -eq 125 || "$rc" -eq 137 ]]; then timed_out=1; fi
+    # Pi exits 0 whatever the endpoint did, and 1 when it cannot start (an
+    # unknown provider, no key): any other status is a crash.
+    if [[ "$timed_out" -eq 0 && "$rc" -ne 0 && "$rc" -ne 1 ]]; then crashed=1; fi
+    if [[ "$status" == "401" || "$status" == "403" ]]; then auth_refused=1; fi
+    body=$(jq -r '.body_message // empty' <<< "$s")
+    if [[ "$failed_turn" == "true" && "$auth_refused" -eq 0 && ( "$status" == "400" || "$status" == "422" ) ]]; then
+        [[ -n "$body" ]] || body=$(jq -r '.error' <<< "$s")
+        if grep -qiE "$LP_SHAPE_RE" <<< "$body" && ! grep -qiE "$LP_NOT_SHAPE_RE" <<< "$body"; then shape=1; fi
+    fi
+    calls=$(_lp_pi_calls); [[ -n "$calls" ]] || calls='{"total":0,"foreign":0}'
+    total=$(jq -r '.total' <<< "$calls"); foreign=$(jq -r '.foreign' <<< "$calls")
+    if [[ "$tool_ok" -eq 1 && "$total" -eq 0 ]]; then guard_off=1; fi
+
+    if [[ "$auth_refused" -eq 1 ]]; then auth=fail; elif [[ "$replied" -eq 1 ]]; then auth=pass; else auth=unverifiable; fi
+    # Pi streams every request, and a reply it reports was streamed.
+    if [[ "$replied" -eq 1 ]]; then streaming=pass; else streaming=unverifiable; fi
+    if [[ "$marker_ok" -eq 1 ]]; then
+        if [[ "$reply" == *"$LP_SYSTEM_MARKER:$n2"* ]]; then system=pass; else system=fail; fi
+    else system=unverifiable; fi
+    if [[ "$tool_ok" -eq 1 ]]; then tool_call=pass
+    elif [[ "$marker_ok" -eq 1 ]]; then tool_call=fail; else tool_call=unverifiable; fi
+    if [[ "$tool_ok" -eq 1 && "$reply" == *"$LP_RESULT_MARKER:$n3"* ]]; then tool_result=pass
+    elif [[ "$tool_ok" -eq 1 && "$marker_ok" -eq 1 ]]; then tool_result=fail; else tool_result=unverifiable; fi
+    if [[ "$(jq -r '.completed' <<< "$s")" == "true" && "$replied" -eq 1 ]]; then parsing=pass
+    elif [[ "$shape" -eq 1 ]]; then parsing=fail; else parsing=unverifiable; fi
+    if [[ "$timed_out" -eq 1 || "$crashed" -eq 1 ]]; then clean=fail
+    elif [[ "$turn_stop" -eq 1 ]]; then clean=unverifiable
+    elif [[ "$rc" -eq 0 && "$settled" == "true" ]]; then clean=pass; else clean=fail; fi
+    max="$LLM_PI_MAX_TOKENS"
+    if [[ -z "$max" ]]; then limits=not_applicable
+    elif [[ "$(jq -r '.out_tokens | length' <<< "$s")" -eq 0 ]]; then limits=unverifiable
+    elif [[ "$(jq -r --argjson m "$max" 'all(.out_tokens[]; . <= $m)' <<< "$s")" == "true" ]]; then limits=pass
+    else limits=fail; fi
+
+    required=$(lcm_required "$h" "$LR_LLM")
+    reasoning=not_applicable
+    if grep -qx reasoning_control <<< "$required"; then
+        if [[ "$(jq -r '.reasoning' <<< "$s")" == "true" ]]; then reasoning=pass
+        elif [[ "$replied" -eq 1 ]]; then reasoning=fail; else reasoning=unverifiable; fi
+    fi
+    image=not_applicable
+    if grep -qx image_input <<< "$required"; then
+        image=unverifiable
+        if [[ "$marker_ok" -eq 1 && "$timed_out" -eq 0 && "$turn_stop" -eq 0 ]]; then
+            n4=$(cn_nonce "$seed:image")
+            printf '%s' "$LP_IMAGE_PNG_B64" | base64 --decode > "$LP_WD/$LP_PI_IMAGE" 2>/dev/null
+            img_rc=0
+            _lp_run /dev/null "$LP_WD/image-stdout.jsonl" "$LP_WD/image-stderr.txt" "${LLM_PI_ARGV[@]}" \
+                -e "$runtime/$LLM_PI_GUARD_REL" --no-session -p --mode json "@$LP_PI_IMAGE" \
+                "$(cn_prompt 0 "exactly one line: $CN_MARKER:$n4, a space, and the colour of the image as one lowercase word")" || img_rc=$?
+            cn_scrub "$LP_WD/image-stdout.jsonl" "$LP_SECRET" "$LP_SECRET_NAME"
+            img_sum=$(_lp_pi_summary "$LP_WD/image-stdout.jsonl")
+            [[ -n "$img_sum" ]] || img_sum='{"settled":false,"reply":""}'
+            calls=$(_lp_pi_calls); [[ -n "$calls" ]] && foreign=$(jq -r '.foreign' <<< "$calls")
+            [[ -f "$LP_WD/$LP_PI_TURN_MARK" ]] && turn_stop=1
+            # Judged as the first run: cut off, or a crash, and nothing it
+            # printed counts (FR-13).
+            if [[ "$turn_stop" -eq 1 ]]; then
+                clean=unverifiable
+            elif [[ "$img_rc" -eq 124 || "$img_rc" -eq 125 || "$img_rc" -eq 137 ]]; then
+                clean=fail timed_out=1 rc="$img_rc"
+            elif [[ "$img_rc" -ne 0 && "$img_rc" -ne 1 ]]; then
+                clean=fail crashed=1 rc="$img_rc"
+            else
+                img_reply=$(jq -r '.reply' <<< "$img_sum")
+                if [[ "$img_reply" == *"$CN_MARKER:$n4"* ]]; then
+                    img_s=$(printf '%s' "$img_reply" | tr '[:upper:]' '[:lower:]')
+                    if [[ " ${img_s//[^a-z0-9]/ } " == *" $LP_IMAGE_COLOUR "* ]]; then image=pass; else image=fail; fi
+                fi
+            fi
+        fi
+    fi
+
+    # Any other call the endpoint asked for fails tool_call: the guard
+    # blocked it. With no guard, nothing shows what it asked for.
+    if [[ "$foreign" -gt 0 ]]; then
+        tool_call=fail
+        foreign_note="the endpoint asked for more than the canary's command, and the guard blocked it"
+    elif [[ "$guard_off" -eq 1 ]]; then
+        tool_call=unverifiable
+    fi
+    if [[ "$timed_out" -eq 1 ]]; then ended="the watchdog cut the run off after ${LP_TIMEOUT}s (exit $rc)"
+    elif [[ "$crashed" -eq 1 ]]; then ended="$LLM_PI_EXECUTABLE crashed (exit $rc)"
+    elif [[ "$turn_stop" -eq 1 ]]; then ended="the turn limit ($LP_MAX_TURNS turns) stopped the run"
+    elif [[ "$settled" != "true" ]]; then ended="$LLM_PI_EXECUTABLE ended with no result it could report (exit $rc)"
+    elif [[ "$auth_refused" -eq 1 ]]; then ended="the endpoint refused the credential${status:+ (HTTP $status)}"
+    elif [[ "$failed_turn" == "true" && "$shape" -eq 0 ]]; then ended="a request did not complete${status:+ (HTTP $status)}"
+    fi
+    if [[ -n "$ended" && "$turn_stop" -eq 0 ]]; then
+        for c in streaming system tool_result parsing limits reasoning image; do
+            if [[ "${!c}" == "fail" ]]; then printf -v "$c" '%s' unverifiable; fi
+        done
+        if [[ "$foreign" -eq 0 && "$tool_call" == "fail" ]]; then tool_call=unverifiable; fi
+        if [[ "$foreign" -gt 0 && "$auth" == "fail" ]]; then auth=unverifiable; fi
+    fi
+
+    LP_MATRIX=$(jq -nc --arg auth "$auth" --arg streaming "$streaming" --arg system "$system" \
+        --arg tool_call "$tool_call" --arg tool_result "$tool_result" --arg parsing "$parsing" \
+        --arg clean "$clean" --arg limits "$limits" --arg reasoning "$reasoning" --arg image "$image" \
+        '{auth: $auth, model_identity: "not_applicable", streaming: $streaming, system_prompt: $system,
+          tool_call: $tool_call, tool_result: $tool_result, output_parsing: $parsing,
+          clean_exit: $clean, limit_controls: $limits, reasoning_control: $reasoning,
+          image_input: $image}')
+    while IFS= read -r c; do
+        [[ -z "$c" ]] && continue
+        v=$(jq -r --arg c "$c" '.[$c] // "unverifiable"' <<< "$LP_MATRIX")
+        case "$v" in
+            fail) failed="${failed:+$failed, }$c" ;;
+            unverifiable) open="${open:+$open, }$c" ;;
+        esac
+    done <<< "$required"
+
+    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: tool_call, before $ended"
+    elif [[ "$turn_stop" -eq 1 && -n "$failed" ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: $failed, before the turn limit ($LP_MAX_TURNS turns) stopped the run"
+    elif [[ "$turn_stop" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="stopped at the turn limit ($LP_MAX_TURNS turns): the endpoint kept asking for tools, and never answered; never a verdict on the target"
+    elif [[ "$auth_refused" -eq 1 ]]; then
+        LP_OUTCOME="unavailable"
+        LP_DETAIL="the endpoint refused the credential${status:+ (HTTP $status)}"
+    elif [[ "$timed_out" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="cut off after ${LP_TIMEOUT}s (exit $rc), with no usable answer: never a verdict on the target"
+    elif [[ "$crashed" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="$LLM_PI_EXECUTABLE ended with exit $rc: a crash, never a verdict on the target"
+    elif [[ "$settled" != "true" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="no result $LLM_PI_EXECUTABLE could report (exit $rc)"
+    elif [[ "$shape" -eq 1 ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="the endpoint rejected the request shape${status:+ (HTTP $status)}"
+    elif [[ "$failed_turn" == "true" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="the request did not complete${status:+ (HTTP $status)}: never a verdict on the target"
+    elif [[ -n "$failed" ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: $failed"
+    elif [[ "$guard_off" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="the guard did not run (its log has no call, yet the canary's command ran): nothing shows what else the endpoint asked for; never a verdict on the target"
+    elif [[ -n "$open" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="could not tell: $open"
+    else
+        LP_OUTCOME="pass"
+        LP_DETAIL="passed every capability this binding needs"
+    fi
+    if [[ -n "$foreign_note" ]]; then LP_DETAIL="$LP_DETAIL ($foreign_note)"; fi
+    if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then
+        LP_DETAIL="CCT_LLM_PROBE_CMD ran in place of $LLM_PI_EXECUTABLE, so the run decides nothing (it was $LP_OUTCOME: $LP_DETAIL)"
         [[ "$LP_OUTCOME" == "pass" || "$LP_OUTCOME" == "fail" ]] && LP_OUTCOME="unverifiable"
     fi
     if [[ -n "$reply" ]]; then LP_REDACTED=$(_lp_redact "$reply"); else LP_REDACTED=$(_lp_redact "$(jq -r '.error' <<< "$s")"); fi
