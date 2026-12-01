@@ -208,10 +208,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 - **The LLM rule table is version 4: test your targets again.** The table's
   `codex` row no longer requires `model_identity` or `limit_controls`, which
   Codex cannot show, its `pi` row no longer requires `model_identity`, which
-  Pi cannot show, and a changed table changes its version (FR-14). A target
-  whose test passed under version 2 reads `unverified` until `cct llm test
-  <target>` passes again; until then its launch needs `--allow-unverified`.
-  Part of #400.
+  Pi cannot show, and a changed table changes its version (FR-14), which is
+  one for the whole table. So every target whose test passed under version
+  2 reads `unverified`, Claude Code's included although its row did not
+  change, until `cct llm test <target>` passes again; until then its
+  launch, and the resume of a session started on it, needs
+  `--allow-unverified`. Part of #400.
 - **`session-analytics export` applies each project's current settings.** A
   project opted out (`ingest: "off"`) or tightened to a stricter redaction
   mode after its sessions were ingested was exported as stored, planted

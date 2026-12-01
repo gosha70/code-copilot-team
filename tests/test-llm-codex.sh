@@ -343,6 +343,10 @@ run launcher "$XH" CODEX_API_KEY="$AMBIENT" -- --llm pm@cx --allow-unverified ex
 assert_eq "launch: ...a binding with its own credential leaves CODEX_API_KEY alone, and sends its own" "0|true|$SECRET" \
     "$RC|$(tail -1 "$ARGV_LOG" | jq -r '.env | index("CODEX_API_KEY") != null')|$(tail -1 "$TMP/gw-base.jsonl" | jq -r '.auth.authorization | sub("^Bearer "; "")')"
 run cct "$XH" -- llm sessions --harness codex
+before=$(stamps "$XH" | wc -w | tr -d ' ')
+run launcher "$XH" -- --llm pm@cx --allow-unverified exec --ephemeral --json "not saved"
+assert_eq "launch: --ephemeral saves no session, so it leaves no stamp waiting for one" "0|$before|1" \
+    "$RC|$(stamps "$XH" | wc -w | tr -d ' ')|$(grep -c 'the session is not saved, so it has no stamp' <<< "$ERR")"
 
 # ── Matching: the stamp finds the session Codex named (the owner's ruling of 2026-11-30) ──
 echo "=== sessions: matching, resume and fork ==="
@@ -382,8 +386,27 @@ assert_eq "fork: a new session from a stamped one, on another target" "0|fork $S
 run cct "$H" -- llm sessions --harness codex --json
 assert_eq "fork: ...matched like a launch, remembering the session it came from" "pm@cy|$SID|established" \
     "$(jq -r --arg s "$SID" '.sessions[] | select(.forked_from == $s) | "\(.target)|\(.forked_from)|\(.status)"' <<< "$OUT")"
+# A fork's file opens with its source's history, its turn ids too (the S6
+# capture, section 17): a reply copied from there is not the fork's own.
+run launcher "$H" -- --llm pm@cy --allow-unverified fork "$SID"
+run cct "$H" -- llm sessions --harness codex --json
+assert_eq "fork: ...one that has not answered yet is not established by the reply it copied from its source" "2|attempted" \
+    "$(jq -r --arg s "$SID" '[.sessions[] | select(.forked_from == $s)] | "\(length)|\(sort_by(.created_at) | last | .status)"' <<< "$OUT")"
 run launcher "$H" -- resume --last
 assert_eq "native resume --last: runs, with the notice that nothing checks its LLM" "0|1" "$RC|$(grep -c 'this resumes a session Codex picks, with no check of the LLM' <<< "$ERR")"
+
+# Some GNU dates read "<time> -1 day" as a zone and a day on (#560's
+# review): the match reads no date dialect, so a date whose -d lands a day
+# late, and which has no BSD -j, changes nothing.
+mkdir -p "$TMP/datebin"
+printf '%s\n' '#!/bin/sh' 'for a in "$@"; do case "$a" in -j) exit 1 ;; -d) echo 99991231; exit 0 ;; esac; done' 'exec /bin/date "$@"' \
+    > "$TMP/datebin/date"
+chmod +x "$TMP/datebin/date"
+DH=$(home dialect "$GW_PORT")
+run launcher "$DH" -- --llm pm@cx --allow-unverified exec --json "dialect"
+run cct "$DH" PATH="$TMP/datebin:$MOCK_BIN:$PATH" -- llm sessions --harness codex --json
+assert_eq "sessions: the match reads no date dialect: with a date whose -d lands a day late, the session is still found" "1|0" \
+    "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
 
 # Two sessions in one launch's window: neither is claimed.
 AH=$(home ambiguous "$GW_PORT")
@@ -476,6 +499,7 @@ assert_contains "test: ...an endpoint that keeps asking for tools is stopped by 
     "stopped at the turn limit (4 tool calls): the endpoint kept asking for tools, and never answered"
 assert_eq "test: ...after five requests" "5" "$(grep -c . "$GW_LOG")"
 probe_switch image-loop image_input unverifiable unverifiable unverified
+assert_eq "test: ...the image run has a turn limit of its own, none of it used by the first run's call" "7" "$(grep -c . "$GW_LOG")"
 probe_switch time-out clean_exit fail unverifiable unverified CCT_LLM_PROBE_TIMEOUT_SEC=3
 assert_contains "test: ...cut off by the watchdog" "$(jq -r .detail <<< "$OUT")" "cut off after 3s"
 probe_switch drop-tool-calls clean_exit fail unverifiable unverified CCT_PROBE_MOCK_CODEX_CRASH=1
@@ -526,6 +550,10 @@ assert_eq "setup: installs codex-code, marked as CCT's, with this checkout baked
     "$RC|$(head -3 "$SH/bin/codex-code" | grep -c CCT-MANAGED)|$(grep '^CCT_REPO_DIR_DEFAULT=' "$SH/bin/codex-code")"
 DOCTOR=$(env -u CODEX_HOME -u CCT_HOME HOME="$SH" PATH="$SH/bin:$MOCK_BIN:$PATH" bash "$CCT" doctor --adapter codex --no-network 2>&1 || true)
 assert_eq "doctor: probes the installed codex-code, which runs codex" "1" "$(grep 'codex (the launcher)' <<< "$DOCTOR" | grep -c 'codex-cli 0.147.0')"
+NOCX_PATH=$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r d; do if [[ -n "$d" && ! -x "$d/codex" ]]; then printf '%s:' "$d"; fi; done)
+DOCTOR=$(env -u CODEX_HOME -u CCT_HOME HOME="$SH" PATH="$SH/bin:${NOCX_PATH%:}" bash "$CCT" doctor --adapter codex --no-network 2>&1 || true)
+assert_eq "doctor: codex-code without the Codex CLI is a warning that says so, not a broken launcher" "1" \
+    "$(grep 'codex (the launcher)' <<< "$DOCTOR" | grep -c 'codex-code is installed, but codex (the Codex CLI) is not on PATH')"
 printf '#!/bin/sh\necho mine\n' > "$SH/bin/codex-code"
 RC=0; env -u CODEX_HOME HOME="$SH" CCT_BIN_DIR="$SH/bin" bash "$REPO_DIR/adapters/codex/setup.sh" > "$TMP/setup.out" 2>&1 || RC=$?
 assert_eq "setup: never replaces a codex-code it did not install" "1|mine" "$RC|$(sh "$SH/bin/codex-code")"

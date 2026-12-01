@@ -841,7 +841,15 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   evidence is that file: a reply (an assistant message) promotes the stamp,
   and the effective model is the model of the turn that gave the last
   reply, as Codex records it, since it never records the model the endpoint
-  reports.
+  reports. *Note on #560's review (2026-12-01):* a fork's file opens with
+  its source's history, copied with the source's turn ids
+  (`verification/codex-capture.md`, section 17), so a reply in a turn whose
+  id the source's file holds is not the fork's and does not promote its
+  stamp; with the source's file gone, nothing does. A match reads the day
+  folders of each unmatched launch's window, a day wider on each side, and
+  only each file's first record, so a launch that never found its session
+  costs its own window, never every folder since; an `exec --ephemeral`
+  launch saves no session and gets no stamp.
   *S7 note (2026-12-01):* Pi creates a session with the id
   `--session-id <id>` names (`verification/pi-capture.md`, sections 3 and
   12), so a Pi launch is stamped under the id it chooses, as Claude Code's
@@ -1018,9 +1026,16 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `-c hooks.PreToolUse` under `--dangerously-bypass-hook-trust` and `-c
   features.hooks=true`, with the user's `CODEX_HOME`: the user's own
   enabled hooks run unreviewed for that run, and the guide says so. Codex
-  has no turn limit, so the guard stops it past four tool calls, and the
-  probe records the stop as the turn limit, `unverifiable`, as ruled for
-  Claude Code on 2026-11-28 (`verification/codex-probe-capture.md`).
+  has no turn limit, so the guard stops it past four tool calls in a run,
+  each of the probe's two runs counted on its own, and the probe records
+  the stop as the turn limit, `unverifiable`, as ruled for Claude Code on
+  2026-11-28 (`verification/codex-probe-capture.md`). *Note on #560's
+  review (2026-12-01):* the hook sees every tool Codex 0.147.0 can run
+  for the endpoint: its shell as `Bash`, also when called from the
+  code-mode `exec` it offers its own models, `view_image`, `update_plan`
+  and an MCP server's tools; it offers no `apply_patch`, `write_stdin`
+  reaches only a process an allowed command left running, and the canary's
+  leaves none (`verification/codex-capture.md`, section 16).
 - **FR-22 Pi.** With `--llm`: `--provider cct-<binding> --model
   <remote>` against a provider entry CCT supplies. How the entry is
   supplied is decided by the slice's first task, a capture comparing

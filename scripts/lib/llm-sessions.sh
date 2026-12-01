@@ -271,21 +271,26 @@ lss_stamp_launch() {
     sf_write "$(lss_path "$1" "$LSS_LAUNCH_PREFIX$2")" "$json" || { LSS_ERR="$SF_ERR"; return 1; }
 }
 
-# _lss_codex_sessions <since, UTC>: one JSON object for each session file of
-# Codex from that day on, a day early since the folders are named in local
-# time: {start (UTC, to the second), id, provider, cwd}.
+# _lss_codex_sessions <ranges>: one JSON object for each session file of
+# Codex in a day folder within one of the ranges, lines of "<from> <to>"
+# (YYYYMMDD, both included): {start (UTC, to the second), id, provider,
+# cwd}. Only a file's first record is read.
 _lss_codex_sessions() {
-    local root since d
+    local ranges="$1" root d day from to hit
     root="$(lss_codex_home)/sessions"
     [[ -d "$root" ]] || return 0
-    since=$(date -u -j -v-1d -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%Y%m%d 2>/dev/null \
-        || date -u -d "${1%Z} -1 day" +%Y%m%d 2>/dev/null) || since=0
     for d in "$root"/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]; do
         [[ -d "$d" ]] || continue
-        [[ "$(printf '%s' "${d#"$root"/}" | tr -d /)" -ge "$since" ]] || continue
+        day=$(printf '%s' "${d#"$root"/}" | tr -d /)
+        hit=0
+        while read -r from to; do
+            [[ -n "$from" ]] || continue
+            if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
+        done <<< "$ranges"
+        [[ "$hit" -eq 1 ]] || continue
         set -- "$d"/rollout-*.jsonl
         [[ -e "$1" ]] || continue
-        awk 'FNR == 1' "$@" 2>/dev/null
+        awk 'FNR == 1 { print; nextfile }' "$@" 2>/dev/null
     done | jq -c 'select(type == "object" and .type == "session_meta") | .payload
         | {start: ((.timestamp // "") | tostring | .[0:19]), id: (.id // "" | tostring),
            provider: (.model_provider // "" | tostring), cwd: (.cwd // "" | tostring)}' 2>/dev/null
@@ -300,16 +305,25 @@ _lss_codex_file() {
     return 1
 }
 
-# lss_codex_effective_model <session-id>: the model of the turn that gave the
-# session's last reply (Codex records the model it was set to, in each turn's
-# turn_context, and never the one the endpoint reports), or nothing (no
-# session file, no reply). A line Codex is still writing is skipped.
+# lss_codex_effective_model <session-id> [<forked-from>]: the model of the
+# turn that gave the session's last reply (Codex records the model it was
+# set to, in each turn's turn_context, and never the one the endpoint
+# reports), or nothing (no session file, no reply). A line Codex is still
+# writing is skipped. A fork's file opens with its source's history, copied
+# with the source's turn ids (the S6 capture, section 17): a turn whose id
+# the source's file holds is not the fork's, and its reply does not count.
+# With the source's file gone nothing tells them apart, so nothing counts.
 lss_codex_effective_model() {
-    local f
+    local f src skip="[]"
     f=$(_lss_codex_file "$1") || return 1
-    jq -Rnr 'reduce (inputs | fromjson? | select(type == "object")) as $e ({m: null, r: null};
-        if $e.type == "turn_context" then .m = ($e.payload.model // null)
-        elif $e.type == "response_item" and $e.payload.type == "message" and $e.payload.role == "assistant" then .r = .m
+    if [[ -n "${2:-}" ]]; then
+        src=$(_lss_codex_file "$2") || return 1
+        skip=$(jq -Rnc '[inputs | fromjson? | select(type == "object") | .payload.turn_id? | strings] | unique' "$src" 2>/dev/null) || return 1
+    fi
+    jq -Rnr --argjson skip "$skip" 'reduce (inputs | fromjson? | select(type == "object")) as $e ({m: null, t: null, r: null};
+        if $e.type == "turn_context" then .m = ($e.payload.model // null) | .t = ($e.payload.turn_id // null)
+        elif $e.type == "response_item" and $e.payload.type == "message" and $e.payload.role == "assistant"
+             and (.t as $t | $t == null or (any($skip[]; . == $t) | not)) then .r = .m
         else . end) | .r // empty' "$f" 2>/dev/null | grep . || return 1
 }
 
@@ -326,7 +340,7 @@ _lss_claim_update() {  # an sf_update command: <stamp>; nothing replaced
 # removed. LSS_AMBIGUOUS lists the launch ids whose candidates were
 # ambiguous.
 lss_codex_match() {
-    local h="${LLM_CX_HARNESS:-codex}" dir f stamps since sessions claims kind lid sid file stamp json model
+    local h="${LLM_CX_HARNESS:-codex}" dir f stamps ranges sessions claims kind lid sid file stamp json model
     LSS_AMBIGUOUS=""
     dir=$(lss_dir "$h")
     set -- "$dir/$LSS_LAUNCH_PREFIX"*.json
@@ -336,9 +350,20 @@ lss_codex_match() {
                      | {file: $f, lid: (.launch_id // null), sid: (.session_id // null), binding: (.binding // ""),
                         project: (.project // ""), created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
              done | jq -sc .)
-    since=$(jq -r '[.[] | select(.sid == null and .lid != null) | .created] | min // empty' <<< "$stamps")
-    [[ -n "$since" ]] || return 0
-    sessions=$(_lss_codex_sessions "${since}Z" | jq -sc .)
+    # The day folders each launch still unmatched can find its session in:
+    # its window, a day wider on each side since the folders are named in
+    # local time, and open-ended while no later stamp of its binding and
+    # project closes it. So a launch that never found its session (one that
+    # failed to start) costs its own window's folders, never every folder
+    # since. A time that cannot be read widens the range, never narrows it.
+    ranges=$(jq -r '. as $st | .[] | select(.sid == null and .lid != null) as $l
+        | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created] | min) as $next
+        | [(try (($l.created + "Z") | fromdateiso8601 - 86400 | strftime("%Y%m%d")) catch "00000000"),
+           (if $next == null then "99999999"
+            else (try (($next + "Z") | fromdateiso8601 + 86400 | strftime("%Y%m%d")) catch "99999999") end)]
+        | join(" ")' <<< "$stamps" 2>/dev/null)
+    [[ -n "$ranges" ]] || return 0
+    sessions=$(_lss_codex_sessions "$ranges" | jq -sc .)
     claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" --arg pre "${LLM_CX_PROVIDER_PREFIX:-cct-}" '
         [$st[] | select(.sid != null) | .sid] as $taken
         | [$st[] | select(.sid == null and .lid != null) as $l
@@ -359,7 +384,7 @@ lss_codex_match() {
         if [[ "$kind" == ambiguous ]]; then LSS_AMBIGUOUS="${LSS_AMBIGUOUS:+$LSS_AMBIGUOUS }$lid"; continue; fi
         [[ "$sid" =~ $LSS_UUID_RE ]] || continue
         stamp=$(sf_read "$file" 2>/dev/null) || continue
-        model=$(lss_codex_effective_model "$sid") || model=""
+        model=$(lss_codex_effective_model "$sid" "$(jq -r '.forked_from // ""' <<< "$stamp")") || model=""
         json=$(jq -c --arg s "$sid" --arg m "$model" --arg t "$(lss_now)" '.session_id = $s
             | if $m == "" then . else .status = "established" | .effective_model = $m | .established_at = $t end' <<< "$stamp") || continue
         sf_update "$(lss_path "$h" "$sid")" _lss_claim_update "$json" || continue
@@ -417,7 +442,7 @@ lss_promote() {
     [[ "$rc" -eq 0 ]] || return 1
     project=$(jq -r '.project // ""' <<< "$LSS_STAMP")
     if [[ "$1" == "${LLM_CX_HARNESS:-codex}" ]]; then
-        model=$(lss_codex_effective_model "$2") || return 1
+        model=$(lss_codex_effective_model "$2" "$(jq -r '.forked_from // ""' <<< "$LSS_STAMP")") || return 1
     elif [[ "$1" == "${LLM_PI_HARNESS:-pi}" ]]; then
         model=$(lss_pi_effective_model "$2") || return 1
     else

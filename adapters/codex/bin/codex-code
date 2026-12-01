@@ -93,11 +93,12 @@ llm_split_args() {
 #   CX_LATE   the first -c/--config after the subcommand, as written: with
 #             one there, Codex drops every -c given before the subcommand
 #             (the S6 capture, section 15), the overlay's included
+#   CX_EPHEMERAL  1 with --ephemeral: Codex saves no session file
 # A value-taking option takes the next argument, whatever it is;
 # --option=value gives one; after -- everything is text.
 cx_classify() {
     local a stage=top
-    CX_SUB="" CX_ID="" CX_NAME="" CX_LAST=0 CX_CD=0 CX_INFO=0 CX_LATE=""
+    CX_SUB="" CX_ID="" CX_NAME="" CX_LAST=0 CX_CD=0 CX_INFO=0 CX_LATE="" CX_EPHEMERAL=0
     while [[ $# -gt 0 ]]; do
         a="$1"; shift
         if [[ -n "$CX_SUB" && -z "$CX_LATE" ]]; then
@@ -109,6 +110,7 @@ cx_classify() {
         case "$a" in
             --) break ;;
             --last) CX_LAST=1 ;;
+            --ephemeral) CX_EPHEMERAL=1 ;;
             -h|--help|-V|--version) CX_INFO=1 ;;
             -C|--cd) CX_CD=1; [[ $# -gt 0 ]] && shift ;;
             --cd=*|-C?*) CX_CD=1 ;;
@@ -276,6 +278,12 @@ llm_launch() {
     printf '[codex-code] --llm %s: %s%s\n' "$LLM_TARGET" "$LLM_CX_LABEL" "${LLM_GATE_NOTICE:+ ($LLM_GATE_NOTICE)}" >&2
     case "$LSS_MODE" in
         new|fork)
+            if [[ "$CX_EPHEMERAL" == 1 ]]; then
+                # Nothing is saved, so no session could ever claim a stamp.
+                printf '[codex-code] --ephemeral: the session is not saved, so it has no stamp\n' >&2
+                llm_cx_apply
+                exec "$CODEX_CMD" "${LLM_CX_ARGV[@]}" ${CX_ARGS[@]+"${CX_ARGS[@]}"}
+            fi
             id=$(lss_new_id) || llm_refuse "cannot generate a launch id (uuidgen, /proc/sys/kernel/random/uuid or python3 is needed)"
             if [[ "$LSS_MODE" == fork ]]; then
                 lss_stamp_launch "$LLM_CX_HARNESS" "$id" "$LSS_RESUME_ID" || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
