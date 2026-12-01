@@ -407,6 +407,16 @@ run launcher "$DH" -- --llm pm@cx --allow-unverified exec --json "dialect"
 run cct "$DH" PATH="$TMP/datebin:$MOCK_BIN:$PATH" -- llm sessions --harness codex --json
 assert_eq "sessions: the match reads no date dialect: with a date whose -d lands a day late, the session is still found" "1|0" \
     "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
+# Nor an awk dialect (#560's second review): an awk without nextfile, as
+# mawk before 1.3.4, changes nothing, since bash reads each first line.
+printf '%s\n' '#!/bin/sh' 'case "$*" in *nextfile*) echo "awk: syntax error" >&2; exit 2 ;; esac' 'exec /usr/bin/awk "$@"' \
+    > "$TMP/datebin/awk"
+chmod +x "$TMP/datebin/awk"
+AWH=$(home awkless "$GW_PORT")
+run launcher "$AWH" -- --llm pm@cx --allow-unverified exec --json "awkless"
+run cct "$AWH" PATH="$TMP/datebin:$MOCK_BIN:$PATH" -- llm sessions --harness codex --json
+assert_eq "sessions: ...nor an awk dialect: with an awk that has no nextfile, the session is still found" "1|0" \
+    "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
 
 # Two sessions in one launch's window: neither is claimed.
 AH=$(home ambiguous "$GW_PORT")

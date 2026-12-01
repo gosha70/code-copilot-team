@@ -274,9 +274,10 @@ lss_stamp_launch() {
 # _lss_codex_sessions <ranges>: one JSON object for each session file of
 # Codex in a day folder within one of the ranges, lines of "<from> <to>"
 # (YYYYMMDD, both included): {start (UTC, to the second), id, provider,
-# cwd}. Only a file's first record is read.
+# cwd}. Only a file's first record is read, by bash itself, so no awk's
+# dialect matters; a first line Codex is still writing is skipped.
 _lss_codex_sessions() {
-    local ranges="$1" root d day from to hit
+    local ranges="$1" root d day from to hit f line
     root="$(lss_codex_home)/sessions"
     [[ -d "$root" ]] || return 0
     for d in "$root"/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]; do
@@ -288,10 +289,13 @@ _lss_codex_sessions() {
             if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
         done <<< "$ranges"
         [[ "$hit" -eq 1 ]] || continue
-        set -- "$d"/rollout-*.jsonl
-        [[ -e "$1" ]] || continue
-        awk 'FNR == 1 { print; nextfile }' "$@" 2>/dev/null
-    done | jq -c 'select(type == "object" and .type == "session_meta") | .payload
+        for f in "$d"/rollout-*.jsonl; do
+            [[ -f "$f" ]] || continue
+            line=""
+            IFS= read -r line < "$f" || [[ -n "$line" ]] || continue
+            printf '%s\n' "$line"
+        done
+    done | jq -Rc 'fromjson? | select(type == "object" and .type == "session_meta") | .payload
         | {start: ((.timestamp // "") | tostring | .[0:19]), id: (.id // "" | tostring),
            provider: (.model_provider // "" | tostring), cwd: (.cwd // "" | tostring)}' 2>/dev/null
 }
