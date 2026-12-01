@@ -45,8 +45,10 @@ It does what that capture saw Codex do:
   millisecond), cwd, originator, cli_version, source, model_provider}, with
   source "exec" and originator "codex_exec" for `exec`, "cli" and
   "codex-tui" for the interactive ways in, and a fork's forked_from_id,
-  then per run a turn_context {model, cwd} and a response_item per reply
-  and function call;
+  then per run a turn_context {model, cwd, turn_id} and a response_item per
+  reply and function call. A fork's file holds its source's records next,
+  copied whole with their turn ids, as codex-cli 0.147.0 copies them (the
+  S6 capture, section 17);
 - the options before a subcommand are read as Codex reads them, so the
   overlay `codex-code` puts right after `codex` applies to `exec`,
   `exec resume <id>`, `resume <id>` and `fork <id>` alike, unless a `-c`
@@ -288,6 +290,12 @@ def start_session(mode: str, thread: str, provider: str, cwd: str, forked_from) 
     if forked_from:
         meta["forked_from_id"] = forked_from
     record(path, {"timestamp": stamp, "type": "session_meta", "payload": meta})
+    source = find_session(forked_from) if forked_from else None
+    if source:
+        with open(source, encoding="utf-8") as fp, open(path, "a", encoding="utf-8") as out:
+            for line in fp:
+                if line.strip():
+                    out.write(line if line.endswith("\n") else line + "\n")
     return path
 
 
@@ -353,7 +361,7 @@ def main() -> int:
         path = None
     elif path is None:
         path = start_session(mode, thread, provider_id, cwd, sid if mode == "fork" else None)
-    record(path, {"type": "turn_context", "payload": {"model": model, "cwd": cwd}})
+    record(path, {"type": "turn_context", "payload": {"model": model, "cwd": cwd, "turn_id": str(uuid.uuid4())}})
     if not prompt.strip() and mode != "exec":
         return 0
     emit({"type": "turn.started"})

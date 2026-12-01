@@ -458,6 +458,9 @@ def check_adapters(repo: Path, report: Report, only: str | None) -> None:
         "codex": (["codex-code", "--version"], "the launcher"),
         "pi": (["pi-code", "doctor"], "pi-code doctor"),
     }
+    # The CLI a launcher's probe runs: without it the probe fails for a
+    # reason that is not the launcher's.
+    needs = {"codex": ("codex", "the Codex CLI")}
     known = sorted(p.name for p in (repo / "adapters").iterdir() if p.is_dir()) if (repo / "adapters").is_dir() else []
     if only and only not in known:
         print(f"cct doctor: unknown adapter '{only}' (known: {', '.join(known)})", file=sys.stderr)
@@ -472,6 +475,11 @@ def check_adapters(repo: Path, report: Report, only: str | None) -> None:
         cmd, label = probe
         if not shutil.which(cmd[0]):
             report.add("Adapters", adapter, SKIP, f"{cmd[0]} not installed — nothing to check")
+            continue
+        need = needs.get(adapter)
+        if need and not shutil.which(need[0]):
+            report.add("Adapters", f"{adapter} ({label})", WARN,
+                       f"{cmd[0]} is installed, but {need[0]} ({need[1]}) is not on PATH")
             continue
         code, out = run(cmd, timeout=60)
         first = next((l for l in out.split("\n") if l.strip()), "")

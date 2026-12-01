@@ -605,19 +605,23 @@ _lp_record() {
 # reports nor an output cap, so model_identity and limit_controls are not
 # applicable; the rule table's codex row requires neither.
 LP_CX_GUARD_LOG="guard-calls.jsonl"
+# One line per call of the run under way: the turn limit is each run's, and
+# the probe empties it before the image run.
+LP_CX_TURN_COUNT="turn-count"
 LP_CX_TURN_MARK="turn-limit"
 LP_CX_IMAGE="image.png"
 
 # The guard's sh command. Only an exit of 2 blocks a call, and a hook that
 # fails any other way lets it through, as for Claude Code: so every way
 # but the canary's command ends in exit 2, and the count is read with grep,
-# which prints a number whatever the log holds.
+# which prints a number whatever the file holds. Every call goes to the
+# log, which both runs share; the count is the run's own.
 _lp_cx_guard_hook() {
     local d jq_bin
     d=$(cn_shq "$LP_WD")
     jq_bin=$(command -v jq) || jq_bin=""
     case "$jq_bin" in ""|/*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
-    printf '%s' "p=\$(cat); printf '%s\\n' \"\$p\" >> $d/$LP_CX_GUARD_LOG; n=\$(grep -c . $d/$LP_CX_GUARD_LOG 2>/dev/null); if [ \"\${n:-0}\" -gt $LP_MAX_TURNS ]; then echo stopped > $d/$LP_CX_TURN_MARK; kill -TERM \"\$PPID\"; echo $(cn_shq "cct llm test stopped the run at its turn limit ($LP_MAX_TURNS tool calls)") >&2; exit 2; fi; if printf '%s' \"\$p\" | $(cn_shq "$jq_bin") -e --arg c $(cn_shq "$LP_CANARY_COMMAND") $(cn_shq '.tool_name == "Bash" and .tool_input.command == $c') >/dev/null 2>&1; then exit 0; fi; echo $(cn_shq "$LP_GUARD_MESSAGE") >&2; exit 2"
+    printf '%s' "p=\$(cat); printf '%s\\n' \"\$p\" >> $d/$LP_CX_GUARD_LOG; echo call >> $d/$LP_CX_TURN_COUNT; n=\$(grep -c . $d/$LP_CX_TURN_COUNT 2>/dev/null); if [ \"\${n:-0}\" -gt $LP_MAX_TURNS ]; then echo stopped > $d/$LP_CX_TURN_MARK; kill -TERM \"\$PPID\"; echo $(cn_shq "cct llm test stopped the run at its turn limit ($LP_MAX_TURNS tool calls)") >&2; exit 2; fi; if printf '%s' \"\$p\" | $(cn_shq "$jq_bin") -e --arg c $(cn_shq "$LP_CANARY_COMMAND") $(cn_shq '.tool_name == "Bash" and .tool_input.command == $c') >/dev/null 2>&1; then exit 0; fi; echo $(cn_shq "$LP_GUARD_MESSAGE") >&2; exit 2"
 }
 
 # What a run's `--json` events say, as one JSON object. Codex words its
@@ -753,6 +757,7 @@ _lp_probe_codex() {  # <harness> <target>, with LP_WD made and the state checked
         if [[ "$marker_ok" -eq 1 && "$timed_out" -eq 0 && "$turn_stop" -eq 0 ]]; then
             n4=$(cn_nonce "$seed:image")
             printf '%s' "$LP_IMAGE_PNG_B64" | base64 --decode > "$LP_WD/$LP_CX_IMAGE" 2>/dev/null
+            : > "$LP_WD/$LP_CX_TURN_COUNT"
             img_rc=0
             # The prompt goes before -i, which takes every value after it.
             _lp_run /dev/null "$LP_WD/image-stdout.jsonl" "$LP_WD/image-stderr.txt" "${LLM_CX_ARGV[@]}" "${args[@]}" \
