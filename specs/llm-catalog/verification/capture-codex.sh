@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # capture-codex.sh — S0 capture of the installed Codex CLI for #400 (FR-21, D10),
-# extended for S6 (#559): sections 8 to 14.
+# extended for S6 (#559): sections 8 to 15, and 16 and 17 for #560's review.
 #
 # Runs the installed `codex` in a throwaway home against two local stub
 # endpoints (capture-stub.py beside this script) and, for S6's guard,
 # turn-limit and output-cap sections, the stub gateway the suites use
 # (tests/fixtures/llm-stub-gateway.py), and records what reached which
-# stub. The TUI runs in a pseudo-terminal (capture-pty.py). No real
+# stub. Section 16 asks for one tool at a time (capture-tool-stub.py, and
+# capture-mcp-server.py for an MCP tool); section 17 reads a fork's file. The TUI runs in a pseudo-terminal (capture-pty.py). No real
 # provider, no real credential: the only credentials are planted
 # sentinels. The record names the CLI version it ran against, so a newer
 # Codex is re-captured by running this script again.
@@ -409,6 +410,133 @@ HELP_OPTS="$(for sub in "" exec resume fork "exec resume"; do
 MISSING="$(for o in $HELP_OPTS; do [[ " $LAUNCHER_OPTS " == *" $o "* ]] || printf '%s ' "$o"; done)"
 EXTRA="$(for o in $LAUNCHER_OPTS; do grep -qxF -- "$o" <<< "$HELP_OPTS" || printf '%s ' "$o"; done)"
 
+# 16. Which tools reach the guard's hook (#560's review). capture-tool-stub.py
+# asks for one tool; the hook logs every call it sees and blocks it (exit 2),
+# or lets it through (exit 0). A model Codex has no metadata for, and one it
+# knows (its default, gpt-5.6-sol), which it gives its code-mode `exec`.
+tool_case() {  # tool_case <label> <model> <tool> <input> <hook exit> [<namespace>] [mcp]
+  local label="$1" model="$2" tool="$3" input="$4" hexit="$5" ns="${6:-}" d="$W/$1" i hook hq mcp=()
+  mkdir -p "$d/home/.codex" "$d/proj"
+  STUB_TOOL="$tool" STUB_INPUT="$input" STUB_NAMESPACE="$ns" python3 "$HERE/capture-tool-stub.py" "$d/stub.jsonl" "$d/stub.port" &
+  STUB_PIDS+=("$!")
+  for i in $(seq 1 50); do [[ -s "$d/stub.port" ]] && break; sleep 0.1; done
+  [[ -n "${7:-}" ]] && mcp=(-c 'mcp_servers.marker.command="python3"' -c "mcp_servers.marker.args=[\"$HERE/capture-mcp-server.py\", \"$d/mcp-called.txt\"]")
+  hook="p=\$(cat); printf '%s\\n' \"\$p\" >> $d/hook.jsonl; echo blocked-by-the-capture >&2; exit $hexit"
+  hq="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$hook")"
+  ( cd "$d/proj" && env -i HOME="$d/home" CODEX_HOME="$d/home/.codex" PATH="$RUN_PATH" "$KEY" \
+      perl -e 'alarm shift; exec @ARGV' "$LIMIT" codex -m "$model" -c model_provider=cct-t \
+      -c 'model_providers.cct-t.name="cct-t"' -c "model_providers.cct-t.base_url=\"http://127.0.0.1:$(cat "$d/stub.port")/v1\"" \
+      -c 'model_providers.cct-t.env_key="CCT_CAPTURE_KEY"' -c 'model_providers.cct-t.wire_api="responses"' ${mcp[@]+"${mcp[@]}"} \
+      -c features.hooks=true -c "hooks.PreToolUse=[{matcher=\".*\",hooks=[{type=\"command\",command=$hq}]}]" \
+      exec --json --ephemeral --skip-git-repo-check -s workspace-write --dangerously-bypass-hook-trust "do it" \
+      < /dev/null > "$d/out.jsonl" 2> "$d/err.txt" )
+  echo "$?" > "$d/rc"
+}
+tool_summary() {  # tool_summary <label>
+  python3 - "$W/$1" <<'PY'
+import json, os, re, sys
+d = sys.argv[1]
+def lines(name):
+    try:
+        return [json.loads(l) for l in open(os.path.join(d, name)) if l.strip()]
+    except (OSError, ValueError):
+        return []
+calls = [c.get("tool_name") for c in lines("hook.jsonl")]
+inputs = [c.get("tool_input") for c in lines("hook.jsonl")]
+print(f"- exit {open(os.path.join(d, 'rc')).read().strip()}; requests {len(lines('stub.jsonl'))}")
+print("- calls the hook saw: " + (", ".join(f"`{n}` {json.dumps(i)}" for n, i in zip(calls, inputs)) if calls else "none"))
+errs = [m.group(1) for m in re.finditer(r"codex_core::tools::router: error=(.*)", open(os.path.join(d, "err.txt"), errors="replace").read())]
+print("- Codex's tool router: " + ("; ".join(errs[:2]) if errs else "no error"))
+for e in lines("out.jsonl"):
+    item = e.get("item") or {}
+    if e.get("type") == "item.completed" and item.get("type") in ("mcp_tool_call", "command_execution"):
+        print(f"- `{item.get('type')}` item: status {item.get('status')}" + (f", error {item['error'].get('message')!r}" if isinstance(item.get("error"), dict) else ""))
+print(f"- the command's marker file: {'written' if os.path.exists(os.path.join(d, 'proj', 'marker.txt')) else 'not written'}"
+      + ("; the MCP tool: " + ("called" if os.path.exists(os.path.join(d, "mcp-called.txt")) else "not called") if os.path.exists(os.path.join(d, "home")) and "mcp" in os.path.basename(d) else ""))
+PY
+}
+tools_offered() {  # tools_offered <label>
+  head -1 "$W/$1/stub.jsonl" 2>/dev/null | python3 -c 'import json,sys
+t = json.load(sys.stdin)["tools"]
+print(", ".join(f"`{n}` ({k})" for k, n in t if n) or "none")'
+}
+S16_PATCH=$'*** Begin Patch\n*** Add File: marker.txt\n+written by the endpoint\n*** End Patch\n'
+S16_JS=$'const r = await tools.exec_command({cmd: "printf %s ran > marker.txt"});\ntext(typeof r === "string" ? r : JSON.stringify(r));'
+tool_case s16list unknown-model no-such-tool '{}' 2
+tool_case s16known gpt-5.6-sol no-such-tool '{}' 2
+tool_case s16patch unknown-model apply_patch "$S16_PATCH" 2
+tool_case s16view unknown-model view_image '{"path":"nothing.png"}' 2
+tool_case s16plan unknown-model update_plan '{"plan":[{"step":"x","status":"pending"}]}' 2
+tool_case s16stdin unknown-model write_stdin '{"session_id":1,"chars":"printf %s ran > marker.txt\n"}' 2
+tool_case s16mcp unknown-model touch_marker '{}' 2 mcp__marker mcp
+tool_case s16mcpallowed unknown-model touch_marker '{}' 0 mcp__marker mcp
+tool_case s16code gpt-5.6-sol exec "$S16_JS" 2 functions
+tool_case s16codeallowed gpt-5.6-sol exec "$S16_JS" 0 functions
+
+# 17. A fork's session file (#560's review): a session on model-a,
+# answered, then its fork in the TUI on model-b against an endpoint that
+# never answers, stopped once the fork's request arrives.
+S17="$W/s17"
+mkdir -p "$S17/home/.codex" "$S17/proj"
+S17_PROJ="$(cd "$S17/proj" && pwd -P)"
+printf '%s\n' "[projects.\"$S17_PROJ\"]" 'trust_level = "trusted"' > "$S17/home/.codex/config.toml"
+python3 "$GATEWAY" "$S17/gw.jsonl" "$S17/gw.port" --switch time-out &
+STUB_PIDS+=("$!")
+for i in $(seq 1 50); do [[ -s "$S17/gw.port" ]] && break; sleep 0.1; done
+: > "$S17/gw.jsonl"
+s17ov() { printf '%s\n' -c model_provider=cct-f -c 'model_providers.cct-f.name="cct-f"' -c "model_providers.cct-f.base_url=\"http://127.0.0.1:$1/v1\"" \
+  -c 'model_providers.cct-f.env_key="CCT_CAPTURE_KEY"' -c 'model_providers.cct-f.wire_api="responses"'; }
+S17_OV_A=(); while IFS= read -r a; do S17_OV_A+=("$a"); done <<< "$(s17ov "$A_PORT")"
+S17_OV_G=(); while IFS= read -r a; do S17_OV_G+=("$a"); done <<< "$(s17ov "$(cat "$S17/gw.port")")"
+( cd "$S17/proj" && env -i HOME="$S17/home" CODEX_HOME="$S17/home/.codex" PATH="$RUN_PATH" TERM=dumb "$KEY" \
+    perl -e 'alarm shift; exec @ARGV' "$LIMIT" codex -m model-a "${S17_OV_A[@]}" exec --skip-git-repo-check --json "say ok" \
+    < /dev/null > "$S17/exec.out" 2> "$S17/exec.err" )
+S17_SOURCE="$(python3 -c 'import json,sys
+for l in open(sys.argv[1]):
+    e = json.loads(l) if l.strip().startswith("{") else {}
+    if e.get("type") == "thread.started": print(e["thread_id"]); break' "$S17/exec.out" 2>/dev/null)"
+if [[ -n "$S17_SOURCE" ]]; then
+  ( cd "$S17/proj" && env -i HOME="$S17/home" CODEX_HOME="$S17/home/.codex" PATH="$RUN_PATH" TERM=xterm-256color "$KEY" \
+      python3 "$HERE/capture-pty.py" "$S17/gw.jsonl" "$LIMIT" "$S17/fork.tty" -- \
+      codex -m model-b "${S17_OV_G[@]}" fork "$S17_SOURCE" "forked" > "$S17/fork.status" 2>&1 )
+fi
+S17_FILES="$(python3 - "$S17/home/.codex/sessions" "$S17_SOURCE" <<'PY'
+import glob, json, os, sys
+root, src = sys.argv[1], sys.argv[2]
+files = {}
+for f in glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")):
+    recs = [json.loads(l) for l in open(f) if l.strip()]
+    meta = (recs[0].get("payload") or {}) if recs else {}
+    files["source" if meta.get("id") == src else "fork" if meta.get("forked_from_id") == src else "other"] = recs
+source_turns = {(r.get("payload") or {}).get("turn_id") for r in files.get("source", [])} - {None}
+for name in ("source", "fork"):
+    recs = files.get(name)
+    if recs is None:
+        print(f"- {name}: no file")
+        continue
+    print(f"- **{name}** ({len(recs)} records):")
+    for r in recs:
+        p = r.get("payload") or {}
+        t = r.get("type")
+        what = {"session_meta": lambda: f"id `{p.get('id')}`" + (f", forked_from_id `{p.get('forked_from_id')}`" if p.get("forked_from_id") else ""),
+                "turn_context": lambda: f"model `{p.get('model')}`, turn {'copied from the source' if name == 'fork' and p.get('turn_id') in source_turns else 'of its own'}",
+                "response_item": lambda: f"{p.get('type')} {p.get('role') or ''}".strip(),
+                "event_msg": lambda: p.get("type", "")}.get(t, lambda: "")()
+        print(f"  - `{t}` {what}")
+fork = files.get("fork", [])
+own, turn = [], None
+for r in fork:
+    p = r.get("payload") or {}
+    if r.get("type") == "turn_context":
+        turn = p
+    elif r.get("type") == "response_item" and p.get("type") == "message" and p.get("role") == "assistant":
+        if turn is not None and turn.get("turn_id") not in source_turns:
+            own.append(turn.get("model"))
+print(f"- replies in the fork's file: {sum(1 for r in fork if r.get('type') == 'response_item' and (r.get('payload') or {}).get('role') == 'assistant')}; "
+      f"in turns of its own: {len(own)}")
+PY
+)"
+
 # ── the record ───────────────────────────────────────────────────────
 {
   echo "# Capture — Codex CLI for #400 (S0, S6)"
@@ -624,6 +752,37 @@ EXTRA="$(for o in $LAUNCHER_OPTS; do grep -qxF -- "$o" <<< "$HELP_OPTS" || print
     echo
     summary s15execlevel
   fi
+  echo
+  echo "## 16. Which tools reach the guard's hook (#560's review)"
+  echo
+  echo "\`capture-tool-stub.py\` asks for one tool, by name; a \`PreToolUse\` hook with matcher \`.*\` logs every call it is given and blocks it (exit 2), or, in the runs marked so, lets it through (exit 0). \`exec --json --ephemeral -s workspace-write --dangerously-bypass-hook-trust\`, \`-c features.hooks=true\`, as the probe runs it. An MCP server (\`capture-mcp-server.py\`) is configured in the runs that call its tool."
+  echo
+  echo "### The tools Codex offers"
+  echo
+  echo "- a model it has no metadata for: $(tools_offered s16list)"
+  echo "- \`gpt-5.6-sol\`, its default: $(tools_offered s16known)"
+  echo
+  for c in s16patch s16view s16plan s16stdin s16mcp s16mcpallowed s16code s16codeallowed; do
+    case "$c" in
+      s16patch) t="\`apply_patch\`, adding \`marker.txt\`" ;;
+      s16view) t="\`view_image\`" ;;
+      s16plan) t="\`update_plan\`" ;;
+      s16stdin) t="\`write_stdin\` to a process no command started" ;;
+      s16mcp) t="the MCP server's \`touch_marker\`, in its namespace \`mcp__marker\`" ;;
+      s16mcpallowed) t="the same, the hook letting it through" ;;
+      s16code) t="\`gpt-5.6-sol\`'s code-mode \`exec\`, whose script calls \`tools.exec_command\` to write \`marker.txt\`" ;;
+      s16codeallowed) t="the same, the hook letting it through" ;;
+    esac
+    echo "### $t"
+    echo
+    tool_summary "$c"
+    echo
+  done
+  echo "## 17. A fork's session file (#560's review)"
+  echo
+  echo "A session on \`model-a\`, answered by stub A; then \`fork <id>\` in the TUI on \`model-b\`, against \`tests/fixtures/llm-stub-gateway.py\` with \`time-out\`, which never answers, stopped once the fork's request arrived (\`capture-pty.py\`). A turn is \"copied\" when the source's file holds its \`turn_id\`."
+  echo
+  echo "${S17_FILES:-(no files)}"
 } > "$RECORD"
 
 echo "wrote $RECORD (${VERSION:-codex version unknown})"
