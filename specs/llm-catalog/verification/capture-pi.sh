@@ -349,13 +349,22 @@ P13_SEEN="$(grep -c 'stub-other-model' "$W/runs/p13.out" || true)"
 P12_FILES="$(python3 - "$SA" "$H" "$W" <<'PY'
 import glob, json, os, sys
 root, home, work = sys.argv[1:4]
+def entries(path):
+    return [json.loads(l) for l in open(path) if l.strip()]
+def replies(recs):
+    return sum(1 for r in recs if r.get("type") == "message" and (r.get("message") or {}).get("role") == "assistant")
 for f in sorted(glob.glob(os.path.join(root, "sessions", "*", "*.jsonl"))):
-    head = json.loads(open(f).readline())
+    recs = entries(f)
+    head = recs[0] if recs else {}
     parent = head.get("parentSession")
-    if parent:
-        parent = "`" + os.path.basename(parent) + "`"
-    n = sum(1 for _ in open(f))
-    print(f"- `{os.path.basename(f)}`: {n} records; header id `{head.get('id')}`; parentSession {parent or 'none'}")
+    line = f"- `{os.path.basename(f)}`: {len(recs)} records; header id `{head.get('id')}`; parentSession " + (f"`{os.path.basename(parent)}`" if parent else "none")
+    if parent and os.path.exists(parent):
+        theirs = {(r.get("id"), r.get("timestamp")) for r in entries(parent)[1:]}
+        copied = [r for r in recs[1:] if (r.get("id"), r.get("timestamp")) in theirs]
+        own = [r for r in recs[1:] if (r.get("id"), r.get("timestamp")) not in theirs]
+        line += (f"; {len(copied)} entries the parent's file holds, with the same id and time ({replies(copied)} replies among them),"
+                 f" then {len(own)} of its own ({replies(own)} replies)")
+    print(line)
 PY
 )"
 

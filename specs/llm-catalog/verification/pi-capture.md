@@ -11,7 +11,7 @@ The user's own setup in that home: `~/.pi/agent/models.json` has a provider `use
 
 ### `api = "openai-completions"`
 
-- exit 0; session `01a231fb-a689-75e7-8574-699c2bd6adc8`
+- exit 0; session `01a233a8-378a-7cfb-869b-81cabfcf9754`
 - assistant message: provider `cct-chat`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -19,7 +19,7 @@ The user's own setup in that home: `~/.pi/agent/models.json` has a provider `use
 
 ### `api = "openai-responses"`
 
-- exit 0; session `01a231fb-a948-7e93-8e02-6bf4240c1378`
+- exit 0; session `01a233a8-3a46-7826-b291-40e393a6ef78`
 - assistant message: provider `cct-responses`, model `capture-model`, api `openai-responses`
 - reply: 'stub-ok'
 - stub A: POST /v1/responses | protocol openai-responses | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -27,7 +27,7 @@ The user's own setup in that home: `~/.pi/agent/models.json` has a provider `use
 
 ### `api = "anthropic-messages"`
 
-- exit 0; session `01a231fb-abdc-7dc0-b330-f67f5f01d02d`
+- exit 0; session `01a233a8-3cd3-7f2a-9861-9cf04d571e68`
 - assistant message: provider `cct-messages`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': 'capture-planted-credential'} | max_tokens 16384
@@ -51,7 +51,7 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 - stub B: no request
 - stderr: Warning: No project session found with id '0c0a1e5e-0000-4000-8000-000000000001'; creating a new session with that id.
 - session files:
-  - <work>/agent-proto/sessions/<cwd>/2026-12-01T14-21-48-113Z_0c0a1e5e-0000-4000-8000-000000000001.jsonl
+  - <work>/agent-proto/sessions/<cwd>/2026-12-01T22-09-54-655Z_0c0a1e5e-0000-4000-8000-000000000001.jsonl
 
 ## 4. A launch-scoped overlay (FR-22, option a)
 
@@ -68,7 +68,7 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 
 ### Without `--provider`: the user's default through the linked `settings.json`
 
-- exit 0; session `01a231fb-b62f-775b-858a-fea61218c6d3`
+- exit 0; session `01a233a8-475d-7a6c-8476-1c27cd4746fb`
 - assistant message: provider `user-local`, model `user-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: no request
@@ -76,7 +76,7 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 
 - overlay entries after both runs: `auth.json models.json sessions settings.json`; `settings.json` still a link; `auth.json` still a link; `sessions` still a link. These headless runs write no setting and no login; a write from `/settings` or `/login` in an interactive overlay session is not exercised here
 - session files under the user's agent directory:
-  - ~/.pi/agent/sessions/<cwd>/2026-12-01T14-21-48-825Z_0c0a1e5e-0000-4000-8000-000000000004.jsonl
+  - ~/.pi/agent/sessions/<cwd>/2026-12-01T22-09-55-376Z_0c0a1e5e-0000-4000-8000-000000000004.jsonl
 - the user's `models.json` after the overlay runs: unchanged
 
 ### Resuming that session natively: `--session-id 0c0a1e5e-0000-4000-8000-000000000004`, no overlay
@@ -97,13 +97,13 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 
 ### An overlay with `PI_CODING_AGENT_SESSION_DIR` instead of a linked `sessions/`
 
-- exit 0; session `01a231fb-be02-78ad-b595-a838dd0c25ce`
+- exit 0; session `01a233a8-4fda-7626-9ae9-408565baf0f7`
 - assistant message: provider `cct-capture`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
 - stub B: no request
 - session files under `PI_CODING_AGENT_SESSION_DIR`:
-  - <work>/session-store/2026-12-01T14-21-51-490Z_01a231fb-be02-78ad-b595-a838dd0c25ce.jsonl
+  - <work>/session-store/2026-12-01T22-09-58-234Z_01a233a8-4fda-7626-9ae9-408565baf0f7.jsonl
 - entries of that overlay after the run: `auth.json models.json`
 
 ## 5. An owned merge into the user's `models.json` (FR-22, option b)
@@ -112,7 +112,7 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 
 ### `--provider cct-capture`
 
-- exit 0; session `01a231fb-c0fe-7c5a-9d73-d50c64067f30`
+- exit 0; session `01a233a8-532f-7d1a-b968-6f54ff295ffc`
 - assistant message: provider `cct-capture`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -120,7 +120,7 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 
 ### No `--provider`: the user's default
 
-- exit 0; session `01a231fb-c39f-74b5-9a1f-a82fff9aa475`
+- exit 0; session `01a233a8-55f9-75be-8402-45b1b14346ef`
 - assistant message: provider `user-local`, model `user-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: no request
@@ -132,7 +132,7 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 
 ### `OPENAI_API_KEY` beside a CCT entry with `apiKey = $CCT_CAPTURE_KEY`
 
-- exit 0; session `01a231fb-c660-71e5-869e-0eef368ec4ba`
+- exit 0; session `01a233a8-58d4-7cc6-9c3c-f297e7e3dc51`
 - assistant message: provider `cct-chat`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -140,14 +140,14 @@ The launcher chose `0c0a1e5e-0000-4000-8000-000000000001`.
 
 ### `OPENAI_API_KEY` beside an `openai-completions` entry with no `apiKey`
 
-- exit 1; session `01a231fb-c905-7fe5-96e9-d437707cc15f`
+- exit 1; session `01a233a8-5b81-77c7-a16c-bb94392e420c`
 - stub A: no request
 - stub B: no request
 - stderr: No API key found for cct-nokey. / Use /login to log into a provider via OAuth or API key. See: / <pi package>/docs/providers.md
 
 ### `ANTHROPIC_API_KEY` beside an `anthropic-messages` entry whose `$CCT_CAPTURE_KEY` is unset
 
-- exit 1; session `01a231fb-cb7b-7cbb-8a74-2a2a99d9da97`
+- exit 1; session `01a233a8-5e06-7583-915a-cec1ead0ef36`
 - stub A: no request
 - stub B: no request
 - stderr: No API key found for cct-messages. / Use /login to log into a provider via OAuth or API key. See: / <pi package>/docs/providers.md
@@ -175,7 +175,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### `api = "openai-completions"`
 
-- exit 0; session `01a231fb-ce1a-79d2-aeb1-4432cb8fc78f`
+- exit 0; session `01a233a8-60eb-7257-ad02-72b7a127929f`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -183,7 +183,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### `api = "openai-responses"`
 
-- exit 0; session `01a231fb-d0d2-764a-b9bd-8ecb1362ea56`
+- exit 0; session `01a233a8-63d1-7d1a-975a-547acb95ff84`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-responses`
 - reply: 'stub-ok'
 - stub A: POST /v1/responses | protocol openai-responses | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -191,7 +191,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### `api = "anthropic-messages"`
 
-- exit 0; session `01a231fb-d398-773e-8cec-75e5bf74efad`
+- exit 0; session `01a233a8-668b-7eef-8983-6e5e69a47a6a`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': 'capture-planted-credential'} | max_tokens 16384
@@ -199,7 +199,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### `anthropic-messages` with `authHeader: true`
 
-- exit 0; session `01a231fb-d64c-7e74-9623-0f18f5da7eba`
+- exit 0; session `01a233a8-6961-7119-9f7b-6e84348b40b1`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential', 'x-api-key': 'capture-planted-credential'} | max_tokens 16384
@@ -207,14 +207,14 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### No `apiKey`
 
-- exit 1; session `01a231fb-d904-7219-b5bc-008e2bdcd936`
+- exit 1; session `01a233a8-6c39-72a5-a20a-a19ac0d56b1f`
 - stub A: no request
 - stub B: no request
 - stderr: No API key found for cct-x. / Use /login to log into a provider via OAuth or API key. See: / <pi package>/docs/providers.md
 
 ### The placeholder key `cct-no-credential`
 
-- exit 0; session `01a231fb-db96-7072-8193-e021d1a7945a`
+- exit 0; session `01a233a8-6eeb-7de7-9bd1-9c7eb8a9ccd7`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': '<other>'} | max_tokens 16384
@@ -222,7 +222,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### The user's `models.json` also defining `cct-x`, on stub B
 
-- exit 0; session `01a231fb-de64-799b-8c88-e469da66ff50`
+- exit 0; session `01a233a8-71b2-7507-ba31-bd722116b4a1`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -230,7 +230,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### The extension loaded with no `CCT_PI_PROVIDER` (a launch without `--llm`)
 
-- exit 0; session `01a231fb-e132-72d0-941e-a33396a802d7`
+- exit 0; session `01a233a8-74ab-7a09-88f2-860c277feafa`
 - assistant message: provider `user-local`, model `user-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: no request
@@ -242,7 +242,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### A registration whose model has no `maxTokens`
 
-- exit 0; session `01a231fb-e44b-75a9-b6d8-613b265cc2ea`
+- exit 0; session `01a233a8-77cc-7b25-b3b7-76707a8304aa`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': 'capture-planted-credential'} | max_tokens none
@@ -250,7 +250,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### `provider.js`, no `maxTokens` in `CCT_PI_PROVIDER`
 
-- exit 0; session `01a231fb-e717-7ecb-acc6-40b52680d0c2`
+- exit 0; session `01a233a8-7a84-74db-9f24-ba133762f6e2`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': 'capture-planted-credential'} | max_tokens 16384
@@ -258,7 +258,7 @@ A `writeFileSync` to a path that is a symlink writes the file the link names; a 
 
 ### `provider.js` with `maxTokens: 2000`
 
-- exit 0; session `01a231fb-e9cb-7de2-b552-cb6e4cfb99a9`
+- exit 0; session `01a233a8-7d3a-745a-ac48-a2cc009b622c`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': 'capture-planted-credential'} | max_tokens 2000
@@ -270,7 +270,7 @@ One variable at a time on `openai-completions`, then all of them together on eac
 
 ### `OPENAI_ORG_ID`, `openai-completions`
 
-- exit 0; session `01a231fb-ec87-758d-8294-762cd9a3bbe4`
+- exit 0; session `01a233a8-8026-7a66-b723-589bb074c14d`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -279,7 +279,7 @@ One variable at a time on `openai-completions`, then all of them together on eac
 
 ### `OPENAI_PROJECT_ID`, `openai-completions`
 
-- exit 0; session `01a231fb-ef43-78ac-bca4-97e584e716f1`
+- exit 0; session `01a233a8-830f-77a6-9d07-e6d743d59d5e`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -288,7 +288,7 @@ One variable at a time on `openai-completions`, then all of them together on eac
 
 ### `OPENAI_ORGANIZATION`, `openai-completions`
 
-- exit 0; session `01a231fb-f202-7c55-9ab4-27a3f886346d`
+- exit 0; session `01a233a8-85f3-7c64-b9d3-1a8bc68cf66a`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -297,7 +297,7 @@ One variable at a time on `openai-completions`, then all of them together on eac
 
 ### All of them, `openai-completions`
 
-- exit 0; session `01a231fb-f4c2-71e7-9eae-88749bc32a3c`
+- exit 0; session `01a233a8-88e2-711f-b73d-9c0efd2502b0`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-completions`
 - reply: 'stub-ok'
 - stub A: POST /v1/chat/completions | protocol openai-chat | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -306,7 +306,7 @@ One variable at a time on `openai-completions`, then all of them together on eac
 
 ### All of them, `openai-responses`
 
-- exit 0; session `01a231fb-f77b-7cb1-b74a-e8c0012f252e`
+- exit 0; session `01a233a8-8bce-7a45-b001-813029fea61a`
 - assistant message: provider `cct-x`, model `capture-model`, api `openai-responses`
 - reply: 'stub-ok'
 - stub A: POST /v1/responses | protocol openai-responses | model 'capture-model' | auth {'authorization': 'Bearer capture-planted-credential'} | max_tokens 16384
@@ -315,7 +315,7 @@ One variable at a time on `openai-completions`, then all of them together on eac
 
 ### All of them, `anthropic-messages`
 
-- exit 0; session `01a231fb-fa39-7c74-8c5f-f7e307a256dd`
+- exit 0; session `01a233a8-8e94-72f7-93d1-27e6b5611932`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': 'capture-planted-credential'} | max_tokens 16384
@@ -361,7 +361,7 @@ Each run loads `provider.js` with `--provider cct-x`, under its own `PI_CODING_A
 
 ### `--fork 0c0a1e5e-0000-4000-8000-0000000000a1` alone
 
-- exit 0; session `01a231fc-074d-7385-a885-4ca0dcd7a23b`
+- exit 0; session `01a233a8-9c5e-74e4-94e5-2fc26165bf05`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: POST /v1/messages | protocol anthropic-messages | model 'capture-model' | auth {'x-api-key': 'capture-planted-credential'} | max_tokens 16384
@@ -377,15 +377,15 @@ Each run loads `provider.js` with `--provider cct-x`, under its own `PI_CODING_A
 
 Session files after these runs (`parentSession` holds the parent's path; its file name is shown):
 
-- `2026-12-01T14-22-07-604Z_0c0a1e5e-0000-4000-8000-0000000000a1.jsonl`: 9 records; header id `0c0a1e5e-0000-4000-8000-0000000000a1`; parentSession none
-- `2026-12-01T14-22-09-595Z_0c0a1e5e-0000-4000-8000-0000000000a2.jsonl`: 13 records; header id `0c0a1e5e-0000-4000-8000-0000000000a2`; parentSession `2026-12-01T14-22-07-604Z_0c0a1e5e-0000-4000-8000-0000000000a1.jsonl`
-- `2026-12-01T14-22-10-253Z_01a231fc-074d-7385-a885-4ca0dcd7a23b.jsonl`: 11 records; header id `01a231fc-074d-7385-a885-4ca0dcd7a23b`; parentSession `2026-12-01T14-22-07-604Z_0c0a1e5e-0000-4000-8000-0000000000a1.jsonl`
+- `2026-12-01T22-10-15-023Z_0c0a1e5e-0000-4000-8000-0000000000a1.jsonl`: 9 records; header id `0c0a1e5e-0000-4000-8000-0000000000a1`; parentSession none
+- `2026-12-01T22-10-17-116Z_0c0a1e5e-0000-4000-8000-0000000000a2.jsonl`: 13 records; header id `0c0a1e5e-0000-4000-8000-0000000000a2`; parentSession `2026-12-01T22-10-15-023Z_0c0a1e5e-0000-4000-8000-0000000000a1.jsonl`; 8 entries the parent's file holds, with the same id and time (3 replies among them), then 4 of its own (2 replies)
+- `2026-12-01T22-10-17-822Z_01a233a8-9c5e-74e4-94e5-2fc26165bf05.jsonl`: 11 records; header id `01a233a8-9c5e-74e4-94e5-2fc26165bf05`; parentSession `2026-12-01T22-10-15-023Z_0c0a1e5e-0000-4000-8000-0000000000a1.jsonl`; 8 entries the parent's file holds, with the same id and time (3 replies among them), then 2 of its own (1 replies)
 
 ## 13. The model Pi records
 
 `provider.js` on `anthropic-messages`, against `tests/fixtures/llm-stub-gateway.py` with its `other-model` switch: the endpoint answers as `stub-other-model`, whatever model it was asked for.
 
-- exit 0; session `01a231fc-0d03-7215-aab6-000f83b3b457`
+- exit 0; session `01a233a8-a2b5-7cd9-98f0-f8e04198fd80`
 - assistant message: provider `cct-x`, model `capture-model`, api `anthropic-messages`
 - reply: 'stub-ok'
 - stub A: no request

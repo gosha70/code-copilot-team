@@ -859,6 +859,9 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   or under `PI_CODING_AGENT_SESSION_DIR`: an assistant message that ended
   as a reply (`stop`, `toolUse` or `length`) promotes the stamp, and the
   effective model is the model Pi records for it, the one it was set to.
+  A fork's file holds its source's entries first, copied with their ids
+  and times (section 12), so, as for Codex, an entry whose id the source's
+  file holds is not the fork's and its reply does not promote the stamp.
   `--no-session` saves nothing, so it has no stamp.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no

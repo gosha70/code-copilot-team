@@ -350,7 +350,7 @@ Pi has no turn limit of its own, so the guard also counts the turns in which the
 
 ### Pi sessions
 
-As for Claude Code, a `--llm` launch chooses its session's id, passes it as `--session-id`, records the target under it before Pi runs, and prints it. The session is `established` once Pi's session file for that id (`~/.pi/agent/sessions/<project>/<time>_<id>.jsonl`, or under `PI_CODING_AGENT_SESSION_DIR`) holds a reply, with the model its turn was set to. `--no-session` saves nothing, so it gets no stamp.
+As for Claude Code, a `--llm` launch chooses its session's id, passes it as `--session-id`, records the target under it before Pi runs, and prints it. The session is `established` once Pi's session file for that id (`~/.pi/agent/sessions/<project>/<time>_<id>.jsonl`, or under `PI_CODING_AGENT_SESSION_DIR`) holds a reply, with the model its turn was set to. A fork's file begins with its source's entries, so a fork is `established` by its own first reply, not by one it copied. `--no-session` saves nothing, so it gets no stamp.
 
 ```bash
 pi-code --session <session-id>                     # on the target it was started with, said at start
