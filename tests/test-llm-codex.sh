@@ -399,7 +399,9 @@ assert_eq "native resume --last: runs, with the notice that nothing checks its L
 # review): the match reads no date dialect, so a date whose -d lands a day
 # late, and which has no BSD -j, changes nothing.
 mkdir -p "$TMP/datebin"
-printf '%s\n' '#!/bin/sh' 'for a in "$@"; do case "$a" in -j) exit 1 ;; -d) echo 99991231; exit 0 ;; esac; done' 'exec /bin/date "$@"' \
+# The wrappers run the system's own date and awk, wherever they are.
+REAL_DATE=$(command -v date); REAL_AWK=$(command -v awk)
+printf '%s\n' '#!/bin/sh' 'for a in "$@"; do case "$a" in -j) exit 1 ;; -d) echo 99991231; exit 0 ;; esac; done' "exec '$REAL_DATE' \"\$@\"" \
     > "$TMP/datebin/date"
 chmod +x "$TMP/datebin/date"
 DH=$(home dialect "$GW_PORT")
@@ -409,7 +411,7 @@ assert_eq "sessions: the match reads no date dialect: with a date whose -d lands
     "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
 # Nor an awk dialect (#560's second review): an awk without nextfile, as
 # mawk before 1.3.4, changes nothing, since bash reads each first line.
-printf '%s\n' '#!/bin/sh' 'case "$*" in *nextfile*) echo "awk: syntax error" >&2; exit 2 ;; esac' 'exec /usr/bin/awk "$@"' \
+printf '%s\n' '#!/bin/sh' 'case "$*" in *nextfile*) echo "awk: syntax error" >&2; exit 2 ;; esac' "exec '$REAL_AWK' \"\$@\"" \
     > "$TMP/datebin/awk"
 chmod +x "$TMP/datebin/awk"
 AWH=$(home awkless "$GW_PORT")
