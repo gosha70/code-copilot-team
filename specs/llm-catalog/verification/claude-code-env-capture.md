@@ -50,8 +50,8 @@ for, so nothing left the machine; the only credentials are planted sentinels.
 
 - exit 1
 - <A> received no model request
-- <B> received: POST /v1/oauth/token
-- <B> received: POST /v1/oauth/token
+- <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
+- <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
 
 ## 8. `apibase-bearer` (bearer)
 
@@ -85,11 +85,98 @@ for, so nothing left the machine; the only credentials are planted sentinels.
 - the refusing proxy was asked for: `api.anthropic.com:443`
 - <B> received nothing
 
+## 13. `identity-bearer` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 14. `identity-apikey` (apikey)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'x-api-key': 'capture-planted-credential'}
+- <B> received nothing
+
+## 15. `identity-cache-bearer` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 16. `organization-bearer` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 17. `configdir-bearer` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 18. `configdir-apikey` (apikey)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'x-api-key': 'capture-planted-credential'}
+- <B> received nothing
+
+## 19. `configdir-managed` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
+- <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
+
+## 20. `profile-placeholder` (placeholder)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer none'}
+- <B> received nothing
+
+## 21. `identity-placeholder` (placeholder)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer none'}
+- <B> received nothing
+
+## 22. `configdir-placeholder` (placeholder)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer none'}
+- <B> received nothing
+
+## 23. `identity-stored-login` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 24. `identity-managed` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+
+## 25. `identity-managed-notoken` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+
 ## Decisions
 
 - `CLAUDE_CODE_EXTRA_BODY`: api=clear managed=clear
 - `ANTHROPIC_PROFILE`: api=keep managed=keep
 - `CLAUDE_CODE_API_BASE_URL`: api=keep managed=keep
+- `ANTHROPIC_CONFIG_DIR`: api=keep managed=keep
+- `ANTHROPIC_FEDERATION_RULE_ID`: api=keep managed=keep
+- `ANTHROPIC_ORGANIZATION_ID`: api=keep managed=keep
+- `ANTHROPIC_WORKSPACE_ID`: api=keep managed=keep
+- `ANTHROPIC_SERVICE_ACCOUNT_ID`: api=keep managed=keep
+- `ANTHROPIC_SCOPE`: api=keep managed=keep
+- `CLAUDE_CODE_FEDERATION_CACHE_DIR`: api=keep managed=keep
 
 - `CLAUDE_CODE_EXTRA_BODY` replaces the model the launch selected and adds body fields of its own,
   with or without the `rejects-dynamic-tools` quirk's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`
@@ -106,3 +193,24 @@ for, so nothing left the machine; the only credentials are planted sentinels.
   traffic of a stored login with nonessential traffic on (runs 8 to 12). A managed session asked the
   proxy for the same hosts with and without it (runs 11 and 12). Both of those end at the first refused
   connection, so the managed evidence covers that connection only; the api runs complete. It stays.
+
+Batch 2 (account, organization and identity):
+
+- The five workload identity federation settings (`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
+  `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_SCOPE`) and `CLAUDE_CODE_FEDERATION_CACHE_DIR`
+  did nothing to an api launch (runs 13 to 16, 21 and 23): with a bearer token, an api key, the placeholder token
+  and a stored login present, <A> got one request for the selected model with the launch's own credential and
+  the same headers as the baseline, no identity value reached it, no token exchange was made anywhere and
+  nothing was cached. The identity token they need is one the launch removes (`ANTHROPIC_IDENTITY_TOKEN`,
+  `ANTHROPIC_IDENTITY_TOKEN_FILE`). On a managed launch they configure the user's own login: with a token file
+  the session went for `api.anthropic.com:443` and nothing else, <A> and <B> untouched (run 24); without one it
+  ended before contacting anything (run 25). A managed launch removes `ANTHROPIC_BASE_URL`, which they would
+  otherwise take as their endpoint. They stay.
+- `ANTHROPIC_CONFIG_DIR` names the store whose `active_config` file selects a profile when `ANTHROPIC_PROFILE`
+  is not set. On an api launch that did nothing, with every credential the launch can set (runs 17, 18 and 22).
+  On a managed launch the active profile decided the session and sent its token exchange to the profile's
+  `base_url` <B> (run 19), the same as `ANTHROPIC_PROFILE` (run 7). That is what the store is for: it holds a
+  managed launch's own login, and no run used one that points at Anthropic. It stays on both, as the profile does.
+- The profile and the config directory also did nothing with the placeholder token an endpoint with no
+  credential gets (runs 20 and 22), which settles the api launch for `ANTHROPIC_PROFILE` in every credential
+  mode.

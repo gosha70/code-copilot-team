@@ -84,15 +84,17 @@ run() {
   local label="$1" shape="$2"; shift 2
   local envs=() base=() cred=() e
   while [[ $# -gt 0 && "$1" != "--" ]]; do
-    e="${1//@B/http://127.0.0.1:$PB}"; e="${e//@CFG/$W/cfg}"; envs+=("$e"); shift
+    e="${1//@B/http://127.0.0.1:$PB}"; e="${e//@CFG/$W/cfg}"; e="${e//@IDFILE/$W/idtoken}"; e="${e//@CACHE/$W/cache}"; envs+=("$e"); shift
   done
   shift
   case "$shape" in
     bearer)  base=("ANTHROPIC_BASE_URL=http://127.0.0.1:$PA"); cred=("ANTHROPIC_AUTH_TOKEN=capture-planted-credential") ;;
     apikey)  base=("ANTHROPIC_BASE_URL=http://127.0.0.1:$PA"); cred=("ANTHROPIC_API_KEY=capture-planted-credential") ;;
+    placeholder) base=("ANTHROPIC_BASE_URL=http://127.0.0.1:$PA"); cred=("ANTHROPIC_AUTH_TOKEN=none") ;;
     managed) base=("CLAUDE_CODE_MAX_RETRIES=0") ;;
   esac
   local a0 b0 p0
+  rm -rf "$W/cache"; mkdir -p "$W/cache"
   a0=$(wc -l < "$W/A.jsonl"); b0=$(wc -l < "$W/B.jsonl"); p0=$(wc -l < "$W/P.jsonl")
   ( cd "$W/proj" && env -i HOME="$H" PATH="$RUN_PATH" TERM=dumb \
       HTTPS_PROXY="http://127.0.0.1:$PP" HTTP_PROXY="http://127.0.0.1:$PP" NO_PROXY=127.0.0.1,localhost \
@@ -104,6 +106,7 @@ run() {
   tail -n +"$((a0 + 1))" "$W/A.jsonl" > "$W/runs/$label.A"
   tail -n +"$((b0 + 1))" "$W/B.jsonl" > "$W/runs/$label.B"
   tail -n +"$((p0 + 1))" "$W/P.jsonl" > "$W/runs/$label.P"
+  ( cd "$W/cache" && find . -type f | sort ) > "$W/runs/$label.cache"
   printf '%s\t%s\n' "$label" "$shape" >> "$W/runs/order"
 }
 
@@ -129,6 +132,32 @@ run apibase-stored-login bearer CLAUDE_CODE_API_BASE_URL=@B CLAUDE_CODE_DISABLE_
 run managed-baseline managed CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
 run apibase-managed managed CLAUDE_CODE_API_BASE_URL=@B CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
 rm -f "$H/.claude/.credentials.json"
+
+# Account, organization and identity (batch 2): workload identity federation
+# is set by the first five; ANTHROPIC_CONFIG_DIR names the store whose
+# active_config file selects a profile when ANTHROPIC_PROFILE is not set.
+printf 'p\n' > "$W/cfg/active_config"
+IDENT=(ANTHROPIC_FEDERATION_RULE_ID=capture-rule ANTHROPIC_ORGANIZATION_ID=capture-org
+       ANTHROPIC_WORKSPACE_ID=capture-workspace ANTHROPIC_SERVICE_ACCOUNT_ID=capture-service-account
+       ANTHROPIC_SCOPE=capture-scope)
+
+run identity-bearer bearer "${IDENT[@]}" -- "${ASK[@]}"
+run identity-apikey apikey "${IDENT[@]}" -- "${ASK[@]}"
+run identity-cache-bearer bearer "${IDENT[@]}" CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE -- "${ASK[@]}"
+run organization-bearer bearer ANTHROPIC_ORGANIZATION_ID=capture-org ANTHROPIC_WORKSPACE_ID=capture-workspace -- "${ASK[@]}"
+run configdir-bearer bearer ANTHROPIC_CONFIG_DIR=@CFG -- "${ASK[@]}"
+run configdir-apikey apikey ANTHROPIC_CONFIG_DIR=@CFG -- "${ASK[@]}"
+run configdir-managed managed ANTHROPIC_CONFIG_DIR=@CFG -- "${ASK[@]}"
+run profile-placeholder placeholder "${PROFILE[@]}" -- "${ASK[@]}"
+run identity-placeholder placeholder "${IDENT[@]}" -- "${ASK[@]}"
+run configdir-placeholder placeholder ANTHROPIC_CONFIG_DIR=@CFG -- "${ASK[@]}"
+printf '{"claudeAiOauth":{"accessToken":"capture-stored-login","refreshToken":"capture-stored-login","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}\n' \
+  > "$H/.claude/.credentials.json"
+run identity-stored-login bearer "${IDENT[@]}" ANTHROPIC_CONFIG_DIR=@CFG -- "${ASK[@]}"
+rm -f "$H/.claude/.credentials.json"
+run identity-managed managed "${IDENT[@]}" ANTHROPIC_IDENTITY_TOKEN_FILE=@IDFILE CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE -- "${ASK[@]}"
+run identity-managed-notoken managed "${IDENT[@]}" -- "${ASK[@]}"
+rm -f "$W/cfg/active_config"
 
 python3 - "$W/runs" "$RECORD" "$VERSION" "$PA" "$PB" <<'PY'
 import json, os, sys
@@ -179,21 +208,27 @@ for n, (label, shape) in enumerate(order, 1):
     if sent:
         for h in sent:
             extra = f" | body fields {h['extra']}" if h.get("extra") else ""
-            lines.append(f"- <A> received: POST {h['path']} | model {h['model']!r} | auth {h['auth'] or 'none'}{extra}")
+            marks = f" | headers with a sentinel {h['marked']}" if h.get("marked") else ""
+            lines.append(f"- <A> received: POST {h['path']} | model {h['model']!r} | auth {h['auth'] or 'none'}{extra}{marks}")
     else:
         lines.append("- <A> received no model request")
     other = [h for h in hits(label, "A") if h["protocol"] != "anthropic-messages"]
     for h in other:
-        lines.append(f"- <A> also received: {h['method']} {h['path']}")
+        body = f" | body sentinels {h['body_marked']}" if h.get("body_marked") else ""
+        lines.append(f"- <A> also received: {h['method']} {h['path']}{body}")
     heading = proxied(label)
     if heading:
         lines.append("- the refusing proxy was asked for: " + ", ".join(f"`{t}`" for t in heading))
     decoy = hits(label, "B")
     if decoy:
         for h in decoy:
-            lines.append(f"- <B> received: {h['method']} {h['path']}")
+            body = f" | body sentinels {h['body_marked']}" if h.get("body_marked") else ""
+            lines.append(f"- <B> received: {h['method']} {h['path']}{body}")
     else:
         lines.append("- <B> received nothing")
+    cached = [l.strip() for l in open(os.path.join(runs, f"{label}.cache"), encoding="utf-8") if l.strip()]
+    if cached:
+        lines.append("- files written to the federation cache directory: " + ", ".join(f"`{c}`" for c in cached))
     lines.append("")
 
 failed = []
@@ -223,6 +258,33 @@ for label in ("apibase-bearer", "apibase-apikey", "apibase-stored-login"):
     m = messages(label)
     need(bool(m) and m[0]["model"] == "capture-main", f"{label}: <A> got the selected model")
 
+IDENTITY_VALUES = {"capture-rule", "capture-org", "capture-workspace", "capture-service-account", "capture-scope",
+                   "capture-identity-token"}
+
+
+def cached(label):
+    return [l.strip() for l in open(os.path.join(runs, f"{label}.cache"), encoding="utf-8") if l.strip()]
+
+
+for label in ("identity-bearer", "identity-apikey", "identity-cache-bearer", "organization-bearer", "identity-stored-login",
+              "configdir-bearer", "configdir-apikey", "profile-placeholder", "identity-placeholder", "configdir-placeholder"):
+    m = messages(label)
+    need(len(m) == 1 and len(hits(label, "A")) == 1 and m[0]["model"] == "capture-main",
+         f"{label}: <A> got one request, for the selected model")
+    if m:
+        need("<other>" not in json.dumps(m[0]["auth"]) and bool(m[0]["auth"]), f"{label}: <A> got the launch's own credential")
+        seen = set(m[0]["body_marked"]) | {v for h in m[0]["marked"].values() for v in IDENTITY_VALUES if v in h}
+        need(not (seen & IDENTITY_VALUES), f"{label}: no identity value reached <A>")
+        names = lambda hit: sorted(set(hit["header_names"]) - {"authorization", "x-api-key"})
+        need(names(m[0]) == names(base[0]), f"{label}: the request carried the headers the baseline's did")
+    need(not hits(label, "B") and not exchanges(label, "A") and not cached(label),
+         f"{label}: nothing at <B>, no token exchange, nothing cached")
+need(len(exchanges("configdir-managed", "B")) >= 1, "configdir-managed: <B>, the active profile's base_url, received a token exchange")
+need(not hits("identity-managed", "B") and not hits("identity-managed", "A") and proxied("identity-managed") == ["api.anthropic.com:443"],
+     "identity-managed: the session was heading for api.anthropic.com only; <A> and <B> got nothing")
+need(not hits("identity-managed-notoken", "B") and not hits("identity-managed-notoken", "A") and not proxied("identity-managed-notoken"),
+     "identity-managed-notoken: it ended before contacting anything")
+
 if failed:
     for text in failed:
         print("the capture no longer supports a decision: " + text, file=sys.stderr)
@@ -234,6 +296,13 @@ lines += [
     "- `CLAUDE_CODE_EXTRA_BODY`: api=clear managed=clear",
     "- `ANTHROPIC_PROFILE`: api=keep managed=keep",
     "- `CLAUDE_CODE_API_BASE_URL`: api=keep managed=keep",
+    "- `ANTHROPIC_CONFIG_DIR`: api=keep managed=keep",
+    "- `ANTHROPIC_FEDERATION_RULE_ID`: api=keep managed=keep",
+    "- `ANTHROPIC_ORGANIZATION_ID`: api=keep managed=keep",
+    "- `ANTHROPIC_WORKSPACE_ID`: api=keep managed=keep",
+    "- `ANTHROPIC_SERVICE_ACCOUNT_ID`: api=keep managed=keep",
+    "- `ANTHROPIC_SCOPE`: api=keep managed=keep",
+    "- `CLAUDE_CODE_FEDERATION_CACHE_DIR`: api=keep managed=keep",
     "",
     "- `CLAUDE_CODE_EXTRA_BODY` replaces the model the launch selected and adds body fields of its own,",
     "  with or without the `rejects-dynamic-tools` quirk's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`",
@@ -250,6 +319,27 @@ lines += [
     "  traffic of a stored login with nonessential traffic on (runs 8 to 12). A managed session asked the",
     "  proxy for the same hosts with and without it (runs 11 and 12). Both of those end at the first refused",
     "  connection, so the managed evidence covers that connection only; the api runs complete. It stays.",
+    "",
+    "Batch 2 (account, organization and identity):",
+    "",
+    "- The five workload identity federation settings (`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,",
+    "  `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_SCOPE`) and `CLAUDE_CODE_FEDERATION_CACHE_DIR`",
+    "  did nothing to an api launch (runs 13 to 16, 21 and 23): with a bearer token, an api key, the placeholder token",
+    "  and a stored login present, <A> got one request for the selected model with the launch's own credential and",
+    "  the same headers as the baseline, no identity value reached it, no token exchange was made anywhere and",
+    "  nothing was cached. The identity token they need is one the launch removes (`ANTHROPIC_IDENTITY_TOKEN`,",
+    "  `ANTHROPIC_IDENTITY_TOKEN_FILE`). On a managed launch they configure the user's own login: with a token file",
+    "  the session went for `api.anthropic.com:443` and nothing else, <A> and <B> untouched (run 24); without one it",
+    "  ended before contacting anything (run 25). A managed launch removes `ANTHROPIC_BASE_URL`, which they would",
+    "  otherwise take as their endpoint. They stay.",
+    "- `ANTHROPIC_CONFIG_DIR` names the store whose `active_config` file selects a profile when `ANTHROPIC_PROFILE`",
+    "  is not set. On an api launch that did nothing, with every credential the launch can set (runs 17, 18 and 22).",
+    "  On a managed launch the active profile decided the session and sent its token exchange to the profile's",
+    "  `base_url` <B> (run 19), the same as `ANTHROPIC_PROFILE` (run 7). That is what the store is for: it holds a",
+    "  managed launch's own login, and no run used one that points at Anthropic. It stays on both, as the profile does.",
+    "- The profile and the config directory also did nothing with the placeholder token an endpoint with no",
+    "  credential gets (runs 20 and 22), which settles the api launch for `ANTHROPIC_PROFILE` in every credential",
+    "  mode.",
     "",
 ]
 open(record, "w", encoding="utf-8").write(scrub("\n".join(lines)))

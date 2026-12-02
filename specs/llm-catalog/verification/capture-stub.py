@@ -5,8 +5,9 @@ It answers OpenAI Responses (POST .../responses), OpenAI Chat Completions
 streamed or not, with one fixed assistant message, and lists models at
 GET .../models. Every request is appended to a JSON-lines log: the path,
 the protocol, the model asked for, whether it streamed, the header names
-it carried, any top-level body field named capture_*, and how it
-authenticated. An authentication value is logged only when it is one of
+it carried, any top-level body field named capture_*, any other header
+whose value holds a capture-* sentinel, any capture-* sentinel anywhere in
+the body, and how it authenticated. An authentication value is logged only when it is one of
 the capture's planted sentinels; anything else is logged as "<other>", so
 a real credential can never reach the log.
 
@@ -17,11 +18,13 @@ The port is chosen by the system and written to <port-file>.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REPLY = "stub-ok"
+AUTH_HEADERS = {"authorization", "x-api-key", "api-key"}
 SENTINELS = {"capture-planted-credential", "capture-ambient-credential", "capture-stored-login", "none"}
 
 
@@ -55,6 +58,8 @@ class Handler(BaseHTTPRequestHandler):
             "extra": {k: v for k, v in body.items() if str(k).startswith("capture_")},
             "header_names": sorted(h.lower() for h in self.headers.keys()),
             "auth": _auth_seen(self.headers),
+            "marked": {h.lower(): v for h, v in self.headers.items() if "capture-" in v and h.lower() not in AUTH_HEADERS},
+            "body_marked": sorted(set(re.findall(r"capture-[A-Za-z0-9_-]+", getattr(self, "_raw", b"").decode("latin-1")))),
         }
         with open(self.log_path, "a", encoding="utf-8") as fp:
             fp.write(json.dumps(entry, sort_keys=True) + "\n")
@@ -62,6 +67,7 @@ class Handler(BaseHTTPRequestHandler):
     def _read_json(self) -> dict:
         length = int(self.headers.get("content-length") or 0)
         raw = self.rfile.read(length) if length else b""
+        self._raw = raw
         try:
             return json.loads(raw or b"{}")
         except ValueError:
