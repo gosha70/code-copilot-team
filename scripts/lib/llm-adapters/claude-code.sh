@@ -14,13 +14,14 @@
 #     when the shell that started it was configured for a gateway.
 # Removed in both cases: the credential the plan does not use, custom
 # headers, the provider and gateway switches with their base URLs, the
-# unix-socket transport, the subagent model override, and the tuning
-# variables the binding does not set, so nothing the user did not select
-# can redirect the session, reach the endpoint, or tune a session on one
-# model with another model's values. An api endpoint also loses Claude
-# Code's own credentials (the login token, its refresh token, the
-# gateway token, and their file-descriptor forms): those are for
-# Anthropic, and are never sent to an endpoint that is not.
+# unix-socket transport, the subagent model override, the extra request
+# body, and the tuning variables the binding does not set, so nothing the
+# user did not select can redirect the session, reach the endpoint, or
+# tune a session on one model with another model's values. An api
+# endpoint also loses Claude Code's own credentials (the login token,
+# its refresh token, the gateway token, and their file-descriptor
+# forms): those are for Anthropic, and are never sent to an endpoint
+# that is not.
 #
 # The plan (llm_cc_plan) holds NAMES and non-secret literals only. A
 # credential's value is read by llm_cc_apply alone, in the process that
@@ -62,7 +63,7 @@ LLM_CC_VAR_EFFORT="CLAUDE_CODE_EFFORT_LEVEL"
 # its target, never which target it reaches.
 LLM_CC_VARS_TUNING="$LLM_CC_VAR_MAX_OUTPUT $LLM_CC_VAR_AUTO_COMPACT $LLM_CC_VAR_EFFORT"
 # Removed from every selected launch.
-LLM_CC_VARS_ALWAYS_CLEARED="ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_DEFAULT_MODEL CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_MANTLE ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_BEDROCK_MANTLE_BASE_URL ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_AWS_BASE_URL ANTHROPIC_GOOGLE_CLOUD_BASE_URL CLAUDE_CODE_USE_GATEWAY ANTHROPIC_UNIX_SOCKET"
+LLM_CC_VARS_ALWAYS_CLEARED="ANTHROPIC_CUSTOM_HEADERS ANTHROPIC_DEFAULT_MODEL CLAUDE_CODE_SUBAGENT_MODEL CLAUDE_CODE_EXTRA_BODY CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY CLAUDE_CODE_USE_ANTHROPIC_AWS CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD CLAUDE_CODE_USE_MANTLE ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_BEDROCK_MANTLE_BASE_URL ANTHROPIC_VERTEX_BASE_URL ANTHROPIC_FOUNDRY_BASE_URL ANTHROPIC_AWS_BASE_URL ANTHROPIC_GOOGLE_CLOUD_BASE_URL CLAUDE_CODE_USE_GATEWAY ANTHROPIC_UNIX_SOCKET"
 
 _llm_cc_set() {  # <NAME> lit|env <value, or the NAME of the variable to copy>
     LLM_CC_ASSIGN="${LLM_CC_ASSIGN}$1${CT_US}$2${CT_US}$3"$'\n'
