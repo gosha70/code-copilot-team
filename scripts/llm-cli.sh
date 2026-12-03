@@ -60,6 +60,8 @@ source "$SCRIPT_DIR/lib/llm-adapters/claude-code.sh"
 source "$SCRIPT_DIR/lib/llm-adapters/codex.sh"
 # shellcheck source=lib/llm-adapters/pi.sh
 source "$SCRIPT_DIR/lib/llm-adapters/pi.sh"
+# shellcheck source=lib/llm-adapters/kiro.sh
+source "$SCRIPT_DIR/lib/llm-adapters/kiro.sh"
 # shellcheck source=lib/llm-resolve.sh
 source "$SCRIPT_DIR/lib/llm-resolve.sh"
 # shellcheck source=lib/cct-statefile.sh
@@ -347,6 +349,9 @@ cmd_list() {
     if jq -e 'any(.[]; .harness == "pi")' >/dev/null <<< "$jrows"; then
         echo "On a pi target:          pi-code --llm <target>      (its test: cct llm test <target> --harness pi)"
     fi
+    if jq -e 'any(.[]; .harness == "kiro")' >/dev/null <<< "$jrows"; then
+        echo "On a kiro target:        kiro-code --llm <target>    (its test: cct llm test <target> --harness kiro)"
+    fi
     return 0
 }
 
@@ -479,7 +484,10 @@ cmd_explain() {  # <harness> <target> <json> <project-dir>
         printf '%s\n' $LR_PLAN_CLEAR | awk 'NF && !seen[$0]++' | while IFS= read -r line; do echo "    $line"; done
         if [[ "$LR_PLAN_ARGV" != "[]" ]]; then
             echo "  args      after $LR_PLAN_EXE, ahead of yours (a URL by its origin)"
-            jq -r '.[]' <<< "$LR_PLAN_ARGV" | paste -d' ' - - | while IFS= read -r line; do echo "    $line"; done
+            # An option beside its value, a word alone (Kiro's subcommand).
+            jq -r 'reduce .[] as $a ([]; if length > 0 and (.[-1] | startswith("-")) and (.[-1] | contains(" ") | not)
+                                          and ($a | startswith("-") | not) then .[:-1] + [.[-1] + " " + $a] else . + [$a] end) | .[]' \
+                <<< "$LR_PLAN_ARGV" | while IFS= read -r line; do echo "    $line"; done
         fi
         if [[ "$h" == "$LLM_PI_HARNESS" ]]; then
             echo "  registers $LLM_PI_PROVIDER through $LLM_PI_VAR_PROVIDER: api ${LLM_PI_API:--}, ${LR_ORIGIN:-the endpoint}/…, key ${LLM_PI_KEY:--}$([[ "$LLM_PI_AUTH_HEADER" == true ]] && printf ', also as a Bearer token')"
@@ -586,13 +594,18 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     elif ! lc_validate "$CATALOG" >/dev/null 2>&1; then
         catalog_err="the LLM catalog is not valid (cct llm validate): $CATALOG"
     fi
-    # Codex names its sessions: each launch's stamp is matched to the session
-    # it started first (llm-sessions.sh), and the launches still unmatched
-    # are listed apart, the ambiguous ones said.
+    # Codex and Kiro name their sessions: each launch's stamp is matched to
+    # the session it started first (llm-sessions.sh), and the launches still
+    # unmatched are listed apart, the ambiguous ones said.
     if [[ "$h" == "$LLM_PI_HARNESS" ]]; then resume_cmd="pi-code --session <session>"; fi
-    if [[ "$h" == "$LLM_CX_HARNESS" ]]; then
-        resume_cmd="codex-code resume <session>"
-        lss_codex_match
+    if [[ "$h" == "$LLM_CX_HARNESS" || "$h" == "$LLM_KR_HARNESS" ]]; then
+        if [[ "$h" == "$LLM_CX_HARNESS" ]]; then
+            resume_cmd="codex-code resume <session>"
+            lss_codex_match
+        else
+            resume_cmd="kiro-code --resume-id <session>"
+            lss_kiro_match
+        fi
         amb=$(printf '%s\n' $LSS_AMBIGUOUS | jq -R . | jq -sc 'map(select(. != ""))')
         for f in "$dir/$LSS_LAUNCH_PREFIX"*.json; do
             [[ -f "$f" ]] || continue
@@ -607,7 +620,8 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     fi
     for f in "$dir"/*.json; do
         id=$(basename "$f" .json)
-        [[ "$id" =~ $LSS_UUID_RE ]] || continue   # a stamp is named by its session id
+        # A stamp is named by its session id (a Kiro v3 session's is sess_<uuid>).
+        [[ "$id" =~ $LSS_UUID_RE || ( "$h" == "$LLM_KR_HARNESS" && "$id" =~ $LSS_KIRO_ID_RE ) ]] || continue
         rc=0; lss_read "$h" "$id" || rc=$?
         [[ "$rc" -eq 1 ]] && continue   # removed since the directory was listed
         if [[ "$rc" -ne 0 ]]; then
@@ -653,7 +667,7 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     jrows=$(jq -c 'sort_by(.refreshed_at) | reverse' <<< "$jrows")
     if [[ "$json" == 1 ]]; then
         envelope sessions "$(jq -nc --arg h "$h" --arg d "$dir" --argjson s "$jrows" --argjson l "$jlaunch" \
-            '{harness: $h, sessions_dir: $d, sessions: $s} + (if $h == "codex" then {unmatched_launches: $l} else {} end)')"
+            '{harness: $h, sessions_dir: $d, sessions: $s} + (if $h == "codex" or $h == "kiro" then {unmatched_launches: $l} else {} end)')"
         return "$worst"
     fi
     if [[ "$(jq length <<< "$jrows")" -eq 0 ]]; then
@@ -670,12 +684,18 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
         echo ""
         echo "Resume one by its id, on the target it was started with: $resume_cmd"
     fi
-    if [[ "$(jq length <<< "$jlaunch")" -gt 0 ]]; then
+    if [[ "$(jq length <<< "$jlaunch")" -gt 0 && "$h" == "$LLM_CX_HARNESS" ]]; then
         echo ""
         echo "Launches with --llm not matched to a Codex session (each is matched by its provider, project and start time):"
         jq -r '.[] | "  launch \(.launch_id)  \(.target)  \(.created_at)  \(.project): "
             + (if .ambiguous then "more than one Codex session fits it, so none is claimed; fork the one you want onto a target: codex-code --llm \(.target) fork <session>"
                else "no Codex session fits it yet (Codex had not started one, or ran with --ephemeral)" end)' <<< "$jlaunch"
+    elif [[ "$(jq length <<< "$jlaunch")" -gt 0 ]]; then
+        echo ""
+        echo "Launches with --llm not matched to a Kiro session (each is matched by its model, project and start time):"
+        jq -r '.[] | "  launch \(.launch_id)  \(.target)  \(.created_at)  \(.project): "
+            + (if .ambiguous then "more than one Kiro session fits it, or its session fits another launch as well, so none is claimed; start a new session with --llm \(.target)"
+               else "no Kiro session fits it yet" end)' <<< "$jlaunch"
     fi
     return "$worst"
 }
@@ -703,6 +723,7 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
     case "$h" in
         "$LLM_CX_HARNESS") exe="$LLM_CX_EXECUTABLE" ;;
         "$LLM_PI_HARNESS") exe="$LLM_PI_EXECUTABLE" ;;
+        "$LLM_KR_HARNESS") exe="$LLM_KR_EXECUTABLE" ;;
         *) exe="$LLM_CC_EXECUTABLE"; lp_hooks_off ;;
     esac
     if [[ -n "$LP_HOOKS_OFF" && "$without_guard" != 1 ]]; then
@@ -729,6 +750,9 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
     [[ "$json" == 1 ]] || echo "Testing $target on $h (up to ${CCT_LLM_PROBE_TIMEOUT_SEC:-$LP_TIMEOUT_DEFAULT_SEC}s)..." >&2
     if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then
         echo "cct llm test: note: CCT_LLM_PROBE_CMD is set, so it runs in place of $exe, and the run is recorded as unverifiable: it decides nothing." >&2
+    fi
+    if [[ "$h" == "$LLM_KR_HARNESS" && "$json" != 1 ]]; then
+        echo "cct llm test: note: $exe runs on Kiro's own service under your login: this test sends it real prompts." >&2
     fi
     if [[ "$h" == "$LLM_CX_HARNESS" && "$json" != 1 ]]; then
         echo "cct llm test: note: $exe runs with --dangerously-bypass-hook-trust, for the guard: any hook enabled in your Codex configuration runs for this test without its trust review." >&2

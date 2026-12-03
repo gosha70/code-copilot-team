@@ -193,6 +193,11 @@ jobs:
       # pi`, with the mock pi (a Node script) behind the stub gateway.
       - name: LLM Pi tests
         run: bash tests/test-llm-pi.sh
+      # #400 S8: Kiro on the catalog, through kiro-code and `cct llm test
+      # --harness kiro`, with the mock kiro-cli (a Python script) as the CLI
+      # and its model; Kiro serves its own models, so no gateway is stubbed.
+      - name: LLM Kiro tests
+        run: bash tests/test-llm-kiro.sh
 
       # The routing probe (#257 D): its canary, accounting and verdicts, and,
       # through the real command line with the LLM catalog's mock harness and

@@ -9,6 +9,7 @@
 #   cct start .                     unchanged: Claude Code as you configured it
 #   codex-code --llm gpt-coder      a Codex session on OpenAI (see the end)
 #   pi-code --llm gpt-coder         the same model in a Pi session
+#   kiro-code --llm kiro-sonnet     a Kiro session, on Kiro's own login
 #
 # Four kinds of table:
 #   [providers.<id>]  who serves a model, and how you sign in
@@ -211,3 +212,24 @@ reasoning_effort = "medium"
 harness = "pi"
 llm = "gpt-coder"
 endpoint = "openai"
+
+# ── Kiro, by its own login ────────────────────────────────────────────
+# Kiro serves its own models under its own login (kiro-cli login), so a
+# kiro binding names a managed provider's model and no endpoint:
+# `kiro-code --llm kiro-sonnet` (installed by `scripts/setup.sh --kiro`)
+# passes `chat --model claude-sonnet-4.5` to kiro-cli, and nothing else.
+# The model is one of the ids `kiro-cli chat --list-models` lists, or
+# auto, Kiro's own router. A kiro binding takes no tuning key.
+
+[providers.kiro]
+display_name = "Kiro"
+kind = "managed"
+credential_mode = "native"
+
+[llms.kiro-sonnet]
+provider = "kiro"
+model = "claude-sonnet-4.5"
+
+[bindings.kiro-sonnet-kiro]
+harness = "kiro"
+llm = "kiro-sonnet"

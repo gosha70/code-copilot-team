@@ -457,10 +457,11 @@ def check_adapters(repo: Path, report: Report, only: str | None) -> None:
         "claude-code": (["claude-code", "help"], "the launcher"),
         "codex": (["codex-code", "--version"], "the launcher"),
         "pi": (["pi-code", "doctor"], "pi-code doctor"),
+        "kiro": (["kiro-code", "--version"], "the launcher"),
     }
     # The CLI a launcher's probe runs: without it the probe fails for a
     # reason that is not the launcher's.
-    needs = {"codex": ("codex", "the Codex CLI")}
+    needs = {"codex": ("codex", "the Codex CLI"), "kiro": ("kiro-cli", "the Kiro CLI")}
     known = sorted(p.name for p in (repo / "adapters").iterdir() if p.is_dir()) if (repo / "adapters").is_dir() else []
     if only and only not in known:
         print(f"cct doctor: unknown adapter '{only}' (known: {', '.join(known)})", file=sys.stderr)

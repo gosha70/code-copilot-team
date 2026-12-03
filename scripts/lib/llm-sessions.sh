@@ -11,11 +11,11 @@
 #            times. Names only, never a value.
 #   SESSION  the launcher generates the session id and passes it with
 #            --session-id (D9): the harness's id is the stamp's key. Codex
-#            names its own, so its launch is stamped under a launch id and
-#            matched to the session later (below).
+#            and Kiro name their own, so their launches are stamped under
+#            a launch id and matched to the session later (below).
 #   PROMOTE  "established", with the effective model, only from the
 #            harness's own evidence: Claude Code's transcript for that id,
-#            Codex's or Pi's session file (below).
+#            Codex's, Pi's or Kiro's session file (below).
 #   RESUME   the rules FR-18 sets for each way a session is started or
 #            continued, and FR-19's for a restored target, applied before
 #            anything runs.
@@ -26,6 +26,9 @@
 LSS_REL="llm-sessions"
 LSS_SCHEMA_VERSION=1
 LSS_UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+# A Kiro session's id: a UUID on Kiro's v2 engine, sess_<uuid> on its v3
+# engine (specs/llm-catalog/verification/kiro-v3-capture.md).
+LSS_KIRO_ID_RE='^(sess_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
 # The gate a stamp records (#400 FR-12, FR-17, D7; S3): the state the
 # launcher's gate admitted (supported, or unverified under
 # --allow-unverified) and whether it was bypassed. The launcher sets both
@@ -98,6 +101,9 @@ lss_rules() {
         who="Codex" by_id="resume <session-id>" list="'cct llm sessions --harness codex'" fork="fork $LSS_RESUME_ID"
     elif [[ "$h" == "${LLM_PI_HARNESS:-pi}" ]]; then
         who="Pi" by_id="--session <session-id>" list="'cct llm sessions --harness pi'" fork="--fork $LSS_RESUME_ID"
+    elif [[ "$h" == "${LLM_KR_HARNESS:-kiro}" ]]; then
+        # Kiro has no fork: a session stays on the model it was started on.
+        who="Kiro" by_id="--resume-id <session-id>" list="'cct llm sessions --harness kiro'" fork=""
     fi
     case "$LSS_MODE" in
         new) return 0 ;;
@@ -123,18 +129,27 @@ lss_rules() {
     if [[ "$rc" -eq 2 ]]; then LSS_REFUSAL="$LSS_ERR"; return 3; fi
     if [[ "$rc" -eq 1 ]]; then
         LSS_REFUSAL="session $LSS_RESUME_ID has no stamp, so the target it was started with is unknown"
-        LSS_REMEDY="Resume it without --llm, as it was started, or fork it onto $target: $fork --llm $target."
+        if [[ -n "$fork" ]]; then
+            LSS_REMEDY="Resume it without --llm, as it was started, or fork it onto $target: $fork --llm $target."
+        else
+            LSS_REMEDY="Resume it without --llm, as it was started, or start a new session with --llm $target."
+        fi
         return 3
     fi
     if [[ "$LSS_STAMP_TARGET" != "$target" ]]; then
         LSS_REFUSAL="session $LSS_RESUME_ID was started with $LSS_STAMP_TARGET, not $target"
-        LSS_REMEDY="Resume it with --llm $LSS_STAMP_TARGET, or without --llm to restore that target."$'\n'"Or fork it onto $target: $fork --llm $target."
+        LSS_REMEDY="Resume it with --llm $LSS_STAMP_TARGET, or without --llm to restore that target."$'\n'
+        if [[ -n "$fork" ]]; then
+            LSS_REMEDY="${LSS_REMEDY}Or fork it onto $target: $fork --llm $target."
+        else
+            LSS_REMEDY="${LSS_REMEDY}Or start a new session with --llm $target."
+        fi
         return 3
     fi
     lr_digests_once || true
     if [[ "$(jq -r '.digests.launch_identity // ""' <<< "$LSS_STAMP")" != "$LR_DIGEST_LAUNCH" ]]; then
         LSS_REFUSAL="the launch identity of $target changed since session $LSS_RESUME_ID was stamped (its provider, endpoint, protocol, auth header, model, credential or quirks): resuming would switch the session's model or endpoint mid-session"
-        LSS_REMEDY="Start a new session with --llm $target, or fork this one: $fork --llm $target."
+        LSS_REMEDY="Start a new session with --llm $target${fork:+, or fork this one: $fork --llm $target}."
         return 3
     fi
     if [[ "$(jq -r '.digests.options // ""' <<< "$LSS_STAMP")" != "$LR_DIGEST_OPTIONS" ]]; then
@@ -437,6 +452,138 @@ lss_pi_effective_model() {
               | .model // empty] | last // empty' "$f" 2>/dev/null | grep . || return 1
 }
 
+# ── Kiro: a session Kiro names (#566; the owner's rulings of 2026-12-02) ──
+# Kiro chooses a session's id and no option sets it, so a launch writes its
+# stamp under a launch id of its own, as Codex's does, and the stamp is
+# matched later to the session Kiro keeps. Kiro keeps it in one of two
+# forms. On its v2 engine (headless runs; the S8 capture, section 2):
+# ~/.kiro/sessions/cli/<uuid>.json, naming the working directory, the start
+# time (created_at, UTC) and the model of each turn, beside <uuid>.jsonl,
+# its messages. On its v3 engine (kiro-cli 3.8's interactive default;
+# kiro-v3-capture.md): ~/.kiro/sessions/<workspace hash>/sess_<uuid>/
+# session.json, naming the workspace (workspacePaths), the start time
+# (createdAt, UTC) and the model the session is set to now (modelId: v3
+# keeps no model per turn), beside messages.jsonl. A launch's candidates
+# are its project's sessions whose model is the binding's (a v2 session's
+# first turn's, a v3 session's own) and that started from its stamp to the
+# next stamp of the same binding and project, both ends included, to the
+# second; it claims one only when that session is its one candidate and it
+# is that session's one claimant. The session is established once its
+# messages hold a reply, with the model of its last turn as Kiro records it
+# (v3: the model the session is set to): the one it was set to, never the
+# one its router chose.
+
+lss_kiro_store_dir() { printf '%s\n' "$HOME/.kiro/sessions"; }
+lss_kiro_sessions_dir() { printf '%s\n' "$(lss_kiro_store_dir)/cli"; }
+
+# _lss_kiro_sessions: one JSON object for each of Kiro's sessions:
+# {start (UTC, to the second), id, cwd, model}.
+_lss_kiro_sessions() {
+    local f v2=() v3=()
+    for f in "$(lss_kiro_sessions_dir)"/*.json; do
+        [[ -f "$f" && ! -L "$f" ]] || continue
+        [[ "$(basename "$f" .json)" =~ $LSS_UUID_RE ]] && v2+=("$f")
+    done
+    for f in "$(lss_kiro_store_dir)"/*/sess_*/session.json; do
+        [[ -f "$f" && ! -L "$f" ]] || continue
+        [[ "$(basename "$(dirname "$f")")" =~ $LSS_KIRO_ID_RE ]] && v3+=("$f")
+    done
+    if [[ ${#v2[@]} -gt 0 ]]; then
+        jq -c 'select(type == "object")
+            | {start: ((.created_at // "") | tostring | .[0:19]), id: (.session_id // "" | tostring),
+               cwd: (.cwd // "" | tostring),
+               model: (((.session_state.conversation_metadata.user_turn_metadatas // [])[0].model
+                        // .session_state.rts_model_state.model_info.model_id // "") | tostring)}' "${v2[@]}" 2>/dev/null
+    fi
+    if [[ ${#v3[@]} -gt 0 ]]; then
+        jq -c 'select(type == "object")
+            | {start: ((.createdAt // "") | tostring | .[0:19]), id: (.id // "" | tostring),
+               cwd: ((.workspacePaths // [])[0] // "" | tostring), model: (.modelId // "" | tostring)}' "${v3[@]}" 2>/dev/null
+    fi
+    return 0
+}
+
+# _lss_kiro_file <session-id> [json|jsonl]: Kiro's record of that session
+# (json, the default) or its messages (jsonl), in the form its id names.
+_lss_kiro_file() {
+    local f d
+    if [[ "$1" == sess_* ]]; then
+        for d in "$(lss_kiro_store_dir)"/*/"$1"; do
+            if [[ "${2:-json}" == json ]]; then f="$d/session.json"; else f="$d/messages.jsonl"; fi
+            if [[ -f "$f" && ! -L "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+        done
+        return 1
+    fi
+    f="$(lss_kiro_sessions_dir)/$1.${2:-json}"
+    [[ -f "$f" && ! -L "$f" ]] || return 1
+    printf '%s\n' "$f"
+}
+
+# lss_kiro_effective_model <session-id>: the model of the session's last
+# turn (v3: the model the session is set to), once its messages hold a
+# reply; nothing before that, or without its files.
+lss_kiro_effective_model() {
+    local meta msgs
+    meta=$(_lss_kiro_file "$1") || return 1
+    msgs=$(_lss_kiro_file "$1" jsonl) || return 1
+    if [[ "$1" == sess_* ]]; then
+        jq -Rne '[inputs | fromjson? | select(type == "object" and (.payload | type) == "object" and .payload.type == "assistant")]
+                 | length > 0' "$msgs" >/dev/null 2>&1 || return 1
+        jq -r '.modelId // empty' "$meta" 2>/dev/null | grep . || return 1
+        return 0
+    fi
+    jq -Rne '[inputs | fromjson? | select(type == "object" and .kind == "AssistantMessage")] | length > 0' "$msgs" >/dev/null 2>&1 || return 1
+    jq -r '((.session_state.conversation_metadata.user_turn_metadatas // []) | map(.model // empty) | last)
+           // .session_state.rts_model_state.model_info.model_id // empty' "$meta" 2>/dev/null | grep . || return 1
+}
+
+# lss_kiro_match: match the stamps still under a launch id to the sessions
+# they started, as above: each claimed session's stamp is written under its
+# id, and promoted when its messages hold a reply, and the launch's stamp
+# removed. LSS_AMBIGUOUS lists the launch ids whose candidates were
+# ambiguous.
+lss_kiro_match() {
+    local h="${LLM_KR_HARNESS:-kiro}" dir f stamps sessions claims kind lid sid file stamp json model
+    LSS_AMBIGUOUS=""
+    dir=$(lss_dir "$h")
+    set -- "$dir/$LSS_LAUNCH_PREFIX"*.json
+    [[ -e "$1" ]] || return 0
+    stamps=$(for f in "$dir"/*.json; do
+                 sf_read "$f" 2>/dev/null | jq -c --arg f "$f" 'select(type == "object")
+                     | {file: $f, lid: (.launch_id // null), sid: (.session_id // null), binding: (.binding // ""),
+                        model: (.requested_model // ""), project: (.project // ""),
+                        created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
+             done | jq -sc .)
+    sessions=$(_lss_kiro_sessions | jq -sc .)
+    claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" '
+        [$st[] | select(.sid != null) | .sid] as $taken
+        | [$st[] | select(.sid == null and .lid != null) as $l
+            | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created]
+               | min // "9999") as $next
+            | {lid: $l.lid, file: $l.file,
+               cands: [$se[] | select(.model == $l.model and .cwd == $l.project
+                                      and .start >= $l.created and .start <= $next)
+                             | .id as $i | select(any($taken[]; . == $i) | not) | $i] | unique}] as $launches
+        | (reduce ($launches[] | .cands[]) as $c ({}; .[$c] += 1)) as $claimants
+        | $launches[]
+        | if (.cands | length) == 1 and $claimants[.cands[0]] == 1 then ["claim", .lid, .cands[0], .file]
+          elif (.cands | length) == 0 then empty
+          else ["ambiguous", .lid, "", .file] end
+        | @tsv')
+    while IFS=$'\t' read -r kind lid sid file; do
+        [[ -n "$kind" ]] || continue
+        if [[ "$kind" == ambiguous ]]; then LSS_AMBIGUOUS="${LSS_AMBIGUOUS:+$LSS_AMBIGUOUS }$lid"; continue; fi
+        [[ "$sid" =~ $LSS_KIRO_ID_RE ]] || continue
+        stamp=$(sf_read "$file" 2>/dev/null) || continue
+        model=$(lss_kiro_effective_model "$sid") || model=""
+        json=$(jq -c --arg s "$sid" --arg m "$model" --arg t "$(lss_now)" '.session_id = $s
+            | if $m == "" then . else .status = "established" | .effective_model = $m | .established_at = $t end' <<< "$stamp") || continue
+        sf_update "$(lss_path "$h" "$sid")" _lss_claim_update "$json" || continue
+        rm -f "$file"
+    done <<< "$claims"
+    return 0
+}
+
 _lss_promote_update() {  # an sf_update command: <model> <time>, the stamp on stdin
     local cur
     cur=$(cat)
@@ -458,6 +605,8 @@ lss_promote() {
         model=$(lss_codex_effective_model "$2" "$(jq -r '.forked_from // ""' <<< "$LSS_STAMP")") || return 1
     elif [[ "$1" == "${LLM_PI_HARNESS:-pi}" ]]; then
         model=$(lss_pi_effective_model "$2" "$(jq -r '.forked_from // ""' <<< "$LSS_STAMP")") || return 1
+    elif [[ "$1" == "${LLM_KR_HARNESS:-kiro}" ]]; then
+        model=$(lss_kiro_effective_model "$2") || return 1
     else
         model=$(lss_effective_model "$project" "$2") || return 1
     fi
