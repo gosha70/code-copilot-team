@@ -205,3 +205,22 @@ capabilities Kiro cannot show, and the probe's guard.
 | S8.7 | The real `kiro-cli` through `cct llm test --harness kiro`, with the owner's login on the owner's word, each matrix quoted in the PR | FR-15 | `specs/llm-catalog/verification/capture-kiro-probe.sh` and its record | [x] |
 | S8.8 | Tests, pins, repo-structure, CI; the guide's Kiro section, the example catalog, the feature catalogue, the CHANGELOG; spec notes for FR-14, FR-17, FR-23 and D12; the alignment record | FR-28 | the LLM suites, `tests/test-counts.env`, `docs/repo-structure.md`, `.github/workflows/sync-check.yml`, `docs/llm-catalog.md`, `shared/templates/llm/llms.toml.example`, `shared/features/catalog.yaml`, `CHANGELOG.md`, `spec.md` | [x] |
 | S8.9 | Gates: suites, validate-spec, origin alignment, doc accuracy, `pre-pr-check.sh --closes 566`, peer review, PR "Part of #400" | all S8 | repository gates | [ ] |
+
+## S9 — Unified entry and Studio (#567, plan ruled 2026-11-23)
+
+From F; plan.md, "Remaining slices". Depends on S1–S4 and the adapters,
+S6 to S8, on which it is stacked. The owner's rulings of 2026-12-03
+(`origin/2026-12-03-s9-rulings.md`) settle the four choices its survey left
+open: what `cct harness exec` does for Claude Code, which catalog fields
+Studio may edit, how it writes them, and where the page lives.
+
+| # | Task | Requirement(s) | File(s) | Done |
+|---|---|---|---|---|
+| S9.1 | The survey of the launchers and of Studio, and the owner's rulings recorded | FR-6, FR-26, D14, D15 | `origin/2026-12-03-s9-rulings.md` | [x] |
+| S9.2 | `--shell direct` on the claude-code launcher: claude in the current shell, never a multiplexer; every other invocation unchanged | FR-6, FR-27 | `adapters/claude-code/claude-code` | [ ] |
+| S9.3 | `cct harness start <h>` and `cct harness exec <h>`: start validates the target statically and never reads a credential, then runs the installed launcher (claude-code's opens its pane; codex, pi and kiro run directly); exec runs the child step, with `--shell direct` for claude-code | FR-6, D15 | `scripts/cct`, `scripts/llm-cli.sh` | [ ] |
+| S9.4 | The catalog editor: edits of names, model ids and descriptions, and binding tuning keys only, in place by line, comments kept, validated on a private copy, replaced atomically through `cct-statefile.sh`, refused when the file changed since it was read | FR-26, D14 | a new editor beside the Studio API, `scripts/lib/cct-statefile.sh` | [ ] |
+| S9.5 | The Studio API: the catalog's targets, states and explained launches through the `--json` commands, with a time limit and paths shown as `~/…`; the edit route behind the Origin guard; no route starts a harness | FR-26, D14, FR-7 | `scripts/session_analytics/api/server.py` and a new module | [ ] |
+| S9.6 | The Studio "LLMs" tab: targets, states, the explained launch, the edit form, and the id-only command to copy; the nav and its pins amended | FR-26 | `studio/app/llms/`, `studio/lib/`, `studio/lib/nav.ts`, `specs/harness-studio-nav/`, `studio/scripts/nav-check.mjs`, `tests/release/ui_checks.sh`, `studio/README.md` | [ ] |
+| S9.7 | Tests, pins, CI; the guide, the CHANGELOG; spec notes for FR-6, FR-26, D14 and D15; the alignment record | FR-28 | the LLM suites, the Studio tests, `tests/test-counts.env`, `docs/repo-structure.md`, `docs/llm-catalog.md`, `CHANGELOG.md`, `spec.md` | [ ] |
+| S9.8 | Gates: suites, validate-spec, origin alignment, doc accuracy, `pre-pr-check.sh --closes 567`, peer review, PR "Part of #400" | all S9 | repository gates | [ ] |
