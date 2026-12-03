@@ -88,7 +88,7 @@ code-copilot-team/
 │   ├── test-cct-home.sh               146 home resolver + `cct home` tests (#411)
 │   ├── test-llm-catalog.sh            150 LLM catalog, project policy + `cct llm` tests (#479, #400)
 │   ├── test-llm-launch.sh             296 `claude-code --llm` launch, stamp, resume and gate tests (#479, #400)
-│   ├── test-llm-cli.sh                225 `cct llm show`, `cct llm sessions`, `cct llm test`, `cct harness explain` and `--json` tests (#400)
+│   ├── test-llm-cli.sh                240 `cct llm show`, `cct llm sessions`, `cct llm test`, `cct llm edit`, `cct harness explain` and `--json` tests (#400)
 │   ├── test-cct-statefile.sh          64 state-file tests: modes, locks, killed and concurrent writers (#400)
 │   ├── test-llm-compat.sh             84 compatibility state, record, `cct llm compatibility` and doctor tests (#400)
 │   ├── test-llm-codex.sh              128 Codex on the catalog: `codex-code --llm`, stamps matched to Codex's sessions, `cct llm test --harness codex` (#400)
@@ -98,9 +98,9 @@ code-copilot-team/
 │   ├── test-wiki-launcher.sh          24 provenance-bound wiki launcher + alias tests (#384)
 │   ├── test-wiki-schema.sh            20 schema reconciliation + fingerprint tests (needs the managed .venv; #384)
 │   ├── test-wiki-ingest.sh            42 five-verb wiki contract tests (needs the managed .venv; #384)
-│   └── test-claude-code-launcher.sh   43 branded-launcher + cct shim + gateway notice tests (#195, #410, #399)
+│   └── test-claude-code-launcher.sh   53 branded-launcher + cct shim + gateway notice + `cct harness start|exec` tests (#195, #410, #399, #400)
 ├── claude_code/                         Backward-compat wrapper → adapters/claude-code/
-├── studio/                              Session Analytics Studio (Next.js UI over the local API)
+├── studio/                              Harness Studio (Next.js UI over the local API)
 ├── .github/workflows/sync-check.yml     CI: adapter drift + full gate verification
 ├── .github/workflows/codeql.yml         CI: CodeQL advanced setup — runs on fork PRs, one `CodeQL` check
 ├── .github/workflows/review-gate.yml    `reviewed` label → required status `External review on record` on the PR head

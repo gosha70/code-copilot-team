@@ -81,6 +81,7 @@ try {
         join(STUDIO, "components/TraceTree.tsx"),
         join(STUDIO, "lib/traceView.ts"),
         join(STUDIO, "lib/searchView.ts"),
+        join(STUDIO, "lib/llmsView.ts"),
         join(STUDIO, "lib/filterView.ts"),
         join(STUDIO, "components/SessionFilters.tsx"),
         join(STUDIO, "lib/feedbackView.ts"),
@@ -1219,6 +1220,29 @@ try {
   else console.log("  ok  each state says its numbers, singular and plural right");
   if (!/no model involved/.test(a2sv.SEARCH_VS_ASK) || !/Ask/.test(a2sv.SEARCH_VS_ASK)) fail("search vs ask");
   else console.log("  ok  the page says what Search is and what Ask is");
+
+  // #400 S9: the LLMs tab.
+  const llv = await import(pathToFileURL(join(out, "lib/llmsView.js")));
+  const llField = (path, type, value, required = false, choices) => ({ path, type, value, required, ...(choices ? { choices } : {}) });
+  const llView = (o) => ({ catalog: "~/x/llms.toml", exists: true, error: null, sha256: "a".repeat(64), valid: true, fields: [], targets: [], compatibility: [], rule_version: 5, ...o });
+  if (llv.llmsPhase(llView({ exists: false, error: "no LLM catalog" })).kind !== "absent") fail("llms absent");
+  else if (llv.llmsPhase(llView({ error: "3 violations" })).kind !== "error") fail("llms error");
+  else if (llv.llmsPhase(llView({})).kind !== "ready") fail("llms ready");
+  else console.log("  ok  the LLMs tab tells no catalog, an unusable one and a ready one apart");
+  if (llv.launchCommand("codex", "gpt-coder") !== "cct harness start codex --llm gpt-coder") fail("launch command");
+  else console.log("  ok  the command to copy is the id-only cct harness start line");
+  const llFields = [llField("providers.p.display_name", "string", "P"), llField("llms.m.model", "string", "m1", true),
+    llField("llms.m.input", "array", ["text", "image"], false, ["text", "image"]), llField("bindings.b.max_output_tokens", "integer", 8000)];
+  const llEntries = llv.entriesOf(llFields);
+  if (llEntries.map((e) => e.entry).join(" ") !== "providers.p llms.m bindings.b" || llEntries[1].fields.length !== 2) fail("entriesOf");
+  else console.log("  ok  the fields are grouped by their entry, in catalog order");
+  const llEdits = llv.editsFrom(llFields, { "llms.m.model": "m2", "llms.m.input": "text,image", "bindings.b.max_output_tokens": "", "providers.p.display_name": " P " });
+  if (JSON.stringify(llEdits) !== JSON.stringify([{ path: "llms.m.model", value: "m2" }, { path: "bindings.b.max_output_tokens", value: null }])) fail(`editsFrom: ${JSON.stringify(llEdits)}`);
+  else if (llv.editsFrom(llFields, { "llms.m.model": "" }).length !== 0) fail("editsFrom required");
+  else console.log("  ok  an edit is a changed field; emptying an optional one removes it; a required one is never emptied");
+  if (llv.stateKind("supported") !== "valid" || llv.stateKind("incompatible") !== "invalid_evidence" || llv.stateKind("unavailable") !== "stale") fail("stateKind");
+  else if (!/changed since this page read it/.test(llv.editRefusal(409, "")) || !/Nothing was written: x/.test(llv.editRefusal(422, "x"))) fail("editRefusal");
+  else console.log("  ok  launch states and refused saves read as what they are");
 
   const a2fv = await import(pathToFileURL(join(out, "lib/filterView.js")));
   const a2fromUrl = a2fv.filtersFromParams((k) => ({ tool: "bash", min_cost: "0.5", max_cost: "abc", date_to: "2026-09-22", label: "" })[k] ?? null);

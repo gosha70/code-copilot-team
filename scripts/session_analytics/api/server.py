@@ -266,6 +266,17 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         """One hand-set tag on one session: on or off."""
         on: bool
 
+    class LlmFieldEdit(BaseModel):
+        """One catalog field, as `cct llm edit` lists it; null removes an
+        optional one (#400 S9)."""
+        path: str
+        value: Optional[str] = None
+
+    class LlmCatalogEdit(BaseModel):
+        """Edits made against the catalog whose sha256 the view gave."""
+        sha256: str
+        edits: list[LlmFieldEdit]
+
     class VerdictUpdate(BaseModel):
         """The human verdict on the PR an auto-build run produced (#190 §12)."""
         verdict: str
@@ -982,6 +993,46 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from ..routing_registry import registry_summary
 
         return registry_summary()
+
+    # ── LLM catalog (#400 FR-26, D14; slice S9) ────────────────────────
+    # Everything through the cct command line, which is authoritative; an
+    # edit through `cct llm edit`, which changes only non-secret fields, in
+    # place, validated, and replaces the catalog atomically. No route here
+    # starts a harness (D14): the commands run one only as --version.
+    @app.get("/api/llm/catalog")
+    def llm_catalog() -> dict[str, Any]:
+        from ..llm_catalog import CctError, catalog_view
+
+        try:
+            return catalog_view()
+        except CctError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+
+    @app.get("/api/llm/explain")
+    def llm_explain(harness: str, target: str) -> dict[str, Any]:
+        from ..llm_catalog import CctError, explain
+
+        try:
+            return explain(harness, target)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        except CctError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+
+    @app.post("/api/llm/edit")
+    def llm_edit(body: LlmCatalogEdit):
+        from ..llm_catalog import CctError, edit
+
+        try:
+            rc, doc = edit(body.sha256, [e.model_dump() for e in body.edits])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        except CctError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from None
+        if rc == 0:
+            return doc
+        # 409: the catalog changed since the view; 422: the edit is refused.
+        return JSONResponse(status_code=409 if rc == 3 else 422, content=doc)
 
     # ── routing evidence (routing-shadow #261, shadow-mode only) ───────
     # Sets are addressed by opaque id; invalid sets surface with their

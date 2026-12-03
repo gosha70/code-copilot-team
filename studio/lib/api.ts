@@ -865,6 +865,113 @@ export interface RoutingRegistryPayload {
   profiles: RoutingRegistryProfile[];
 }
 
+// #400 S9: the LLM catalog, as the cct command line reports it.
+export interface LlmField {
+  path: string;
+  type: "string" | "integer" | "boolean" | "array";
+  value: string | number | boolean | string[] | null;
+  required: boolean;
+  choices?: string[];
+}
+
+export interface LlmTarget {
+  target: string;
+  llm: string;
+  binding: string;
+  harness: string;
+  model: string;
+  endpoint: string | null;
+  credential: { mode: string; name: string | null; set: boolean | null } | null;
+  state: string | null;
+  reason: string | null;
+  launch_state: string;
+  launch_reason: string | null;
+}
+
+export interface LlmCompatTarget {
+  target: string;
+  harness: string;
+  state: string;
+  reason: string | null;
+}
+
+export interface LlmCatalogView {
+  catalog: string | null;
+  exists: boolean;
+  error: string | null;
+  sha256: string | null;
+  valid: boolean;
+  fields: LlmField[];
+  targets: LlmTarget[];
+  compatibility: LlmCompatTarget[];
+  rule_version: number | null;
+}
+
+export interface LlmExplain {
+  executable: string;
+  argv: string[];
+  env_names: { name: string; set: boolean; from: string | null }[];
+  env_clear: string[];
+  identity: {
+    harness: string;
+    llm: string;
+    binding: string;
+    provider: string;
+    provider_kind: string;
+    endpoint: string | null;
+    protocol: string | null;
+    model: string;
+  } | null;
+  launch_state: string | null;
+  launch_reason: string | null;
+  refusal: { state: string; reason: string } | null;
+}
+
+export interface LlmEditResult {
+  catalog: string;
+  sha256?: string;
+  edited?: { path: string; value: string | null }[];
+  error?: string;
+  violations?: string[];
+}
+
+export interface LlmEditOutcome {
+  status: number;
+  result: LlmEditResult | null;
+  message: string;
+}
+
+/** POST /api/llm/edit, keeping cct llm edit's own answer on a refusal
+ *  (409: the catalog changed; 422: refused, with its violations), which
+ *  the shared helpers would drop. */
+async function llmEditRequest(
+  sha256: string,
+  edits: { path: string; value: string | null }[],
+): Promise<LlmEditOutcome> {
+  let r: Response;
+  try {
+    r = await fetch(`${BASE}/api/llm/edit`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sha256, edits }),
+    });
+  } catch (e) {
+    return { status: 0, result: null, message: String(e) };
+  }
+  let body: unknown = null;
+  try {
+    body = await r.json();
+  } catch {
+    // no JSON body: the status alone says what happened
+  }
+  if (r.ok) return { status: r.status, result: body as LlmEditResult, message: "" };
+  const doc = body && typeof body === "object" && "error" in body ? (body as LlmEditResult) : null;
+  const detail = body && typeof body === "object" ? (body as { detail?: unknown }).detail : undefined;
+  const message =
+    doc?.error ?? (typeof detail === "string" ? detail : `POST /api/llm/edit → ${r.status}`);
+  return { status: r.status, result: doc, message };
+}
+
 export interface RoutingEvidenceSetSummary {
   state: "valid";
   set_id: string;
@@ -1998,6 +2105,13 @@ export const api = {
   // routing-shadow (#261): read-only shadow-mode surfaces.
   routingRegistry: () =>
     get<RoutingRegistryPayload>("/api/routing/registry"),
+  // #400 S9: the LLM catalog; the edit keeps the editor's answer.
+  llmCatalog: () => get<LlmCatalogView>("/api/llm/catalog"),
+  llmExplain: (harness: string, target: string) =>
+    getOrFailure<LlmExplain>(
+      `/api/llm/explain?harness=${encodeURIComponent(harness)}&target=${encodeURIComponent(target)}`,
+    ),
+  llmEdit: llmEditRequest,
   routingEvidence: () =>
     get<{ sets: RoutingEvidenceEntry[] }>("/api/routing/evidence"),
   routingEvidenceSet: (setId: string) =>
