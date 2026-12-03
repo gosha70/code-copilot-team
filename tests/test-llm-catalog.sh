@@ -162,7 +162,10 @@ viol "provider: credential_env is required with env" "credential_env is required
 viol "provider: credential_env is a NAME" "credential_env must be an environment-variable NAME" 's/^credential_env = "TEST_LLM_KEY"/credential_env = "not a name"/'
 viol "provider: credential_env only with env" "credential_env is only accepted with credential_mode" 's/^credential_mode = "native"/credential_mode = "native"\ncredential_env = "X_KEY"/'
 viol "provider: an unknown key" "[providers.p] unknown key 'api_key'" 's/^kind = "api"/kind = "api"\napi_key = "x"/'
-viol "provider: a key no slice consumes yet" "'data_policy' is not implemented in this version" 's/^kind = "api"/kind = "api"\ndata_policy = "local-only"/'
+viol "provider: data_policy outside routing's vocabulary" "data_policy 'public' is not accepted (approved-cloud | local-only)" 's/^kind = "api"/kind = "api"\ndata_policy = "public"/'
+base | sed -e 's/^kind = "api"/kind = "api"\ndata_policy = "local-only"/' > "$TMP/case.toml"
+validate "$TMP/case.toml"
+assert_exit "provider: data_policy in routing's vocabulary is accepted, for routing profiles that name an llm (S10)" 0 "$RC"
 
 # ── Endpoints ──
 viol "endpoint: provider is required" "[endpoints.e] provider is required" '/^\[endpoints\.e\]/,/^protocol/{/^provider = "p"/d;}'

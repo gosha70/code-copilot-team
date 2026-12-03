@@ -33,6 +33,7 @@
 
 # shellcheck source=cct-toml.sh
 source "$(dirname "${BASH_SOURCE[0]}")/cct-toml.sh"
+_RC_LIB_DIR="$(dirname "${BASH_SOURCE[0]}")"
 
 RC_US="$CT_US"
 RC_RS="$CT_RS"
@@ -66,7 +67,14 @@ RC_PROFILE_REQUIRED="id backend provider model capability_tier priority quota_po
 # absent means UNDECLARED, never "unlimited" — F's selection filter
 # treats an unknown effective limit as ineligible whenever a task
 # states a requirement (capacity is unproven).
-RC_PROFILE_OPTIONAL="credential_mode credential_env protocol base_url base_url_env context_limit"
+RC_PROFILE_OPTIONAL="credential_mode credential_env protocol base_url base_url_env context_limit llm binding"
+# A profile may name an LLM catalog target instead (#400 FR-25; slice S10;
+# the owner's rulings of 2026-12-03): llm = "<id>" and binding = "<id>".
+# Then these come from the catalog (~/.cct/llms.toml), and one written
+# beside llm is refused as a conflict: backend is the binding's harness,
+# the rest the llm's provider, model and endpoint, and the provider's
+# credential and data_policy.
+RC_LLM_DERIVED="backend provider model protocol base_url base_url_env credential_env credential_mode data_policy"
 
 # ── parse ─────────────────────────────────────────────────────────────
 # rc_parse <file>
@@ -164,7 +172,141 @@ rc_parse() {
         _rc_put "$ctx" "$key" "$CT_TYPE" "$CT_VALUE"
     done < "$file"
 
+    _rc_derive_llm
     [[ -z "$RC_ERRORS" ]]
+}
+
+# _rc_derive_llm (rc_parse's last step): for each profile that names an
+# llm, the fields the catalog decides, appended to RC_PARSED as if written,
+# so every reader of a profile sees one shape. A field the profile wrote
+# itself is kept, and named in RC_LLM_ERRORS as a conflict; so is a target
+# the catalog cannot give. RC_LLM_TARGETS lists <index><US><llm>@<binding>.
+# The catalog is read only when a profile names an llm (FR-27).
+_rc_derive_llm() {
+    local i ctx llm binding id label k h prov ep mode v catalog="" catalog_err="" any=0
+    RC_LLM_ERRORS="" RC_LLM_TARGETS=""
+    i=0
+    while [[ $i -lt $RC_PROFILE_COUNT ]]; do
+        rc_get "profiles.$i" llm >/dev/null 2>&1 && any=1
+        rc_get "profiles.$i" binding >/dev/null 2>&1 && any=1
+        i=$((i + 1))
+    done
+    [[ $any -eq 1 ]] || return 0
+    if ! declare -F lc_validate >/dev/null 2>&1; then
+        # shellcheck source=llm-catalog.sh
+        source "$_RC_LIB_DIR/llm-catalog.sh"
+    fi
+    catalog="$(lc_catalog_path)"
+    if [[ ! -e "$catalog" ]]; then
+        catalog_err="there is no LLM catalog at $catalog"
+    elif ! lc_validate "$catalog" >/dev/null 2>&1; then
+        catalog_err="the LLM catalog at $catalog is not valid (cct llm validate)"
+    fi
+    _rc_llm_err() { RC_LLM_ERRORS="${RC_LLM_ERRORS}$1"$'\n'; }
+    _rc_llm_put() {  # ctx key value: a derived field, unless the profile wrote its own
+        if rc_get "$1" "$2" >/dev/null 2>&1; then return 0; fi
+        RC_PARSED="${RC_PARSED}$1${RC_US}$2${RC_US}string${RC_US}$3"$'\n'
+    }
+    i=0
+    while [[ $i -lt $RC_PROFILE_COUNT ]]; do
+        ctx="profiles.$i"
+        id=$(rc_get "$ctx" id 2>/dev/null) || id=""
+        label="profile #$((i + 1))${id:+ ('$id')}"
+        i=$((i + 1))
+        if ! llm=$(rc_get "$ctx" llm 2>/dev/null); then
+            if rc_get "$ctx" binding >/dev/null 2>&1; then _rc_llm_err "$label: binding is only accepted beside llm"; fi
+            continue
+        fi
+        for k in $RC_LLM_DERIVED; do
+            if rc_get "$ctx" "$k" >/dev/null 2>&1; then
+                _rc_llm_err "$label: '$k' comes from the LLM catalog when a profile names an llm; remove it"
+            fi
+        done
+        if ! binding=$(rc_get "$ctx" binding 2>/dev/null); then
+            _rc_llm_err "$label: llm needs binding = \"<id>\", the catalog binding that says which harness runs it"
+            continue
+        fi
+        if [[ -n "$catalog_err" ]]; then _rc_llm_err "$label: names llm '$llm', and $catalog_err"; continue; fi
+        if ! lc_has "llms.$llm"; then _rc_llm_err "$label: llm '$llm' is not in the LLM catalog ($catalog)"; continue; fi
+        if ! lc_has "bindings.$binding"; then _rc_llm_err "$label: binding '$binding' is not in the LLM catalog ($catalog)"; continue; fi
+        v=$(lc_get "bindings.$binding" llm) || v=""
+        if [[ "$v" != "$llm" ]]; then _rc_llm_err "$label: binding '$binding' belongs to llm '$v', not '$llm'"; continue; fi
+        h=$(lc_get "bindings.$binding" harness) || h=""
+        if ! _rc_in_list "$h" "$RC_BACKENDS"; then
+            _rc_llm_err "$label: binding '$binding' runs on $h, which routing does not launch ($RC_BACKENDS)"
+            continue
+        fi
+        prov=$(lc_get "llms.$llm" provider) || prov=""
+        if ! v=$(lc_get "providers.$prov" data_policy); then
+            _rc_llm_err "$label: the catalog's provider '$prov' declares no data_policy; add one there (${RC_DATA_POLICIES// / | })"
+            continue
+        fi
+        _rc_llm_put "$ctx" backend "$h"
+        _rc_llm_put "$ctx" provider "$prov"
+        _rc_llm_put "$ctx" model "$(lc_get "llms.$llm" model)"
+        _rc_llm_put "$ctx" data_policy "$v"
+        if ep=$(lc_get "bindings.$binding" endpoint); then
+            _rc_llm_put "$ctx" protocol "$(lc_get "endpoints.$ep" protocol)"
+            if v=$(lc_get "endpoints.$ep" base_url); then _rc_llm_put "$ctx" base_url "$v"
+            elif v=$(lc_get "endpoints.$ep" base_url_env); then _rc_llm_put "$ctx" base_url_env "$v"; fi
+        fi
+        mode=$(lc_get "providers.$prov" credential_mode) || mode=""
+        if [[ "$mode" == env ]]; then _rc_llm_put "$ctx" credential_env "$(lc_get "providers.$prov" credential_env)"
+        else _rc_llm_put "$ctx" credential_mode "$mode"; fi
+        RC_LLM_TARGETS="${RC_LLM_TARGETS}$((i - 1))${RC_US}$llm@$binding"$'\n'
+    done
+}
+
+# The resolver and the compatibility rules the launchers use, loaded once
+# a profile names an llm.
+_rc_llm_libs() {
+    local l
+    declare -F lcm_state >/dev/null 2>&1 && return 0
+    for l in llm-adapters/claude-code llm-adapters/codex llm-adapters/pi llm-resolve cct-statefile llm-compat; do
+        # shellcheck source=/dev/null
+        source "$_RC_LIB_DIR/$l.sh"
+    done
+}
+
+# rc_llm_launch_digest <harness> <llm>@<binding>: the launch-identity
+# digest a --llm launch of the target computes and stamps (FR-9), or rc 1.
+rc_llm_launch_digest() {
+    _rc_llm_libs
+    lr_resolve "$1" "$2" >/dev/null 2>&1 || return 1
+    lr_digests >/dev/null 2>&1 || return 1
+    [[ -n "${LR_DIGEST_LAUNCH:-}" ]] || return 1
+    printf '%s\n' "$LR_DIGEST_LAUNCH"
+}
+
+# _rc_llm_gate <harness> <llm>@<binding> [project-dir]: the target's
+# compatibility state and reason, as a launch's gate computes them (FR-12),
+# with the resolver and the rule table the launchers use. With a project,
+# its [llm] allow-list applies too (FR-24), as it does to the launch the
+# supervisor starts there: a target the project does not allow is
+# refused here, not at launch. Prints <state><US><reason>.
+_rc_llm_gate() {
+    local rc=0
+    _rc_llm_libs
+    if [[ -n "${3:-}" ]] && ! lr_resolve "$1" "$2" "$3" >/dev/null 2>&1; then
+        printf 'refused%s%s' "$RC_US" "${LR_REFUSAL:-it does not resolve in $3}"
+        return 0
+    fi
+    lcm_state "$1" "$2" >/dev/null 2>&1 || rc=$?
+    if [[ "$rc" -eq 1 ]]; then
+        printf 'unverified%s%s' "$RC_US" "the target does not resolve: ${LCM_ERR:-unknown}"
+        return 0
+    fi
+    printf '%s%s%s' "${LCM_STATE:-unverified}" "$RC_US" "${LCM_REASON:-${LCM_ERR:-unknown}}"
+}
+
+# rc_llm_target <idx>: the <llm>@<binding> a profile names, or rc 1.
+rc_llm_target() {
+    local rec
+    while IFS= read -r rec; do
+        [[ -z "$rec" ]] && continue
+        if [[ "${rec%%"$RC_US"*}" == "$1" ]]; then printf '%s\n' "${rec#*"$RC_US"}"; return 0; fi
+    done <<< "$RC_LLM_TARGETS"
+    return 1
 }
 
 # ── accessors over RC_PARSED ─────────────────────────────────────────
@@ -251,6 +393,10 @@ rc_validate() {
     rc_parse "$file" || true
     if [[ -n "$RC_ERRORS" ]]; then
         printf '%s' "$RC_ERRORS" | sed 's/^/routing.toml: /'
+        bad=1
+    fi
+    if [[ -n "${RC_LLM_ERRORS:-}" ]]; then
+        printf '%s' "$RC_LLM_ERRORS" | sed 's/^/routing.toml: /'
         bad=1
     fi
 
@@ -342,7 +488,12 @@ rc_validate() {
             [[ -z "$k" ]] && continue
             _rc_in_list "$k" "$RC_PROFILE_REQUIRED $RC_PROFILE_OPTIONAL" || viol "$label: unknown key '$k'"
         done <<< "$(rc_keys "$ctx")"
+        local named_llm=0
+        rc_get "$ctx" llm >/dev/null 2>&1 && named_llm=1
         for k in $RC_PROFILE_REQUIRED; do
+            # A profile that names an llm takes these from the catalog;
+            # one the catalog could not give is already named.
+            if [[ $named_llm -eq 1 ]] && _rc_in_list "$k" "$RC_LLM_DERIVED"; then continue; fi
             rc_get "$ctx" "$k" >/dev/null 2>&1 || viol "$label: missing required key '$k'"
         done
         if [[ -n "$id" ]]; then
@@ -380,7 +531,7 @@ rc_validate() {
         local has_mode=0 has_env=0
         rc_get "$ctx" credential_mode >/dev/null 2>&1 && has_mode=1
         rc_get "$ctx" credential_env  >/dev/null 2>&1 && has_env=1
-        [[ $((has_mode + has_env)) -eq 1 ]] || viol "$label: exactly one of credential_mode | credential_env is required (references only — never values)"
+        [[ $((has_mode + has_env)) -eq 1 || $named_llm -eq 1 ]] || viol "$label: exactly one of credential_mode | credential_env is required (references only — never values)"
         if [[ $has_env -eq 1 ]]; then
             v=$(rc_get "$ctx" credential_env)
             [[ "$v" =~ ^[A-Z_][A-Z0-9_]*$ ]] || viol "$label: credential_env must be an environment-variable NAME ([A-Z_][A-Z0-9_]*)"
@@ -476,7 +627,7 @@ rc_identity_digest() {
         | cut -d' ' -f1
 }
 
-# rc_effective <registry-file> <automation-json-file|->
+# rc_effective <registry-file> <automation-json-file|-> [project-dir]
 # The most-restrictive combination of the two layers:
 #   - refuses to compose over an invalid registry;
 #   - re-checks (defense in depth) that the repo routing block carries
@@ -493,7 +644,7 @@ rc_identity_digest() {
 #     violations — a typo must never silently widen or narrow policy.
 # Output: violations (exit 1) or the effective JSON document (exit 0).
 rc_effective() {
-    local reg="$1" repo="$2" bad=0
+    local reg="$1" repo="$2" project="${3:-}" bad=0
     local viol
     viol() { echo "effective-policy: $1"; bad=1; }
 
@@ -561,7 +712,12 @@ rc_effective() {
     # F, plan decision D1) — the tuple itself is never widened, because
     # it is the executable identity the monotonic subset invariant
     # compares. An id absent from context_limits is UNDECLARED.
-    local out="[]" climits="{}" idents="{}"
+    # llm_targets (id -> <llm>@<binding>) and llm_gates (id -> the target's
+    # compatibility state and reason) ride beside them too, for a profile
+    # that names an LLM catalog target (#400 FR-25; the owner's rulings of
+    # 2026-12-03): selection skips one whose target is not supported, and
+    # the launch passes the target as --llm.
+    local out="[]" climits="{}" idents="{}" llmt="{}" llmg="{}" tgt gate
     if [[ "$enabled" == "true" ]]; then
         i=0
         while [[ $i -lt $RC_PROFILE_COUNT ]]; do
@@ -570,6 +726,12 @@ rc_effective() {
                 out=$(jq -c --argjson t "$(rc_profile_tuple "$i")" '. + [$t]' <<< "$out")
                 idents=$(jq -c --arg id "$id" --arg d "$(rc_identity_digest "$i")" \
                     '. + {($id): $d}' <<< "$idents")
+                if tgt=$(rc_llm_target "$i"); then
+                    gate=$(_rc_llm_gate "$(rc_get "profiles.$i" backend)" "$tgt" "$project")
+                    llmt=$(jq -c --arg id "$id" --arg t "$tgt" '. + {($id): $t}' <<< "$llmt")
+                    llmg=$(jq -c --arg id "$id" --arg s "${gate%%"$RC_US"*}" --arg r "${gate#*"$RC_US"}" \
+                        '. + {($id): {state: $s, reason: $r}}' <<< "$llmg")
+                fi
                 local cl
                 if cl=$(rc_get "profiles.$i" context_limit 2>/dev/null); then
                     climits=$(jq -c --arg id "$id" --argjson v "$cl" '. + {($id): $v}' <<< "$climits")
@@ -609,11 +771,13 @@ rc_effective() {
           --argjson wk "$([[ "$wake_allowed" == "true" ]] && echo true || echo false)" \
           --argjson af "$([[ "$auto_failback_allowed" == "true" ]] && echo true || echo false)" \
           --argjson cl "$climits" --argjson idm "$idents" \
+          --argjson lt "$llmt" --argjson lg "$llmg" \
           '{enabled: $en, candidates: $cands,
             default_task_route: (if $dtr == "" then null else $dtr end),
             tier2_delegation_allowed: $t2, wake_allowed: $wk,
             auto_failback_allowed: $af,
-            context_limits: $cl, identities: $idm}'
+            context_limits: $cl, identities: $idm}
+           + (if ($lt | length) > 0 then {llm_targets: $lt, llm_gates: $lg} else {} end)'
 }
 
 # rc_wake_allowed <effective-json> — THE shared read of the promoted

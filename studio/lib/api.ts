@@ -848,6 +848,10 @@ export interface RoutingRegistryProfile {
   roles: string[];
   quota_pool: string | null;
   data_policy: string | null;
+  // #400 S10: a profile that names an LLM catalog target; its backend,
+  // provider, model and data_policy then come from the catalog.
+  llm?: string | null;
+  binding?: string | null;
 }
 
 export interface RoutingRegistryPayload {

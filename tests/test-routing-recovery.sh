@@ -418,6 +418,44 @@ mock 'printf "{\"result\":\"%s\"}\\n" "$EXPECTED"'
 P "$L1" "$PJ_CHAT" 33 "TMPDIR=$PT/tmp-root" >/dev/null
 assert_eq "sandbox: a completed probe leaves no private temp directory" "0" \
     "$(find "$PT/tmp-root" -maxdepth 1 -type d -name 'cct-probe.*' | wc -l | tr -d ' ')"
+# #400 S10: a profile that names an LLM catalog target is probed through
+# the launcher's --llm, which reads its credential itself: nothing is
+# wired into the probe's environment. A codex target is tested by `cct llm
+# test`, and is unverifiable here before any spend.
+PJ_LLM_CX='{"id":"cx","backend":"codex","model":"m","tool_profile":"chat-only","credential_ref":"env:PROBE_KEY","endpoint_ref":"url:https://x.example","llm_target":"gpt@gpt-codex"}'
+assert "llm profile (S10): a codex target is unverifiable, naming cct llm test" \
+    grep -qF "probe_unverifiable	the routing probe runs claude-code or pi, and this profile names a codex target (gpt@gpt-codex): cct llm test gpt@gpt-codex --harness codex tests it" <<< "$(P "$L1" "$PJ_LLM_CX" 61)"
+assert_eq "llm profile (S10): ...decided before any spend is reserved" "0" \
+    "$(jq '[.probes[]? | select(.generation == 61)] | length' "$L1")"
+PJ_LLM_CC='{"id":"lc","backend":"claude-code","model":"ds-chat","tool_profile":"chat-only","credential_ref":"env:PROBE_KEY","endpoint_ref":"url:https://ds.example","llm_target":"ds-chat@ds-claude"}'
+mock '[[ -z "${ANTHROPIC_API_KEY:-}" && -z "${ANTHROPIC_BASE_URL:-}" ]] || { echo "the probe wired the profile itself"; exit 3; }; printf "{\"result\":\"%s\"}\n" "$EXPECTED"'
+assert_eq "llm profile (S10): a claude-code target is probed with nothing wired (its launcher reads the credential)" "probe_pass" \
+    "$(P "$L1" "$PJ_LLM_CC" 62 "PROBE_KEY=probe-key-llm" | cut -f1)"
+# The probe's own command line, with no override: --llm leads, ahead of
+# claude-code's -p and pi-code's --mode json.
+mkdir -p "$PT/llm-cfg"
+cat > "$PT/llm-bin" <<'BEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$LLM_ARGV_FILE"
+PROMPT=$(cat)
+EXPECTED=$(printf '%s\n' "$PROMPT" | grep -oE "CCT_PROBE_OK:[0-9a-f]{20}" | tail -1)
+printf '{"result":"%s"}\n' "$EXPECTED"
+BEOF
+chmod +x "$PT/llm-bin"
+PLLM() {  # <profile-json> <generation> <argv-file>: rb_probe through its own command line
+    ( set +e
+      unset CCT_ROUTING_PROBE_CMD
+      export CCT_ROUTING_PROBE_LEDGER="$L1" CCT_CLAUDE_BIN="$PT/llm-bin" CCT_PI_BIN="$PT/llm-bin" \
+          CLAUDE_CONFIG_DIR="$PT/llm-cfg" LLM_ARGV_FILE="$3" PROBE_KEY=probe-key-llm RB_TIMEOUT_SEC=30
+      source "$PLIB"; rb_probe "$1" "$2" 2>/dev/null )
+}
+PLLM "$PJ_LLM_CC" 63 "$PT/argv-cc" > /dev/null
+assert "llm profile (S10): the probe runs claude-code with --llm <target> ahead of -p" \
+    grep -q '^--llm ds-chat@ds-claude -p --output-format json' "$PT/argv-cc"
+PJ_LLM_PI='{"id":"lp","backend":"pi","model":"ds-chat","tool_profile":"chat-only","credential_ref":"env:PROBE_KEY","endpoint_ref":"url:https://ds.example","llm_target":"ds-chat@ds-pi"}'
+PLLM "$PJ_LLM_PI" 64 "$PT/argv-pi" > /dev/null
+assert "llm profile (S10): ...and pi-code with --llm <target> ahead of --mode json -p" \
+    grep -qx -- '--llm ds-chat@ds-pi --mode json -p' "$PT/argv-pi"
 
 # ── evidence honesty
 mock 'echo "Error: 429 rate_limit_error"; exit 1'

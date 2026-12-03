@@ -283,6 +283,8 @@ status)
         fi
         mark=""
         [[ "$id" == "$pref" ]] && mark=" *preferred"
+        # A profile that names an LLM catalog target says so (#400 S10).
+        if lt=$(rc_llm_target "$i" 2>/dev/null); then mark="$mark (--llm $lt)"; fi
         printf '%-18s %-6s %-8s %-22s %-28s %-10s %-12s %s%s\n' \
             "$id" "$(rc_get "$ctx" capability_tier)" "$(rc_get "$ctx" priority)" \
             "$(rc_get "$ctx" quota_pool)" \
@@ -537,9 +539,10 @@ tick)
         # endpoint_ref="none", so a due probe tested the default endpoint
         # rather than the profile it claimed to verify.
         tuple=$(rc_profile_tuple "$idx")
-        pj=$(jq -nc --argjson c "$tuple" '
+        pj=$(jq -nc --argjson c "$tuple" --arg lt "$(rc_llm_target "$idx" 2>/dev/null || true)" '
             {id:$c[0], backend:$c[1], provider:$c[2], model:$c[3],
-             tool_profile:$c[8], credential_ref:$c[10], endpoint_ref:$c[11]}')
+             tool_profile:$c[8], credential_ref:$c[10], endpoint_ref:$c[11]}
+            + (if $lt == "" then {} else {llm_target: $lt} end)')
         backoff_attempts=$(rs_probe_backoff_count "$pid")
 
         # an ABANDONED in-flight marker is reconciled and NOT probed:

@@ -91,6 +91,10 @@ CLAUDE_BIN="${CCT_CLAUDE_BIN:-claude-code}"
 BACKEND="${CCT_AUTOBUILD_BACKEND:-claude}"
 PI_BIN="${CCT_PI_BIN:-pi-code}"
 CODEX_BIN="${CCT_CODEX_BIN:-codex}"
+# A routed profile that names an LLM catalog target (#400 S10): the
+# supervisor passes it as CCT_ROUTING_LLM, and each session launches with
+# --llm, codex through codex-code.
+CODEX_CODE_BIN="${CCT_CODEX_CODE_BIN:-codex-code}"
 SUBJECT_PROVIDER="claude"
 [[ "$BACKEND" == "pi" ]] && SUBJECT_PROVIDER="pi"
 [[ "$BACKEND" == "codex" ]] && SUBJECT_PROVIDER="codex"
@@ -1041,7 +1045,13 @@ preflight() {
         # the claude branch here would pass on a host with claude installed
         # and no codex, and fail on a host with codex and no claude — in
         # both cases reporting on a binary this run never invokes.
-        if ! "$CODEX_BIN" --version &>/dev/null; then
+        # A routed llm profile runs codex-code --llm (#400 S10).
+        if [[ -n "${CCT_ROUTING_LLM:-}" ]]; then
+            if ! "$CODEX_CODE_BIN" --version &>/dev/null; then
+                echo "Error: codex-code not usable: $CODEX_CODE_BIN (override with CCT_CODEX_CODE_BIN)." >&2
+                exit 1
+            fi
+        elif ! "$CODEX_BIN" --version &>/dev/null; then
             echo "Error: codex not usable: $CODEX_BIN (override with CCT_CODEX_BIN)." >&2
             exit 1
         fi
@@ -4265,6 +4275,9 @@ run_claude_session() {
     # session starts. `claude -p` with no positional prompt reads stdin.
     local args=(-p --output-format json --permission-mode acceptEdits --max-turns "$BUILD_MAX_TURNS")
     [[ -n "$resume_id" ]] && args=(--resume "$resume_id" "${args[@]}")
+    # A routed llm profile (S10): the launcher resolves, gates and stamps
+    # the session; a resume of it keeps the target its stamp names.
+    [[ -n "${CCT_ROUTING_LLM:-}" ]] && args=(--llm "$CCT_ROUTING_LLM" "${args[@]}")
     ( cd "$PROJECT_DIR" && env CCT_PEER_REVIEW_ENABLED=false CCT_AUTO_BUILD=1 \
         "$CLAUDE_BIN" "${args[@]}" < "$prompt_file" > "$result_file" 2> "$result_file.stderr" )
     local rc=$?
@@ -4291,7 +4304,15 @@ run_pi_session() {
     # backend. `pi -p` with no positional message reads stdin; verified against
     # the real pi CLI, which echoes the piped text back as the user message.
     local pi_args=(--mode json -p)
-    [[ -n "$resume_id" ]] && pi_args+=(--resume "$resume_id")
+    if [[ -n "${CCT_ROUTING_LLM:-}" ]]; then
+        # A routed llm profile (S10): pi-code --llm resumes a session by
+        # its id with --session (it refuses --resume, the picker, beside
+        # --llm).
+        pi_args=(--llm "$CCT_ROUTING_LLM" "${pi_args[@]}")
+        [[ -n "$resume_id" ]] && pi_args+=(--session "$resume_id")
+    elif [[ -n "$resume_id" ]]; then
+        pi_args+=(--resume "$resume_id")
+    fi
     local runner=(env CCT_PEER_REVIEW_ENABLED=false CCT_AUTO_BUILD=1 \
         CCT_BUDGET_TOKENS="$BUDGET_TOKENS" "$PI_BIN" "${pi_args[@]}")
     local rc=0
@@ -4353,16 +4374,24 @@ run_codex_session() {
     # the routing ledger records; the direct override applies only when
     # routing did not select (non-routing runs).
     local cx_model="${CCT_ROUTING_MODEL:-${CCT_CODEX_MODEL:-}}"
+    local cx_bin=("$CODEX_BIN")
+    if [[ -n "${CCT_ROUTING_LLM:-}" ]]; then
+        # A routed llm profile (S10): codex-code --llm sets the model and
+        # the provider from the catalog, and refuses --model and -c
+        # model_provider beside it.
+        cx_bin=("$CODEX_CODE_BIN" --llm "$CCT_ROUTING_LLM")
+        cx_model=""
+    fi
     [[ -n "$cx_model" ]] && cx_args+=(--model "$cx_model")
     # Bind the routed PROVIDER too. Without this codex resolves
     # model_provider from its own config, so a profile recorded as one
     # provider could execute another — a false audit trail. `-c
     # key=value` verified against codex-cli 0.147.0.
-    [[ -n "${CCT_ROUTING_PROVIDER:-}" ]] && \
+    [[ -n "${CCT_ROUTING_PROVIDER:-}" && -z "${CCT_ROUTING_LLM:-}" ]] && \
         cx_args+=(-c "model_provider=$CCT_ROUTING_PROVIDER")
     cx_args+=(-)
     local runner=(env CCT_PEER_REVIEW_ENABLED=false CCT_AUTO_BUILD=1 \
-        "$CODEX_BIN" "${cx_args[@]}")
+        "${cx_bin[@]}" "${cx_args[@]}")
     local rc=0
     if command -v timeout &>/dev/null && [[ "${SESSION_TIMEOUT:-0}" -gt 0 ]]; then
         ( cd "$PROJECT_DIR" && timeout "$SESSION_TIMEOUT" "${runner[@]}" \

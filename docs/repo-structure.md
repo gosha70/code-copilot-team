@@ -75,18 +75,18 @@ code-copilot-team/
 │   ├── test-peer-review.sh             99 peer-review runner tests
 │   ├── test-review-loop.sh           237 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
-│   ├── test-auto-build-loop.sh        1434 auto-build driver tests
+│   ├── test-auto-build-loop.sh        1437 auto-build driver tests
 │   ├── test-ui-harness.sh              87 visual-harness contract tests
-│   ├── test-routing-config.sh         365 execution-profile registry + result + cli tests
-│   ├── test-routing-failover.sh       231 circuit + action + selection + supervisor + identity tests (#251 B)
+│   ├── test-routing-config.sh         378 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
+│   ├── test-routing-failover.sh       242 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-tasks.sh          160 task metadata + floor + task-addressed explain tests (#254 C)
 │   ├── test-routing-packet.sh         102 immutable delegation-packet tests (#254 C T2)
 │   ├── test-routing-delegation.sh     180 route-class + packet execution + reconciliation tests (#254 C T3-T5)
-│   ├── test-routing-recovery.sh       399 probe-state + timing + probe + tick-wake tests (#257 D)
+│   ├── test-routing-recovery.sh       404 probe-state + timing + probe + tick-wake tests (#257 D)
 │   ├── test-pre-pr-check.sh           17 close-keyword audit tests (#408)
 │   ├── test-github-hardening.sh       14 hardening audit tests (classic + ruleset sources)
 │   ├── test-cct-home.sh               146 home resolver + `cct home` tests (#411)
-│   ├── test-llm-catalog.sh            150 LLM catalog, project policy + `cct llm` tests (#479, #400)
+│   ├── test-llm-catalog.sh            151 LLM catalog, project policy + `cct llm` tests (#479, #400)
 │   ├── test-llm-launch.sh             296 `claude-code --llm` launch, stamp, resume and gate tests (#479, #400)
 │   ├── test-llm-cli.sh                240 `cct llm show`, `cct llm sessions`, `cct llm test`, `cct llm edit`, `cct harness explain` and `--json` tests (#400)
 │   ├── test-cct-statefile.sh          64 state-file tests: modes, locks, killed and concurrent writers (#400)

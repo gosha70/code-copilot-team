@@ -1530,6 +1530,87 @@ assert_eq "cct help: names every shipped routing subcommand, the task-addressed 
         grep -qiE 'increment A .*read-only' <<< "$CCT_HELP" && _m="$_m stale-read-only-claim"
         [[ -z "$_m" ]] && echo ok || echo "drift:$_m" )"
 
+# ── #400 S10 (#568): profiles that name an LLM catalog target ────────
+echo "=== S10: llm = and binding = (FR-25; the owner's rulings of 2026-12-03) ==="
+CCTH="$TMP/cct-home"; mkdir -p "$CCTH"
+cat > "$CCTH/llms.toml" <<'EOF2'
+schema_version = 1
+
+[providers.ds]
+display_name = "DS"
+kind = "api"
+credential_mode = "env"
+credential_env = "DS_API_KEY"
+data_policy = "approved-cloud"
+
+[providers.anth]
+display_name = "Anthropic"
+kind = "managed"
+credential_mode = "native"
+
+[providers.kiro]
+display_name = "Kiro"
+kind = "managed"
+credential_mode = "native"
+data_policy = "approved-cloud"
+
+[endpoints.ds]
+provider = "ds"
+protocol = "anthropic-messages"
+base_url = "https://api.ds.example/anthropic"
+auth_header = "bearer"
+
+[llms.ds-chat]
+provider = "ds"
+model = "ds-chat"
+
+[llms.opus]
+provider = "anth"
+model = "opus"
+
+[llms.ks]
+provider = "kiro"
+model = "claude-sonnet-4.5"
+
+[bindings.ds-claude]
+harness = "claude-code"
+llm = "ds-chat"
+endpoint = "ds"
+
+[bindings.opus-claude]
+harness = "claude-code"
+llm = "opus"
+
+[bindings.ks-kiro]
+harness = "kiro"
+llm = "ks"
+EOF2
+llm_reg() {  # <name> <the llm profile's own lines>
+    { cat "$GOOD"; printf '[[profiles]]\nid = "routed"\n%s\ncapability_tier = "tier1"\npriority = 30\nquota_pool = "ds"\nroles = ["build"]\ntool_profile = "full-cct"\n' "$2"; } > "$TMP/$1.toml"
+    printf '%s' "$TMP/$1.toml"
+}
+LLMREG=$(llm_reg llm-ok $'llm = "ds-chat"\nbinding = "ds-claude"')
+assert "an llm profile validates against the catalog" env CCT_HOME="$CCTH" bash -c 'source "$1"; rc_validate "$2"' _ "$LIB" "$LLMREG"
+assert_eq "its backend, provider, model, endpoint, credential and data_policy come from the catalog, and its target is named" \
+    "claude-code|ds|ds-chat|https://api.ds.example/anthropic|DS_API_KEY|approved-cloud|ds-chat@ds-claude" \
+    "$(CCT_HOME="$CCTH" bash -c 'source "$1"; rc_parse "$2" >/dev/null; c=profiles.3; echo "$(rc_get $c backend)|$(rc_get $c provider)|$(rc_get $c model)|$(rc_get $c base_url)|$(rc_get $c credential_env)|$(rc_get $c data_policy)|$(rc_llm_target 3)"' _ "$LIB" "$LLMREG")"
+HANDREG=$(llm_reg llm-hand $'backend = "claude-code"\nprovider = "ds"\nmodel = "ds-chat"\nbase_url = "https://api.ds.example/anthropic"\ncredential_env = "DS_API_KEY"\ndata_policy = "approved-cloud"')
+assert_eq "it executes as the profile written out by hand: the same identity tuple" \
+    "$(bash -c 'source "$1"; rc_parse "$2" >/dev/null; rc_profile_tuple 3' _ "$LIB" "$HANDREG")" \
+    "$(CCT_HOME="$CCTH" bash -c 'source "$1"; rc_parse "$2" >/dev/null; rc_profile_tuple 3' _ "$LIB" "$LLMREG")"
+CCT_HOME="$CCTH" assert_reject "a field the catalog decides, written beside llm, is a conflict" "$(llm_reg llm-conflict $'llm = "ds-chat"\nbinding = "ds-claude"\nmodel = "other"')" "'model' comes from the LLM catalog when a profile names an llm"
+CCT_HOME="$CCTH" assert_reject "llm needs a binding" "$(llm_reg llm-nobind 'llm = "ds-chat"')" "llm needs binding"
+CCT_HOME="$CCTH" assert_reject "a binding alone is refused" "$(llm_reg llm-bindonly $'binding = "ds-claude"\nbackend = "claude-code"\nprovider = "ds"\nmodel = "m"\ncredential_env = "DS_API_KEY"\ndata_policy = "approved-cloud"')" "binding is only accepted beside llm"
+CCT_HOME="$CCTH" assert_reject "another llm's binding is refused" "$(llm_reg llm-other $'llm = "ds-chat"\nbinding = "opus-claude"')" "belongs to llm 'opus', not 'ds-chat'"
+CCT_HOME="$CCTH" assert_reject "a binding on a harness routing does not launch (Kiro) is refused" "$(llm_reg llm-kiro $'llm = "ks"\nbinding = "ks-kiro"')" "runs on kiro, which routing does not launch"
+CCT_HOME="$CCTH" assert_reject "a provider with no data_policy cannot back an llm profile" "$(llm_reg llm-nodp $'llm = "opus"\nbinding = "opus-claude"')" "declares no data_policy"
+CCT_HOME="$CCTH" assert_reject "an llm the catalog does not define is refused" "$(llm_reg llm-ghost $'llm = "ghost"\nbinding = "ds-claude"')" "llm 'ghost' is not in the LLM catalog"
+CCT_HOME="$TMP/no-such-home" assert_reject "an llm profile with no catalog is refused" "$LLMREG" "there is no LLM catalog"
+assert "a registry with no llm profile needs no catalog (FR-27)" env CCT_HOME="$TMP/no-such-home" bash -c 'source "$1"; rc_validate "$2"' _ "$LIB" "$GOOD"
+mkdir -p "$TMP/s10-proj"; printf '[llm]\nallowed = ["opus"]\n' > "$TMP/s10-proj/.cct.toml"
+assert_eq "the effective policy refuses an llm profile's target the project does not allow, as its launch there would (FR-24)" "refused|1" \
+    "$(CCT_HOME="$CCTH" bash -c 'source "$1"; e=$(rc_effective "$2" - "$3"); jq -r "\"\\(.llm_gates.routed.state)|\\(if (.llm_gates.routed.reason | test(\"not allowed in this project\")) then 1 else 0 end)\"" <<< "$e"' _ "$LIB" "$LLMREG" "$TMP/s10-proj")"
+
 echo ""
 echo "========================================="
 echo "  routing-config tests: $PASS passed, $FAIL failed"

@@ -285,14 +285,25 @@ rb_probe_cleanup() {
 # Sets: RB_OUTCOME, RB_DETAIL, RB_COST, RB_TRANSCRIPT, RB_EVIDENCE.
 rb_probe() {
     local pj="$1" gen="${2:-0}"
-    local id backend tool_profile cred ep model
+    local id backend tool_profile cred ep model llm_t
     id=$(jq -r '.id' <<< "$pj")
+    llm_t=$(jq -r '.llm_target // empty' <<< "$pj")
     backend=$(jq -r '.backend' <<< "$pj")
     model=$(jq -r '.model' <<< "$pj")
     tool_profile=$(jq -r '.tool_profile // ""' <<< "$pj")
     cred=$(jq -r '.credential_ref // "none"' <<< "$pj")
     ep=$(jq -r '.endpoint_ref // "none"' <<< "$pj")
     RB_OUTCOME=""; RB_DETAIL=""; RB_COST="0"; RB_TRANSCRIPT=""; RB_EVIDENCE="{}"
+
+    # The probe runs claude-code or pi. A codex target is tested by `cct
+    # llm test` (#400 S10), and claude-code would refuse its --llm.
+    if [[ -n "$llm_t" && "$backend" != "claude-code" && "$backend" != "pi" ]]; then
+        RB_OUTCOME="probe_unverifiable"
+        RB_DETAIL="the routing probe runs claude-code or pi, and this profile names a $backend target ($llm_t): cct llm test $llm_t --harness $backend tests it"
+        rb_journal "probe_unverifiable" "profile '$id': $RB_DETAIL"
+        printf '%s\t%s\t%s\n' "$RB_OUTCOME" "$RB_DETAIL" "$RB_EVIDENCE"
+        return 0
+    fi
 
     # ── step 0: the EXECUTION MECHANISM before any spend. A bound we
     # cannot enforce means the probe will not run, so reserving for it
@@ -369,13 +380,21 @@ rb_probe() {
     fi
 
     # ── step 3: bounded invocation, credentials CHILD-ENV ONLY
-    case "$ep" in
-        url:*)    base_url="${ep#url:}"; names="$names ANTHROPIC_BASE_URL(base_url)" ;;
-        urlenv:*) local v="${ep#urlenv:}"; base_url="${!v:-}"; names="$names ANTHROPIC_BASE_URL(env:$v)" ;;
-    esac
-    case "$cred" in
-        env:*)    local c="${cred#env:}"; api_key="${!c:-}"; names="$names ANTHROPIC_API_KEY(env:$c)" ;;
-    esac
+    # A profile that names an LLM catalog target is probed through the
+    # launcher's --llm, as it launches (#400 S10): nothing is wired here.
+    local llm_args=""
+    if [[ -n "$llm_t" ]]; then
+        llm_args=" --llm $(printf '%q' "$llm_t")"
+        names=" nothing: it runs with --llm $llm_t"
+    else
+        case "$ep" in
+            url:*)    base_url="${ep#url:}"; names="$names ANTHROPIC_BASE_URL(base_url)" ;;
+            urlenv:*) local v="${ep#urlenv:}"; base_url="${!v:-}"; names="$names ANTHROPIC_BASE_URL(env:$v)" ;;
+        esac
+        case "$cred" in
+            env:*)    local c="${cred#env:}"; api_key="${!c:-}"; names="$names ANTHROPIC_API_KEY(env:$c)" ;;
+        esac
+    fi
     rb_journal "probe_launch_env" "profile '$id': wired${names:- nothing (backend login mode)}; tool canary=$tools"
 
     local nonce expected
@@ -386,9 +405,9 @@ rb_probe() {
     if [[ -n "${CCT_ROUTING_PROBE_CMD:-}" ]]; then
         cmd="$CCT_ROUTING_PROBE_CMD"
     elif [[ "$backend" == "pi" ]]; then
-        cmd="${CCT_PI_BIN:-pi-code} --mode json -p"
+        cmd="${CCT_PI_BIN:-pi-code}$llm_args --mode json -p"
     else
-        cmd="${CCT_CLAUDE_BIN:-claude-code} -p --output-format json --settings $(printf '%q' "$(cn_guard_settings "$RB_CANARY_COMMAND" "$RB_GUARD_MESSAGE")")"
+        cmd="${CCT_CLAUDE_BIN:-claude-code}$llm_args -p --output-format json --settings $(printf '%q' "$(cn_guard_settings "$RB_CANARY_COMMAND" "$RB_GUARD_MESSAGE")")"
         [[ "$tools" == "1" ]] && cmd="$cmd --allowedTools $(printf '%q' "Bash($RB_CANARY_COMMAND)")"
         turn_args=" --max-turns $RB_MAX_TURNS"
         cn_hooks_off
