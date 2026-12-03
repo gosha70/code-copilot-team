@@ -224,3 +224,22 @@ Studio may edit, how it writes them, and where the page lives.
 | S9.6 | The Studio "LLMs" tab: targets, states, the explained launch, the edit form, and the id-only command to copy; the nav and its pins amended | FR-26 | `studio/app/llms/`, `studio/lib/`, `studio/lib/nav.ts`, `specs/harness-studio-nav/`, `studio/scripts/nav-check.mjs`, `tests/release/ui_checks.sh`, `studio/README.md` | [x] |
 | S9.7 | Tests, pins, CI; the guide, the CHANGELOG; spec notes for FR-6, FR-26, D14 and D15; the alignment record | FR-28 | the LLM suites, the Studio tests, `tests/test-counts.env`, `docs/repo-structure.md`, `docs/llm-catalog.md`, `CHANGELOG.md`, `spec.md` | [x] |
 | S9.8 | Gates: suites, validate-spec, origin alignment, doc accuracy, `pre-pr-check.sh --closes 567`, peer review, PR "Part of #400" | all S9 | repository gates | [ ] |
+
+## S10 — Routing reference (#568, plan ruled 2026-11-23)
+
+From G; plan.md, "Remaining slices". The last slice: its PR closes #400.
+Depends on S1–S9, on which it is stacked. The owner's rulings of 2026-12-03
+(`origin/2026-12-03-s10-rulings.md`) settle the three choices its survey
+left open: how a routed llm profile is launched, the gate on it, and where
+its `data_policy` comes from.
+
+| # | Task | Requirement(s) | File(s) | Done |
+|---|---|---|---|---|
+| S10.1 | The survey of the routing registry and the supervisor, and the owner's rulings recorded | FR-25 | `origin/2026-12-03-s10-rulings.md` | [x] |
+| S10.2 | The catalog accepts `data_policy` on a provider, in routing's vocabulary | FR-2 | `scripts/lib/llm-catalog.sh` | [ ] |
+| S10.3 | Profiles with `llm` and `binding`: the derived fields, the conflict refusals, a binding routing cannot run refused, the catalog read only when a profile names one | FR-25, FR-27 | `scripts/lib/routing-config.sh` | [ ] |
+| S10.4 | The routed launch through `--llm` at every site (the driver, delegate, reconcile, the probe); codex through codex-code; the profile's own environment not set for an llm profile | FR-25 | `scripts/cooldown-supervisor.sh`, `scripts/auto-build-loop.sh`, `scripts/lib/routing-probe.sh` | [ ] |
+| S10.5 | The gate: an llm profile whose target is not `supported` is skipped and journaled; the journal and the started record carry the llm, the binding and the launch-identity digest | FR-25, FR-12 | `scripts/cooldown-supervisor.sh`, `scripts/lib/routing-select.sh` | [ ] |
+| S10.6 | `cct routing status` and `explain`, and Studio's routing summary, show an llm profile's target | FR-25 | `scripts/routing-cli.sh`, `scripts/session_analytics/routing_registry.py` | [ ] |
+| S10.7 | Tests, pins, CI; `docs/llm-routing.md`, the catalog guide, the CHANGELOG; spec notes for FR-2, FR-25 and FR-27; the alignment record | FR-28 | the routing and LLM suites, `tests/test-counts.env`, `docs/repo-structure.md`, `docs/`, `CHANGELOG.md`, `spec.md` | [ ] |
+| S10.8 | Gates: suites, validate-spec, origin alignment, doc accuracy, `pre-pr-check.sh --closes 568 --closes 400`, peer review, PR closing #568 and #400 | all S10 | repository gates | [ ] |
