@@ -184,3 +184,24 @@ the turn limit.
 | S7.7 | The real `pi` through the stub gateway under every switch that applies, each matrix quoted in the PR | FR-15 | the capture script and record | [x] |
 | S7.8 | Tests, pins, repo-structure, CI; the guide's Pi section, the example catalog, the feature catalogue, the CHANGELOG; spec notes for FR-14, FR-17, FR-22 and D11; the alignment record | FR-28 | the LLM suites, `tests/test-counts.env`, `docs/repo-structure.md`, `.github/workflows/sync-check.yml`, `docs/llm-catalog.md`, `shared/templates/llm/llms.toml.example`, `shared/features/catalog.yaml`, `CHANGELOG.md`, `spec.md` | [x] |
 | S7.9 | Gates: suites, validate-spec, origin alignment, doc accuracy, `pre-pr-check.sh --closes 562`, peer review, PR "Part of #400" | all S7 | repository gates | [ ] |
+
+## S8 — Kiro (#566, plan ruled 2026-11-23)
+
+From E; plan.md, "Remaining slices". Depends on S0–S4, and on S7 (#562),
+on which it is stacked. Kiro has no endpoint to stub, so its capture ran
+with the owner's own login, on the owner's word. The owner's rulings of
+2026-12-02 (`origin/2026-12-02-s8-rulings.md`) settle the four choices the
+capture left open: the stamps, the model a restored resume passes, the
+capabilities Kiro cannot show, and the probe's guard.
+
+| # | Task | Requirement(s) | File(s) | Done |
+|---|---|---|---|---|
+| S8.1 | The capture, re-runnable against `kiro-cli` 2.36.0 with the owner's login (`--use-my-login`): the model ids, a headless run, the session list and Kiro's session files, a resume by id without and with `--model`, an unknown model, and the guard's preToolUse hook; the owner's rulings recorded | FR-23, FR-15, D12 | `specs/llm-catalog/verification/capture-kiro.sh` and its record, `origin/2026-12-02-s8-rulings.md` | [ ] |
+| S8.2 | The catalog, the rule table and the resolver: `kiro` bindings valid, managed providers only, an endpoint `unsupported`; the `kiro` row amended (`model_identity` and `streaming` not required), version 5; the harness version from `kiro-cli --version` | FR-14, FR-23 | `scripts/lib/llm-catalog.sh`, `shared/llm/compat-rules.json`, `scripts/lib/llm-resolve.sh`, `scripts/lib/llm-compat.sh`, a new `scripts/lib/llm-adapters/kiro.sh` | [ ] |
+| S8.3 | `kiro-code --llm`: native passthrough, byte for byte, without it; with it, `--model <llm.model>` and nothing else; the gate; its setup | FR-11, FR-12, FR-23, FR-27 | a new `adapters/kiro/bin/kiro-code` and `adapters/kiro/setup.sh` | [ ] |
+| S8.4 | Stamps and resume, as ruled: a stamp under a launch id, matched to `~/.kiro/sessions/cli/<id>.json` by directory, start time and the binding's model; `--resume-id <id>` restores (passing the stamped `--model`) or refuses; `-r`/`--resume` and `--resume-picker` refused with `--llm` | FR-17, FR-18, FR-19 | `scripts/lib/llm-sessions.sh`, `adapters/kiro/bin/kiro-code`, `scripts/llm-cli.sh` | [ ] |
+| S8.5 | A Kiro mock harness for the suites, from the capture | FR-15 | `tests/fixtures/` | [ ] |
+| S8.6 | The probe for Kiro, by the managed-harness contract: `kiro-cli chat --no-interactive` with the guard as a preToolUse hook in a temporary agent config; its matrix (`model_identity` and `streaming` not applicable); an unknown model id a `fail`, a missing login `unavailable`; `cct llm test --harness kiro`, `explain`, `compatibility` and `sessions` for Kiro | FR-15, FR-16, FR-6, FR-7 | `scripts/lib/llm-probe.sh`, `scripts/llm-cli.sh` | [ ] |
+| S8.7 | The real `kiro-cli` through `cct llm test --harness kiro`, with the owner's login on the owner's word, each matrix quoted in the PR | FR-15 | the capture script and record | [ ] |
+| S8.8 | Tests, pins, repo-structure, CI; the guide's Kiro section, the example catalog, the feature catalogue, the CHANGELOG; spec notes for FR-14, FR-17, FR-23 and D12; the alignment record | FR-28 | the LLM suites, `tests/test-counts.env`, `docs/repo-structure.md`, `.github/workflows/sync-check.yml`, `docs/llm-catalog.md`, `shared/templates/llm/llms.toml.example`, `shared/features/catalog.yaml`, `CHANGELOG.md`, `spec.md` | [ ] |
+| S8.9 | Gates: suites, validate-spec, origin alignment, doc accuracy, `pre-pr-check.sh --closes 566`, peer review, PR "Part of #400" | all S8 | repository gates | [ ] |
