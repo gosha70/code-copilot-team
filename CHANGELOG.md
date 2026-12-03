@@ -108,6 +108,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   those fields, saved through `cct llm edit`, and the command to copy.
   Studio never starts a harness. Part of #400.
 
+- **Routing profiles can name an LLM catalog target.** A profile in the
+  routing registry may say `llm = "<id>"` and `binding = "<id>"`: its
+  backend, provider, model, endpoint, credential and data policy then come
+  from the catalog, and one written beside `llm` is refused as a conflict,
+  as is a binding on a harness routing does not launch (Kiro). The
+  catalog's providers accept `data_policy` (`approved-cloud` or
+  `local-only`), which such a profile takes. The profile is selected only
+  when its target has passed `cct llm test` and the worktree's `[llm]`
+  allow-list, where it has one, names it, and the supervisor launches it
+  through the launchers' `--llm`: claude-code -p, pi-code -p, and
+  codex-code exec instead of the raw codex binary. Each resolves, gates and
+  stamps the session, and the journal and the attempt's started record
+  carry the target and the launch-identity digest the stamp records. A
+  registry with no such profile runs as before and needs no catalog. The
+  last slice of #400.
+
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
   how many gaps it measured and skipped, for a missing timestamp and for a

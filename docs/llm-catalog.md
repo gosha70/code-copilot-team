@@ -13,7 +13,7 @@ cct start .                        # unchanged: Claude Code as you configured it
 
 `cct start` passes its arguments to the `claude-code` launcher, so `claude-code --llm <target> [path]` is the same thing. Headless runs take it too: `cct start --llm deepseek -p "…"`.
 
-The catalog is specified in [#400](https://github.com/gosha70/code-copilot-team/issues/400). Claude Code, Codex and Pi take `--llm` so far; [Codex](#codex) and [Pi](#pi) have sections of their own. What it does not do yet is listed [at the end](#not-in-this-version).
+The catalog is specified in [#400](https://github.com/gosha70/code-copilot-team/issues/400). Claude Code, Codex, Pi and Kiro take `--llm`; [Codex](#codex), [Pi](#pi) and [Kiro](#kiro) have sections of their own, and a routing profile can name a target too ([In routing](#in-routing)).
 
 ## Why not environment variables
 
@@ -80,6 +80,7 @@ An id is letters, digits, `_` and `-`. The grammar is the routing registry's: `k
 | `credential_mode` | For `api`: `env` (a credential in an environment variable) or `none` (a local server that takes none). For `managed`: `native`. |
 | `credential_env` | With `env`: the **name** of the variable that holds the credential. Never the value; a value that looks like a credential is refused. |
 | `display_name` | Optional. Shown in the launch notice. |
+| `data_policy` | Optional: `approved-cloud` or `local-only`, routing's vocabulary. A routing profile that names one of this provider's llms takes it, and needs it ([In routing](#in-routing)). |
 
 ### `[endpoints.<id>]`
 
@@ -431,6 +432,6 @@ A resume by id of a stamped session passes the target's `--model` again, so the 
 
 Studio's **LLMs** tab shows the catalog's targets, each one's launch state and reason, the launch `cct harness explain` describes, and the command that starts it (`cct harness start <harness> --llm <target>`) to copy into a terminal. It edits the fields `cct llm edit` changes, through `cct llm edit`. Studio never starts a harness: the commands it runs ask each harness only for its version. The states are those Studio's server sees: a credential counts as set when its variable is set in Studio's environment, and a launch checks again in its own shell.
 
-## Not in this version
+## In routing
 
-Specified in #400 and not built yet: `llm =` and `binding =` in routing profiles.
+A routing profile can name a target instead of its own provider, model, endpoint and credential: `llm = "<id>"` and `binding = "<id>"`, the rest taken from the catalog, a provider's `data_policy` included. Such a profile is selected only when its target has passed its test and the worktree's allow-list, where it has one, names it, and launches with `--llm`: see [LLM Routing](llm-routing.md#profiles-that-name-an-llm-catalog-target-400).

@@ -62,6 +62,26 @@ unchanged.
   --route-class <class>` (a pure configuration-resolution dry run
   that states it is not an availability decision).
 
+### Profiles that name an LLM catalog target (#400)
+
+A profile can name a target from the [LLM catalog](llm-catalog.md) instead of repeating its provider, model, endpoint and credential:
+
+```toml
+[[profiles]]
+id = "deepseek-routed"
+llm = "deepseek"
+binding = "deepseek-claude"
+capability_tier = "tier1"
+priority = 15
+quota_pool = "deepseek-api"
+roles = ["build"]
+tool_profile = "deepseek-compatible"
+```
+
+`backend` is the binding's harness, and `provider`, `model`, `protocol`, the endpoint (`base_url` or `base_url_env`), the credential (`credential_env` or `credential_mode`) and `data_policy` come from the catalog: the llm's provider and model, the binding's endpoint, and the provider's credential and `data_policy`. Writing one of them beside `llm` is refused as a conflict. `binding` is required beside `llm`, and must be one of that llm's bindings on `claude-code`, `codex` or `pi`: routing does not launch Kiro. The catalog's provider must declare a `data_policy` (`approved-cloud` or `local-only`). A registry with no such profile needs no catalog.
+
+Such a profile is selected only when its target has passed its test (`./scripts/cct llm test <target> --harness <harness>`) and the worktree's [allow-list](llm-catalog.md#a-projects-allow-list), where it has one, names the target: an untested, incompatible or disallowed target is skipped like an unavailable profile, and the selection's reason says why. It launches through the launcher's `--llm <llm>@<binding>`, with `claude-code -p`, `codex-code exec` (instead of the raw `codex` binary) and `pi-code -p`, which resolves, gates and stamps the session as any `--llm` launch does; the supervisor wires no endpoint or credential itself. The journal's `routing_launch_env` line and the attempt's started record carry the target and the launch-identity digest, which the session's stamp records too, and the credential the child reads is scrubbed from its captured output. `./scripts/cct routing status` marks such a profile `(--llm <target>)`. The routing probe runs it with `--llm` as well. A codex target is not probed there, because the probe runs claude-code or pi: its probe is unverifiable before any spend, which leaves the profile `unknown`, as any unverifiable probe does, and `cct llm test` tests it.
+
 ### Tier-1 failover (#109 increment B)
 
 Increment B makes the foundation act. The cooldown supervisor gains an
