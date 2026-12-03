@@ -90,6 +90,24 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   feature catalogue now: every feature but the LLM catalog is `unsupported`
   on it, or `n/a` where the feature runs outside any adapter. Part of #400.
 
+- **One way to start any harness, and the LLM catalog in Studio.** `cct
+  harness start <harness>` starts a session through that harness's
+  installed launcher, with or without `--llm`: Claude Code's opens a cmux
+  or tmux pane, as `cct start` does, and codex-code, pi-code and kiro-code
+  run in the terminal you are in. `cct harness exec <harness>` runs the
+  session in this shell and never in a multiplexer; for Claude Code it
+  passes the launcher's new `--shell direct`, which runs claude in the
+  current shell. `cct llm edit` lists the catalog's non-secret fields and
+  changes them in place: a provider's display name, an llm's model and
+  descriptions, and a binding's tuning keys, never an endpoint, a
+  credential, a provider's kind or what a binding uses. Only the edited
+  lines change and comments stay; the result is validated first, and the
+  file is replaced atomically, refused when it changed since the hash the
+  edit was made against. Studio gains an **LLMs** tab: the targets, their
+  launch states, the launch `cct harness explain` describes, a form for
+  those fields, saved through `cct llm edit`, and the command to copy.
+  Studio never starts a harness. Part of #400.
+
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
   how many gaps it measured and skipped, for a missing timestamp and for a
