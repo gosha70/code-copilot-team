@@ -30,11 +30,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   launch is stamped under a launch id and names its provider
   `cct-<binding>-<launch id>`, which Codex records in the session file, so
   the session is matched to its own launch at the next resume or `cct llm
-  sessions --harness codex`, whenever its first message came; two sessions
-  that fit one launch are never guessed between. A session resumed by its
+  sessions --harness codex`, whenever its first message came, and so is a
+  second conversation in one interactive session. A session resumed by its
   id keeps its target; one started on a catalog target that has no stamp
   is refused, since Codex would resume it on its own default provider, and
-  a fork onto its target is the way on. `cct llm test <target> --harness codex` runs
+  a fork onto its target is the way on (a `cct-` id that no binding has
+  may be a provider of your own: plain `codex resume` resumes it). `cct llm test <target> --harness codex` runs
   `codex exec` on the canary with a guard hook that stops it after four tool
   calls; for that run, any hook enabled in your own Codex configuration also
   runs without its trust review, and the test says so. Codex shows neither

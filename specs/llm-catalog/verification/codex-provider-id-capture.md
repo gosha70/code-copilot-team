@@ -11,8 +11,10 @@ Every run: `env -i`, a throwaway `HOME` and `CODEX_HOME`, a trusted scratch proj
 - `exec resume <its id>` with the same provider id: exit 0, stub requests 1
 - `exec resume <its id>` with `cct-capture`: exit 0, stub requests 1
 - the TUI, behind `cct-capture-20000000-0000-4000-8000-000000000002`, stopped once the stub had its request: stub requests 1
+- `fork <its id>` in the TUI, behind `cct-capture-30000000-0000-4000-8000-000000000003`, stopped once the stub had its request: stub requests 1
 
 ## What each session file's first record names, after every run
 
 - the `exec` session: `model_provider` = `cct-capture-10000000-0000-4000-8000-000000000001`, its file's records: 30
 - the TUI session: `model_provider` = `cct-capture-20000000-0000-4000-8000-000000000002`, its file's records: 12
+- its fork, `forked_from_id` the `exec` session's: `model_provider` = `cct-capture-30000000-0000-4000-8000-000000000003`, its file's records: 43

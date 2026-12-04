@@ -7,7 +7,8 @@
 # endpoint (capture-stub.py beside this script): an `exec` session and a TUI
 # session (capture-pty.py), each behind a provider id of its own,
 # cct-capture-<id>; then the exec session resumed with that id and with
-# cct-capture. It records what each session file's first record names, and
+# cct-capture, and forked in the TUI behind a third id (the review of
+# ed86e29). It records what each session file's first record names, and
 # what reached the stub. Nothing leaves the machine: every run has the
 # overlay, and the only credential is a planted sentinel.
 #
@@ -51,6 +52,7 @@ lines() { wc -l < "$W/A.jsonl" | tr -d ' '; }
 
 P_EXEC="cct-capture-10000000-0000-4000-8000-000000000001"
 P_TUI="cct-capture-20000000-0000-4000-8000-000000000002"
+P_FORK="cct-capture-30000000-0000-4000-8000-000000000003"
 overlay() {  # overlay <provider id>: the -c arguments a launch gives Codex
   OVERLAY=(-c "model_provider=$1" -c "model_providers.$1.name=\"cct capture\""
            -c "model_providers.$1.base_url=\"http://127.0.0.1:$PORT/v1\""
@@ -83,6 +85,15 @@ a0=$(lines)
     python3 "$HERE/capture-pty.py" "$W/A.jsonl" "$LIMIT" "$W/runs/tui.tty" -- codex -m capture-model "${OVERLAY[@]}" "say ok" \
     > "$W/runs/tui.status" 2>&1 )
 echo "$(( $(lines) - a0 ))" > "$W/runs/tui.requests"
+# A fork of the exec session, in the TUI, behind a provider id of its own.
+if [[ -n "$THREAD" ]]; then
+  overlay "$P_FORK"
+  a0=$(lines)
+  ( cd "$W/proj" && env -i HOME="$H" CODEX_HOME="$H/.codex" PATH="$RUN_PATH" TERM=xterm-256color "$KEY" \
+      python3 "$HERE/capture-pty.py" "$W/A.jsonl" "$LIMIT" "$W/runs/fork.tty" -- codex -m capture-model "${OVERLAY[@]}" fork "$THREAD" "forked" \
+      > "$W/runs/fork.status" 2>&1 )
+  echo "$(( $(lines) - a0 ))" > "$W/runs/fork.requests"
+fi
 
 FILES="$(python3 - "$H/.codex/sessions" "$THREAD" <<'PY'
 import glob, json, os, sys
@@ -90,7 +101,12 @@ root, thread = sys.argv[1], sys.argv[2]
 for f in sorted(glob.glob(os.path.join(root, "*", "*", "*", "rollout-*.jsonl")), key=os.path.getmtime):
     first = open(f).readline()
     meta = (json.loads(first).get("payload") or {}) if first.strip().startswith("{") else {}
-    which = "the `exec` session" if meta.get("id") == thread else "the TUI session"
+    if meta.get("id") == thread:
+        which = "the `exec` session"
+    elif meta.get("forked_from_id") == thread:
+        which = "its fork, `forked_from_id` the `exec` session's"
+    else:
+        which = "the TUI session"
     print(f"- {which}: `model_provider` = `{meta.get('model_provider')}`, its file's records: {sum(1 for l in open(f) if l.strip())}")
 PY
 )"
@@ -110,6 +126,7 @@ rc_of() { [[ -f "$W/runs/$1.rc" ]] && read -r a b < "$W/runs/$1.rc" && echo "exi
   echo "- \`exec resume <its id>\` with the same provider id: $(rc_of resume-own)"
   echo "- \`exec resume <its id>\` with \`cct-capture\`: $(rc_of resume-binding)"
   echo "- the TUI, behind \`$P_TUI\`, stopped once the stub had its request: stub requests $(cat "$W/runs/tui.requests" 2>/dev/null)"
+  echo "- \`fork <its id>\` in the TUI, behind \`$P_FORK\`, stopped once the stub had its request: stub requests $(cat "$W/runs/fork.requests" 2>/dev/null || echo 'not run')"
   echo
   echo "## What each session file's first record names, after every run"
   echo

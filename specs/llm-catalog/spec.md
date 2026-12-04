@@ -839,11 +839,19 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   binding and project, which is that next launch's (Nosherwan's re-check of
   #560: Codex starts a headless session in the second its launch is
   stamped, so a window ending on that second too gave launches in sequence
-  two candidates each). Either way a launch claims one only when that
-  session is its one candidate and it is that session's one claimant, so
-  two launches never claim one session, and an ambiguous match claims
-  nothing and is listed as such; a claimed stamp is re-keyed
-  `<session id>.json`. The session
+  two candidates each). Such a launch claims one only when that session is
+  its one candidate and it is that session's one claimant, so two launches
+  never claim one session, and an ambiguous match claims nothing and is
+  listed as such; a claimed stamp is re-keyed `<session id>.json`. *S6
+  note (2026-12-04), on the owner's rulings of that day (the same record):*
+  every session recorded under a launch's own provider id is that launch's,
+  a second conversation inside one interactive session included: each one
+  gets the launch's stamp, its fork link read from the session's own record
+  (`forked_from_id`); a fork's file names the fork launch's provider id,
+  not its source's (`verification/codex-provider-id-capture.md`). An
+  interactive launch's stamp stays, listing what it claimed
+  (`claimed_sessions`), and is not listed as unmatched; an `exec` launch,
+  which runs one session, is settled at its claim (`codex_launch`). The session
   evidence is that file: a reply (an assistant message) promotes the stamp,
   and the effective model is the model of the turn that gave the last
   reply, as Codex records it, since it never records the model the endpoint
@@ -915,7 +923,10 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   its own default provider and model, whatever it was started on
   (`verification/codex-capture.md`, section 5). A fork onto its target is
   the way on. A session Codex started on its own provider resumes natively,
-  as before.
+  as before. *S6 note (2026-12-04), on the owner's ruling of that day:* a
+  `cct-` id that no catalog binding has is refused as well, the refusal
+  adding that a provider of the user's own is resumed with plain
+  `codex resume <id>`.
 - **FR-19 Restored target is re-resolved.** A restored stamp goes
   through the same resolver and compatibility gate as a fresh `--llm`.
   A launch-identity digest that differs from the stamp's (another

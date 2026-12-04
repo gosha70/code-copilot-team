@@ -47,3 +47,27 @@ What the choices rested on:
 4. **Document the managed hooks.** The guide says that a managed
    `requirements.toml` can keep the probe's guard off, and that the test
    then cannot pass.
+
+## Rulings of 2026-12-04, on the review of `ed86e29`
+
+The review confirmed the late-start fix and found that the matcher still
+claimed only a launch's one candidate and then removed the launch's stamp,
+so a second conversation inside one interactive Codex session, recorded
+under the same launch's provider id, was never stamped. It also noted that
+the refusal of ruling 2 covers any provider id that starts with `cct-`,
+one a user defined themselves included. Run on codex-cli 0.147.0 behind a
+local stub (`verification/codex-provider-id-capture.md`): a fork's file
+records the fork launch's own provider id, not its source's, so the
+refusal's way on, a fork onto the target, is matched to that fork.
+
+5. **Every session recorded under a launch's own provider id is that
+   launch's.** Each one gets the launch's stamp, its fork link read from
+   the session's own record. An interactive launch's stamp stays, so later
+   conversations are claimed too; an `exec` launch, which runs one session,
+   is settled at its claim. A launch that has claimed a session is no
+   longer listed as unmatched. Ruling 1 reads so; the one-candidate rule
+   stays for launches stamped before, matched by time.
+6. **The refusal keeps covering every `cct-` id, with advice the user can
+   follow.** When no catalog binding matches the id, the refusal also says
+   that a provider of the user's own is resumed with plain
+   `codex resume <id>`.
