@@ -19,6 +19,7 @@ origin:
     - specs/llm-catalog/origin/2026-11-25-s4-rulings.md
     - specs/llm-catalog/origin/2026-11-26-s3-rulings.md
     - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
+    - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -822,17 +823,27 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   before Codex runs. At the next resume or `cct llm sessions --harness
   codex` it is matched to Codex's session file,
   `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, whose first
-  record names the id, the provider `cct-<binding>`, the working directory
-  (the physical path) and the start time, in UTC (section 9). A launch's
-  candidates are the sessions of its provider and project that started from
-  its stamp's second up to the next stamp's of the same binding and project,
-  which is that next launch's (#560's review: Codex starts a session in the
-  second its launch is stamped, so a window ending on that second too gave
-  launches in sequence two candidates each). It claims one only when that
+  record names the id, the provider, the working directory (the physical
+  path) and the start time, in UTC (section 9). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a launch that starts a session names its provider
+  `cct-<binding>-<launch id>`, which its stamp records (`codex_provider`)
+  and Codex writes in the session file, for `exec` and the TUI
+  (`verification/codex-provider-id-capture.md`). Its candidates are its
+  project's sessions recorded under that id, whenever they started: an
+  interactive session's file is written at its first message, so a
+  session's start time cannot tell two idle launches apart (the review of
+  `62a29c4`). A launch stamped before has no `codex_provider` and its
+  sessions record `cct-<binding>`: its candidates are those of its project
+  that started from its stamp's second up to the next stamp's of the same
+  binding and project, which is that next launch's (Nosherwan's re-check of
+  #560: Codex starts a headless session in the second its launch is
+  stamped, so a window ending on that second too gave launches in sequence
+  two candidates each). Either way a launch claims one only when that
   session is its one candidate and it is that session's one claimant, so
   two launches never claim one session, and an ambiguous match claims
-  nothing and is listed as
-  such; a claimed stamp is re-keyed `<session id>.json`. The session
+  nothing and is listed as such; a claimed stamp is re-keyed
+  `<session id>.json`. The session
   evidence is that file: a reply (an assistant message) promotes the stamp,
   and the effective model is the model of the turn that gave the last
   reply, as Codex records it, since it never records the model the endpoint
@@ -896,7 +907,15 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `--continue` and picker are, refused with `--llm` and run with the
   notice without it, and `fork <id>` is the fork. The arguments are read
   with codex-cli 0.147.0's options that take a value
-  (`verification/codex-capture.md`, section 14).
+  (`verification/codex-capture.md`, section 14). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a Codex session whose file names a `cct-` provider and which has no
+  stamp, a launch not matched, is refused by id, with `--llm` and without
+  it, naming that provider: without the overlay Codex resumes a session on
+  its own default provider and model, whatever it was started on
+  (`verification/codex-capture.md`, section 5). A fork onto its target is
+  the way on. A session Codex started on its own provider resumes natively,
+  as before.
 - **FR-19 Restored target is re-resolved.** A restored stamp goes
   through the same resolver and compatibility gate as a fresh `--llm`.
   A launch-identity digest that differs from the stamp's (another
@@ -1012,7 +1031,16 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   code-mode `exec` it offers its own models, `view_image`, `update_plan`
   and an MCP server's tools; it offers no `apply_patch`, `write_stdin`
   reaches only a process an allowed command left running, and the canary's
-  leaves none (`verification/codex-capture.md`, section 16).
+  leaves none (`verification/codex-capture.md`, section 16). *S6 notes
+  (2026-12-03), on the owner's rulings of that day
+  (`origin/2026-12-03-s6-recheck-rulings.md`):* a launch that starts a
+  session names the provider `cct-<binding>-<launch id>` (FR-17's note of
+  that day); a resume and the probe keep `cct-<binding>`, and Codex
+  resumes on either id. codex-cli 0.147.0 reads
+  `/etc/codex/requirements.toml`, whose keys `allow_managed_hooks_only` and
+  `feature_requirements` may keep the guard from running; not exercised,
+  since it is a system file, and the guide says so. A test whose guard did
+  not run is `unverifiable`, never a pass.
 - **FR-22 Pi.** With `--llm`: `--provider cct-<binding> --model
   <remote>` against a provider entry CCT supplies. How the entry is
   supplied is decided by the slice's first task, a capture comparing
