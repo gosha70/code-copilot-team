@@ -273,6 +273,13 @@ llm_launch() {
     fi
     if [[ -n "$LSS_NOTICE" ]]; then printf '[codex-code] note: %s\n' "$LSS_NOTICE" >&2; fi
     llm_gate
+    # A launch that starts a saved session names its own provider, which
+    # Codex records in the session file, so the session is the launch's
+    # whenever its first message comes (the owner's ruling of 2026-12-03).
+    if [[ ( "$LSS_MODE" == new || "$LSS_MODE" == fork ) && "$CX_EPHEMERAL" != 1 ]]; then
+        id=$(lss_new_id) || llm_refuse "cannot generate a launch id (uuidgen, /proc/sys/kernel/random/uuid or python3 is needed)"
+        llm_cx_launch_provider "$id"
+    fi
     if ! llm_cx_argv; then llm_refuse "$LLM_CX_REASON"; fi
 
     printf '[codex-code] --llm %s: %s%s\n' "$LLM_TARGET" "$LLM_CX_LABEL" "${LLM_GATE_NOTICE:+ ($LLM_GATE_NOTICE)}" >&2
@@ -284,12 +291,7 @@ llm_launch() {
                 llm_cx_apply
                 exec "$CODEX_CMD" "${LLM_CX_ARGV[@]}" ${CX_ARGS[@]+"${CX_ARGS[@]}"}
             fi
-            id=$(lss_new_id) || llm_refuse "cannot generate a launch id (uuidgen, /proc/sys/kernel/random/uuid or python3 is needed)"
-            if [[ "$LSS_MODE" == fork ]]; then
-                lss_stamp_launch "$LLM_CX_HARNESS" "$id" "$LSS_RESUME_ID" || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
-            else
-                lss_stamp_launch "$LLM_CX_HARNESS" "$id" || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
-            fi
+            lss_stamp_launch "$LLM_CX_HARNESS" "$id" "$LSS_RESUME_ID" "$LLM_CX_PROVIDER" || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
             printf '[codex-code] launch %s: its session is matched to it at the next resume or `cct llm sessions --harness codex`\n' "$id" >&2 ;;
         exact)
             lss_promote "$LLM_CX_HARNESS" "$LSS_RESUME_ID" || true
@@ -300,10 +302,26 @@ llm_launch() {
     exec "$CODEX_CMD" "${LLM_CX_ARGV[@]}" ${CX_ARGS[@]+"${CX_ARGS[@]}"}
 }
 
+# A session Codex records under a catalog target's provider (cct-...) whose
+# launch is not matched has no stamp, and Codex would resume it on its own
+# default provider and model (S6's capture, section 5): refused before Codex
+# runs, with the way on (the owner's ruling of 2026-12-03).
+llm_refuse_unstamped() {  # <session-id>
+    local p b l target="<target>" uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    p=$(lss_codex_session_provider "$1") || return 0
+    [[ "$p" == "$LLM_CX_PROVIDER_PREFIX"* ]] || return 0
+    b="${p#"$LLM_CX_PROVIDER_PREFIX"}"
+    if [[ "$b" =~ ^(.+)-$uuid$ ]]; then b="${BASH_REMATCH[1]}"; fi
+    if lc_validate "$(lc_catalog_path)" >/dev/null 2>&1 && l=$(lc_get "bindings.$b" llm); then target="$l@$b"; fi
+    llm_refuse "it was started on $p, a catalog target's provider, and has no stamp (its launch is not matched; cct llm sessions --harness codex lists it), so Codex would resume it on its own default provider and model" \
+        "Fork it onto its target: codex-code --llm $target fork $1"
+}
+
 # FR-18 for a launch without --llm. A session resumed by its id keeps the
 # target its stamp names, re-resolved like a fresh --llm (FR-19); one
-# without a stamp, a fork and anything else run natively. A resume Codex
-# picks gets a one-line notice, only where --llm stamps exist.
+# started on a catalog target with no stamp is refused (above); one without
+# a stamp, a fork and anything else run natively. A resume Codex picks gets
+# a one-line notice, only where --llm stamps exist.
 llm_restore_target() {
     local repo rc=0
     case "$CX_SUB" in resume|"exec resume"|fork) ;; *) return 0 ;; esac
@@ -317,7 +335,8 @@ llm_restore_target() {
         case "$rc" in
             0) LLM_TARGET="$LSS_STAMP_TARGET"
                printf '[codex-code] session %s was started with --llm %s: resuming it on that target.\n' "$CX_ID" "$LLM_TARGET" >&2 ;;
-            1) LLM_TARGET="" ;;
+            1) llm_refuse_unstamped "$CX_ID"
+               LLM_TARGET="" ;;
             *) llm_refuse "$LSS_ERR" ;;
         esac
     elif [[ "$CX_SUB" != fork || "$CX_LAST" == 1 || -z "$CX_ID" ]]; then

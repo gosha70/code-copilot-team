@@ -90,7 +90,7 @@ lss_read() {
 # on, with LSS_NOTICE when something is worth one line; 3 refused, with
 # LSS_REFUSAL and the remedy lines in LSS_REMEDY (one per line).
 lss_rules() {
-    local h="$1" target rc who="Claude Code" by_id="--resume <session-id>" list="'cct llm sessions'" fork
+    local h="$1" target rc who="Claude Code" by_id="--resume <session-id>" list="'cct llm sessions'" fork p
     LSS_NOTICE="" LSS_REFUSAL="" LSS_REMEDY=""
     target="$LR_LLM@$LR_BINDING"
     fork="--resume $LSS_RESUME_ID --fork-session"
@@ -122,6 +122,14 @@ lss_rules() {
     if [[ "$rc" -eq 1 ]]; then
         LSS_REFUSAL="session $LSS_RESUME_ID has no stamp, so the target it was started with is unknown"
         LSS_REMEDY="Resume it without --llm, as it was started, or fork it onto $target: $fork --llm $target."
+        # A Codex session started on a catalog target whose launch is not
+        # matched: a resume without --llm is refused too (the owner's ruling
+        # of 2026-12-03), so a fork is the way on.
+        if [[ "$who" == "Codex" ]] && p=$(lss_codex_session_provider "$LSS_RESUME_ID") \
+            && [[ "$p" == "${LLM_CX_PROVIDER_PREFIX:-cct-}"* ]]; then
+            LSS_REFUSAL="session $LSS_RESUME_ID was started on $p, a catalog target's provider, but its launch is not matched, so that target is unknown"
+            LSS_REMEDY="Fork it onto $target: $fork --llm $target ($list lists the launches not matched)."
+        fi
         return 3
     fi
     if [[ "$LSS_STAMP_TARGET" != "$target" ]]; then
@@ -245,29 +253,34 @@ lss_effective_model() {
 # stamp under a launch id of its own: launch-<launch id>.json, status
 # "attempted", session_id null. The stamp is matched later to Codex's session
 # file, $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, whose first
-# record, session_meta, gives the id, the provider (cct-<binding>), the
-# working directory and the start time, and is re-keyed to Codex's id: the
-# stamp <id>.json, promoted when the file holds a reply. A launch's
-# candidates are the sessions of its provider and project that started from
-# its stamp's second up to the next stamp's of the same binding and project,
-# which is that next launch's: Codex starts a session in the second its
-# launch is stamped, so a window ending on that second too gave such a
-# session two launches and neither claimed it (#560's review). It claims
-# one only when that session is its one candidate and it is that session's
-# one claimant, so two launches never claim one session, and an ambiguous
-# match claims nothing.
+# record, session_meta, gives the id, the provider, the working directory
+# and the start time, and is re-keyed to Codex's id: the stamp <id>.json,
+# promoted when the file holds a reply. A launch names its provider
+# cct-<binding>-<launch id> and its stamp records that id (codex_provider;
+# the owner's ruling of 2026-12-03), so its candidates are its project's
+# sessions recorded under that id, whenever their first message came: an
+# interactive session's file is written only then (#560's review). A
+# launch stamped before that has no codex_provider, and its sessions record
+# cct-<binding>: its candidates are those of its project that started from
+# its stamp's second up to the next stamp's of the same binding and
+# project, which is that next launch's. Either way it claims one only when
+# that session is its one candidate and it is that session's one claimant,
+# so two launches never claim one session, and an ambiguous match claims
+# nothing.
 
 LSS_LAUNCH_PREFIX="launch-"
 
 lss_codex_home() { printf '%s\n' "${CODEX_HOME:-$HOME/.codex}"; }
 
-# lss_stamp_launch <harness> <launch-id> [<forked-from>]: the stamp of a
-# session the harness will name, under the launch's own id. 1 with LSS_ERR.
+# lss_stamp_launch <harness> <launch-id> [<forked-from>] [<codex-provider>]:
+# the stamp of a session the harness will name, under the launch's own id,
+# with the provider id a Codex launch named (above). 1 with LSS_ERR.
 lss_stamp_launch() {
     local json
     LSS_ERR=""
     if ! json=$(_lss_stamp_json "$1" "$2" attempted "${3:-}"); then LSS_ERR="$json"; return 1; fi
-    json=$(jq -c --arg l "$2" '.session_id = null | .launch_id = $l' <<< "$json")
+    json=$(jq -c --arg l "$2" --arg cp "${4:-}" '.session_id = null | .launch_id = $l
+        | if $cp == "" then . else .codex_provider = $cp end' <<< "$json")
     sf_dir "$(lss_dir "$1")" || { LSS_ERR="$SF_ERR"; return 1; }
     sf_write "$(lss_path "$1" "$LSS_LAUNCH_PREFIX$2")" "$json" || { LSS_ERR="$SF_ERR"; return 1; }
 }
@@ -308,6 +321,15 @@ _lss_codex_file() {
         if [[ -f "$f" && ! -L "$f" ]]; then printf '%s\n' "$f"; return 0; fi
     done
     return 1
+}
+
+# lss_codex_session_provider <session-id>: the provider id the session's
+# file records in its first record, or rc 1 (no file, no provider).
+lss_codex_session_provider() {
+    local f line=""
+    f=$(_lss_codex_file "$1") || return 1
+    IFS= read -r line < "$f" || [[ -n "$line" ]] || return 1
+    jq -Rr 'fromjson? | select(type == "object" and .type == "session_meta") | .payload.model_provider // empty | strings' <<< "$line" 2>/dev/null | grep . || return 1
 }
 
 # lss_codex_effective_model <session-id> [<forked-from>]: the model of the
@@ -353,18 +375,21 @@ lss_codex_match() {
     stamps=$(for f in "$dir"/*.json; do
                  sf_read "$f" 2>/dev/null | jq -c --arg f "$f" 'select(type == "object")
                      | {file: $f, lid: (.launch_id // null), sid: (.session_id // null), binding: (.binding // ""),
-                        project: (.project // ""), created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
+                        cp: (.codex_provider // null), project: (.project // ""),
+                        created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
              done | jq -sc .)
-    # The day folders each launch still unmatched can find its session in:
-    # its window, a day wider on each side since the folders are named in
-    # local time, and open-ended while no later stamp of its binding and
-    # project closes it. So a launch that never found its session (one that
-    # failed to start) costs its own window's folders, never every folder
-    # since. A time that cannot be read widens the range, never narrows it.
+    # The day folders each launch still unmatched can find its session in,
+    # from a day before its stamp, since the folders are named in local time:
+    # open-ended for a launch that named its own provider, whose session may
+    # start at any later first message, and for an older launch while no
+    # later stamp of its binding and project closes its window, a day wider
+    # then. So a launch that never finds its session (one that failed to
+    # start) keeps the folders since its day read (#565). A time that cannot
+    # be read widens the range, never narrows it.
     ranges=$(jq -r '. as $st | .[] | select(.sid == null and .lid != null) as $l
         | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created] | min) as $next
         | [(try (($l.created + "Z") | fromdateiso8601 - 86400 | strftime("%Y%m%d")) catch "00000000"),
-           (if $next == null then "99999999"
+           (if $next == null or $l.cp != null then "99999999"
             else (try (($next + "Z") | fromdateiso8601 + 86400 | strftime("%Y%m%d")) catch "99999999") end)]
         | join(" ")' <<< "$stamps" 2>/dev/null)
     [[ -n "$ranges" ]] || return 0
@@ -375,8 +400,10 @@ lss_codex_match() {
             | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created]
                | min // "9999") as $next
             | {lid: $l.lid, file: $l.file,
-               cands: [$se[] | select(.provider == ($pre + $l.binding) and .cwd == $l.project
-                                      and .start >= $l.created and .start < $next)
+               cands: [$se[] | select(.cwd == $l.project
+                                      and (if $l.cp != null then .provider == $l.cp
+                                           else .provider == ($pre + $l.binding)
+                                                and .start >= $l.created and .start < $next end))
                              | .id as $i | select(any($taken[]; . == $i) | not) | $i] | unique}] as $launches
         | (reduce ($launches[] | .cands[]) as $c ({}; .[$c] += 1)) as $claimants
         | $launches[]
