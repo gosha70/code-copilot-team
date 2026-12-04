@@ -825,10 +825,13 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   record names the id, the provider `cct-<binding>`, the working directory
   (the physical path) and the start time, in UTC (section 9). A launch's
   candidates are the sessions of its provider and project that started from
-  its stamp to the next stamp of the same binding and project, both ends
-  included, to the second. It claims one only when that session is its one
-  candidate and it is that session's one claimant, so two launches never
-  claim one session, and an ambiguous match claims nothing and is listed as
+  its stamp's second up to the next stamp's of the same binding and project,
+  which is that next launch's (#560's review: Codex starts a session in the
+  second its launch is stamped, so a window ending on that second too gave
+  launches in sequence two candidates each). It claims one only when that
+  session is its one candidate and it is that session's one claimant, so
+  two launches never claim one session, and an ambiguous match claims
+  nothing and is listed as
   such; a claimed stamp is re-keyed `<session id>.json`. The session
   evidence is that file: a reply (an assistant message) promotes the stamp,
   and the effective model is the model of the turn that gave the last
