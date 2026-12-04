@@ -21,6 +21,7 @@ origin:
     - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
     - specs/llm-catalog/origin/2026-12-01-s7-rulings.md
     - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
+    - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -1139,7 +1140,21 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `errorMessage` starts with the status in the protocol's wording: `401
   <body>` on Anthropic Messages, `401: <error>` on Chat Completions, and
   `OpenAI API error (401): <error>` on Responses
-  (`verification/pi-probe-capture.md`).
+  (`verification/pi-probe-capture.md`). *S7 notes (2026-12-04), on the
+  owner's rulings of that day (`origin/2026-12-04-s7-review-rulings.md`):*
+  `provider.js` records the target for its process, and CCT's child
+  sessions (`agents/child-session.ts`) start a subagent of a `--llm`
+  session on the same target: the extension, `--provider` and `--model`,
+  the provider's JSON in the child's environment, and the credential's
+  variable kept through the scrub; a manifest's own model is reported as
+  not enforced. No production caller starts child sessions yet
+  (`agents.subagents` is disabled). The guard writes `guard-loaded` when
+  it loads, and a probe run without it is `unverifiable`, before any
+  failure is decided. `pi-code` restores `set -u` once the libraries are
+  loaded. A stamp records a `--session-dir` (`pi_session_dir`), where the
+  session's file is looked for first; and a `--session` prefix without
+  `--llm` that names one session alone, a stamped one, is a resume by
+  its id, the full id passed to Pi (FR-18).
 - **FR-23 Kiro.** A managed-model-only launcher `adapters/kiro/bin/
   kiro-code` (slice E): with `--llm`, `--model <llm.model>`; resume by
   `--resume-id`; the provider is `managed` with `credential_mode =

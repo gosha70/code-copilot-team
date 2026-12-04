@@ -59,12 +59,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   (`--continue`, `--resume`, a prefix to `--session` or `--fork`), and for
   a `--session-id` of your own: the launcher chooses the session's id and
   stamps it, so `pi-code --session <id>` resumes a session on its own
-  target and `--fork <id>` starts a new one on any. `cct llm test <target> --harness
-  pi` runs `pi -p` on the canary with a guard extension that blocks every
-  other tool call and ends the run after four turns that ask for a tool;
-  your own Pi extensions load for that run, as in a launch. Pi records only
-  the model it was set to, so `model_identity` is not applicable to it.
-  Part of #400.
+  target, as does a `--session` prefix that names one stamped session
+  alone, and `--fork <id>` starts a new one on any; a session saved with
+  `--session-dir` is found there. CCT's subagents, once enabled, run on
+  the launch's target too. `cct llm test <target> --harness pi` runs
+  `pi -p` on the canary with a guard extension that blocks every other
+  tool call and ends the run after four turns that ask for a tool, and a
+  run the guard never watched decides nothing; your own Pi extensions load
+  for that run, as in a launch. Pi records only the model it was set to,
+  so `model_identity` is not applicable to it. Part of #400.
 
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
