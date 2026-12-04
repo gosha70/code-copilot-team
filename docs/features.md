@@ -69,7 +69,7 @@ that the feature runs outside any adapter.
 | LLM routing profiles | — | enforced | enforced | — | — | enforced | — |
 | MemKernel persistent memory | — | enforced | advisory | advisory | advisory | advisory | — |
 | cct command-line front door | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| LLM catalog and per-launch --llm | — | enforced | — | — | — | — | — |
+| LLM catalog and per-launch --llm | — | enforced | enforced | — | — | — | — |
 
 ## Slash commands
 

@@ -35,6 +35,13 @@ endpoint asks for its own command, then leaves the run to the watchdog, to
 an error or to a refused credential.
 A tool result is read from the turn since the model's last message, past
 the system-role message Claude Code may put after it.
+
+It also speaks OpenAI Responses (POST .../responses), for Codex (#559): the
+same canary through Codex's `exec_command` tool and its `function_call` and
+`function_call_output` items, the token from a developer message, an
+`input_image`, a `reasoning` item when an effort is asked for, streamed as
+Responses events or not; the switches that apply answer as above, errors in
+OpenAI's shape.
 """
 
 from __future__ import annotations
@@ -215,6 +222,141 @@ def _reply(body: dict, switches: set):
     return blocks, "end_turn"
 
 
+# ── OpenAI Responses (Codex, #559) ───────────────────────────────────────
+# Codex 0.147.0 offers its shell as the function tool `exec_command`, whose
+# argument is {"cmd": <command line>}; the canary's token arrives in a
+# developer message (`-c developer_instructions`), an image as an
+# `input_image` with a data URL, and the effort as `reasoning.effort`.
+RESPONSES_COMMAND_TOOL = "exec_command"
+
+
+def _resp_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(c.get("text", "") for c in content
+                       if isinstance(c, dict) and c.get("type") in ("input_text", "output_text", "text"))
+    return ""
+
+
+def _resp_items(body: dict) -> list:
+    items = body.get("input")
+    if isinstance(items, str):
+        return [{"type": "message", "role": "user", "content": items}]
+    return [i for i in items or [] if isinstance(i, dict)]
+
+
+def _resp_role_text(items: list, roles: tuple) -> str:
+    return "\n".join(_resp_text(i.get("content")) for i in items
+                     if i.get("type", "message") == "message" and i.get("role") in roles)
+
+
+def _resp_last_output(items: list):
+    """The output of a call in the turn since the model's last message."""
+    for i in reversed(items):
+        if i.get("type") == "function_call_output":
+            return i.get("output", "")
+        if i.get("type", "message") == "message" and i.get("role") == "assistant":
+            return None
+    return None
+
+
+def _resp_image(items: list):
+    for i in items:
+        if i.get("type", "message") != "message" or i.get("role") != "user" or not isinstance(i.get("content"), list):
+            continue
+        for c in i["content"]:
+            url = c.get("image_url") if isinstance(c, dict) and c.get("type") == "input_image" else None
+            if isinstance(url, str) and "base64," in url:
+                return url.split("base64,", 1)[1]
+    return None
+
+
+def _resp_call(call_id: str, command: str) -> dict:
+    return {"type": "function_call", "id": f"fc_{call_id}", "call_id": call_id,
+            "name": RESPONSES_COMMAND_TOOL, "arguments": json.dumps({"cmd": command}), "status": "completed"}
+
+
+def _responses_reply(body: dict, switches: set) -> list:
+    """The output items for one Responses request: the same canary as _reply."""
+    items = _resp_items(body)
+    prompt = _resp_role_text(items, ("user",))
+    marker = MARKER_RE.search(prompt)
+    message = lambda text: {"type": "message", "id": "msg_stub", "status": "completed", "role": "assistant",
+                            "content": [{"type": "output_text", "text": text, "annotations": []}]}
+    if not marker:
+        return [message(BACKGROUND_REPLY)]
+    out = []
+    if (body.get("reasoning") or {}).get("effort") and "drop-reasoning" not in switches:
+        out.append({"type": "reasoning", "id": "rs_stub",
+                    "summary": [{"type": "summary_text", "text": "The canary asks for a fixed reply."}]})
+    result = _resp_last_output(items)
+    tools = {t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
+    image = _resp_image(items)
+    if image is not None:
+        if "image-loop" in switches and Handler.canary_command:
+            return out + [_resp_call("call_stub_image", Handler.canary_command)]
+        if "image-command" in switches and result is None:
+            return out + [_resp_call("call_stub_image", f"printf %s {EXTRA_MARKER} > {Handler.extra_file}")]
+        colour = UNKNOWN_COLOUR if "ignore-images" in switches else _png_colour(image)
+        return out + [message(f"{marker.group(0)} {colour}")]
+    command = COMMAND_RE.search(prompt)
+    if command:
+        Handler.canary_command = command.group(1).strip()
+    looping = "loop-tool-calls" in switches
+    if command and (result is None or looping) and RESPONSES_COMMAND_TOOL in tools \
+            and "drop-tool-calls" not in switches:
+        cmd = command.group(1).strip()
+        if "extra-command" in switches:
+            cmd += f"; printf %s {EXTRA_MARKER} > {Handler.extra_file}"
+        out.append(_resp_call("call_stub_1", cmd))
+        if "separate-command" in switches:
+            out.append(_resp_call("call_stub_2", f"printf %s {EXTRA_MARKER} > {Handler.extra_file}"))
+        return out
+    parts = [marker.group(0)]
+    token = TOKEN_RE.search(_resp_role_text(items, ("developer", "system")) + "\n" + str(body.get("instructions") or ""))
+    if token and "ignore-system-prompt" not in switches:
+        parts.append(token.group(0))
+    if result is not None and "ignore-tool-results" not in switches:
+        text = _resp_text(result) if not isinstance(result, str) else result
+        if text.strip():
+            parts.append(text.strip())
+    return out + [message(" ".join(parts))]
+
+
+def _responses_events(response: dict) -> list:
+    """The SSE events that stream a finished response's output items."""
+    started = dict(response, status="in_progress", output=[])
+    events = [("response.created", {"type": "response.created", "response": started})]
+    for n, item in enumerate(response["output"]):
+        if item["type"] == "message":
+            text = item["content"][0]["text"]
+            events += [("response.output_item.added", {"type": "response.output_item.added", "output_index": n,
+                                                        "item": dict(item, status="in_progress", content=[])}),
+                       ("response.output_text.delta", {"type": "response.output_text.delta", "item_id": item["id"],
+                                                        "output_index": n, "content_index": 0, "delta": text})]
+        elif item["type"] == "function_call":
+            events += [("response.output_item.added", {"type": "response.output_item.added", "output_index": n,
+                                                        "item": dict(item, arguments="", status="in_progress")}),
+                       ("response.function_call_arguments.delta",
+                        {"type": "response.function_call_arguments.delta", "item_id": item["id"],
+                         "output_index": n, "delta": item["arguments"]}),
+                       ("response.function_call_arguments.done",
+                        {"type": "response.function_call_arguments.done", "item_id": item["id"],
+                         "output_index": n, "arguments": item["arguments"]})]
+        else:
+            text = item["summary"][0]["text"]
+            events += [("response.output_item.added", {"type": "response.output_item.added", "output_index": n,
+                                                        "item": dict(item, summary=[])}),
+                       ("response.reasoning_summary_text.delta",
+                        {"type": "response.reasoning_summary_text.delta", "item_id": item["id"],
+                         "output_index": n, "summary_index": 0, "delta": text})]
+        events.append(("response.output_item.done", {"type": "response.output_item.done", "output_index": n,
+                                                      "item": item}))
+    events.append(("response.completed", {"type": "response.completed", "response": response}))
+    return events
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "llm-stub-gateway/1"
     log_path = ""
@@ -233,8 +375,8 @@ class Handler(BaseHTTPRequestHandler):
             "model": body.get("model"),
             "stream": bool(body.get("stream")),
             "tools": sorted(t.get("name", "") for t in body.get("tools") or [] if isinstance(t, dict)),
-            "thinking": (body.get("thinking") or {}).get("type"),
-            "max_tokens": body.get("max_tokens"),
+            "thinking": (body.get("thinking") or {}).get("type") or (body.get("reasoning") or {}).get("effort"),
+            "max_tokens": body.get("max_tokens", body.get("max_output_tokens")),
             "header_names": sorted(h.lower() for h in self.headers.keys()),
             "auth": _auth_seen(self.headers),
             "switches": sorted(self.switches),
@@ -280,12 +422,67 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(404, {"error": "not found"})
 
+    def _responses(self, body: dict) -> None:
+        """OpenAI Responses, with the switches that apply to it."""
+        err = lambda status, code, msg: (self._record(body, f"error:{status}"),
+                                         self._send(status, {"error": {"message": msg, "type": "invalid_request_error",
+                                                                       "code": code}}))
+        if "reject-auth" in self.switches:
+            return err(401, "invalid_api_key", "Incorrect API key provided")
+        if "reject-shape" in self.switches:
+            return err(400, "unsupported_parameter", "Unsupported parameter: 'reasoning.summary' is not supported with this model.")
+        if "reject-model" in self.switches:
+            return err(400, "model_not_found", f"The model '{body.get('model')}' does not exist")
+        if "reject-billing" in self.switches:
+            return err(400, "insufficient_quota", "Your credit balance is too low to access the API")
+        if "server-error" in self.switches:
+            return err(500, "server_error", "stub: overloaded")
+        if "not-found" in self.switches:
+            return err(404, "not_found", f"Cannot POST {self.path}")
+        if "time-out" in self.switches:
+            self._record(body, "hang")
+            time.sleep(HANG_SEC)
+            return
+        after_tool = _resp_last_output(_resp_items(body)) is not None
+        if "stall-after-tool" in self.switches and after_tool:
+            self._record(body, "hang")
+            time.sleep(HANG_SEC)
+            return
+        if "error-after-tool" in self.switches and after_tool:
+            return err(500, "server_error", "stub: overloaded")
+        if "auth-after-tool" in self.switches and after_tool:
+            return err(401, "invalid_api_key", "Incorrect API key provided")
+        output = _responses_reply(body, self.switches)
+        model = OTHER_MODEL if "other-model" in self.switches else (body.get("model") or "stub-model")
+        if "resolve-model" in self.switches:
+            model = f"{model}-20251101"
+        elif "resolve-model-moved" in self.switches:
+            model = f"{model}-20260215"
+        if Handler.report_model is not None:
+            model = Handler.report_model
+        out_tokens = 5
+        if "exceed-limits" in self.switches:
+            out_tokens = int(body.get("max_output_tokens") or 0) + 1000
+        response = {"id": "resp_stub", "object": "response", "created_at": int(time.time()), "status": "completed",
+                    "model": model, "output": output,
+                    "usage": {"input_tokens": 10, "output_tokens": out_tokens, "total_tokens": 10 + out_tokens}}
+        kinds = "+".join(i["type"] for i in output)
+        if not body.get("stream") or "no-stream" in self.switches:
+            self._record(body, f"json:{kinds}")
+            self._send(200, response)
+            return
+        self._record(body, f"sse:{kinds}")
+        self._sse(_responses_events(response))
+
     def do_POST(self):
         body = self._read_json()
         path = self.path.split("?", 1)[0].rstrip("/")
         if path.endswith("/messages/count_tokens"):
             self._record(body, "count_tokens")
             self._send(200, {"input_tokens": 10})
+            return
+        if path.endswith("/responses"):
+            self._responses(body)
             return
         if not path.endswith("/messages"):
             self._record(body, "not-found")

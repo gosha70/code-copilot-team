@@ -1063,9 +1063,10 @@ seed_record MOCK_CLAUDE_VERSION=2.1.331 -- fail qwen
 refused "gate: a target whose latest test failed, on an older claude, is refused" \
     "the test of 2026-11-26T12:00:00Z (fail) no longer applies: claude 2.1.331 is now 2.1.332" -- --llm qwen -p x
 seed_record -- pass qwen
-jq '.rule_version = 3' "$REPO_DIR/shared/llm/compat-rules.json" > "$TMP/rules-v3.json"
+RV=$(jq -r .rule_version "$REPO_DIR/shared/llm/compat-rules.json")
+jq '.rule_version += 1' "$REPO_DIR/shared/llm/compat-rules.json" > "$TMP/rules-next.json"
 refused "gate: a test recorded under an older rule version is refused" \
-    "no longer applies: rule version 2 is now 3" CCT_LLM_RULES_FILE="$TMP/rules-v3.json" -- --llm qwen -p x
+    "no longer applies: rule version $RV is now $((RV + 1))" CCT_LLM_RULES_FILE="$TMP/rules-next.json" -- --llm qwen -p x
 seed_record MOCK_CLAUDE_VERSION=2.1.331 -- pass deepseek
 sed -i.bak 's/^max_output_tokens = 32000$/max_output_tokens = 16000/' "$FAKE_HOME/.cct/llms.toml"
 refused "gate: a newer claude does not let a changed tuning option through" \

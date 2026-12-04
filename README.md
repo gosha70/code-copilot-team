@@ -75,7 +75,7 @@ so this table cannot drift from what the adapters actually deliver.
 |---|---|---|
 | `claude-code` | **16 features enforced** — a gate that can block — and 0 more as rules it reads | `./scripts/setup.sh --claude-code` |
 | `pi` | **8 features enforced** — a gate that can block — and 7 more as rules it reads | `./scripts/setup.sh --pi` |
-| `codex` | **6 features enforced** — a gate that can block — and 9 more as rules it reads | `./scripts/setup.sh --codex` |
+| `codex` | **7 features enforced** — a gate that can block — and 9 more as rules it reads | `./scripts/setup.sh --codex` |
 | `aider` | 5 features as rules the tool reads; no runtime gate | `./scripts/setup.sh --aider` |
 | `cursor` | 9 features as rules the tool reads; no runtime gate | `./scripts/setup.sh --cursor` |
 | `github-copilot` | 9 features as rules the tool reads; no runtime gate | `./scripts/setup.sh --github-copilot` |

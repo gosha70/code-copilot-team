@@ -7,6 +7,7 @@
 #   cct start --llm deepseek .      this session only, on DeepSeek
 #   cct start --llm opus .          this session only, on Anthropic
 #   cct start .                     unchanged: Claude Code as you configured it
+#   codex-code --llm gpt-coder      a Codex session on OpenAI (see the end)
 #
 # Four kinds of table:
 #   [providers.<id>]  who serves a model, and how you sign in
@@ -166,3 +167,33 @@ harness = "claude-code"
 llm = "gateway-qwen"
 endpoint = "local-gateway"
 max_output_tokens = 32000
+
+# ── OpenAI, for Codex ─────────────────────────────────────────────────
+# Codex speaks only OpenAI's Responses protocol, so its bindings need an
+# openai-responses endpoint: `codex-code --llm gpt-coder` (installed by
+# adapters/codex/setup.sh). export OPENAI_API_KEY=... as for codex
+# itself; only the name is written here. reasoning_effort is the one
+# tuning key a codex binding takes. The model is the one codex-cli
+# 0.147.0 uses by default.
+
+[providers.openai]
+display_name = "OpenAI"
+kind = "api"
+credential_mode = "env"
+credential_env = "OPENAI_API_KEY"
+
+[endpoints.openai]
+provider = "openai"
+protocol = "openai-responses"
+base_url = "https://api.openai.com/v1"
+auth_header = "bearer"
+
+[llms.gpt-coder]
+provider = "openai"
+model = "gpt-5.6-sol"
+
+[bindings.gpt-coder-codex]
+harness = "codex"
+llm = "gpt-coder"
+endpoint = "openai"
+reasoning_effort = "medium"

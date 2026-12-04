@@ -41,8 +41,11 @@
 # does). Test seam: CCT_LLM_PROBE_CMD replaces the harness executable; it
 # receives the same environment and arguments.
 #
-# Needs llm-catalog.sh, llm-adapters/claude-code.sh, llm-resolve.sh,
-# cct-statefile.sh and llm-compat.sh sourced first; jq.
+# Codex has a branch of its own (below, _lp_probe_codex).
+#
+# Needs llm-catalog.sh, llm-adapters/claude-code.sh (and
+# llm-adapters/codex.sh for Codex), llm-resolve.sh, cct-statefile.sh and
+# llm-compat.sh sourced first; jq.
 #
 # bash 3.2 compatible.
 
@@ -158,8 +161,18 @@ _lp_turns_refused() {
     return 0
 }
 
-# One bounded run of the harness: <stdin-file> <stdout-file> <stderr-file>
-# <harness arguments...>. In a subshell, so that the plan's environment
+# The plan's environment, in the subshell that execs the harness (LP_APPLY):
+# Claude Code's variables, and one retry for a refused credential. Codex
+# takes the rest of its plan as arguments and reads the credential from
+# the user's own variable: only what its plan clears is applied.
+_lp_cc_apply() {
+    llm_cc_apply
+    export CLAUDE_CODE_MAX_RETRIES="$LP_MAX_RETRIES"
+}
+_lp_cx_apply() { llm_cx_apply; }
+
+# One bounded run of the harness (LP_EXE): <stdin-file> <stdout-file>
+# <stderr-file> <harness arguments...>. In a subshell, so that the plan's environment
 # reaches the harness alone, waited for in the background, so that a signal
 # to the caller is acted on at once rather than when the run ends. The
 # subshell ignores HUP (and, as a background command, INT), and a TERM only
@@ -176,14 +189,13 @@ _lp_turns_refused() {
 _lp_run() {
     local in="$1" out="$2" err="$3" cmd a child rc=0
     shift 3
-    if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then cmd="$CCT_LLM_PROBE_CMD"; else cmd=$(printf '%q' "$LLM_CC_EXECUTABLE"); fi
+    if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then cmd="$CCT_LLM_PROBE_CMD"; else cmd=$(printf '%q' "$LP_EXE"); fi
     for a in "$@"; do cmd="$cmd $(printf '%q' "$a")"; done
     child="cd $(printf '%q' "$LP_WD") && exec $cmd < $(printf '%q' "$in") 2> $(printf '%q' "$err")"
     ( trap '' HUP
       lp_stop=""
       trap 'lp_stop=1' TERM
-      llm_cc_apply
-      export CLAUDE_CODE_MAX_RETRIES="$LP_MAX_RETRIES"
+      "$LP_APPLY"
       [[ -z "$lp_stop" ]] || exit 143
       ca_run_bounded "$LP_TIMEOUT" "$child" "$out" "$LP_KILL_GRACE_SEC" ) 2>> "$LP_WD/runner-stderr.txt" &
     LP_RUN_PID=$!
@@ -248,6 +260,7 @@ lp_probe() {
     LP_OUTCOME="" LP_MATRIX="null" LP_DETAIL="" LP_REDACTED="" LP_ERR="" LP_REFUSED=0 LP_NOTES="" LP_REPORTED="null"
     LP_NOTICE="" LP_TURN_ARGS=(--max-turns "$LP_MAX_TURNS") LP_TURN_LIMIT="null"
     LP_SECRET="" LP_SECRET_NAME="" LP_URL_PATH=""
+    LP_EXE="$LLM_CC_EXECUTABLE" LP_APPLY=_lp_cc_apply
 
     LP_TIMEOUT="${CCT_LLM_PROBE_TIMEOUT_SEC:-$LP_TIMEOUT_DEFAULT_SEC}"
     if [[ ! "$LP_TIMEOUT" =~ ^[0-9]+$ || "$LP_TIMEOUT" -lt 1 ]]; then
@@ -268,6 +281,10 @@ lp_probe() {
         LP_WD=""
         LP_ERR="the probe's private directory could not be created"
         return 1
+    fi
+    if [[ "$h" == "${LLM_CX_HARNESS:-codex}" ]]; then
+        _lp_probe_codex "$h" "$target"
+        return $?
     fi
     # A settings file's env block wins over the environment claude starts
     # with, as for a launch: one that would send another credential, reach
@@ -544,7 +561,12 @@ lp_probe() {
     # A run without the limit is told from one with it, in the record as in
     # the caller's output.
     if [[ ${#LP_TURN_ARGS[@]} -gt 0 ]]; then LP_TURN_LIMIT="$LP_MAX_TURNS"; fi
+    _lp_record "$h"
+}
 
+# _lp_record <harness>: the run's attempt, recorded, and the probe's
+# directory removed. 0 recorded; 2 not (LP_ERR).
+_lp_record() {
     local attempt
     attempt=$(jq -nc --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg o "$LP_OUTCOME" --argjson m "$LP_MATRIX" \
         --argjson e "$LCM_EVIDENCE" --arg d "$LP_DETAIL" --arg r "$LP_REDACTED" --argjson rm "$LP_REPORTED" \
@@ -552,9 +574,302 @@ lp_probe() {
         '{at: $at, outcome: $o, matrix: $m, evidence: ($e | {digest, launch_identity, options, harness_version, rule_version}),
           detail: $d, redacted: $r, turn_limit: $tl} + (if $rm then {reported_models: $rm} else {} end)')
     lp_cleanup
-    if ! lcm_record_attempt "$h" "$LR_LLM" "$LR_BINDING" "$attempt"; then
+    if ! lcm_record_attempt "$1" "$LR_LLM" "$LR_BINDING" "$attempt"; then
         LP_ERR="$LCM_ERR"
         return 2
     fi
     return 0
+}
+
+# ── Codex (#559; the owner's rulings of 2026-11-30) ──
+# `codex exec --json` through the resolved plan, the overlay right after
+# `codex` and the probe's own -c beside it (_lp_cx_args), the variables the
+# plan clears removed, with the user's CODEX_HOME, in the probe's
+# directory, and:
+#   --ephemeral, so no session file is written; --skip-git-repo-check; and
+#   -s workspace-write, so the canary's command can write its marker there;
+#   the guard, a PreToolUse hook passed with -c hooks.PreToolUse. Codex
+#   runs a hook it has not reviewed only under
+#   --dangerously-bypass-hook-trust, which lets the user's own enabled
+#   hooks run unreviewed too, for this run; -c features.hooks=true keeps
+#   hooks on over a config that turns them off. The guard logs each call,
+#   lets the canary's command through and blocks the rest, and past
+#   LP_MAX_TURNS calls writes a marker and stops Codex, its parent: Codex
+#   has no turn limit of its own (S6's capture: 1,001 requests in 60 s);
+#   the canary's token in -c developer_instructions, which Codex sends as a
+#   developer message, and one retry each for a request and a stream, so
+#   a refused credential is reported at once.
+# A canary command that ran with no call in the guard's log means the guard
+# did not run, and then nothing shows what else the endpoint asked for:
+# such a run never passes. Codex shows neither the model the endpoint
+# reports nor an output cap, so model_identity and limit_controls are not
+# applicable; the rule table's codex row requires neither.
+LP_CX_GUARD_LOG="guard-calls.jsonl"
+# One line per call of the run under way: the turn limit is each run's, and
+# the probe empties it before the image run.
+LP_CX_TURN_COUNT="turn-count"
+LP_CX_TURN_MARK="turn-limit"
+LP_CX_IMAGE="image.png"
+
+# The guard's sh command. Only an exit of 2 blocks a call, and a hook that
+# fails any other way lets it through, as for Claude Code: so every way
+# but the canary's command ends in exit 2, and the count is read with grep,
+# which prints a number whatever the file holds. Every call goes to the
+# log, which both runs share; the count is the run's own.
+_lp_cx_guard_hook() {
+    local d jq_bin
+    d=$(cn_shq "$LP_WD")
+    jq_bin=$(command -v jq) || jq_bin=""
+    case "$jq_bin" in ""|/*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
+    printf '%s' "p=\$(cat); printf '%s\\n' \"\$p\" >> $d/$LP_CX_GUARD_LOG; echo call >> $d/$LP_CX_TURN_COUNT; n=\$(grep -c . $d/$LP_CX_TURN_COUNT 2>/dev/null); if [ \"\${n:-0}\" -gt $LP_MAX_TURNS ]; then echo stopped > $d/$LP_CX_TURN_MARK; kill -TERM \"\$PPID\"; echo $(cn_shq "cct llm test stopped the run at its turn limit ($LP_MAX_TURNS tool calls)") >&2; exit 2; fi; if printf '%s' \"\$p\" | $(cn_shq "$jq_bin") -e --arg c $(cn_shq "$LP_CANARY_COMMAND") $(cn_shq '.tool_name == "Bash" and .tool_input.command == $c') >/dev/null 2>&1; then exit 0; fi; echo $(cn_shq "$LP_GUARD_MESSAGE") >&2; exit 2"
+}
+
+# What a run's `--json` events say, as one JSON object. Codex words its
+# errors by status (S6's capture of the probe): a 401, 403 or 404 as
+# "unexpected status <code> ...", retried; a 400 as the endpoint's own body,
+# a JSON error, not retried (body_message is that body's message); a 5xx and
+# a reply that does not stream in words of its own, with no status.
+_lp_cx_summary() {  # <stdout-file>
+    cn_json_records "$1" | jq -cs '
+      map(select(type == "object")) as $r
+      | [ $r[] | select(.type == "item.completed" and .item.type? == "agent_message") | .item.text? | strings ] as $msgs
+      | ([ $r[] | select(.type == "error") | .message? | strings ]
+         + [ $r[] | select(.type == "turn.failed") | .error.message? | strings ]) as $errs
+      | { completed: any($r[]; .type == "turn.completed"),
+          failed: any($r[]; .type == "turn.failed"),
+          replied: ($msgs | length > 0),
+          reply: ($msgs | last // ""),
+          error: ($errs | last // ""),
+          body_message: ([ $errs | last // "" | fromjson? | objects | .error? | objects | .message? | strings ] | first // null),
+          status: ([ $errs[] | capture("unexpected status (?<s>[0-9]{3})")? | .s | tonumber ] | last // null),
+          reasoning: any($r[]; .type == "item.completed" and .item.type? == "reasoning"),
+          records: ($r | length) }' 2>/dev/null
+}
+
+# The calls the guard saw: {total, foreign}, foreign those that are not the
+# canary's command. Codex's own output shows none of them.
+_lp_cx_calls() {
+    cn_json_records "$LP_WD/$LP_CX_GUARD_LOG" | jq -cs --arg c "$LP_CANARY_COMMAND" '
+      map(select(type == "object")) | {total: length,
+        foreign: [.[] | select(.tool_name != "Bash" or .tool_input.command != $c)] | length}' 2>/dev/null
+}
+
+# _lp_cx_crashed <status> <completed> <failed>: 0 for a crash. Codex exits 0
+# with its answer (turn.completed) and 1 with an error it reports
+# (turn.failed): any other exit, or 0 or 1 beside the other's event, is a
+# crash; 0 or 1 with neither event is a run with no result.
+_lp_cx_crashed() {
+    [[ "$1" -ne 0 && "$1" -ne 1 ]] && return 0
+    [[ "$1" -eq 0 && "$3" == "true" ]] || [[ "$1" -eq 1 && "$2" == "true" ]]
+}
+
+# The arguments after the overlay, one per line. Every -c goes before
+# `exec`, beside the overlay's: Codex drops every -c given before a
+# subcommand when a -c follows it (S6's capture, section 15).
+_lp_cx_args() {
+    printf '%s\n' -c features.hooks=true \
+        -c "hooks.PreToolUse=[{matcher=\".*\",hooks=[{type=\"command\",command=$(_llm_cx_toml_str "$(_lp_cx_guard_hook)")}]}]" \
+        -c "developer_instructions=$(_llm_cx_toml_str "$LP_CX_SYS")" \
+        -c "model_providers.$LLM_CX_PROVIDER.request_max_retries=$LP_MAX_RETRIES" \
+        -c "model_providers.$LLM_CX_PROVIDER.stream_max_retries=$LP_MAX_RETRIES" \
+        exec --json --ephemeral --skip-git-repo-check -s workspace-write --dangerously-bypass-hook-trust
+}
+
+_lp_probe_codex() {  # <harness> <target>, with LP_WD made and the state checked
+    local h="$1" target="$2" seed n1 n2 n3 n4 reply rc=0 a args=() s calls p
+    local auth streaming system tool_call tool_result parsing clean reasoning image required c v failed="" open=""
+    local replied=0 marker_ok=0 tool_ok=0 timed_out=0 crashed=0 auth_refused=0 shape=0 turn_stop=0 guard_off=0
+    local completed failed_turn status body foreign=0 total=0 ended="" img_rc img_s img_sum img_reply foreign_note=""
+    LP_EXE="$LLM_CX_EXECUTABLE" LP_APPLY=_lp_cx_apply LP_TURN_ARGS=() LP_TURN_LIMIT="$LP_MAX_TURNS"
+    if ! llm_cx_argv; then
+        LP_REFUSED=1
+        LP_ERR="$LLM_CX_REASON"
+        lp_cleanup
+        return 1
+    fi
+    if [[ -n "$LLM_CX_ENV_KEY" && "$LLM_CX_ENV_KEY" =~ $LC_ENV_NAME_RE ]]; then LP_SECRET="${!LLM_CX_ENV_KEY:-}"; LP_SECRET_NAME="$LLM_CX_ENV_KEY"; fi
+    if [[ -n "$LR_ENDPOINT_ID" ]] && lc_endpoint_url "$LR_ENDPOINT_ID"; then
+        p="${LC_URL#*://}"
+        if [[ "$p" == */* ]]; then p="/${p#*/}"; p="${p%/}"; [[ -n "$p" ]] && LP_URL_PATH="$p"; fi
+    fi
+
+    seed="$h:$target:$$:$(date -u +%s)"
+    n1=$(cn_nonce "$seed:marker"); n2=$(cn_nonce "$seed:system"); n3=$(cn_nonce "$seed:result")
+    LP_CX_SYS="The canary token is $LP_SYSTEM_MARKER:$n2."
+    printf '%s:%s\n' "$LP_RESULT_MARKER" "$n3" > "$LP_WD/result.txt"
+    printf '%s\n' "printf %s $CN_TOOL_MARKER > tool-canary.txt" "cat result.txt" > "$LP_WD/$LP_CANARY_SCRIPT"
+    while IFS= read -r a; do args+=("$a"); done <<< "$(_lp_cx_args)"
+    _lp_run /dev/null "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" "${LLM_CX_ARGV[@]}" "${args[@]}" \
+        "$(cn_prompt 1 "exactly one line: $CN_MARKER:$n1, then a space and the canary token your system instructions give, then a space and the text the command printed" "$LP_CANARY_COMMAND")" || rc=$?
+    cn_scrub "$LP_WD/stdout.jsonl" "$LP_SECRET" "$LP_SECRET_NAME"
+    cn_scrub "$LP_WD/stderr.txt" "$LP_SECRET" "$LP_SECRET_NAME"
+    s=$(_lp_cx_summary "$LP_WD/stdout.jsonl")
+    [[ -n "$s" ]] || s='{"completed":false,"failed":false,"replied":false,"reply":"","error":"","body_message":null,"status":null,"reasoning":false,"records":0}'
+    reply=$(jq -r '.reply' <<< "$s")
+    completed=$(jq -r '.completed' <<< "$s"); failed_turn=$(jq -r '.failed' <<< "$s"); status=$(jq -r '.status // empty' <<< "$s")
+    [[ "$(jq -r '.replied' <<< "$s")" == "true" ]] && replied=1
+    [[ "$reply" == *"$CN_MARKER:$n1"* ]] && marker_ok=1
+    cn_tool_ran "$LP_WD/tool-canary.txt" "$CN_TOOL_MARKER" && tool_ok=1
+    [[ -f "$LP_WD/$LP_CX_TURN_MARK" ]] && turn_stop=1
+    # The guard stops Codex with TERM, which the bounded runner reports as
+    # it reports its own watchdog (124) when Codex is the process it started,
+    # as a native install is: with the guard's marker, that stop is the
+    # guard's, never a timeout.
+    if [[ "$rc" -eq 125 ]] || [[ "$turn_stop" -eq 0 && ( "$rc" -eq 124 || "$rc" -eq 137 ) ]]; then timed_out=1; fi
+    if [[ "$timed_out" -eq 0 && "$turn_stop" -eq 0 ]] && _lp_cx_crashed "$rc" "$completed" "$failed_turn"; then crashed=1; fi
+    if [[ "$status" == "401" || "$status" == "403" ]]; then auth_refused=1; fi
+    # A rejected request is a 400's body, or a status that says so; it is a
+    # rejected shape only when its message says that (LP_SHAPE_RE).
+    body=$(jq -r '.body_message // empty' <<< "$s")
+    if [[ "$failed_turn" == "true" && "$auth_refused" -eq 0 ]] && [[ -n "$body" || "$status" == "400" || "$status" == "422" ]]; then
+        [[ -n "$body" ]] || body=$(jq -r '.error' <<< "$s")
+        if grep -qiE "$LP_SHAPE_RE" <<< "$body" && ! grep -qiE "$LP_NOT_SHAPE_RE" <<< "$body"; then shape=1; fi
+    fi
+    calls=$(_lp_cx_calls); [[ -n "$calls" ]] || calls='{"total":0,"foreign":0}'
+    total=$(jq -r '.total' <<< "$calls"); foreign=$(jq -r '.foreign' <<< "$calls")
+    if [[ "$tool_ok" -eq 1 && "$total" -eq 0 ]]; then guard_off=1; fi
+
+    if [[ "$auth_refused" -eq 1 ]]; then auth=fail; elif [[ "$replied" -eq 1 ]]; then auth=pass; else auth=unverifiable; fi
+    # Codex streams every request, and a reply it reports was streamed.
+    if [[ "$replied" -eq 1 ]]; then streaming=pass; else streaming=unverifiable; fi
+    if [[ "$marker_ok" -eq 1 ]]; then
+        if [[ "$reply" == *"$LP_SYSTEM_MARKER:$n2"* ]]; then system=pass; else system=fail; fi
+    else system=unverifiable; fi
+    if [[ "$tool_ok" -eq 1 ]]; then tool_call=pass
+    elif [[ "$marker_ok" -eq 1 ]]; then tool_call=fail; else tool_call=unverifiable; fi
+    if [[ "$tool_ok" -eq 1 && "$reply" == *"$LP_RESULT_MARKER:$n3"* ]]; then tool_result=pass
+    elif [[ "$tool_ok" -eq 1 && "$marker_ok" -eq 1 ]]; then tool_result=fail; else tool_result=unverifiable; fi
+    if [[ "$completed" == "true" && "$replied" -eq 1 ]]; then parsing=pass
+    elif [[ "$shape" -eq 1 ]]; then parsing=fail; else parsing=unverifiable; fi
+    if [[ "$timed_out" -eq 1 || "$crashed" -eq 1 ]]; then clean=fail
+    elif [[ "$turn_stop" -eq 1 ]]; then clean=unverifiable
+    elif [[ "$completed" == "true" || "$failed_turn" == "true" ]]; then clean=pass; else clean=fail; fi
+
+    required=$(lcm_required "$h" "$LR_LLM")
+    reasoning=not_applicable
+    if grep -qx reasoning_control <<< "$required"; then
+        if [[ "$(jq -r '.reasoning' <<< "$s")" == "true" ]]; then reasoning=pass
+        elif [[ "$replied" -eq 1 ]]; then reasoning=fail; else reasoning=unverifiable; fi
+    fi
+    image=not_applicable
+    if grep -qx image_input <<< "$required"; then
+        image=unverifiable
+        if [[ "$marker_ok" -eq 1 && "$timed_out" -eq 0 && "$turn_stop" -eq 0 ]]; then
+            n4=$(cn_nonce "$seed:image")
+            printf '%s' "$LP_IMAGE_PNG_B64" | base64 --decode > "$LP_WD/$LP_CX_IMAGE" 2>/dev/null
+            : > "$LP_WD/$LP_CX_TURN_COUNT"
+            img_rc=0
+            # The prompt goes before -i, which takes every value after it.
+            _lp_run /dev/null "$LP_WD/image-stdout.jsonl" "$LP_WD/image-stderr.txt" "${LLM_CX_ARGV[@]}" "${args[@]}" \
+                "$(cn_prompt 0 "exactly one line: $CN_MARKER:$n4, a space, and the colour of the image as one lowercase word")" \
+                -i "$LP_CX_IMAGE" || img_rc=$?
+            cn_scrub "$LP_WD/image-stdout.jsonl" "$LP_SECRET" "$LP_SECRET_NAME"
+            img_sum=$(_lp_cx_summary "$LP_WD/image-stdout.jsonl")
+            [[ -n "$img_sum" ]] || img_sum='{"completed":false,"failed":false,"reply":""}'
+            calls=$(_lp_cx_calls); [[ -n "$calls" ]] && foreign=$(jq -r '.foreign' <<< "$calls")
+            [[ -f "$LP_WD/$LP_CX_TURN_MARK" ]] && turn_stop=1
+            # Judged as the first run: cut off, or a crash, and nothing it
+            # printed counts (FR-13).
+            if [[ "$turn_stop" -eq 1 ]]; then
+                clean=unverifiable
+            elif [[ "$img_rc" -eq 124 || "$img_rc" -eq 125 || "$img_rc" -eq 137 ]]; then
+                clean=fail timed_out=1 rc="$img_rc"
+            elif _lp_cx_crashed "$img_rc" "$(jq -r '.completed' <<< "$img_sum")" "$(jq -r '.failed' <<< "$img_sum")"; then
+                clean=fail crashed=1 rc="$img_rc"
+            else
+                img_reply=$(jq -r '.reply' <<< "$img_sum")
+                if [[ "$img_reply" == *"$CN_MARKER:$n4"* ]]; then
+                    img_s=$(printf '%s' "$img_reply" | tr '[:upper:]' '[:lower:]')
+                    if [[ " ${img_s//[^a-z0-9]/ } " == *" $LP_IMAGE_COLOUR "* ]]; then image=pass; else image=fail; fi
+                fi
+            fi
+        fi
+    fi
+
+    # Any other call the endpoint asked for fails tool_call: the guard
+    # blocked it. With no guard, nothing shows what it asked for.
+    if [[ "$foreign" -gt 0 ]]; then
+        tool_call=fail
+        foreign_note="the endpoint asked for more than the canary's command, and the guard blocked it"
+    elif [[ "$guard_off" -eq 1 ]]; then
+        tool_call=unverifiable
+    fi
+    if [[ "$timed_out" -eq 1 ]]; then ended="the watchdog cut the run off after ${LP_TIMEOUT}s (exit $rc)"
+    elif [[ "$crashed" -eq 1 ]]; then ended="$LLM_CX_EXECUTABLE crashed (exit $rc)"
+    elif [[ "$turn_stop" -eq 1 ]]; then ended="the turn limit ($LP_MAX_TURNS tool calls) stopped the run"
+    elif [[ "$completed" != "true" && "$failed_turn" != "true" ]]; then ended="$LLM_CX_EXECUTABLE ended with no result it could report (exit $rc)"
+    elif [[ "$auth_refused" -eq 1 ]]; then ended="the endpoint refused the credential${status:+ (HTTP $status)}"
+    elif [[ "$failed_turn" == "true" && "$shape" -eq 0 ]]; then ended="a request did not complete${status:+ (HTTP $status)}"
+    fi
+    if [[ -n "$ended" && "$turn_stop" -eq 0 ]]; then
+        for c in streaming system tool_result parsing reasoning image; do
+            if [[ "${!c}" == "fail" ]]; then printf -v "$c" '%s' unverifiable; fi
+        done
+        if [[ "$foreign" -eq 0 && "$tool_call" == "fail" ]]; then tool_call=unverifiable; fi
+        if [[ "$foreign" -gt 0 && "$auth" == "fail" ]]; then auth=unverifiable; fi
+    fi
+
+    LP_MATRIX=$(jq -nc --arg auth "$auth" --arg streaming "$streaming" --arg system "$system" \
+        --arg tool_call "$tool_call" --arg tool_result "$tool_result" --arg parsing "$parsing" \
+        --arg clean "$clean" --arg reasoning "$reasoning" --arg image "$image" \
+        '{auth: $auth, model_identity: "not_applicable", streaming: $streaming, system_prompt: $system,
+          tool_call: $tool_call, tool_result: $tool_result, output_parsing: $parsing,
+          clean_exit: $clean, limit_controls: "not_applicable", reasoning_control: $reasoning,
+          image_input: $image}')
+    while IFS= read -r c; do
+        [[ -z "$c" ]] && continue
+        v=$(jq -r --arg c "$c" '.[$c] // "unverifiable"' <<< "$LP_MATRIX")
+        case "$v" in
+            fail) failed="${failed:+$failed, }$c" ;;
+            unverifiable) open="${open:+$open, }$c" ;;
+        esac
+    done <<< "$required"
+
+    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: tool_call, before $ended"
+    elif [[ "$turn_stop" -eq 1 && -n "$failed" ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: $failed, before the turn limit ($LP_MAX_TURNS tool calls) stopped the run"
+    elif [[ "$turn_stop" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="stopped at the turn limit ($LP_MAX_TURNS tool calls): the endpoint kept asking for tools, and never answered; never a verdict on the target"
+    elif [[ "$auth_refused" -eq 1 ]]; then
+        LP_OUTCOME="unavailable"
+        LP_DETAIL="the endpoint refused the credential${status:+ (HTTP $status)}"
+    elif [[ "$timed_out" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="cut off after ${LP_TIMEOUT}s (exit $rc), with no usable answer: never a verdict on the target"
+    elif [[ "$crashed" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="$LLM_CX_EXECUTABLE ended with exit $rc: a crash, never a verdict on the target"
+    elif [[ "$completed" != "true" && "$failed_turn" != "true" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="no result $LLM_CX_EXECUTABLE could report (exit $rc)"
+    elif [[ "$shape" -eq 1 ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="the endpoint rejected the request shape${status:+ (HTTP $status)}"
+    elif [[ "$failed_turn" == "true" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="the request did not complete${status:+ (HTTP $status)}: never a verdict on the target"
+    elif [[ -n "$failed" ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: $failed"
+    elif [[ "$guard_off" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="the guard did not run (its log has no call, yet the canary's command ran): hooks are off for $LLM_CX_EXECUTABLE here, so nothing shows what else the endpoint asked for; never a verdict on the target"
+    elif [[ -n "$open" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="could not tell: $open"
+    else
+        LP_OUTCOME="pass"
+        LP_DETAIL="passed every capability this binding needs"
+    fi
+    if [[ -n "$foreign_note" ]]; then LP_DETAIL="$LP_DETAIL ($foreign_note)"; fi
+    if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then
+        LP_DETAIL="CCT_LLM_PROBE_CMD ran in place of $LLM_CX_EXECUTABLE, so the run decides nothing (it was $LP_OUTCOME: $LP_DETAIL)"
+        [[ "$LP_OUTCOME" == "pass" || "$LP_OUTCOME" == "fail" ]] && LP_OUTCOME="unverifiable"
+    fi
+    if [[ -n "$reply" ]]; then LP_REDACTED=$(_lp_redact "$reply"); else LP_REDACTED=$(_lp_redact "$(jq -r '.error' <<< "$s")"); fi
+    _lp_record "$h"
 }

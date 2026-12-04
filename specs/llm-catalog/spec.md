@@ -18,6 +18,8 @@ origin:
     - specs/llm-catalog/origin/2026-11-19-launch-first-ruling.md
     - specs/llm-catalog/origin/2026-11-25-s4-rulings.md
     - specs/llm-catalog/origin/2026-11-26-s3-rulings.md
+    - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
+    - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -571,7 +573,14 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   slice's departure 3). The table is `shared/llm/compat-rules.json`;
   its Codex and Pi rows carry S0's captures. A declared quirk
   is configuration, never evidence. Changing the table changes
-  `rule_version`, which degrades `supported` to `unverified`.
+  `rule_version`, which degrades `supported` to `unverified`. *S6 note
+  (2026-11-30), on the owner's ruling of that day
+  (`origin/2026-11-30-s6-rulings.md`):* from S6's capture, the `codex`
+  row requires neither `model_identity` nor `limit_controls`: Codex shows
+  neither the model the endpoint reports nor an output cap
+  (`verification/codex-capture.md`, sections 4 and 12), so both read
+  `not_applicable` for Codex. The table is version 3, and a target tested
+  under version 2 reads `unverified` until tested again.
 - **FR-15 Behavioral probe.** `cct llm test <target> --harness <h>`
   is the controlled probe path: it may execute a target that is
   statically supported and available even while its state is
@@ -806,6 +815,55 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   or `unverified` under `--allow-unverified`, which `bypassed` records;
   a resume's refresh writes the gate of that launch. The gate runs where
   the launch-identity check runs, so both processes compute the state.
+  *S6 note (2026-11-30), on the owner's ruling of that day
+  (`origin/2026-11-30-s6-rulings.md`):* Codex names a session itself and
+  no option names it (`verification/codex-capture.md`, section 6), so a
+  launch writes its stamp under a launch id of its own,
+  `llm-sessions/codex/launch-<launch id>.json` with `session_id` null,
+  before Codex runs. At the next resume or `cct llm sessions --harness
+  codex` it is matched to Codex's session file,
+  `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, whose first
+  record names the id, the provider, the working directory (the physical
+  path) and the start time, in UTC (section 9). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a launch that starts a session names its provider
+  `cct-<binding>-<launch id>`, which its stamp records (`codex_provider`)
+  and Codex writes in the session file, for `exec` and the TUI
+  (`verification/codex-provider-id-capture.md`). Its candidates are its
+  project's sessions recorded under that id, whenever they started: an
+  interactive session's file is written at its first message, so a
+  session's start time cannot tell two idle launches apart (the review of
+  `62a29c4`). A launch stamped before has no `codex_provider` and its
+  sessions record `cct-<binding>`: its candidates are those of its project
+  that started from its stamp's second up to the next stamp's of the same
+  binding and project, which is that next launch's (Nosherwan's re-check of
+  #560: Codex starts a headless session in the second its launch is
+  stamped, so a window ending on that second too gave launches in sequence
+  two candidates each). Such a launch claims one only when that session is
+  its one candidate and it is that session's one claimant, so two launches
+  never claim one session, and an ambiguous match claims nothing and is
+  listed as such; a claimed stamp is re-keyed `<session id>.json`. *S6
+  note (2026-12-04), on the owner's rulings of that day (the same record):*
+  every session recorded under a launch's own provider id is that launch's,
+  a second conversation inside one interactive session included: each one
+  gets the launch's stamp, its fork link read from the session's own record
+  (`forked_from_id`); a fork's file names the fork launch's provider id,
+  not its source's (`verification/codex-provider-id-capture.md`). An
+  interactive launch's stamp stays, listing what it claimed
+  (`claimed_sessions`), and is not listed as unmatched; an `exec` launch,
+  which runs one session, is settled at its claim (`codex_launch`). The session
+  evidence is that file: a reply (an assistant message) promotes the stamp,
+  and the effective model is the model of the turn that gave the last
+  reply, as Codex records it, since it never records the model the endpoint
+  reports. *Note on #560's review (2026-12-01):* a fork's file opens with
+  its source's history, copied with the source's turn ids
+  (`verification/codex-capture.md`, section 17), so a reply in a turn whose
+  id the source's file holds is not the fork's and does not promote its
+  stamp; with the source's file gone, nothing does. A match reads the day
+  folders of each unmatched launch's window, a day wider on each side, and
+  only each file's first record, so a launch that never found its session
+  costs its own window, never every folder since; an `exec --ephemeral`
+  launch saves no session and gets no stamp.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no
   `--llm`: restore the stamped binding when a stamp exists, else
@@ -851,6 +909,24 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   inside a session can open a stamped session on the current
   session's target. The launcher runs only at launch and cannot check
   it, so the guide says to resume a stamped session from the shell.
+  *S6 note (2026-11-30):* for Codex an exact id is a UUID after `resume`,
+  `exec resume` or `fork`; `--last` (after which Codex reads a word as the
+  prompt), no id (the picker) and a session's name are what Claude Code's
+  `--continue` and picker are, refused with `--llm` and run with the
+  notice without it, and `fork <id>` is the fork. The arguments are read
+  with codex-cli 0.147.0's options that take a value
+  (`verification/codex-capture.md`, section 14). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a Codex session whose file names a `cct-` provider and which has no
+  stamp, a launch not matched, is refused by id, with `--llm` and without
+  it, naming that provider: without the overlay Codex resumes a session on
+  its own default provider and model, whatever it was started on
+  (`verification/codex-capture.md`, section 5). A fork onto its target is
+  the way on. A session Codex started on its own provider resumes natively,
+  as before. *S6 note (2026-12-04), on the owner's ruling of that day:* a
+  `cct-` id that no catalog binding has is refused as well, the refusal
+  adding that a provider of the user's own is resumed with plain
+  `codex resume <id>`.
 - **FR-19 Restored target is re-resolved.** A restored stamp goes
   through the same resolver and compatibility gate as a fresh `--llm`.
   A launch-identity digest that differs from the stamp's (another
@@ -933,7 +1009,49 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CODEX_HOME` overrides and the
   provider-switch variables the capture identifies. Until the slice
   lands a `codex` launch with `--llm` refuses with "adapter not
-  implemented".
+  implemented". *S6 notes (2026-11-30), on the owner's rulings of that
+  day (`origin/2026-11-30-s6-rulings.md`):* `codex-code` puts the
+  overrides right after `codex`, ahead of the user's arguments and
+  subcommand, and the capture shows Codex honouring them there for `exec`
+  and `exec resume`, and in its TUI for a new session, `resume <id>` and
+  `fork <id>` (`verification/codex-capture.md`, section 8). Nothing is
+  written for Codex, so the plan's `overlay` is empty and its `argv`
+  holds the overrides. Beside `--llm` it refuses an argument that would
+  change the model or provider (`-m`, `--oss`, `--local-provider`,
+  `--remote`, a `-c` of `model`, `model_provider` or `model_providers.*`),
+  `-C`/`--cd`, which would move the session away from its stamp's project,
+  a subcommand that starts no session, and a `-c` after the subcommand:
+  Codex then drops every `-c` given before it, the overrides' included
+  (section 15). The user's `CODEX_HOME` is used. Clear-list, under
+  D-S4-env: `CODEX_API_KEY` for a binding with no credential, since with
+  no `env_key` Codex sends it to the endpoint as its Bearer token, and
+  nothing for one with a credential, whose named variable Codex sends
+  instead; `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_ORGANIZATION` and
+  `OPENAI_PROJECT` never reach the endpoint (sections 7 and 13). The probe (FR-15)
+  for Codex runs `codex exec --json --ephemeral`, every `-c` of its own
+  beside the overrides, before `exec`, with the guard as
+  `-c hooks.PreToolUse` under `--dangerously-bypass-hook-trust` and `-c
+  features.hooks=true`, with the user's `CODEX_HOME`: the user's own
+  enabled hooks run unreviewed for that run, and the guide says so. Codex
+  has no turn limit, so the guard stops it past four tool calls in a run,
+  each of the probe's two runs counted on its own, and the probe records
+  the stop as the turn limit, `unverifiable`, as ruled for Claude Code on
+  2026-11-28 (`verification/codex-probe-capture.md`). *Note on #560's
+  review (2026-12-01):* the hook sees every tool Codex 0.147.0 can run
+  for the endpoint: its shell as `Bash`, also when called from the
+  code-mode `exec` it offers its own models, `view_image`, `update_plan`
+  and an MCP server's tools; it offers no `apply_patch`, `write_stdin`
+  reaches only a process an allowed command left running, and the canary's
+  leaves none (`verification/codex-capture.md`, section 16). *S6 notes
+  (2026-12-03), on the owner's rulings of that day
+  (`origin/2026-12-03-s6-recheck-rulings.md`):* a launch that starts a
+  session names the provider `cct-<binding>-<launch id>` (FR-17's note of
+  that day); a resume and the probe keep `cct-<binding>`, and Codex
+  resumes on either id. codex-cli 0.147.0 reads
+  `/etc/codex/requirements.toml`, whose keys `allow_managed_hooks_only` and
+  `feature_requirements` may keep the guard from running; not exercised,
+  since it is a system file, and the guide says so. A test whose guard did
+  not run is `unverifiable`, never a pass.
 - **FR-22 Pi.** With `--llm`: `--provider cct-<binding> --model
   <remote>` against a provider entry CCT supplies. How the entry is
   supplied is decided by the slice's first task, a capture comparing

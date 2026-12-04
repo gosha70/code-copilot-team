@@ -1,0 +1,367 @@
+#!/usr/bin/env bash
+# codex-code — the Code Copilot Team launcher for the Codex CLI (CCT-MANAGED)
+#
+# Without --llm, `codex` runs with your arguments, byte for byte (#400
+# FR-11, FR-27). With --llm <target>, Codex runs on a target from the LLM
+# catalog (${CCT_HOME:-~/.cct}/llms.toml; `cct llm list` shows it), for
+# this launch only (#400 FR-21, D10; slice S6, #559): the target's model,
+# provider and endpoint go to Codex as -m and -c overrides right after
+# `codex`, ahead of your own arguments. Nothing is written to Codex's
+# configuration and nothing is exported; `cct harness explain codex --llm
+# <target>` prints the overrides.
+#
+# Usage:
+#   codex-code [codex arguments...]                    codex, as it is
+#   codex-code --llm <target> [codex arguments...]     a new session on <target>
+#   codex-code --llm <target> exec "<prompt>"          the same, headless
+#   codex-code resume <session-id>                     a --llm session resumes on its target
+#   codex-code --llm <target> fork <session-id>        a new session from that one, on <target>
+#
+# A launch with --llm is refused (exit 3, with the reason and the way out)
+# before Codex runs when:
+#   - the target is not launchable: it launches once `cct llm test <target>
+#     --harness codex` passes, or untested with --allow-unverified (FR-12);
+#   - one of your arguments would change the model or provider the target
+#     selects: -m, --oss, --local-provider, --remote, or a -c of model,
+#     model_provider or model_providers.*;
+#   - the session it continues is one Codex picks: resume --last, the
+#     resume picker or a session name (FR-18), or it starts no session (a
+#     subcommand other than exec, resume and fork, --help, --version).
+#
+# Codex names a session itself, and no option sets the name, so a --llm
+# launch is stamped under a launch id of its own before Codex runs, and the
+# stamp is matched to the session Codex started at the next resume or `cct
+# llm sessions --harness codex` (the owner's ruling of 2026-11-30): see
+# scripts/lib/llm-sessions.sh. A session resumed by its id without --llm
+# keeps the target its stamp names (FR-18, FR-19).
+#
+# bash 3.2 compatible.
+
+set -e
+
+# Baked by adapters/codex/setup.sh at install time: the checkout this
+# launcher was installed from, whose libraries the --llm path loads.
+# CCT_REPO_DIR always wins.
+CCT_REPO_DIR_DEFAULT=""
+CODEX_CMD="codex"
+LLM_EXIT_REFUSED=3
+LLM_TARGET=""
+LLM_ALLOW_UNVERIFIED=0
+LLM_GATE_NOTICE=""
+CX_ARGS=()
+LAUNCHER_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+CX_UUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
+# codex-cli 0.147.0's options that take a value, from `codex <command>
+# --help` (specs/llm-catalog/verification/codex-capture.md, S6 sections):
+# every other option takes none. -i/--image takes every value up to the
+# next option, except under `exec resume`, where it takes one.
+CX_OPTS_VALUE=" -c --config --enable --disable --remote --remote-auth-token-env -m --model --local-provider -p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval --output-schema --color -o --output-last-message "
+CX_SUBCOMMANDS=" exec e review login logout mcp plugin mcp-server app-server remote-control app completion update doctor sandbox debug apply a resume archive delete unarchive fork cloud exec-server features help "
+
+# Takes --llm and --allow-unverified out of the arguments before any --;
+# everything else is codex's, in order: LLM_TARGET, LLM_ALLOW_UNVERIFIED,
+# CX_ARGS.
+llm_split_args() {
+    local after=0
+    CX_ARGS=()
+    while [[ $# -gt 0 ]]; do
+        if [[ "$after" == 1 ]]; then CX_ARGS+=("$1"); shift; continue; fi
+        case "$1" in
+            --llm)
+                if [[ -z "${2:-}" || "${2:0:1}" == "-" ]]; then echo "Error: --llm requires a target (cct llm list shows them)" >&2; exit 1; fi
+                LLM_TARGET="$2"; shift 2 ;;
+            --llm=*)
+                LLM_TARGET="${1#*=}"
+                if [[ -z "$LLM_TARGET" ]]; then echo "Error: --llm requires a target (cct llm list shows them)" >&2; exit 1; fi
+                shift ;;
+            --allow-unverified) LLM_ALLOW_UNVERIFIED=1; shift ;;
+            --) after=1; CX_ARGS+=("$1"); shift ;;
+            *) CX_ARGS+=("$1"); shift ;;
+        esac
+    done
+}
+
+# cx_classify <codex arguments...>: what Codex makes of them.
+#   CX_SUB    the subcommand: "" (an interactive session), exec, "exec
+#             resume", resume, fork, or another one
+#   CX_ID     the session a resume or fork names by id, lower case
+#   CX_NAME   a session name (or a fork's non-UUID) given instead of an id
+#   CX_LAST   1 with --last
+#   CX_CD     1 with -C/--cd
+#   CX_INFO   1 with --help, -h, --version or -V
+#   CX_LATE   the first -c/--config after the subcommand, as written: with
+#             one there, Codex drops every -c given before the subcommand
+#             (the S6 capture, section 15), the overlay's included
+#   CX_EPHEMERAL  1 with --ephemeral: Codex saves no session file
+# A value-taking option takes the next argument, whatever it is;
+# --option=value gives one; after -- everything is text.
+cx_classify() {
+    local a stage=top
+    CX_SUB="" CX_ID="" CX_NAME="" CX_LAST=0 CX_CD=0 CX_INFO=0 CX_LATE="" CX_EPHEMERAL=0
+    while [[ $# -gt 0 ]]; do
+        a="$1"; shift
+        if [[ -n "$CX_SUB" && -z "$CX_LATE" ]]; then
+            case "$a" in
+                -c|--config) CX_LATE="$a ${1:-}" ;;
+                --config=*|-c?*) CX_LATE="$a" ;;
+            esac
+        fi
+        case "$a" in
+            --) break ;;
+            --last) CX_LAST=1 ;;
+            --ephemeral) CX_EPHEMERAL=1 ;;
+            -h|--help|-V|--version) CX_INFO=1 ;;
+            -C|--cd) CX_CD=1; [[ $# -gt 0 ]] && shift ;;
+            --cd=*|-C?*) CX_CD=1 ;;
+            --*=*) ;;
+            -i|--image)
+                if [[ "$stage" == "exec resume" ]]; then
+                    [[ $# -gt 0 ]] && shift
+                else
+                    while [[ $# -gt 0 && "${1:0:1}" != "-" ]]; do shift; done
+                fi ;;
+            -?*)
+                if [[ "$CX_OPTS_VALUE" == *" $a "* && $# -gt 0 ]]; then shift; fi ;;
+            *)
+                case "$stage" in
+                    top)
+                        stage=done
+                        if [[ "$CX_SUBCOMMANDS" == *" $a "* ]]; then
+                            case "$a" in
+                                exec|e) CX_SUB="exec"; stage=exec ;;
+                                resume|fork) CX_SUB="$a"; stage="$a" ;;
+                                *) CX_SUB="$a" ;;
+                            esac
+                        fi ;;
+                    exec)
+                        stage=done
+                        case "$a" in
+                            resume) CX_SUB="exec resume"; stage="exec resume" ;;
+                            review|help) CX_SUB="exec $a" ;;
+                        esac ;;
+                    resume|fork|"exec resume")
+                        stage=done
+                        if [[ "$a" =~ $CX_UUID_RE ]]; then CX_ID=$(printf '%s' "$a" | tr 'A-F' 'a-f'); else CX_NAME="$a"; fi ;;
+                esac ;;
+        esac
+    done
+    # With --last, Codex takes the session it picks and reads a word after
+    # it as the prompt.
+    if [[ "$CX_LAST" == 1 ]]; then CX_ID="" CX_NAME=""; fi
+    return 0
+}
+
+llm_refuse() {  # <reason> [<remedy line>...]
+    printf '[codex-code] --llm %s refused: %s\n' "$LLM_TARGET" "$1" >&2
+    shift
+    local line
+    for line in "$@"; do printf '  %s\n' "$line" >&2; done
+    exit "$LLM_EXIT_REFUSED"
+}
+
+llm_repo() {  # -> the checkout whose libraries the --llm path loads, or nothing
+    local repo="${CCT_REPO_DIR:-$CCT_REPO_DIR_DEFAULT}"
+    if [[ -z "$repo" || ! -f "$repo/scripts/lib/llm-catalog.sh" ]]; then
+        # Fallback: this launcher is a checkout's own copy.
+        repo="$(cd "$(dirname "$LAUNCHER_SELF")/../../.." 2>/dev/null && pwd)" || repo=""
+    fi
+    [[ -n "$repo" && -f "$repo/scripts/lib/llm-catalog.sh" ]] || return 1
+    printf '%s\n' "$repo"
+}
+
+llm_load_libs() {  # <repo>
+    local lib
+    for lib in cct-home llm-catalog llm-adapters/claude-code llm-adapters/codex llm-resolve cct-statefile llm-compat llm-sessions; do
+        # shellcheck source=/dev/null
+        source "$1/scripts/lib/$lib.sh"
+    done
+}
+
+# The launch as lss_rules reads it (LSS_MODE and the rest; llm-sessions.sh).
+llm_session_mode() {
+    LSS_MODE="new" LSS_RESUME_ID="" LSS_CONT_FLAG="" LSS_LINKED_FLAG="" LSS_ID_GIVEN=0
+    case "$CX_SUB" in
+        resume|"exec resume"|fork)
+            if [[ "$CX_LAST" == 1 ]]; then LSS_MODE="continue" LSS_CONT_FLAG="$CX_SUB --last"
+            elif [[ -n "$CX_ID" ]]; then
+                LSS_RESUME_ID="$CX_ID"
+                if [[ "$CX_SUB" == fork ]]; then LSS_MODE="fork"; else LSS_MODE="exact"; fi
+            else LSS_MODE="picker"; fi ;;
+    esac
+}
+
+# FR-12, D7 (S3): the gate, in the environment the session runs in. A
+# supported target launches, with a notice when it passed on an older Codex;
+# an unverified one only with --allow-unverified, which the stamp records;
+# any other state is refused, with the way out.
+llm_gate() {
+    local rc=0 target="$LR_LLM@$LR_BINDING" h="$LLM_CX_HARNESS"
+    LLM_GATE_NOTICE="" LSS_GATE_BYPASSED=false
+    lcm_state "$h" "$target" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then llm_refuse "the compatibility state of $target cannot be computed: ${LCM_ERR:-unknown}"; fi
+    LSS_GATE_STATE="$LCM_STATE" LSS_GATE_TARGET="$h:$target"
+    case "$LCM_STATE" in
+        supported)
+            if [[ -n "$LCM_TESTED_ON" ]]; then
+                LLM_GATE_NOTICE="it passed its test on $LCM_EXE $LCM_TESTED_ON; $LCM_EXE is now $LCM_HV, which has not been tested: cct llm test $target --harness $h tests it again"
+            fi ;;
+        unverified)
+            if [[ "$LLM_ALLOW_UNVERIFIED" != 1 ]]; then
+                llm_refuse "$target has not passed a test on $h: $LCM_REASON" \
+                    "Test it: cct llm test $target --harness $h" \
+                    "Or launch it untested: add --allow-unverified."
+            fi
+            LSS_GATE_BYPASSED=true
+            LLM_GATE_NOTICE="untested, launched with --allow-unverified: $LCM_REASON" ;;
+        incompatible)
+            llm_refuse "$target is incompatible with $h: $LCM_REASON" \
+                "--allow-unverified does not apply to it. Fix the endpoint or the binding, then test it again: cct llm test $target --harness $h" ;;
+        *)
+            llm_refuse "$target is $LCM_STATE on $h: $LCM_REASON" ;;
+    esac
+}
+
+# Everything a --llm launch checks before Codex runs, then its stamp, then
+# Codex with the overlay ahead of the user's arguments.
+llm_launch() {
+    local repo catalog rc=0 line remedies=() id
+    repo=$(llm_repo) || llm_refuse "cannot locate the code-copilot-team checkout (scripts/lib/llm-catalog.sh)" \
+        "Set CCT_REPO_DIR to your checkout, or re-run adapters/codex/setup.sh from it."
+    llm_load_libs "$repo"
+    catalog="$(lc_catalog_path)"
+    if [[ ! -e "$catalog" ]]; then
+        llm_refuse "there is no LLM catalog at $catalog" \
+            "Copy shared/templates/llm/llms.toml.example from your checkout there and edit it (docs/llm-catalog.md)."
+    fi
+    lc_validate "$catalog" >/dev/null || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        printf '[codex-code] --llm %s refused: the LLM catalog is not valid (%s)\n' "$LLM_TARGET" "$catalog" >&2
+        { lc_validate "$catalog" || true; } | sed 's/^/  /' >&2
+        exit "$LLM_EXIT_REFUSED"
+    fi
+    if ! lr_resolve "$LLM_CX_HARNESS" "$LLM_TARGET" "$PWD"; then llm_refuse "$LR_REFUSAL"; fi
+    if [[ "$LLM_CX_STATE" != "unverified" ]]; then
+        llm_refuse "$LR_LLM@$LR_BINDING is $LLM_CX_STATE on $LLM_CX_HARNESS: $LLM_CX_REASON"
+    fi
+    if [[ "$CX_INFO" == 1 ]]; then
+        llm_refuse "--help and --version start no session" "Run them without --llm."
+    fi
+    case "$CX_SUB" in
+        ""|exec|resume|"exec resume"|fork) ;;
+        *) llm_refuse "'$CX_SUB' starts no session, and --llm selects a session's LLM" \
+               "Run it without --llm, or start a session: codex-code --llm $LLM_TARGET [prompt], exec, resume <session-id> or fork <session-id>." ;;
+    esac
+    if ! llm_cx_overlay_conflict ${CX_ARGS[@]+"${CX_ARGS[@]}"}; then
+        llm_refuse "'$LLM_CX_CONFLICT' would change the model or provider --llm $LLM_TARGET selects" \
+            "Drop it, or choose another target: cct llm list shows them."
+    fi
+    if [[ -n "$CX_LATE" ]]; then
+        llm_refuse "'$CX_LATE' comes after '$CX_SUB': Codex then drops every -c given before '$CX_SUB', the selection's included" \
+            "Put it before the subcommand: codex-code --llm $LLM_TARGET $CX_LATE $CX_SUB ..."
+    fi
+    if [[ "$CX_CD" == 1 ]]; then
+        llm_refuse "-C/--cd moves the session away from the directory its stamp names" \
+            "cd to that directory and run codex-code from there."
+    fi
+    llm_session_mode
+    if [[ "$LSS_MODE" == exact ]]; then lss_codex_match; fi
+    lss_rules "$LLM_CX_HARNESS" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        while IFS= read -r line; do [[ -n "$line" ]] && remedies+=("$line"); done <<< "$LSS_REMEDY"
+        llm_refuse "$LSS_REFUSAL" ${remedies[@]+"${remedies[@]}"}
+    fi
+    if [[ -n "$LSS_NOTICE" ]]; then printf '[codex-code] note: %s\n' "$LSS_NOTICE" >&2; fi
+    llm_gate
+    # A launch that starts a saved session names its own provider, which
+    # Codex records in the session file, so the session is the launch's
+    # whenever its first message comes (the owner's ruling of 2026-12-03).
+    if [[ ( "$LSS_MODE" == new || "$LSS_MODE" == fork ) && "$CX_EPHEMERAL" != 1 ]]; then
+        id=$(lss_new_id) || llm_refuse "cannot generate a launch id (uuidgen, /proc/sys/kernel/random/uuid or python3 is needed)"
+        llm_cx_launch_provider "$id"
+    fi
+    if ! llm_cx_argv; then llm_refuse "$LLM_CX_REASON"; fi
+
+    printf '[codex-code] --llm %s: %s%s\n' "$LLM_TARGET" "$LLM_CX_LABEL" "${LLM_GATE_NOTICE:+ ($LLM_GATE_NOTICE)}" >&2
+    case "$LSS_MODE" in
+        new|fork)
+            if [[ "$CX_EPHEMERAL" == 1 ]]; then
+                # Nothing is saved, so no session could ever claim a stamp.
+                printf '[codex-code] --ephemeral: the session is not saved, so it has no stamp\n' >&2
+                llm_cx_apply
+                exec "$CODEX_CMD" "${LLM_CX_ARGV[@]}" ${CX_ARGS[@]+"${CX_ARGS[@]}"}
+            fi
+            # An exec launch runs one session; an interactive one may hold more.
+            lss_stamp_launch "$LLM_CX_HARNESS" "$id" "$LSS_RESUME_ID" "$LLM_CX_PROVIDER" \
+                "$(if [[ "$CX_SUB" == exec ]]; then echo exec; else echo interactive; fi)" \
+                || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
+            printf '[codex-code] launch %s: its session is matched to it at the next resume or `cct llm sessions --harness codex`\n' "$id" >&2 ;;
+        exact)
+            lss_promote "$LLM_CX_HARNESS" "$LSS_RESUME_ID" || true
+            lss_stamp_refresh "$LLM_CX_HARNESS" "$LSS_RESUME_ID" || llm_refuse "cannot refresh the stamp of session $LSS_RESUME_ID: $LSS_ERR"
+            printf '[codex-code] session %s (resume it with codex-code resume %s)\n' "$LSS_RESUME_ID" "$LSS_RESUME_ID" >&2 ;;
+    esac
+    llm_cx_apply
+    exec "$CODEX_CMD" "${LLM_CX_ARGV[@]}" ${CX_ARGS[@]+"${CX_ARGS[@]}"}
+}
+
+# A session Codex records under a catalog target's provider (cct-...) whose
+# launch is not matched has no stamp, and Codex would resume it on its own
+# default provider and model (S6's capture, section 5): refused before Codex
+# runs, with the way on (the owner's ruling of 2026-12-03).
+llm_refuse_unstamped() {  # <session-id>
+    local p b l
+    p=$(lss_codex_session_provider "$1") || return 0
+    [[ "$p" == "$LLM_CX_PROVIDER_PREFIX"* ]] || return 0
+    if lc_validate "$(lc_catalog_path)" >/dev/null 2>&1 && b=$(lss_codex_provider_binding "$p") && l=$(lc_get "bindings.$b" llm); then
+        llm_refuse "it was started on $p, a catalog target's provider, and has no stamp (its launch is not matched; cct llm sessions --harness codex lists it), so Codex would resume it on its own default provider and model" \
+            "Fork it onto its target: codex-code --llm $l@$b fork $1"
+    fi
+    # A name no catalog binding has: the way on for a provider of the user's
+    # own too (the owner's ruling of 2026-12-04).
+    llm_refuse "it was started on $p, a provider id codex-code keeps for catalog targets, and has no stamp, so Codex would resume it on its own default provider and model" \
+        "Fork it onto a target: codex-code --llm <target> fork $1" \
+        "If $p is a provider of your own, resume it with plain codex: codex resume $1"
+}
+
+# FR-18 for a launch without --llm. A session resumed by its id keeps the
+# target its stamp names, re-resolved like a fresh --llm (FR-19); one
+# started on a catalog target with no stamp is refused (above); one without
+# a stamp, a fork and anything else run natively. A resume Codex picks gets
+# a one-line notice, only where --llm stamps exist.
+llm_restore_target() {
+    local repo rc=0
+    case "$CX_SUB" in resume|"exec resume"|fork) ;; *) return 0 ;; esac
+    repo=$(llm_repo) || return 0
+    llm_load_libs "$repo"
+    [[ -d "$(lss_dir "$LLM_CX_HARNESS")" ]] || return 0
+    if [[ "$CX_SUB" != fork && "$CX_LAST" == 0 && -n "$CX_ID" ]]; then
+        lss_codex_match
+        LLM_TARGET="(the target of session $CX_ID)"   # names the launch in a refusal until it is read
+        lss_read "$LLM_CX_HARNESS" "$CX_ID" || rc=$?
+        case "$rc" in
+            0) LLM_TARGET="$LSS_STAMP_TARGET"
+               printf '[codex-code] session %s was started with --llm %s: resuming it on that target.\n' "$CX_ID" "$LLM_TARGET" >&2 ;;
+            1) llm_refuse_unstamped "$CX_ID"
+               LLM_TARGET="" ;;
+            *) llm_refuse "$LSS_ERR" ;;
+        esac
+    elif [[ "$CX_SUB" != fork || "$CX_LAST" == 1 || -z "$CX_ID" ]]; then
+        printf '[codex-code] note: this resumes a session Codex picks, with no check of the LLM it was started with; resume by id (codex-code resume <session-id>) for that check.\n' >&2
+    fi
+}
+
+llm_split_args "$@"
+cx_classify ${CX_ARGS[@]+"${CX_ARGS[@]}"}
+if [[ -z "$LLM_TARGET" && "$LLM_ALLOW_UNVERIFIED" == 0 && -z "$CX_SUB" ]]; then
+    exec "$CODEX_CMD" "$@"
+fi
+if [[ -z "$LLM_TARGET" ]]; then llm_restore_target; fi
+if [[ -z "$LLM_TARGET" ]]; then
+    if [[ "$LLM_ALLOW_UNVERIFIED" == 1 ]]; then
+        echo "Error: --allow-unverified applies only to a launch with --llm <target>, or to a resume of a session started with one" >&2
+        exit 1
+    fi
+    exec "$CODEX_CMD" "$@"
+fi
+llm_launch

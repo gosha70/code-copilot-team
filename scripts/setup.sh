@@ -87,7 +87,7 @@ if $SHOW_HELP; then
   echo "Tools (global install — no project dir needed):"
   echo "  --claude-code     Install Claude Code config to ~/.claude/"
   echo "  --playwright      Also install the Playwright MCP server (Claude Code only)"
-  echo "  --codex           Install Codex config to ~/.codex/"
+  echo "  --codex           Install Codex config to ~/.codex/, and the codex-code launcher"
   echo "  --pi              Install Pi adapter (pi-code + runtime) to ~/.cct/pi/"
   echo ""
   echo "Tools (project install — requires project dir):"
