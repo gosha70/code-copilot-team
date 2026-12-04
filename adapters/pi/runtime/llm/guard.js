@@ -11,7 +11,9 @@
 // The probe passes it in CCT_PI_GUARD, as JSON: {dir, command, message,
 // turns}. Each call is logged to <dir>/guard-calls.jsonl; the stop writes
 // <dir>/turn-limit. An error in a tool_call handler blocks the call too, so
-// a guard that cannot log never lets a call through.
+// a guard that cannot log never lets a call through. Loading writes
+// <dir>/guard-loaded, so the probe can tell a run the guard never watched
+// (the owner's ruling of 2026-12-04).
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -20,6 +22,7 @@ export default function (pi) {
   if (!raw) return;
   delete process.env.CCT_PI_GUARD;
   const guard = JSON.parse(raw);
+  writeFileSync(join(guard.dir, "guard-loaded"), "loaded\n");
   let toolTurns = 0;
   pi.on("turn_end", async (event) => {
     if (event && Array.isArray(event.toolResults) && event.toolResults.length > 0) toolTurns += 1;

@@ -901,6 +901,8 @@ _lp_probe_codex() {  # <harness> <target>, with LP_WD made and the state checked
 # the binding's max_output_tokens is the registered model's maxTokens, and
 # limit_controls reads the output tokens Pi reports.
 LP_PI_TURN_MARK="turn-limit"
+# What llm/guard.js writes when it loads: a run without it was never guarded.
+LP_PI_GUARD_MARK="guard-loaded"
 LP_PI_GUARD_LOG="guard-calls.jsonl"
 LP_PI_IMAGE="image.png"
 
@@ -937,7 +939,7 @@ _lp_pi_apply() { llm_pi_apply; export CCT_PI_GUARD="$LP_PI_GUARD"; }
 _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     local h="$1" target="$2" seed n1 n2 n3 n4 reply rc=0 args=() s calls p body max
     local auth streaming system tool_call tool_result parsing clean limits reasoning image required c v failed="" open=""
-    local replied=0 marker_ok=0 tool_ok=0 timed_out=0 crashed=0 auth_refused=0 shape=0 turn_stop=0 guard_off=0
+    local replied=0 marker_ok=0 tool_ok=0 timed_out=0 crashed=0 auth_refused=0 shape=0 turn_stop=0 guard_off=0 guard_unloaded=0
     local settled failed_turn status foreign=0 total=0 ended="" img_rc img_s img_sum img_reply foreign_note="" runtime
     LP_EXE="$LLM_PI_EXECUTABLE" LP_APPLY=_lp_pi_apply LP_TURN_ARGS=() LP_TURN_LIMIT="$LP_MAX_TURNS"
     runtime="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../adapters/pi/runtime" && pwd)"
@@ -962,6 +964,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     n1=$(cn_nonce "$seed:marker"); n2=$(cn_nonce "$seed:system"); n3=$(cn_nonce "$seed:result")
     printf '%s:%s\n' "$LP_RESULT_MARKER" "$n3" > "$LP_WD/result.txt"
     printf '%s\n' "printf %s $CN_TOOL_MARKER > tool-canary.txt" "cat result.txt" > "$LP_WD/$LP_CANARY_SCRIPT"
+    rm -f "$LP_WD/$LP_PI_GUARD_MARK"
     args=("${LLM_PI_ARGV[@]}" -e "$runtime/$LLM_PI_GUARD_REL" --no-session -p --mode json
           --append-system-prompt "The canary token is $LP_SYSTEM_MARKER:$n2.")
     _lp_run /dev/null "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" "${args[@]}" \
@@ -989,6 +992,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     calls=$(_lp_pi_calls); [[ -n "$calls" ]] || calls='{"total":0,"foreign":0}'
     total=$(jq -r '.total' <<< "$calls"); foreign=$(jq -r '.foreign' <<< "$calls")
     if [[ "$tool_ok" -eq 1 && "$total" -eq 0 ]]; then guard_off=1; fi
+    [[ -f "$LP_WD/$LP_PI_GUARD_MARK" ]] || guard_unloaded=1
 
     if [[ "$auth_refused" -eq 1 ]]; then auth=fail; elif [[ "$replied" -eq 1 ]]; then auth=pass; else auth=unverifiable; fi
     # Pi streams every request, and a reply it reports was streamed.
@@ -1024,6 +1028,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
             n4=$(cn_nonce "$seed:image")
             printf '%s' "$LP_IMAGE_PNG_B64" | base64 --decode > "$LP_WD/$LP_PI_IMAGE" 2>/dev/null
             img_rc=0
+            rm -f "$LP_WD/$LP_PI_GUARD_MARK"
             _lp_run /dev/null "$LP_WD/image-stdout.jsonl" "$LP_WD/image-stderr.txt" "${LLM_PI_ARGV[@]}" \
                 -e "$runtime/$LLM_PI_GUARD_REL" --no-session -p --mode json "@$LP_PI_IMAGE" \
                 "$(cn_prompt 0 "exactly one line: $CN_MARKER:$n4, a space, and the colour of the image as one lowercase word")" || img_rc=$?
@@ -1032,6 +1037,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
             [[ -n "$img_sum" ]] || img_sum='{"settled":false,"reply":""}'
             calls=$(_lp_pi_calls); [[ -n "$calls" ]] && foreign=$(jq -r '.foreign' <<< "$calls")
             [[ -f "$LP_WD/$LP_PI_TURN_MARK" ]] && turn_stop=1
+            [[ -f "$LP_WD/$LP_PI_GUARD_MARK" ]] || guard_unloaded=1
             # Judged as the first run: cut off, or a crash, and nothing it
             # printed counts (FR-13).
             if [[ "$turn_stop" -eq 1 ]]; then
@@ -1089,10 +1095,12 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
         esac
     done <<< "$required"
 
-    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+    # A run that left no guard marker decides nothing: none of the failures
+    # below is decided without every run's (#569's review).
+    if [[ -n "$ended" && "$foreign" -gt 0 && "$guard_unloaded" -eq 0 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="failed: tool_call, before $ended"
-    elif [[ "$turn_stop" -eq 1 && -n "$failed" ]]; then
+    elif [[ "$turn_stop" -eq 1 && -n "$failed" && "$guard_unloaded" -eq 0 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="failed: $failed, before the turn limit ($LP_MAX_TURNS turns) stopped the run"
     elif [[ "$turn_stop" -eq 1 ]]; then
@@ -1110,6 +1118,9 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     elif [[ "$settled" != "true" ]]; then
         LP_OUTCOME="unverifiable"
         LP_DETAIL="no result $LLM_PI_EXECUTABLE could report (exit $rc)"
+    elif [[ "$guard_unloaded" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="the guard did not load (it left no marker): what the endpoint asked for ran unguarded, and nothing shows what it was; never a verdict on the target"
     elif [[ "$shape" -eq 1 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="the endpoint rejected the request shape${status:+ (HTTP $status)}"

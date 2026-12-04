@@ -92,7 +92,7 @@ code-copilot-team/
 │   ├── test-cct-statefile.sh          64 state-file tests: modes, locks, killed and concurrent writers (#400)
 │   ├── test-llm-compat.sh             84 compatibility state, record, `cct llm compatibility` and doctor tests (#400)
 │   ├── test-llm-codex.sh              137 Codex on the catalog: `codex-code --llm`, stamps matched to Codex's sessions, `cct llm test --harness codex` (#400)
-│   ├── test-llm-pi.sh                 113 Pi on the catalog: `pi-code --llm` through a one-launch extension, stamps keyed by the launcher's session id, `cct llm test --harness pi` (#400)
+│   ├── test-llm-pi.sh                 123 Pi on the catalog: `pi-code --llm` through a one-launch extension, stamps keyed by the launcher's session id, `cct llm test --harness pi` (#400)
 │   ├── test-wiki-setup.sh             54 managed wiki-studio install tests (#384)
 │   ├── test-wiki-launcher.sh          24 provenance-bound wiki launcher + alias tests (#384)
 │   ├── test-wiki-schema.sh            20 schema reconciliation + fingerprint tests (needs the managed .venv; #384)
