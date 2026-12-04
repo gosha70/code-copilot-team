@@ -291,7 +291,10 @@ llm_launch() {
                 llm_cx_apply
                 exec "$CODEX_CMD" "${LLM_CX_ARGV[@]}" ${CX_ARGS[@]+"${CX_ARGS[@]}"}
             fi
-            lss_stamp_launch "$LLM_CX_HARNESS" "$id" "$LSS_RESUME_ID" "$LLM_CX_PROVIDER" || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
+            # An exec launch runs one session; an interactive one may hold more.
+            lss_stamp_launch "$LLM_CX_HARNESS" "$id" "$LSS_RESUME_ID" "$LLM_CX_PROVIDER" \
+                "$(if [[ "$CX_SUB" == exec ]]; then echo exec; else echo interactive; fi)" \
+                || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
             printf '[codex-code] launch %s: its session is matched to it at the next resume or `cct llm sessions --harness codex`\n' "$id" >&2 ;;
         exact)
             lss_promote "$LLM_CX_HARNESS" "$LSS_RESUME_ID" || true
@@ -307,14 +310,18 @@ llm_launch() {
 # default provider and model (S6's capture, section 5): refused before Codex
 # runs, with the way on (the owner's ruling of 2026-12-03).
 llm_refuse_unstamped() {  # <session-id>
-    local p b l target="<target>" uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    local p b l
     p=$(lss_codex_session_provider "$1") || return 0
     [[ "$p" == "$LLM_CX_PROVIDER_PREFIX"* ]] || return 0
-    b="${p#"$LLM_CX_PROVIDER_PREFIX"}"
-    if [[ "$b" =~ ^(.+)-$uuid$ ]]; then b="${BASH_REMATCH[1]}"; fi
-    if lc_validate "$(lc_catalog_path)" >/dev/null 2>&1 && l=$(lc_get "bindings.$b" llm); then target="$l@$b"; fi
-    llm_refuse "it was started on $p, a catalog target's provider, and has no stamp (its launch is not matched; cct llm sessions --harness codex lists it), so Codex would resume it on its own default provider and model" \
-        "Fork it onto its target: codex-code --llm $target fork $1"
+    if lc_validate "$(lc_catalog_path)" >/dev/null 2>&1 && b=$(lss_codex_provider_binding "$p") && l=$(lc_get "bindings.$b" llm); then
+        llm_refuse "it was started on $p, a catalog target's provider, and has no stamp (its launch is not matched; cct llm sessions --harness codex lists it), so Codex would resume it on its own default provider and model" \
+            "Fork it onto its target: codex-code --llm $l@$b fork $1"
+    fi
+    # A name no catalog binding has: the way on for a provider of the user's
+    # own too (the owner's ruling of 2026-12-04).
+    llm_refuse "it was started on $p, a provider id codex-code keeps for catalog targets, and has no stamp, so Codex would resume it on its own default provider and model" \
+        "Fork it onto a target: codex-code --llm <target> fork $1" \
+        "If $p is a provider of your own, resume it with plain codex: codex resume $1"
 }
 
 # FR-18 for a launch without --llm. A session resumed by its id keeps the

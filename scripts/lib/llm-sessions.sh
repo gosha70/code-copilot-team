@@ -129,6 +129,11 @@ lss_rules() {
             && [[ "$p" == "${LLM_CX_PROVIDER_PREFIX:-cct-}"* ]]; then
             LSS_REFUSAL="session $LSS_RESUME_ID was started on $p, a catalog target's provider, but its launch is not matched, so that target is unknown"
             LSS_REMEDY="Fork it onto $target: $fork --llm $target ($list lists the launches not matched)."
+            # A name no catalog binding has (the owner's ruling of 2026-12-04).
+            if ! lss_codex_provider_binding "$p" >/dev/null; then
+                LSS_REFUSAL="session $LSS_RESUME_ID was started on $p, a provider id codex-code keeps for catalog targets, and has no stamp, so its target is unknown"
+                LSS_REMEDY="$LSS_REMEDY"$'\n'"If $p is a provider of your own, resume the session with plain codex: codex resume $LSS_RESUME_ID."
+            fi
         fi
         return 3
     fi
@@ -272,15 +277,17 @@ LSS_LAUNCH_PREFIX="launch-"
 
 lss_codex_home() { printf '%s\n' "${CODEX_HOME:-$HOME/.codex}"; }
 
-# lss_stamp_launch <harness> <launch-id> [<forked-from>] [<codex-provider>]:
-# the stamp of a session the harness will name, under the launch's own id,
-# with the provider id a Codex launch named (above). 1 with LSS_ERR.
+# lss_stamp_launch <harness> <launch-id> [<forked-from>] [<codex-provider>]
+# [<codex-launch>]: the stamp of a session the harness will name, under the
+# launch's own id, with the provider id a Codex launch named and whether it
+# runs `exec` (one session) or is interactive (above). 1 with LSS_ERR.
 lss_stamp_launch() {
     local json
     LSS_ERR=""
     if ! json=$(_lss_stamp_json "$1" "$2" attempted "${3:-}"); then LSS_ERR="$json"; return 1; fi
-    json=$(jq -c --arg l "$2" --arg cp "${4:-}" '.session_id = null | .launch_id = $l
-        | if $cp == "" then . else .codex_provider = $cp end' <<< "$json")
+    json=$(jq -c --arg l "$2" --arg cp "${4:-}" --arg cl "${5:-}" '.session_id = null | .launch_id = $l
+        | if $cp == "" then . else .codex_provider = $cp end
+        | if $cl == "" then . else .codex_launch = $cl end' <<< "$json")
     sf_dir "$(lss_dir "$1")" || { LSS_ERR="$SF_ERR"; return 1; }
     sf_write "$(lss_path "$1" "$LSS_LAUNCH_PREFIX$2")" "$json" || { LSS_ERR="$SF_ERR"; return 1; }
 }
@@ -288,8 +295,9 @@ lss_stamp_launch() {
 # _lss_codex_sessions <ranges>: one JSON object for each session file of
 # Codex in a day folder within one of the ranges, lines of "<from> <to>"
 # (YYYYMMDD, both included): {start (UTC, to the second), id, provider,
-# cwd}. Only a file's first record is read, by bash itself, so no awk's
-# dialect matters; a first line Codex is still writing is skipped.
+# cwd, forked (the source a fork names, or "")}. Only a file's first record
+# is read, by bash itself, so no awk's dialect matters; a first line Codex
+# is still writing is skipped.
 _lss_codex_sessions() {
     local ranges="$1" root d day from to hit f line
     root="$(lss_codex_home)/sessions"
@@ -311,7 +319,8 @@ _lss_codex_sessions() {
         done
     done | jq -Rc 'fromjson? | select(type == "object" and .type == "session_meta") | .payload
         | {start: ((.timestamp // "") | tostring | .[0:19]), id: (.id // "" | tostring),
-           provider: (.model_provider // "" | tostring), cwd: (.cwd // "" | tostring)}' 2>/dev/null
+           provider: (.model_provider // "" | tostring), cwd: (.cwd // "" | tostring),
+           forked: (.forked_from_id // "" | tostring)}' 2>/dev/null
 }
 
 # _lss_codex_file <session-id>: Codex's session file for that id.
@@ -330,6 +339,18 @@ lss_codex_session_provider() {
     f=$(_lss_codex_file "$1") || return 1
     IFS= read -r line < "$f" || [[ -n "$line" ]] || return 1
     jq -Rr 'fromjson? | select(type == "object" and .type == "session_meta") | .payload.model_provider // empty | strings' <<< "$line" 2>/dev/null | grep . || return 1
+}
+
+# lss_codex_provider_binding <provider-id>: the codex binding a launcher's
+# provider id names, cct-<binding> or cct-<binding>-<launch id>, in the
+# catalog last parsed, or rc 1 (another name, or no such binding).
+lss_codex_provider_binding() {
+    local b="${1#"${LLM_CX_PROVIDER_PREFIX:-cct-}"}"
+    local suffix='-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    [[ "$b" != "$1" ]] || return 1
+    if [[ "$b" =~ $suffix ]]; then b="${b%"${BASH_REMATCH[0]}"}"; fi
+    [[ "$(lc_get "bindings.$b" harness 2>/dev/null)" == "${LLM_CX_HARNESS:-codex}" ]] || return 1
+    printf '%s\n' "$b"
 }
 
 # lss_codex_effective_model <session-id> [<forked-from>]: the model of the
@@ -361,13 +382,24 @@ _lss_claim_update() {  # an sf_update command: <stamp>; nothing replaced
     printf '%s' "$1"
 }
 
+_lss_claimed_update() {  # an sf_update command: <session id>, a launch's stamp on stdin
+    local cur
+    cur=$(cat)
+    if [[ -z "$cur" ]]; then printf 'the launch stamp went missing'; return 1; fi
+    jq -c --arg s "$1" '.claimed_sessions = (((.claimed_sessions // []) + [$s]) | unique)' <<< "$cur"
+}
+
 # lss_codex_match: match the stamps still under a launch id to the sessions
 # they started, as above: each claimed session's stamp is written under its
-# id, and promoted when its file holds a reply, and the launch's stamp
-# removed. LSS_AMBIGUOUS lists the launch ids whose candidates were
-# ambiguous.
+# id, and promoted when its file holds a reply. Every session recorded under
+# a launch's own provider id is that launch's, its fork link read from the
+# session's own record; an interactive launch's stamp stays, listing what it
+# claimed, so later conversations are claimed too, while an `exec` launch,
+# which runs one session, and a launch stamped before are removed once
+# their claim is written (the owner's ruling of 2026-12-04). LSS_AMBIGUOUS
+# lists the launch ids whose candidates were ambiguous.
 lss_codex_match() {
-    local h="${LLM_CX_HARNESS:-codex}" dir f stamps ranges sessions claims kind lid sid file stamp json model
+    local h="${LLM_CX_HARNESS:-codex}" dir f stamps ranges sessions claims kind lid sid file forked settle how stamp json model settled=""
     LSS_AMBIGUOUS=""
     dir=$(lss_dir "$h")
     set -- "$dir/$LSS_LAUNCH_PREFIX"*.json
@@ -375,7 +407,7 @@ lss_codex_match() {
     stamps=$(for f in "$dir"/*.json; do
                  sf_read "$f" 2>/dev/null | jq -c --arg f "$f" 'select(type == "object")
                      | {file: $f, lid: (.launch_id // null), sid: (.session_id // null), binding: (.binding // ""),
-                        cp: (.codex_provider // null), project: (.project // ""),
+                        cp: (.codex_provider // null), cl: (.codex_launch // null), project: (.project // ""),
                         created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
              done | jq -sc .)
     # The day folders each launch still unmatched can find its session in,
@@ -399,29 +431,39 @@ lss_codex_match() {
         | [$st[] | select(.sid == null and .lid != null) as $l
             | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created]
                | min // "9999") as $next
-            | {lid: $l.lid, file: $l.file,
+            | {lid: $l.lid, file: $l.file, own: ($l.cp != null),
+               settle: ($l.cp == null or $l.cl == "exec"),
                cands: [$se[] | select(.cwd == $l.project
                                       and (if $l.cp != null then .provider == $l.cp
                                            else .provider == ($pre + $l.binding)
                                                 and .start >= $l.created and .start < $next end))
-                             | .id as $i | select(any($taken[]; . == $i) | not) | $i] | unique}] as $launches
-        | (reduce ($launches[] | .cands[]) as $c ({}; .[$c] += 1)) as $claimants
+                             | select(.id as $i | any($taken[]; . == $i) | not)
+                             | {id, forked: (if .forked == "" then "-" else .forked end)}] | unique_by(.id)}] as $launches
+        | (reduce ($launches[] | select(.own | not) | .cands[].id) as $c ({}; .[$c] += 1)) as $claimants
         | $launches[]
-        | if (.cands | length) == 1 and $claimants[.cands[0]] == 1 then ["claim", .lid, .cands[0], .file]
+        | (if .settle then "1" else "0" end) as $settle
+        | if .own then (.file as $f | .lid as $lid | .cands[] | ["claim", $lid, .id, $f, .forked, $settle, "own"])
+          elif (.cands | length) == 1 and $claimants[.cands[0].id] == 1 then ["claim", .lid, .cands[0].id, .file, "-", $settle, "time"]
           elif (.cands | length) == 0 then empty
-          else ["ambiguous", .lid, "", .file] end
+          else ["ambiguous", .lid, "-", .file, "-", "-", "-"] end
         | @tsv')
-    while IFS=$'\t' read -r kind lid sid file; do
+    # Every field is non-empty ("-" for none): read collapses empty ones.
+    while IFS=$'\t' read -r kind lid sid file forked settle how; do
         [[ -n "$kind" ]] || continue
         if [[ "$kind" == ambiguous ]]; then LSS_AMBIGUOUS="${LSS_AMBIGUOUS:+$LSS_AMBIGUOUS }$lid"; continue; fi
         [[ "$sid" =~ $LSS_UUID_RE ]] || continue
         stamp=$(sf_read "$file" 2>/dev/null) || continue
+        if [[ "$how" == own ]]; then
+            stamp=$(jq -c --arg f "$forked" '.forked_from = (if $f == "-" then null else $f end)' <<< "$stamp") || continue
+        fi
         model=$(lss_codex_effective_model "$sid" "$(jq -r '.forked_from // ""' <<< "$stamp")") || model=""
-        json=$(jq -c --arg s "$sid" --arg m "$model" --arg t "$(lss_now)" '.session_id = $s
+        json=$(jq -c --arg s "$sid" --arg m "$model" --arg t "$(lss_now)" '.session_id = $s | del(.claimed_sessions)
             | if $m == "" then . else .status = "established" | .effective_model = $m | .established_at = $t end' <<< "$stamp") || continue
         sf_update "$(lss_path "$h" "$sid")" _lss_claim_update "$json" || continue
-        rm -f "$file"
+        if [[ "$settle" == 1 ]]; then settled="${settled}${file}"$'\n'
+        else sf_update "$file" _lss_claimed_update "$sid" || true; fi
     done <<< "$claims"
+    while IFS= read -r f; do [[ -n "$f" ]] && rm -f "$f"; done <<< "$(printf '%s' "$settled" | sort -u)"
     return 0
 }
 
