@@ -438,6 +438,31 @@ run launcher "$OH" -- --llm pm@cx --allow-unverified exec --json "elsewhere"
     codex "${OV[@]}" exec --json "another project" < /dev/null > /dev/null 2>&1 )
 run cct "$OH" -- llm sessions --harness codex --json
 assert_eq "matching: a session of another project never fits a launch" "1|0" "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
+# Launches in sequence (#560's review, at ee52d51): six launches a few
+# seconds apart, each session starting in the second its launch was
+# stamped, as Codex starts one at once. A window that took in the next
+# stamp's second gave each session two launches, and none was claimed. One
+# real launch gives the stamp; its copies carry the review's six times.
+SQ=$(home sequence "$GW_PORT")
+run launcher "$SQ" -- --llm pm@cx --allow-unverified exec --json "sequence"
+SQD="$SQ/.cct/llm-sessions/codex"
+SQ_STAMP=$(cat "$(ls "$SQD"/launch-*.json | head -1)")
+rm -f "$SQD"/launch-*.json
+find "$SQ/.codex/sessions" -name 'rollout-*.jsonl' -exec rm -f {} +
+mkdir -p "$SQ/.codex/sessions/2026/11/30"
+i=0
+for t in "21 21.300" "24 24.900" "28 28.500" "31 32.100" "35 35.900" "39 39.500"; do
+    i=$((i + 1)); read -r st ss <<< "$t"
+    jq -c --arg l "10000000-0000-4000-8000-00000000000$i" --arg c "2026-11-30T12:00:${st}Z" \
+        '.launch_id = $l | .created_at = $c' <<< "$SQ_STAMP" > "$SQD/launch-10000000-0000-4000-8000-00000000000$i.json"
+    jq -nc --arg id "00000000-0000-4000-8000-00000000000$i" --arg ts "2026-11-30T12:00:${ss}Z" --arg cwd "$PROJ" \
+        '{timestamp: $ts, type: "session_meta", payload: {id: $id, timestamp: $ts, cwd: $cwd, model_provider: "cct-cx"}}' \
+        > "$SQ/.codex/sessions/2026/11/30/rollout-2026-11-30T12-00-$st-00000000-0000-4000-8000-00000000000$i.jsonl"
+done
+run cct "$SQ" -- llm sessions --harness codex --json
+assert_eq "matching: launches in sequence each claim their own session, one starting in the next launch's second being that launch's" \
+    "21=1 24=2 28=3 31=4 35=5 39=6|0" \
+    "$(jq -r '"\([.sessions[] | "\(.created_at[17:19])=\(.session_id[-1:])"] | sort | join(" "))|\(.unmatched_launches | length)"' <<< "$OUT")"
 
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="

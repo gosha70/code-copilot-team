@@ -249,10 +249,13 @@ lss_effective_model() {
 # working directory and the start time, and is re-keyed to Codex's id: the
 # stamp <id>.json, promoted when the file holds a reply. A launch's
 # candidates are the sessions of its provider and project that started from
-# its stamp to the next stamp of the same binding and project, both ends
-# included, to the second. It claims one only when that session is its one
-# candidate and it is that session's one claimant, so two launches never
-# claim one session, and an ambiguous match claims nothing.
+# its stamp's second up to the next stamp's of the same binding and project,
+# which is that next launch's: Codex starts a session in the second its
+# launch is stamped, so a window ending on that second too gave such a
+# session two launches and neither claimed it (#560's review). It claims
+# one only when that session is its one candidate and it is that session's
+# one claimant, so two launches never claim one session, and an ambiguous
+# match claims nothing.
 
 LSS_LAUNCH_PREFIX="launch-"
 
@@ -373,7 +376,7 @@ lss_codex_match() {
                | min // "9999") as $next
             | {lid: $l.lid, file: $l.file,
                cands: [$se[] | select(.provider == ($pre + $l.binding) and .cwd == $l.project
-                                      and .start >= $l.created and .start <= $next)
+                                      and .start >= $l.created and .start < $next)
                              | .id as $i | select(any($taken[]; . == $i) | not) | $i] | unique}] as $launches
         | (reduce ($launches[] | .cands[]) as $c ({}; .[$c] += 1)) as $claimants
         | $launches[]
