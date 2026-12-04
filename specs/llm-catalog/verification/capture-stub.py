@@ -95,6 +95,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def do_GET(self):
+        self._raw = b""
         if self.path.rstrip("/").endswith("/models"):
             self._record("models", {})
             self._send(200, {"object": "list", "data": [{"id": "capture-model", "object": "model"}]})

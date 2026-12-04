@@ -52,6 +52,7 @@ for, so nothing left the machine; the only credentials are planted sentinels.
 - <A> received no model request
 - <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
 - <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
+- the session ended with: API Error: Token exchange failed with status 404: {"error":"not found"}
 
 ## 8. `apibase-bearer` (bearer)
 
@@ -77,6 +78,7 @@ for, so nothing left the machine; the only credentials are planted sentinels.
 - <A> received no model request
 - the refusing proxy was asked for: `api.anthropic.com:443`
 - <B> received nothing
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
 
 ## 12. `apibase-managed` (managed)
 
@@ -84,6 +86,7 @@ for, so nothing left the machine; the only credentials are planted sentinels.
 - <A> received no model request
 - the refusing proxy was asked for: `api.anthropic.com:443`
 - <B> received nothing
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
 
 ## 13. `identity-bearer` (bearer)
 
@@ -127,6 +130,7 @@ for, so nothing left the machine; the only credentials are planted sentinels.
 - <A> received no model request
 - <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
 - <B> received: POST /v1/oauth/token | body sentinels ['capture-identity-token']
+- the session ended with: API Error: Token exchange failed with status 404: {"error":"not found"}
 
 ## 20. `profile-placeholder` (placeholder)
 
@@ -158,12 +162,51 @@ for, so nothing left the machine; the only credentials are planted sentinels.
 - <A> received no model request
 - the refusing proxy was asked for: `api.anthropic.com:443`
 - <B> received nothing
+- the session ended with: API Error: Failed to reach token endpoint https://api.anthropic.com/v1/oauth/token: Error [ERR_PROXY_TUNNEL]: Proxy refused to open a tunnel: 403 Forbidden
 
-## 25. `identity-managed-notoken` (managed)
+## 25. `managed-nologin` (managed)
 
 - exit 1
 - <A> received no model request
 - <B> received nothing
+- the session ended with: Not logged in · Please run /login
+
+## 26. `identity-managed-notoken` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+- the session ended with: API Error: oidc_federation config requires an identity token (set authentication.identity_token, ANTHROPIC_IDENTITY_TOKEN_FILE, or ANTHROPIC_IDENTITY_TOKEN)
+
+## 27. `identity-managed-stored-login` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+- the session ended with: API Error: oidc_federation config requires an identity token (set authentication.identity_token, ANTHROPIC_IDENTITY_TOKEN_FILE, or ANTHROPIC_IDENTITY_TOKEN)
+
+## 28. `identity-managed-stored-login-pair` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+- the session ended with: API Error: oidc_federation config requires an identity token (set authentication.identity_token, ANTHROPIC_IDENTITY_TOKEN_FILE, or ANTHROPIC_IDENTITY_TOKEN)
+
+## 29. `identity-managed-stored-login-rule` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
+
+## 30. `identity-managed-stored-login-org` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
 
 ## Decisions
 
@@ -200,12 +243,16 @@ Batch 2 (account, organization and identity):
   `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_SCOPE`) and `CLAUDE_CODE_FEDERATION_CACHE_DIR`
   did nothing to an api launch (runs 13 to 16, 21 and 23): with a bearer token, an api key, the placeholder token
   and a stored login present, <A> got one request for the selected model with the launch's own credential and
-  the same headers as the baseline, no identity value reached it, no token exchange was made anywhere and
-  nothing was cached. The identity token they need is one the launch removes (`ANTHROPIC_IDENTITY_TOKEN`,
-  `ANTHROPIC_IDENTITY_TOKEN_FILE`). On a managed launch they configure the user's own login: with a token file
-  the session went for `api.anthropic.com:443` and nothing else, <A> and <B> untouched (run 24); without one it
-  ended before contacting anything (run 25). A managed launch removes `ANTHROPIC_BASE_URL`, which they would
-  otherwise take as their endpoint. They stay.
+  the same headers as the baseline, no identity value reached it and no token exchange was made anywhere.
+  Nothing was written to the federation cache directory in run 15, the one that named it. The identity token
+  they need is one the launch removes (`ANTHROPIC_IDENTITY_TOKEN`, `ANTHROPIC_IDENTITY_TOKEN_FILE`).
+- On a managed launch they are one of Claude Code's own sign-in forms, and they come before a stored login. With
+  a token file the session's first connection was for `api.anthropic.com:443`, <A> and <B> untouched (run 24);
+  the run ends when the proxy refuses it, so the managed evidence covers that connection only. With no token and
+  no stored login, the proxy was asked for nothing, as in a session with no sign-in at all (runs 25 and 26).
+  With a stored login, `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` together took over from it:
+  the session contacted nothing and asked for an identity token (runs 27 and 28). Either one alone left the
+  stored login's session as it was (runs 29 and 30). They stay, as `ANTHROPIC_PROFILE` does.
 - `ANTHROPIC_CONFIG_DIR` names the store whose `active_config` file selects a profile when `ANTHROPIC_PROFILE`
   is not set. On an api launch that did nothing, with every credential the launch can set (runs 17, 18 and 22).
   On a managed launch the active profile decided the session and sent its token exchange to the profile's

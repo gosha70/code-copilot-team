@@ -1087,8 +1087,10 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
   `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`,
   `ANTHROPIC_SCOPE` and `CLAUDE_CODE_FEDERATION_CACHE_DIR` reached nothing
-  on an api launch and set up the user's own login on a managed one, and
-  are kept.
+  on an api launch and are kept; on a managed one they are one of Claude
+  Code's own sign-in forms and come before a stored login (the rule ID and
+  organization ID together are enough), so they are kept as
+  `ANTHROPIC_PROFILE` is (review of #564).
 
 ## Constraints / What NOT to Build
 

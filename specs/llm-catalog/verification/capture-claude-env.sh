@@ -156,7 +156,15 @@ printf '{"claudeAiOauth":{"accessToken":"capture-stored-login","refreshToken":"c
 run identity-stored-login bearer "${IDENT[@]}" ANTHROPIC_CONFIG_DIR=@CFG -- "${ASK[@]}"
 rm -f "$H/.claude/.credentials.json"
 run identity-managed managed "${IDENT[@]}" ANTHROPIC_IDENTITY_TOKEN_FILE=@IDFILE CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE -- "${ASK[@]}"
-run identity-managed-notoken managed "${IDENT[@]}" -- "${ASK[@]}"
+run managed-nologin managed CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+run identity-managed-notoken managed "${IDENT[@]}" CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+printf '{"claudeAiOauth":{"accessToken":"capture-stored-login","refreshToken":"capture-stored-login","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}
+'   > "$H/.claude/.credentials.json"
+run identity-managed-stored-login managed "${IDENT[@]}" CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+run identity-managed-stored-login-pair managed ANTHROPIC_FEDERATION_RULE_ID=capture-rule ANTHROPIC_ORGANIZATION_ID=capture-org CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+run identity-managed-stored-login-rule managed ANTHROPIC_FEDERATION_RULE_ID=capture-rule CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+run identity-managed-stored-login-org managed ANTHROPIC_ORGANIZATION_ID=capture-org CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+rm -f "$H/.claude/.credentials.json"
 rm -f "$W/cfg/active_config"
 
 python3 - "$W/runs" "$RECORD" "$VERSION" "$PA" "$PB" <<'PY'
@@ -178,6 +186,14 @@ def messages(label):
 def proxied(label):
     path = os.path.join(runs, f"{label}.P")
     return sorted({json.loads(l)["target"] for l in open(path, encoding="utf-8") if l.strip()})
+
+
+def result(label):
+    try:
+        with open(os.path.join(runs, f"{label}.out"), encoding="utf-8") as fp:
+            return str(json.load(fp).get("result") or "")
+    except (OSError, ValueError):
+        return ""
 
 
 def exchanges(label, side):
@@ -226,6 +242,8 @@ for n, (label, shape) in enumerate(order, 1):
             lines.append(f"- <B> received: {h['method']} {h['path']}{body}")
     else:
         lines.append("- <B> received nothing")
+    if shape == "managed" and result(label):
+        lines.append("- the session ended with: " + result(label).splitlines()[0])
     cached = [l.strip() for l in open(os.path.join(runs, f"{label}.cache"), encoding="utf-8") if l.strip()]
     if cached:
         lines.append("- files written to the federation cache directory: " + ", ".join(f"`{c}`" for c in cached))
@@ -276,14 +294,21 @@ for label in ("identity-bearer", "identity-apikey", "identity-cache-bearer", "or
         seen = set(m[0]["body_marked"]) | {v for h in m[0]["marked"].values() for v in IDENTITY_VALUES if v in h}
         need(not (seen & IDENTITY_VALUES), f"{label}: no identity value reached <A>")
         names = lambda hit: sorted(set(hit["header_names"]) - {"authorization", "x-api-key"})
-        need(names(m[0]) == names(base[0]), f"{label}: the request carried the headers the baseline's did")
-    need(not hits(label, "B") and not exchanges(label, "A") and not cached(label),
-         f"{label}: nothing at <B>, no token exchange, nothing cached")
+        need(bool(base) and names(m[0]) == names(base[0]), f"{label}: the request carried the headers the baseline's did")
+    need(not hits(label, "B") and not exchanges(label, "A"), f"{label}: nothing at <B>, no token exchange")
+need(not cached("identity-cache-bearer"), "identity-cache-bearer: nothing written to the federation cache directory")
 need(len(exchanges("configdir-managed", "B")) >= 1, "configdir-managed: <B>, the active profile's base_url, received a token exchange")
 need(not hits("identity-managed", "B") and not hits("identity-managed", "A") and proxied("identity-managed") == ["api.anthropic.com:443"],
      "identity-managed: the session was heading for api.anthropic.com only; <A> and <B> got nothing")
-need(not hits("identity-managed-notoken", "B") and not hits("identity-managed-notoken", "A") and not proxied("identity-managed-notoken"),
-     "identity-managed-notoken: it ended before contacting anything")
+need(not hits("identity-managed-notoken", "A") and not hits("identity-managed-notoken", "B")
+     and proxied("identity-managed-notoken") == proxied("managed-nologin"),
+     "identity-managed-notoken: the proxy was asked for the same hosts as with no sign-in at all; <A> and <B> got nothing")
+for label in ("identity-managed-stored-login", "identity-managed-stored-login-pair"):
+    need(not hits(label, "A") and not hits(label, "B") and not proxied(label) and "requires an identity token" in result(label),
+         f"{label}: the settings took over from the stored login, which then asked for an identity token")
+for label in ("identity-managed-stored-login-rule", "identity-managed-stored-login-org"):
+    need(bool(proxied("managed-baseline")) and proxied(label) == proxied("managed-baseline"),
+         f"{label}: the stored login's session was heading for the same hosts as without the variable")
 
 if failed:
     for text in failed:
@@ -326,12 +351,16 @@ lines += [
     "  `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_SCOPE`) and `CLAUDE_CODE_FEDERATION_CACHE_DIR`",
     "  did nothing to an api launch (runs 13 to 16, 21 and 23): with a bearer token, an api key, the placeholder token",
     "  and a stored login present, <A> got one request for the selected model with the launch's own credential and",
-    "  the same headers as the baseline, no identity value reached it, no token exchange was made anywhere and",
-    "  nothing was cached. The identity token they need is one the launch removes (`ANTHROPIC_IDENTITY_TOKEN`,",
-    "  `ANTHROPIC_IDENTITY_TOKEN_FILE`). On a managed launch they configure the user's own login: with a token file",
-    "  the session went for `api.anthropic.com:443` and nothing else, <A> and <B> untouched (run 24); without one it",
-    "  ended before contacting anything (run 25). A managed launch removes `ANTHROPIC_BASE_URL`, which they would",
-    "  otherwise take as their endpoint. They stay.",
+    "  the same headers as the baseline, no identity value reached it and no token exchange was made anywhere.",
+    "  Nothing was written to the federation cache directory in run 15, the one that named it. The identity token",
+    "  they need is one the launch removes (`ANTHROPIC_IDENTITY_TOKEN`, `ANTHROPIC_IDENTITY_TOKEN_FILE`).",
+    "- On a managed launch they are one of Claude Code's own sign-in forms, and they come before a stored login. With",
+    "  a token file the session's first connection was for `api.anthropic.com:443`, <A> and <B> untouched (run 24);",
+    "  the run ends when the proxy refuses it, so the managed evidence covers that connection only. With no token and",
+    "  no stored login, the proxy was asked for nothing, as in a session with no sign-in at all (runs 25 and 26).",
+    "  With a stored login, `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` together took over from it:",
+    "  the session contacted nothing and asked for an identity token (runs 27 and 28). Either one alone left the",
+    "  stored login's session as it was (runs 29 and 30). They stay, as `ANTHROPIC_PROFILE` does.",
     "- `ANTHROPIC_CONFIG_DIR` names the store whose `active_config` file selects a profile when `ANTHROPIC_PROFILE`",
     "  is not set. On an api launch that did nothing, with every credential the launch can set (runs 17, 18 and 22).",
     "  On a managed launch the active profile decided the session and sent its token exchange to the profile's",
