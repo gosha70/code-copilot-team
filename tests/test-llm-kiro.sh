@@ -232,19 +232,39 @@ run cct "$AH" -- llm sessions --harness kiro --json
 AMB="$OUT"
 assert_eq "ambiguous: a launch two sessions fit claims neither, and is listed as ambiguous" "0|1|true" \
     "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)|\(.unmatched_launches[0].ambiguous)"' <<< "$AMB")"
-# One session two launches fit: a launch that saved none, then another of
-# the same target whose session Kiro started in the second of its stamp (set
-# here, so the run does not depend on how fast the mock starts). Neither
-# claims it.
+# A session in the second of the next launch's stamp is that launch's
+# (#560's review; Kiro's window is Codex's): a launch that saved none, then
+# another of the same target whose session Kiro started in the second of its
+# stamp. The times are set here, so the run does not depend on how fast the
+# launcher or the mock is.
 BH=$(home both)
 run launcher "$BH" -- --llm ks --allow-unverified
 run launcher "$BH" -- --llm ks --allow-unverified --no-interactive "only"
-B_AT=$(for f in "$BH/.cct/llm-sessions/kiro/"launch-*.json; do jq -r .created_at "$f"; done | sort | tail -1)
+B_STAMPS=$(for f in "$BH/.cct/llm-sessions/kiro/"launch-*.json; do printf '%s %s\n' "$(jq -r .created_at "$f")" "$f"; done | sort | cut -d' ' -f2-)
+B_T=(2026-11-30T12:00:21Z 2026-11-30T12:00:24Z); i=0
+while IFS= read -r f; do
+    jq -c --arg t "${B_T[$i]}" '.created_at = $t' "$f" > "$TMP/both.json"; cat "$TMP/both.json" > "$f"; i=$((i + 1))
+done <<< "$B_STAMPS"
 B_SESSION=$(kr_session "$BH")
-jq --arg t "${B_AT:0:19}.000000Z" '.created_at = $t' "$BH/.kiro/sessions/cli/$B_SESSION.json" > "$TMP/both.json"
-mv "$TMP/both.json" "$BH/.kiro/sessions/cli/$B_SESSION.json"
-run cct "$BH" -- llm sessions --harness kiro
-assert_contains "ambiguous: one session two launches fit is claimed by neither, and the text says so" "$OUT" \
+jq '.created_at = "2026-11-30T12:00:24.500000Z"' "$BH/.kiro/sessions/cli/$B_SESSION.json" > "$TMP/both.json"
+cat "$TMP/both.json" > "$BH/.kiro/sessions/cli/$B_SESSION.json"
+run cct "$BH" -- llm sessions --harness kiro --json
+assert_eq "matching: a session started in the second of the next launch's stamp is that launch's; the earlier launch, which saved none, stays unmatched" \
+    "$B_SESSION|24|1|false" \
+    "$(jq -r '"\(.sessions[0].session_id)|\(.sessions[0].created_at[17:19])|\(.unmatched_launches | length)|\(.unmatched_launches[0].ambiguous)"' <<< "$OUT")"
+# One session two launches fit: two launches stamped in one second, and a
+# session of that second. Neither claims it.
+SH=$(home same)
+run launcher "$SH" -- --llm ks --allow-unverified
+run launcher "$SH" -- --llm ks --allow-unverified --no-interactive "only"
+for f in "$SH/.cct/llm-sessions/kiro/"launch-*.json; do
+    jq -c '.created_at = "2026-11-30T12:00:24Z"' "$f" > "$TMP/same.json"; cat "$TMP/same.json" > "$f"
+done
+S_SESSION=$(kr_session "$SH")
+jq '.created_at = "2026-11-30T12:00:24.500000Z"' "$SH/.kiro/sessions/cli/$S_SESSION.json" > "$TMP/same.json"
+cat "$TMP/same.json" > "$SH/.kiro/sessions/cli/$S_SESSION.json"
+run cct "$SH" -- llm sessions --harness kiro
+assert_contains "ambiguous: one session two launches stamped in one second fit is claimed by neither, and the text says so" "$OUT" \
     "more than one Kiro session fits it, or its session fits another launch as well, so none is claimed"
 
 # A session on Kiro's v3 engine (kiro-cli 3.8's interactive default): Kiro

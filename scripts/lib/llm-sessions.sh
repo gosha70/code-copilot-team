@@ -465,9 +465,10 @@ lss_pi_effective_model() {
 # (createdAt, UTC) and the model the session is set to now (modelId: v3
 # keeps no model per turn), beside messages.jsonl. A launch's candidates
 # are its project's sessions whose model is the binding's (a v2 session's
-# first turn's, a v3 session's own) and that started from its stamp to the
-# next stamp of the same binding and project, both ends included, to the
-# second; it claims one only when that session is its one candidate and it
+# first turn's, a v3 session's own) and that started from its stamp's second
+# up to the next stamp's of the same binding and project, which is that next
+# launch's, as for Codex (#560's review); it claims one only when that
+# session is its one candidate and it
 # is that session's one claimant. The session is established once its
 # messages hold a reply, with the model of its last turn as Kiro records it
 # (v3: the model the session is set to): the one it was set to, never the
@@ -562,7 +563,7 @@ lss_kiro_match() {
                | min // "9999") as $next
             | {lid: $l.lid, file: $l.file,
                cands: [$se[] | select(.model == $l.model and .cwd == $l.project
-                                      and .start >= $l.created and .start <= $next)
+                                      and .start >= $l.created and .start < $next)
                              | .id as $i | select(any($taken[]; . == $i) | not) | $i] | unique}] as $launches
         | (reduce ($launches[] | .cands[]) as $c ({}; .[$c] += 1)) as $claimants
         | $launches[]
