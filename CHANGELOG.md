@@ -69,6 +69,35 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   for that run, as in a launch. Pi records only the model it was set to,
   so `model_identity` is not applicable to it. Part of #400.
 
+- **Kiro takes `--llm`.** `kiro-code`, installed by
+  `./scripts/setup.sh --kiro`, runs `kiro-cli` with your arguments,
+  unchanged, and with `--llm <target>` runs a Kiro session on a catalog
+  target. Kiro serves its own models under its own login, so a `kiro`
+  binding names a `managed` provider's model, one of the ids `kiro-cli chat
+  --list-models` lists, and the launch passes `chat --model <model>` ahead
+  of your arguments, and nothing else: no variable is set or removed and
+  nothing is written to Kiro's settings. `cct harness explain kiro --llm
+  <target>` prints it. A binding with an endpoint is `unsupported`. A launch
+  is refused before Kiro runs when the target has not passed a test (unless
+  `--allow-unverified`), for `--model`, when Kiro would pick the session
+  (`-r`, the resume picker), and for anything that starts no session or
+  none on this machine (another subcommand, the session and model lists,
+  `--cloud`). Kiro names its sessions itself, so a launch is stamped under a
+  launch id and matched to the session Kiro started, on its v2 or v3
+  engine, by its directory, start time and model, at the next resume or
+  `cct llm sessions --harness kiro`; two sessions that fit one launch are
+  never guessed between. A
+  session resumed by its id (`kiro-code --resume-id <id>`) is put back on
+  its target, with that target's `--model`. `cct llm test <target> --harness
+  kiro` runs `kiro-cli chat --no-interactive` on the canary, with a guard
+  agent whose preToolUse hook blocks every other tool call and stops Kiro
+  after four; it sends real prompts to Kiro's service under your login, and
+  says so; without a login it stops before anything is sent, and decides
+  nothing. Headless Kiro shows neither the model it served nor a stream, so
+  those two capabilities are not applicable to it. Kiro is a column of the
+  feature catalogue now: every feature but the LLM catalog is `unsupported`
+  on it, or `n/a` where the feature runs outside any adapter. Part of #400.
+
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
   how many gaps it measured and skipped, for a missing timestamp and for a
@@ -213,15 +242,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Changed
 
-- **The LLM rule table is version 4: test your targets again.** The table's
+- **The LLM rule table is version 5: test your targets again.** The table's
   `codex` row no longer requires `model_identity` or `limit_controls`, which
   Codex cannot show, its `pi` row no longer requires `model_identity`, which
-  Pi cannot show, and a changed table changes its version (FR-14), which is
-  one for the whole table. So every target whose test passed under version
-  2 reads `unverified`, Claude Code's included although its row did not
-  change, until `cct llm test <target>` passes again; until then its
-  launch, and the resume of a session started on it, needs
-  `--allow-unverified`. Part of #400.
+  Pi cannot show, its `kiro` row no longer requires `model_identity` or
+  `streaming`, which headless Kiro cannot show, and a changed table changes
+  its version (FR-14), which is one for the whole table. So every target
+  whose test passed under version 2 reads `unverified`, Claude Code's
+  included although its row did not change, until `cct llm test <target>`
+  passes again; until then its launch, and the resume of a session started
+  on it, needs `--allow-unverified`. Part of #400.
 - **`session-analytics export` applies each project's current settings.** A
   project opted out (`ingest: "off"`) or tightened to a stricter redaction
   mode after its sessions were ingested was exported as stored, planted

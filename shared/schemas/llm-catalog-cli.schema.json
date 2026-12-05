@@ -338,7 +338,7 @@
             "required": ["session_id", "harness", "target", "llm", "binding", "requested_model", "effective_model", "status", "project", "forked_from", "created_at", "refreshed_at", "established_at", "resume"],
             "additionalProperties": false,
             "properties": {
-              "session_id": {"type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
+              "session_id": {"type": "string", "description": "a UUID; a Kiro v3 session's is sess_<uuid>", "pattern": "^(sess_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
               "harness": {"enum": ["claude-code", "codex", "pi", "kiro"]},
               "target": {"type": "string"},
               "llm": {"$ref": "#/$defs/id"},

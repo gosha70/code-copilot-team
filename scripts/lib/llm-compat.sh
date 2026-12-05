@@ -104,6 +104,7 @@ lcm_harness_version() {
         "${LLM_CC_HARNESS:-claude-code}") exe="${LLM_CC_EXECUTABLE:-claude}" ;;
         "${LLM_CX_HARNESS:-codex}") exe="${LLM_CX_EXECUTABLE:-codex}" ;;
         "${LLM_PI_HARNESS:-pi}") exe="${LLM_PI_EXECUTABLE:-pi}" ;;
+        "${LLM_KR_HARNESS:-kiro}") exe="${LLM_KR_EXECUTABLE:-kiro-cli}" ;;
         *) return 1 ;;
     esac
     LCM_EXE="$exe"

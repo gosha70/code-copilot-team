@@ -41,8 +41,8 @@
 # does). Test seam: CCT_LLM_PROBE_CMD replaces the harness executable; it
 # receives the same environment and arguments.
 #
-# Codex and Pi have branches of their own (below, _lp_probe_codex and
-# _lp_probe_pi).
+# Codex, Pi and Kiro have branches of their own (below, _lp_probe_codex,
+# _lp_probe_pi and _lp_probe_kiro).
 #
 # Needs llm-catalog.sh, llm-adapters/claude-code.sh (and
 # llm-adapters/codex.sh and llm-adapters/pi.sh for Codex and Pi),
@@ -289,6 +289,10 @@ lp_probe() {
     fi
     if [[ "$h" == "${LLM_PI_HARNESS:-pi}" ]]; then
         _lp_probe_pi "$h" "$target"
+        return $?
+    fi
+    if [[ "$h" == "${LLM_KR_HARNESS:-kiro}" ]]; then
+        _lp_probe_kiro "$h" "$target"
         return $?
     fi
     # A settings file's env block wins over the environment claude starts
@@ -1146,5 +1150,192 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
         [[ "$LP_OUTCOME" == "pass" || "$LP_OUTCOME" == "fail" ]] && LP_OUTCOME="unverifiable"
     fi
     if [[ -n "$reply" ]]; then LP_REDACTED=$(_lp_redact "$reply"); else LP_REDACTED=$(_lp_redact "$(jq -r '.error' <<< "$s")"); fi
+    _lp_record "$h"
+}
+
+# ── Kiro (#566; the owner's rulings of 2026-12-02) ──
+# `cct llm test <target> --harness kiro` runs `kiro-cli chat
+# --no-interactive --agent-engine v2 --agent cct-probe --model <model>` once,
+# in the probe's private directory, by the managed-harness evidence contract
+# (FR-15). v2 is the engine Kiro runs headless by default (kiro-capture.md,
+# section 0), and the one the guard was captured on (section 5): named, so a
+# Kiro whose headless default moves to v3, whose hooks the capture never
+# saw, cannot turn the guard's refusals into a wrong verdict. Kiro
+# serves its own models under its own login, so no stub endpoint applies:
+# each run sends real prompts to Kiro's service under that login. The guard
+# is a preToolUse hook in a temporary agent config in that directory
+# (.kiro/agents/cct-probe.json, a local agent Kiro finds there): it lets the
+# canary's command through Kiro's shell tool, blocks every other call with
+# exit 2, which the S8 capture shows blocking, and past LP_MAX_TURNS calls
+# writes a marker and stops Kiro. Headless Kiro prints only its reply and
+# records only the model it was set to, so the matrix covers what the rule
+# table's kiro row requires, tool_call, tool_result, output_parsing and
+# clean_exit, and the rest reads not_applicable. Its negative controls: an
+# unknown model id, which Kiro refuses (exit 1, "... is not available"),
+# fails output_parsing; no login (kiro-cli whoami fails, and no KIRO_API_KEY
+# is set) is unavailable.
+LP_KR_AGENT="cct-probe"
+LP_KR_ENGINE="v2"
+LP_KR_GUARD_LOG="guard-calls.jsonl"
+LP_KR_TURN_COUNT="turn-count"
+LP_KR_TURN_MARK="turn-limit"
+# Kiro's shell tool, as its hook names it; the agent trusts both its names.
+LP_KR_SHELL_TOOL="shell"
+LP_KR_SHELL_TOOLS='["execute_bash", "shell"]'
+LP_KR_UNKNOWN_MODEL_RE="is not available"
+
+_lp_kr_apply() { :; }   # a Kiro launch sets and removes nothing
+
+# The guard's sh command, as Codex's: only an exit of 2 blocks a call, so
+# every way but the canary's command ends in exit 2.
+_lp_kr_guard_hook() {
+    local d jq_bin
+    d=$(cn_shq "$LP_WD")
+    jq_bin=$(command -v jq) || jq_bin=""
+    case "$jq_bin" in ""|/*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
+    printf '%s' "p=\$(cat); printf '%s\\n' \"\$p\" >> $d/$LP_KR_GUARD_LOG; echo call >> $d/$LP_KR_TURN_COUNT; n=\$(grep -c . $d/$LP_KR_TURN_COUNT 2>/dev/null); if [ \"\${n:-0}\" -gt $LP_MAX_TURNS ]; then echo stopped > $d/$LP_KR_TURN_MARK; kill -TERM \"\$PPID\"; echo $(cn_shq "cct llm test stopped the run at its turn limit ($LP_MAX_TURNS tool calls)") >&2; exit 2; fi; if printf '%s' \"\$p\" | $(cn_shq "$jq_bin") -e --arg c $(cn_shq "$LP_CANARY_COMMAND") --arg t $(cn_shq "$LP_KR_SHELL_TOOL") $(cn_shq '.tool_name == $t and .tool_input.command == $c') >/dev/null 2>&1; then exit 0; fi; echo $(cn_shq "$LP_GUARD_MESSAGE") >&2; exit 2"
+}
+
+_lp_kr_agent() {  # the temporary agent config, in the probe's directory
+    mkdir -p "$LP_WD/.kiro/agents"
+    jq -n --arg n "$LP_KR_AGENT" --arg cmd "$(_lp_kr_guard_hook)" --argjson tools "$LP_KR_SHELL_TOOLS" '
+        {name: $n, description: "cct llm test: one canary command, every other tool call blocked",
+         tools: ["*"], allowedTools: $tools, hooks: {preToolUse: [{matcher: "*", command: $cmd}]}}' \
+        > "$LP_WD/.kiro/agents/$LP_KR_AGENT.json"
+}
+
+_lp_kr_matrix() {  # <auth> <tool_call> <tool_result> <output_parsing> <clean_exit>
+    jq -nc --arg auth "$1" --arg tool_call "$2" --arg tool_result "$3" --arg parsing "$4" --arg clean "$5" \
+        '{auth: $auth, model_identity: "not_applicable", streaming: "not_applicable", system_prompt: "not_applicable",
+          tool_call: $tool_call, tool_result: $tool_result, output_parsing: $parsing, clean_exit: $clean,
+          limit_controls: "not_applicable", reasoning_control: "not_applicable", image_input: "not_applicable"}'
+}
+
+_lp_probe_kiro() {  # <harness> <target>, with LP_WD made and the state checked
+    local h="$1" target="$2" seed n1 n3 reply rc=0 calls total=0 foreign=0 required c v failed="" open=""
+    local tool_call tool_result parsing clean auth marker_ok=0 tool_ok=0 timed_out=0 crashed=0 unknown_model=0
+    local turn_stop=0 guard_off=0 ended="" foreign_note="" err_line=""
+    LP_EXE="$LLM_KR_EXECUTABLE" LP_APPLY=_lp_kr_apply LP_TURN_ARGS=() LP_TURN_LIMIT="$LP_MAX_TURNS"
+    llm_kr_argv
+
+    # Not logged in, Kiro runs no model: unavailable, decided before a prompt
+    # is sent (FR-15's managed-harness contract).
+    if [[ -z "${KIRO_API_KEY:-}" ]] && ! _lp_run /dev/null "$LP_WD/whoami.out" "$LP_WD/whoami.err" whoami; then
+        LP_MATRIX=$(_lp_kr_matrix fail unverifiable unverifiable unverifiable unverifiable)
+        LP_OUTCOME="unavailable"
+        LP_DETAIL="$LLM_KR_EXECUTABLE is not logged in ($LLM_KR_EXECUTABLE whoami failed, and no KIRO_API_KEY is set): log in with $LLM_KR_EXECUTABLE login"
+        LP_REDACTED=""
+        _lp_record "$h"
+        return $?
+    fi
+
+    seed="$h:$target:$$:$(date -u +%s)"
+    n1=$(cn_nonce "$seed:marker"); n3=$(cn_nonce "$seed:result")
+    printf '%s:%s\n' "$LP_RESULT_MARKER" "$n3" > "$LP_WD/result.txt"
+    printf '%s\n' "printf %s $CN_TOOL_MARKER > tool-canary.txt" "cat result.txt" > "$LP_WD/$LP_CANARY_SCRIPT"
+    _lp_kr_agent
+    _lp_run /dev/null "$LP_WD/stdout.txt" "$LP_WD/stderr.txt" "$LLM_KR_SUBCOMMAND" --no-interactive \
+        --agent-engine "$LP_KR_ENGINE" --agent "$LP_KR_AGENT" \
+        "${LLM_KR_ARGV[@]}" \
+        "$(cn_prompt 1 "exactly one line: $CN_MARKER:$n1, then a space and the text the command printed" "$LP_CANARY_COMMAND")" || rc=$?
+    reply=$(cat "$LP_WD/stdout.txt" 2>/dev/null) || reply=""
+    err_line=$(grep -m1 -E '^Error' "$LP_WD/stderr.txt" 2>/dev/null) || err_line=""
+    [[ "$reply" == *"$CN_MARKER:$n1"* ]] && marker_ok=1
+    cn_tool_ran "$LP_WD/tool-canary.txt" "$CN_TOOL_MARKER" && tool_ok=1
+    [[ -f "$LP_WD/$LP_KR_TURN_MARK" ]] && turn_stop=1
+    if [[ "$turn_stop" -eq 0 ]]; then
+        if [[ "$rc" -eq 124 || "$rc" -eq 125 || "$rc" -eq 137 ]]; then timed_out=1
+        elif [[ "$rc" -ne 0 && "$rc" -ne 1 ]]; then crashed=1; fi
+    fi
+    if [[ "$rc" -eq 1 && "$err_line" =~ $LP_KR_UNKNOWN_MODEL_RE ]]; then unknown_model=1; fi
+    calls=$(cn_json_records "$LP_WD/$LP_KR_GUARD_LOG" | jq -cs --arg c "$LP_CANARY_COMMAND" --arg t "$LP_KR_SHELL_TOOL" '
+        map(select(type == "object")) | {total: length,
+          foreign: [.[] | select(.tool_name != $t or .tool_input.command? != $c)] | length}' 2>/dev/null)
+    [[ -n "$calls" ]] || calls='{"total":0,"foreign":0}'
+    total=$(jq -r '.total' <<< "$calls"); foreign=$(jq -r '.foreign' <<< "$calls")
+    if [[ "$tool_ok" -eq 1 && "$total" -eq 0 ]]; then guard_off=1; fi
+
+    if [[ "$marker_ok" -eq 1 ]]; then auth=pass; else auth=unverifiable; fi
+    if [[ "$tool_ok" -eq 1 ]]; then tool_call=pass
+    elif [[ "$marker_ok" -eq 1 ]]; then tool_call=fail; else tool_call=unverifiable; fi
+    if [[ "$tool_ok" -eq 1 && "$reply" == *"$LP_RESULT_MARKER:$n3"* ]]; then tool_result=pass
+    elif [[ "$tool_ok" -eq 1 && "$marker_ok" -eq 1 ]]; then tool_result=fail; else tool_result=unverifiable; fi
+    if [[ "$marker_ok" -eq 1 && "$rc" -eq 0 ]]; then parsing=pass
+    elif [[ "$unknown_model" -eq 1 ]]; then parsing=fail; else parsing=unverifiable; fi
+    # Kiro exits 0 with its answer and 1 with an error it names: both end cleanly.
+    if [[ "$timed_out" -eq 1 || "$crashed" -eq 1 ]]; then clean=fail
+    elif [[ "$turn_stop" -eq 1 ]]; then clean=unverifiable
+    elif [[ "$rc" -eq 0 || ( "$rc" -eq 1 && -n "$err_line" ) ]]; then clean=pass
+    else clean=fail; fi
+
+    if [[ "$foreign" -gt 0 ]]; then
+        tool_call=fail
+        foreign_note="Kiro asked for more than the canary's command, and the guard blocked it"
+    elif [[ "$guard_off" -eq 1 ]]; then
+        tool_call=unverifiable
+    fi
+    if [[ "$timed_out" -eq 1 ]]; then ended="the watchdog cut the run off after ${LP_TIMEOUT}s (exit $rc)"
+    elif [[ "$crashed" -eq 1 ]]; then ended="$LLM_KR_EXECUTABLE crashed (exit $rc)"
+    elif [[ "$turn_stop" -eq 1 ]]; then ended="the turn limit ($LP_MAX_TURNS tool calls) stopped the run"
+    elif [[ "$rc" -eq 1 && "$unknown_model" -eq 0 ]]; then ended="$LLM_KR_EXECUTABLE reported an error (exit 1)"
+    fi
+    if [[ -n "$ended" && "$turn_stop" -eq 0 ]]; then
+        for c in tool_result parsing; do
+            if [[ "${!c}" == "fail" ]]; then printf -v "$c" '%s' unverifiable; fi
+        done
+        if [[ "$foreign" -eq 0 && "$tool_call" == "fail" ]]; then tool_call=unverifiable; fi
+    fi
+
+    LP_MATRIX=$(_lp_kr_matrix "$auth" "$tool_call" "$tool_result" "$parsing" "$clean")
+    required=$(lcm_required "$h" "$LR_LLM")
+    while IFS= read -r c; do
+        [[ -z "$c" ]] && continue
+        v=$(jq -r --arg c "$c" '.[$c] // "unverifiable"' <<< "$LP_MATRIX")
+        case "$v" in
+            fail) failed="${failed:+$failed, }$c" ;;
+            unverifiable) open="${open:+$open, }$c" ;;
+        esac
+    done <<< "$required"
+
+    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: tool_call, before $ended"
+    elif [[ "$turn_stop" -eq 1 && -n "$failed" ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: $failed, before the turn limit ($LP_MAX_TURNS tool calls) stopped the run"
+    elif [[ "$turn_stop" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="stopped at the turn limit ($LP_MAX_TURNS tool calls): Kiro kept asking for tools, and never answered; never a verdict on the target"
+    elif [[ "$timed_out" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="cut off after ${LP_TIMEOUT}s (exit $rc), with no usable answer: never a verdict on the target"
+    elif [[ "$crashed" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="$LLM_KR_EXECUTABLE ended with exit $rc: a crash, never a verdict on the target"
+    elif [[ "$unknown_model" -eq 1 ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="Kiro does not offer the model '$LLM_KR_MODEL' ($LLM_KR_EXECUTABLE chat --list-models lists the ones it does)"
+    elif [[ "$rc" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="$LLM_KR_EXECUTABLE reported an error (exit 1): never a verdict on the target"
+    elif [[ -n "$failed" ]]; then
+        LP_OUTCOME="fail"
+        LP_DETAIL="failed: $failed"
+    elif [[ "$guard_off" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="the guard did not run (its log has no call, yet the canary's command ran): nothing shows what else Kiro asked for; never a verdict on the target"
+    elif [[ -n "$open" ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="could not tell: $open"
+    else
+        LP_OUTCOME="pass"
+        LP_DETAIL="passed every capability this binding needs"
+    fi
+    if [[ -n "$foreign_note" ]]; then LP_DETAIL="$LP_DETAIL ($foreign_note)"; fi
+    if [[ -n "${CCT_LLM_PROBE_CMD:-}" ]]; then
+        LP_DETAIL="CCT_LLM_PROBE_CMD ran in place of $LLM_KR_EXECUTABLE, so the run decides nothing (it was $LP_OUTCOME: $LP_DETAIL)"
+        [[ "$LP_OUTCOME" == "pass" || "$LP_OUTCOME" == "fail" ]] && LP_OUTCOME="unverifiable"
+    fi
+    if [[ -n "$reply" ]]; then LP_REDACTED=$(_lp_redact "$reply"); else LP_REDACTED=$(_lp_redact "$err_line"); fi
     _lp_record "$h"
 }

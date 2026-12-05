@@ -103,11 +103,11 @@ An id is letters, digits, `_` and `-`. The grammar is the routing registry's: `k
 
 | Key | Value |
 |---|---|
-| `harness` | `claude-code`, `codex` or `pi`. Kiro is refused until its launcher takes `--llm`. |
+| `harness` | `claude-code`, `codex`, `pi` or `kiro`. Kiro serves its own models and takes no endpoint: see [Kiro](#kiro). |
 | `llm` | The model to run. |
 | `endpoint` | Required for an `api` provider's model; not accepted for a `managed` one. |
 | `small_fast_model` | Optional, Claude Code only. The model for Claude Code's small, fast requests (the `Haiku` alias). Without it every alias is the main model. |
-| `max_output_tokens`, `auto_compact_window`, `reasoning_effort` | Optional tuning for sessions on this binding. A `codex` binding takes `reasoning_effort` alone, and a `pi` binding `max_output_tokens` and `thinking`. |
+| `max_output_tokens`, `auto_compact_window`, `reasoning_effort` | Optional tuning for sessions on this binding. A `codex` binding takes `reasoning_effort` alone, a `pi` binding `max_output_tokens` and `thinking`, and a `kiro` binding none. |
 | `thinking` | Optional, Pi only: its thinking level, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. |
 
 `--llm <llm>` uses the one binding the llm has for the harness. When it has several, name one: `--llm <llm>@<binding>`. A binding is never guessed.
@@ -153,7 +153,7 @@ It also prints three digests:
 - **launch identity:** changes only when what the launch executes as changes: the endpoint's full URL (its path too, which is never shown), the protocol, the auth header, the credential's variable and mode, the model, the quirks;
 - **options:** the tuning keys (`small_fast_model`, `max_output_tokens`, `reasoning_effort`, `auto_compact_window`).
 
-Compatibility records and session stamps are keyed on them. `shared/schemas/llm-catalog-cli.schema.json` describes the `--json` output. When a command cannot answer (a usage error, no catalog, a catalog with violations, `show` naming an llm the catalog does not define, `compatibility` or `test` unable to read its rule table or resolve its target, or `test` refusing a target or unable to run its probe), `--json` still prints the envelope, with an `error` field and nothing else, and exits as the text form does. A usage error's envelope has no `catalog`, and its `command` is null when no command was recognized. A harness other than `claude-code`, `codex` and `pi` is refused with "not implemented" until its slice of #400 lands.
+Compatibility records and session stamps are keyed on them. `shared/schemas/llm-catalog-cli.schema.json` describes the `--json` output. When a command cannot answer (a usage error, no catalog, a catalog with violations, `show` naming an llm the catalog does not define, `compatibility` or `test` unable to read its rule table or resolve its target, or `test` refusing a target or unable to run its probe), `--json` still prints the envelope, with an `error` field and nothing else, and exits as the text form does. A usage error's envelope has no `catalog`, and its `command` is null when no command was recognized.
 
 ## Compatibility
 
@@ -239,6 +239,7 @@ One thing in a settings file is said and not refused: `CLAUDE_CODE_MAX_OUTPUT_TO
 - **Ollama.** It serves the Anthropic Messages API itself: `base_url = "http://localhost:11434"`, `credential_mode = "none"`, `auth_header = "none"`.
 - **vLLM.** A build that serves the Anthropic Messages API (`/v1/messages`) is reached directly: `base_url` is the vLLM server's own origin, `credential_mode = "none"`, `auth_header = "none"`, and the `rejects-dynamic-tools` quirk. Run [the trailing-system test](dgx-spark/setup-cookbook.md#the-test-that-decides-whether-you-can-drop-the-bridge) against your build first: one that fails it answers HTTP 200 with the tool call as text, and belongs behind a gateway.
 - **OpenAI and anything else that speaks only OpenAI's protocols.** Claude Code needs a gateway in front that translates to Anthropic Messages; the endpoint in the catalog is that gateway. [The DGX Spark cookbook](dgx-spark/setup-cookbook.md) sets one up with the LiteLLM proxy.
+- **Kiro.** A `managed` provider for the `kiro` harness alone: `kind = "managed"`, `credential_mode = "native"`, an llm whose `model` is a Kiro model id, and a binding with no endpoint. See [Kiro](#kiro).
 
 The example file has a target for each.
 
@@ -276,7 +277,7 @@ Without `--llm`, `--continue` and the picker work as before; where stamps exist,
 
 `/resume` inside a session can open a stamped session on the current session's target, which the launcher can't check: it runs only at launch. To keep a stamped session on its own target, resume it from the shell with `--resume <id>`.
 
-`cct llm sessions` lists the stamped sessions, newest first: each one's id, target, model, state, project, and whether a resume by its id would go ahead now, with the reason when it would not. `--project <dir>` shows only the sessions started in that directory, and `--harness <h>` another harness's (Claude Code's, [Codex's](#codex-sessions) and [Pi's](#pi-sessions) are stamped). A session is `attempted` until Claude Code's own transcript for it records a reply; it is then `established`, with the model that reply names. An API error, which Claude Code also records in the transcript, is not a reply, and neither is the history a fork copies from its source. `--json` prints the same, with the stamps' directory.
+`cct llm sessions` lists the stamped sessions, newest first: each one's id, target, model, state, project, and whether a resume by its id would go ahead now, with the reason when it would not. `--project <dir>` shows only the sessions started in that directory, and `--harness <h>` another harness's (Claude Code's, [Codex's](#codex-sessions), [Pi's](#pi-sessions) and [Kiro's](#kiro-sessions) are stamped). A session is `attempted` until Claude Code's own transcript for it records a reply; it is then `established`, with the model that reply names. An API error, which Claude Code also records in the transcript, is not a reply, and neither is the history a fork copies from its source. `--json` prints the same, with the stamps' directory.
 
 ## Codex
 
@@ -363,6 +364,48 @@ cct llm sessions --harness pi                      # the sessions, and whether e
 
 The rules of [Sessions and resuming](#sessions-and-resuming) apply, in Pi's words: `--continue`, `--resume` (the picker), and `--session` or `--fork` with anything but a full session id (Pi completes a prefix itself) are refused with `--llm`, because Pi picks the session; without `--llm` they run, with a note where stamps exist, except a `--session` prefix that names one session alone, a stamped one, which is resumed by its full id on its target. Pi resumes the session `--session-id` names when one has that id, so the id of a stamped session there is a resume by its id, with or without `--llm`; any other `--session-id` is refused with `--llm`, because the launcher chooses the id. Resuming a session inside Pi can't be checked, as with `/resume` in Claude Code.
 
+## Kiro
+
+`kiro-code` is the launcher for the Kiro CLI. Without `--llm` it runs `kiro-cli` with your arguments, unchanged. With `--llm <target>` a Kiro session runs on a catalog target:
+
+```bash
+./scripts/setup.sh --kiro                            # installs kiro-code in ~/.local/bin (CCT_BIN_DIR moves it)
+cct harness explain kiro --llm kiro-sonnet           # the arguments the launch would pass
+cct llm test kiro-sonnet --harness kiro              # run Kiro on it once; a launch needs this to pass
+kiro-code --llm kiro-sonnet                          # an interactive session on it
+kiro-code --llm kiro-sonnet --no-interactive "fix the failing test"   # the same, headless
+```
+
+Kiro serves its own models under its own login, so a `kiro` binding names an llm of a `managed` provider (`kind = "managed"`, `credential_mode = "native"`) and no endpoint; a binding with an endpoint is `unsupported`. The llm's `model` is one of the ids `kiro-cli chat --list-models` lists, such as `claude-sonnet-4.5`, or `auto`, Kiro's own router. A `kiro` binding takes no tuning key. Log in with `kiro-cli login` first, as for `kiro-cli` itself.
+
+A launch passes `chat --model <model>` right after `kiro-cli`, ahead of your own arguments; a `chat` of your own is folded into the launch's. Nothing else is passed: no variable is set or removed, nothing is written to Kiro's settings or agents, and a `KIRO_API_KEY` you use for headless runs stays yours, never read by CCT.
+
+Refused for Kiro as well, before it starts, with exit code 3:
+
+| Refused | Because |
+|---|---|
+| `--model` | it would change the model the target selects |
+| a subcommand other than `chat`, `--help`, `--version`, `--list-models`, `--list-sessions`, `--delete-session` or `--sessions` (the session dashboard), with `--llm` | they start no session; run them without `--llm` |
+| `--cloud` or `--repo` | the session runs in a cloud sandbox, which this machine never sees |
+
+### Testing a Kiro target
+
+`cct llm test <target> --harness kiro` runs `kiro-cli chat --no-interactive` once on the target, as a launch would, in a scratch directory. **Kiro has no endpoint a test could stand in for, so each test sends real prompts to Kiro's service under your login,** and it says so before it starts. Not logged in (`kiro-cli whoami` fails and `KIRO_API_KEY` is not set), the test stops before anything is sent, and is recorded as `unavailable`, which decides nothing. As for Claude Code, Kiro is asked to run one script and answer one line. The guard is an agent of the test's own, `cct-probe`, in the scratch directory's `.kiro/agents/`, run with `--agent cct-probe`: its preToolUse hook lets that script's command through Kiro's shell tool and blocks every other tool call. The test runs Kiro's v2 engine (`--agent-engine v2`), the one a headless run uses and the one the guard was captured on. Kiro has no option that saves no session, so each test's session stays in Kiro's own list, under the scratch directory, which is removed.
+
+Kiro has no turn limit of its own, so the hook also counts the tool calls and stops Kiro after four (the test needs one); that stop decides nothing, but a capability that already failed still fails the test. Headless Kiro prints only its answer, and records only the model it was set to, so `model_identity` and `streaming` are `not_applicable` for Kiro, and the test checks the tool call and its result, its own output and a clean exit. A model id Kiro does not offer fails the test: Kiro says the model is not available. Any other error of Kiro's own is recorded and decides nothing. `--without-guard` is Claude Code's alone. Every other rule of [Testing a target](#testing-a-target) and [Launches need a passing test](#launches-need-a-passing-test) is the same.
+
+### Kiro sessions
+
+Kiro names a session itself, and no option names it for it. So, as for Codex, a `--llm` launch records its target under a launch id of its own, which it prints, before Kiro runs, and the record is matched to the session Kiro started at the next resume or `cct llm sessions --harness kiro`: by the directory, the start time and the model, which Kiro writes in its session file. On its v2 engine, which runs headless sessions, that is `~/.kiro/sessions/cli/<id>.json`, with each turn's model; on its v3 engine, Kiro 3.8's default for an interactive session, it is `~/.kiro/sessions/<…>/sess_<id>/session.json`, with only the model the session is set to now. A launch claims a session only when that session is the one that fits it and no other launch fits it too; when two sessions fit one launch, neither is claimed, and `cct llm sessions --harness kiro` lists that launch as ambiguous. Kiro records nothing a launch can choose, so the start time decides, from a launch's stamp up to the next launch of its binding in that directory: a session whose recorded start comes after a later launch of the same target falls in that launch's window, and with that launch's own session neither is claimed. (Codex's sessions are matched by a provider id of each launch's own instead.) A launch that no session fits yet is listed as well, and so is one whose v3 session had its model changed inside Kiro before it was matched. The session is `established` once its messages hold a reply, with the model of its last turn (on v3, the model it is set to): Kiro records the model it was set to, never the one its router chose, so a target on `auto` shows `auto`.
+
+```bash
+kiro-code --resume-id <session-id>                                 # on the target it was started with, said at start
+kiro-code --resume-id <session-id> --no-interactive "carry on"     # the same, headless
+cct llm sessions --harness kiro                                    # the sessions, the launches not matched yet, and whether each can resume
+```
+
+A resume by id of a stamped session passes the target's `--model` again, so the session is back on its target even when its model was changed inside Kiro since. The rules of [Sessions and resuming](#sessions-and-resuming) apply, in Kiro's words: `-r`/`--resume` and the resume picker (`--resume-picker`, or `--list`) are refused with `--llm`, because Kiro picks the session; without `--llm` they run, with a note where stamps exist. Kiro has no fork, so a session stays on the target it was started with; for another target, start a new session with `--llm`. Switching the model inside Kiro, with `/model`, can't be checked: the launcher runs only at launch.
+
 ## Not in this version
 
-Specified in #400 and not built yet: a Studio page, and `--llm` on the Kiro launcher.
+Specified in #400 and not built yet: a Studio page.

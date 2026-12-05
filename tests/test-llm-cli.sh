@@ -182,8 +182,8 @@ assert_contains "explain: ...saying which binding to add" "$OUT" "llm 'm' has no
 cctx "$BASE_HOME" -- harness explain codex --llm m
 assert_exit "explain: an llm with no codex binding is refused" 3 "$RC"
 cctx "$BASE_HOME" -- harness explain kiro --llm m
-assert_exit "explain: kiro has no adapter yet" 3 "$RC"
-assert_contains "explain: ...and says so" "$OUT" "adapter not implemented"
+assert_exit "explain: an llm with no kiro binding is refused" 3 "$RC"
+assert_contains "explain: ...saying which binding to add" "$OUT" "llm 'm' has no binding for kiro"
 cctx "$BASE_HOME" -- harness explain vim --llm m
 assert_exit "explain: an unknown harness is refused" 3 "$RC"
 assert_contains "explain: ...by name" "$OUT" "unknown harness 'vim'"

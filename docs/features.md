@@ -48,28 +48,28 @@ How each adapter delivers the feature (defined in [maturity.md](maturity.md#adap
 receives the feature as content it cannot enforce, `—` unsupported, and `n/a`
 that the feature runs outside any adapter.
 
-| Feature | aider | claude-code | codex | cursor | github-copilot | pi | windsurf |
-|---------|---|---|---|---|---|---|---|
-| Spec-driven development | advisory | enforced | advisory | advisory | advisory | enforced | advisory |
-| Four-phase agent workflow | advisory | enforced | advisory | advisory | advisory | enforced | advisory |
-| Shape-Up product bets | advisory | enforced | advisory | advisory | advisory | advisory | advisory |
-| Peer review by a second model | advisory | enforced | advisory | advisory | advisory | advisory | advisory |
-| Unattended auto-build runs | — | enforced | enforced | — | — | enforced | — |
-| Cost and safety caps | — | enforced | enforced | — | — | enforced | — |
-| Coverage contract | — | enforced | enforced | — | — | enforced | — |
-| Runtime conformance evaluator | — | enforced | enforced | — | — | enforced | — |
-| Visual verification gate | — | enforced | enforced | — | — | enforced | — |
-| Ralph Loop single-agent iteration | — | enforced | advisory | advisory | advisory | advisory | — |
-| Project templates and sync | — | enforced | advisory | advisory | advisory | advisory | — |
-| UI design harness | — | enforced | advisory | advisory | advisory | advisory | — |
-| LLM wiki maintainer | advisory | enforced | advisory | advisory | advisory | advisory | advisory |
-| Benchmark harness | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| Session analytics | n/a | n/a | — | — | — | n/a | — |
-| Studio web UI | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| LLM routing profiles | — | enforced | enforced | — | — | enforced | — |
-| MemKernel persistent memory | — | enforced | advisory | advisory | advisory | advisory | — |
-| cct command-line front door | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
-| LLM catalog and per-launch --llm | — | enforced | enforced | — | — | enforced | — |
+| Feature | aider | claude-code | codex | cursor | github-copilot | kiro | pi | windsurf |
+|---------|---|---|---|---|---|---|---|---|
+| Spec-driven development | advisory | enforced | advisory | advisory | advisory | — | enforced | advisory |
+| Four-phase agent workflow | advisory | enforced | advisory | advisory | advisory | — | enforced | advisory |
+| Shape-Up product bets | advisory | enforced | advisory | advisory | advisory | — | advisory | advisory |
+| Peer review by a second model | advisory | enforced | advisory | advisory | advisory | — | advisory | advisory |
+| Unattended auto-build runs | — | enforced | enforced | — | — | — | enforced | — |
+| Cost and safety caps | — | enforced | enforced | — | — | — | enforced | — |
+| Coverage contract | — | enforced | enforced | — | — | — | enforced | — |
+| Runtime conformance evaluator | — | enforced | enforced | — | — | — | enforced | — |
+| Visual verification gate | — | enforced | enforced | — | — | — | enforced | — |
+| Ralph Loop single-agent iteration | — | enforced | advisory | advisory | advisory | — | advisory | — |
+| Project templates and sync | — | enforced | advisory | advisory | advisory | — | advisory | — |
+| UI design harness | — | enforced | advisory | advisory | advisory | — | advisory | — |
+| LLM wiki maintainer | advisory | enforced | advisory | advisory | advisory | — | advisory | advisory |
+| Benchmark harness | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| Session analytics | n/a | n/a | — | — | — | — | n/a | — |
+| Studio web UI | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| LLM routing profiles | — | enforced | enforced | — | — | — | enforced | — |
+| MemKernel persistent memory | — | enforced | advisory | advisory | advisory | — | advisory | — |
+| cct command-line front door | n/a | n/a | n/a | n/a | n/a | n/a | n/a | n/a |
+| LLM catalog and per-launch --llm | — | enforced | enforced | — | — | enforced | enforced | — |
 
 ## Slash commands
 

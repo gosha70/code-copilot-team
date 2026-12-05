@@ -1,5 +1,5 @@
 {
-  "rule_version": 4,
+  "rule_version": 5,
   "capabilities": [
     "auth",
     "model_identity",
@@ -43,7 +43,7 @@
       "managed": true,
       "quirks": [],
       "min_version": null,
-      "required": ["model_identity", "streaming", "tool_call", "tool_result", "output_parsing", "clean_exit"],
+      "required": ["tool_call", "tool_result", "output_parsing", "clean_exit"],
       "conditional": []
     }
   }

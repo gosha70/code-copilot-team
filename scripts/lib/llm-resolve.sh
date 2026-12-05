@@ -143,9 +143,8 @@ lr_digests_once() {
 # or LLM_CX_* variables) and the plan as every harness reads it:
 # LR_PLAN_EXE, LR_PLAN_ASSIGN, LR_PLAN_CLEAR, LR_PLAN_ARGV (JSON, a URL
 # shown by its origin) and LR_PLAN_LABEL. It clears the digests;
-# lr_digests computes them. claude-code, codex and pi have adapters, when
-# sourced; kiro is refused with "adapter not implemented" until its slice
-# lands (FR-23).
+# lr_digests computes them. claude-code, codex, pi and kiro have adapters;
+# a harness whose adapter the caller did not source is refused, by name.
 lr_resolve() {
     LR_HARNESS="$1"
     LR_TARGET="$2"
@@ -158,7 +157,7 @@ lr_resolve() {
         *) LR_REFUSAL="unknown harness '$1' (one of: ${LR_HARNESSES// /, })"; return 1 ;;
     esac
     if ! _lr_has_adapter "$1"; then
-        LR_REFUSAL="adapter not implemented: --llm for $1 arrives with its own slice of #400"
+        LR_REFUSAL="the $1 adapter is not loaded here, so --llm for $1 cannot be resolved"
         return 1
     fi
     if ! lc_resolve "$1" "$2"; then
@@ -194,6 +193,7 @@ _lr_has_adapter() {  # <harness>: 0 when its adapter is sourced
         "${LLM_CC_HARNESS:-claude-code}") declare -F llm_cc_plan >/dev/null 2>&1 ;;
         "${LLM_CX_HARNESS:-codex}") declare -F llm_cx_plan >/dev/null 2>&1 ;;
         "${LLM_PI_HARNESS:-pi}") declare -F llm_pi_plan >/dev/null 2>&1 ;;
+        "${LLM_KR_HARNESS:-kiro}") declare -F llm_kr_plan >/dev/null 2>&1 ;;
         *) return 1 ;;
     esac
 }
@@ -212,6 +212,10 @@ _lr_adapter_plan() {  # <harness> <binding>: the adapter's plan, and LR_STATE, L
             llm_pi_plan "$2"
             LR_STATE="$LLM_PI_STATE" LR_REASON="$LLM_PI_REASON" LR_PLAN_EXE="$LLM_PI_EXECUTABLE"
             LR_PLAN_ASSIGN="$LLM_PI_ASSIGN" LR_PLAN_CLEAR="$LLM_PI_CLEAR" LR_PLAN_ARGV="$LLM_PI_ARGV_SHOWN" LR_PLAN_LABEL="$LLM_PI_LABEL" ;;
+        "${LLM_KR_HARNESS:-kiro}")
+            llm_kr_plan "$2"
+            LR_STATE="$LLM_KR_STATE" LR_REASON="$LLM_KR_REASON" LR_PLAN_EXE="$LLM_KR_EXECUTABLE"
+            LR_PLAN_ASSIGN="$LLM_KR_ASSIGN" LR_PLAN_CLEAR="$LLM_KR_CLEAR" LR_PLAN_ARGV="$LLM_KR_ARGV_SHOWN" LR_PLAN_LABEL="$LLM_KR_LABEL" ;;
     esac
 }
 

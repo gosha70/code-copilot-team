@@ -216,7 +216,7 @@ render_choose_adapter() {
     puts "|---|---|---|"
     rows.each do |a, c|
       what = if c["enforced"] > 0
-               "**#{c["enforced"]} features enforced** — a gate that can block — and #{c["advisory"]} more as rules it reads"
+               "**#{c["enforced"]} #{c["enforced"] == 1 ? "feature" : "features"} enforced** — a gate that can block — and #{c["advisory"]} more as rules it reads"
              else
                "#{c["advisory"]} features as rules the tool reads; no runtime gate"
              end
