@@ -1709,18 +1709,22 @@ assert "launch-ack: the supervisor stamps 'acked' only after every startup prere
 park fast unattended
 FRUN2="$WRUN"
 jq '.routing_wake.claimed = null' "$FRUN2" > "$WK/f2.tmp" && mv "$WK/f2.tmp" "$FRUN2"
-( set +e; cd "$REPO_DIR"        # a REAL launch — a dry run never execs
+FOUT=$( set +e; cd "$REPO_DIR"        # a REAL launch — a dry run never execs
   CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/unatt-recovered.json" \
   bash "$CLI" tick --due --once --wake \
-    --ledger-root "$WK/fast/.cct/supervisor" >/dev/null 2>&1 )
-assert_eq "launch-ack: (fixture) generation 1 was claimed" "1" \
-    "$(jq -r '.routing_wake.claimed | tostring' "$FRUN2")"
+    --ledger-root "$WK/fast/.cct/supervisor" 2>&1 )
+# The supervisor the tick launched outlives it and writes the same run.json:
+# once it has acknowledged, it can park the run again (no eligible profile),
+# which mints generation 2 and clears the claim (#561). So the claim and its
+# release are read from the tick's own output, which nothing else writes.
+assert "launch-ack: (fixture) generation 1 was claimed" \
+    grep -q "claimed wake generation 1;" <<< "$FOUT"
 FW=0
 while [[ "$FW" -lt 150 ]] && [[ "$(jq -r '.routing_wake.acked | tostring' "$FRUN2")" == "null" ]]; do sleep 0.1; FW=$((FW+1)); done
 assert_eq "launch-ack: a real relaunch leaves a DURABLE acked generation" "1" \
     "$(jq -r '.routing_wake.acked | tostring' "$FRUN2")"
-assert_eq "launch-ack: ...and the claim is NOT cleared for an acknowledged launch" "1" \
-    "$(jq -r '.routing_wake.claimed | tostring' "$FRUN2")"
+assert "launch-ack: ...and the tick does not release an acknowledged claim" \
+    bash -c 'grep -q "1 run(s) woken" <<< "$1" && ! grep -q "wake_launch_failed" <<< "$1"' _ "$FOUT"
 # an old timeout must not clear a NEWER generation's claim
 assert "launch-ack: the release is a generation CAS, not a blind write" \
     bash -c "grep -q 'if (.routing_wake.claimed == \\\$g) and (.routing_wake.acked != \\\$g)' '$CLI'"
