@@ -4,11 +4,11 @@ It answers OpenAI Responses (POST .../responses), OpenAI Chat Completions
 (POST .../chat/completions) and Anthropic Messages (POST .../messages),
 streamed or not, with one fixed assistant message, and lists models at
 GET .../models. Every request is appended to a JSON-lines log: the path,
-the protocol, the model asked for, whether it streamed, the header names
-it carried, any top-level body field named capture_*, and how it
-authenticated. An authentication value is logged only when it is one of
-the capture's planted sentinels; anything else is logged as "<other>", so
-a real credential can never reach the log.
+the protocol, the model asked for, whether it streamed, the output cap it
+set, the header names it carried, any top-level body field named
+capture_*, and how it authenticated. An authentication value is logged
+only when it is one of the capture's planted sentinels; anything else is
+logged as "<other>", so a real credential can never reach the log.
 
 Usage: capture-stub.py <log.jsonl> <port-file>
 The port is chosen by the system and written to <port-file>.
@@ -52,6 +52,7 @@ class Handler(BaseHTTPRequestHandler):
             "model": body.get("model"),
             "stream": bool(body.get("stream")),
             "tools": len(body.get("tools") or []),
+            "max_tokens": body.get("max_tokens", body.get("max_output_tokens", body.get("max_completion_tokens"))),
             "extra": {k: v for k, v in body.items() if str(k).startswith("capture_")},
             "header_names": sorted(h.lower() for h in self.headers.keys()),
             "auth": _auth_seen(self.headers),

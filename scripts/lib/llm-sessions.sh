@@ -15,7 +15,7 @@
 #            matched to the session later (below).
 #   PROMOTE  "established", with the effective model, only from the
 #            harness's own evidence: Claude Code's transcript for that id,
-#            Codex's session file (below).
+#            Codex's or Pi's session file (below).
 #   RESUME   the rules FR-18 sets for each way a session is started or
 #            continued, and FR-19's for a restored target, applied before
 #            anything runs.
@@ -96,14 +96,16 @@ lss_rules() {
     fork="--resume $LSS_RESUME_ID --fork-session"
     if [[ "$h" == "${LLM_CX_HARNESS:-codex}" ]]; then
         who="Codex" by_id="resume <session-id>" list="'cct llm sessions --harness codex'" fork="fork $LSS_RESUME_ID"
+    elif [[ "$h" == "${LLM_PI_HARNESS:-pi}" ]]; then
+        who="Pi" by_id="--session <session-id>" list="'cct llm sessions --harness pi'" fork="--fork $LSS_RESUME_ID"
     fi
     case "$LSS_MODE" in
         new) return 0 ;;
         continue|linked|picker)
             case "$LSS_MODE" in
                 continue)
-                    if [[ "$who" == "Codex" ]]; then
-                        LSS_REFUSAL="$LSS_CONT_FLAG takes whichever session Codex picks (its most recent), so the selection would be ignored or switch a session's model"
+                    if [[ "$who" != "Claude Code" ]]; then
+                        LSS_REFUSAL="$LSS_CONT_FLAG takes whichever session $who picks (its most recent), so the selection would be ignored or switch a session's model"
                     else
                         LSS_REFUSAL="$LSS_CONT_FLAG resumes whichever session Claude Code picks (it wins over --resume), so the selection would be ignored or switch a session's model"
                     fi ;;
@@ -179,6 +181,7 @@ _lss_stamp_json() {
         --arg cs "$LCM_STATE" --argjson rv "$(lcm_rule_version)" --arg gate "${LSS_GATE_STATE:-$LSS_GATE_NONE}" \
         --argjson bypassed "${LSS_GATE_BYPASSED:-false}" \
         --arg proj "$(pwd -P)" --arg fork "$4" --arg now "$now" --argjson clear "$(_lr_clear_json)" \
+        --arg sdir "${LSS_PI_SESSION_DIR:-}" \
         '{schema_version: $v, session_id: $id, status: $st, harness: $h, harness_version: $hv,
           llm: $llm, binding: $b, provider: $p, requested_model: $m, effective_model: null,
           protocol: (if $proto == "" then null else $proto end), origin: (if $origin == "" then null else $origin end),
@@ -187,7 +190,8 @@ _lss_stamp_json() {
           compatibility: {state: $cs, rule_version: $rv},
           gate: {state: $gate, bypassed: $bypassed},
           project: $proj, forked_from: (if $fork == "" then null else $fork end),
-          created_at: $now, refreshed_at: $now, established_at: null}'
+          created_at: $now, refreshed_at: $now, established_at: null}
+         + (if $sdir == "" then {} else {pi_session_dir: $sdir} end)'
 }
 
 # lss_stamp_new <harness> <session-id> [<forked-from>]: write the stamp of a
@@ -209,7 +213,8 @@ _lss_refresh_update() {  # <new stamp>
     local cur
     cur=$(cat)
     if [[ -z "$cur" ]]; then printf '%s' "$1"; return 0; fi
-    jq -c --argjson n "$1" '. + ($n | {harness_version, env_clear, digests, compatibility, gate, refreshed_at})' <<< "$cur"
+    jq -c --argjson n "$1" '. + ($n | {harness_version, env_clear, digests, compatibility, gate, refreshed_at})
+        + ($n | if has("pi_session_dir") then {pi_session_dir} else {} end)' <<< "$cur"
 }
 
 # lss_stamp_refresh <harness> <session-id>: refresh the stamp of a session
@@ -467,6 +472,72 @@ lss_codex_match() {
     return 0
 }
 
+# ── Pi: its session file (#562) ──
+# Pi takes the launcher's id (--session-id), so its stamps are keyed by it,
+# as Claude Code's are. The session file is
+# <agent dir>/sessions/--<cwd>--/<time>_<id>.jsonl (PI_CODING_AGENT_DIR, else
+# ~/.pi/agent; PI_CODING_AGENT_SESSION_DIR in place of <agent dir>/sessions).
+# Each message record names the provider and the model Pi was set to, which
+# is the one it records: never the one the endpoint reports.
+
+lss_pi_agent_dir() { printf '%s\n' "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"; }
+
+_lss_pi_file() {  # <session-id> [<session dir>]: Pi's session file for that id
+    local d f dirs=()
+    # A --session-dir the launch named, then Pi's own (#569's review).
+    [[ -n "${2:-}" ]] && dirs+=("$2")
+    dirs+=("${PI_CODING_AGENT_SESSION_DIR:-$(lss_pi_agent_dir)/sessions}")
+    for d in "${dirs[@]}"; do
+        for f in "$d"/*_"$1".jsonl "$d"/*/*_"$1".jsonl; do
+            if [[ -f "$f" && ! -L "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+        done
+    done
+    return 1
+}
+
+# lss_pi_prefix_id <prefix> [<session dir>]: the full id of the one session
+# whose id starts with <prefix>, in the --session-dir and Pi's own session
+# directory, which Pi itself would complete the prefix to (the S7 capture,
+# section 12), or rc 1: none, more than one, or not a prefix of an id.
+lss_pi_prefix_id() {
+    local p d f id ids=() dirs=()
+    p=$(printf '%s' "$1" | tr 'A-F' 'a-f')
+    [[ "$p" =~ ^[0-9a-f-]{1,35}$ ]] || return 1
+    [[ -n "${2:-}" ]] && dirs+=("$2")
+    dirs+=("${PI_CODING_AGENT_SESSION_DIR:-$(lss_pi_agent_dir)/sessions}")
+    for d in "${dirs[@]}"; do
+        for f in "$d"/*_"$p"*.jsonl "$d"/*/*_"$p"*.jsonl; do
+            [[ -f "$f" && ! -L "$f" ]] || continue
+            id="${f##*_}"; id="${id%.jsonl}"
+            [[ "$id" =~ $LSS_UUID_RE && "$id" == "$p"* ]] || continue
+            [[ " ${ids[*]-} " == *" $id "* ]] || ids+=("$id")
+        done
+    done
+    [[ ${#ids[@]} -eq 1 ]] || return 1
+    printf '%s\n' "${ids[0]}"
+}
+
+# lss_pi_effective_model <session-id> [<forked-from>] [<session dir>]: the model of the
+# session's last reply, or nothing (no session file, no reply). An assistant
+# message that ended in an error or was aborted is not a reply. A line Pi is
+# still writing is skipped. A fork's file holds its source's entries first,
+# copied with their ids (the S7 capture, section 12): an entry whose id the
+# source's file holds is not the fork's, and a reply among them does not
+# count. With the source's file gone nothing tells them apart, so nothing
+# counts.
+lss_pi_effective_model() {
+    local f src skip="[]"
+    f=$(_lss_pi_file "$1" "${3:-}") || return 1
+    if [[ -n "${2:-}" ]]; then
+        src=$(_lss_pi_file "$2" "${3:-}") || return 1
+        skip=$(jq -Rnc '[inputs | fromjson? | select(type == "object") | .id? | strings] | unique' "$src" 2>/dev/null) || return 1
+    fi
+    jq -Rnr --argjson skip "$skip" '[inputs | fromjson? | select(type == "object" and .type == "message")
+              | select((.id // null) as $i | $i == null or (any($skip[]; . == $i) | not))
+              | .message | select(.role == "assistant" and (.stopReason == "stop" or .stopReason == "toolUse" or .stopReason == "length"))
+              | .model // empty] | last // empty' "$f" 2>/dev/null | grep . || return 1
+}
+
 _lss_promote_update() {  # an sf_update command: <model> <time>, the stamp on stdin
     local cur
     cur=$(cat)
@@ -477,7 +548,7 @@ _lss_promote_update() {  # an sf_update command: <model> <time>, the stamp on st
 
 # lss_promote <harness> <session-id>: promote a stamp to "established", with
 # the effective model, when the harness's transcript for that id has an
-# assistant message (Codex: its session file has a reply). 0 promoted or
+# assistant message (Codex, Pi: its session file has a reply). 0 promoted or
 # already established; 1 no evidence yet.
 lss_promote() {
     local rc=0 project model
@@ -486,6 +557,9 @@ lss_promote() {
     project=$(jq -r '.project // ""' <<< "$LSS_STAMP")
     if [[ "$1" == "${LLM_CX_HARNESS:-codex}" ]]; then
         model=$(lss_codex_effective_model "$2" "$(jq -r '.forked_from // ""' <<< "$LSS_STAMP")") || return 1
+    elif [[ "$1" == "${LLM_PI_HARNESS:-pi}" ]]; then
+        model=$(lss_pi_effective_model "$2" "$(jq -r '.forked_from // ""' <<< "$LSS_STAMP")" \
+            "$(jq -r '.pi_session_dir // ""' <<< "$LSS_STAMP")") || return 1
     else
         model=$(lss_effective_model "$project" "$2") || return 1
     fi

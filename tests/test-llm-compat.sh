@@ -16,8 +16,8 @@ CCT="$REPO_DIR/scripts/cct"
 RULES="$REPO_DIR/shared/llm/compat-rules.json"
 SCHEMA="$REPO_DIR/shared/schemas/llm-catalog-cli.schema.json"
 # Bump both when the table changes: a changed table must change rule_version.
-RULES_VERSION_PIN=3
-RULES_SHA_PIN="5ec415e1fe0e5b18ac21e28c66babaa798bb570f64606520edaa0e6c40a5aa2d"
+RULES_VERSION_PIN=4
+RULES_SHA_PIN="98f4ef80883304ee7978fd2b163b37e42b20fbc3db200030e33e679a63c0f3b7"
 
 PASS=0; FAIL=0; SKIPPED=0
 assert_eq() {

@@ -8,6 +8,7 @@
 #   cct start --llm opus .          this session only, on Anthropic
 #   cct start .                     unchanged: Claude Code as you configured it
 #   codex-code --llm gpt-coder      a Codex session on OpenAI (see the end)
+#   pi-code --llm gpt-coder         the same model in a Pi session
 #
 # Four kinds of table:
 #   [providers.<id>]  who serves a model, and how you sign in
@@ -197,3 +198,16 @@ harness = "codex"
 llm = "gpt-coder"
 endpoint = "openai"
 reasoning_effort = "medium"
+
+# ── The same model on Pi ──────────────────────────────────────────────
+# Pi speaks Anthropic Messages, Chat Completions and Responses, so the
+# openai endpoint above serves it too: `pi-code --llm gpt-coder`
+# (installed by `scripts/setup.sh --pi`). The launch registers the target
+# as a provider for that launch alone. A pi binding takes
+# max_output_tokens and thinking (off, minimal, low, medium, high, xhigh,
+# max).
+
+[bindings.gpt-coder-pi]
+harness = "pi"
+llm = "gpt-coder"
+endpoint = "openai"

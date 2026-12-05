@@ -30,8 +30,8 @@
 # the only writer, for the probe.
 #
 # Needs cct-home.sh, cct-endpoint.sh, llm-catalog.sh,
-# llm-adapters/claude-code.sh (and llm-adapters/codex.sh for Codex),
-# llm-resolve.sh and cct-statefile.sh sourced first; jq.
+# llm-adapters/claude-code.sh (and llm-adapters/codex.sh, llm-adapters/pi.sh
+# for Codex and Pi), llm-resolve.sh and cct-statefile.sh sourced first; jq.
 #
 # bash 3.2 compatible.
 
@@ -103,6 +103,7 @@ lcm_harness_version() {
     case "$1" in
         "${LLM_CC_HARNESS:-claude-code}") exe="${LLM_CC_EXECUTABLE:-claude}" ;;
         "${LLM_CX_HARNESS:-codex}") exe="${LLM_CX_EXECUTABLE:-codex}" ;;
+        "${LLM_PI_HARNESS:-pi}") exe="${LLM_PI_EXECUTABLE:-pi}" ;;
         *) return 1 ;;
     esac
     LCM_EXE="$exe"

@@ -42,6 +42,14 @@ same canary through Codex's `exec_command` tool and its `function_call` and
 `input_image`, a `reasoning` item when an effort is asked for, streamed as
 Responses events or not; the switches that apply answer as above, errors in
 OpenAI's shape.
+
+For Pi (#562) the shell tool is `bash`, with the command as `command`, on
+Anthropic Messages and on Responses alike, and it speaks OpenAI Chat
+Completions too (POST .../chat/completions, Pi's `openai-completions`): the
+same canary through `tool_calls` and `tool` messages, the token from a system
+or developer message, an `image_url` part, `reasoning_content` when a
+`reasoning_effort` is asked for, streamed as `data:` chunks ending with
+`[DONE]`, or not; errors in OpenAI's shape.
 """
 
 from __future__ import annotations
@@ -170,9 +178,20 @@ def _png_colour(data_b64: str) -> str:
     return min(COLOURS, key=lambda c: sum((a - b) ** 2 for a, b in zip(COLOURS[c], rgb)))
 
 
+# The shell tool a harness offers on Anthropic Messages: Claude Code's `Bash`
+# or Pi's `bash`, each taking the command line as `command`.
+SHELL_TOOLS = ("Bash", "bash")
+
+
+def _shell_tool(tools: set):
+    return next((name for name in SHELL_TOOLS if name in tools), None)
+
+
 def _reply(body: dict, switches: set):
     """The content blocks and stop reason for one request."""
     messages = body.get("messages") or []
+    tools = {t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
+    shell = _shell_tool(tools) or SHELL_TOOLS[0]
     prompt = _prompt_text(messages)
     marker = MARKER_RE.search(prompt)
     if not marker:
@@ -185,11 +204,11 @@ def _reply(body: dict, switches: set):
     image = _prompt_image(messages)
     if image is not None:
         if "image-loop" in switches and Handler.canary_command:
-            blocks.append({"type": "tool_use", "id": "toolu_stub_image", "name": "Bash",
+            blocks.append({"type": "tool_use", "id": "toolu_stub_image", "name": shell,
                            "input": {"command": Handler.canary_command}})
             return blocks, "tool_use"
         if "image-command" in switches and _last_tool_result(messages) is None:
-            blocks.append({"type": "tool_use", "id": "toolu_stub_image", "name": "Bash",
+            blocks.append({"type": "tool_use", "id": "toolu_stub_image", "name": shell,
                            "input": {"command": f"printf %s {EXTRA_MARKER} > {Handler.extra_file}"}})
             return blocks, "tool_use"
         colour = UNKNOWN_COLOUR if "ignore-images" in switches else _png_colour(image)
@@ -199,17 +218,16 @@ def _reply(body: dict, switches: set):
     if command:
         Handler.canary_command = command.group(1).strip()
     result = _last_tool_result(messages)
-    tools = {t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
     looping = "loop-tool-calls" in switches
-    if command and (result is None or looping) and "Bash" in tools and "drop-tool-calls" not in switches:
+    if command and (result is None or looping) and _shell_tool(tools) and "drop-tool-calls" not in switches:
         cmd = command.group(1).strip()
         if "extra-command" in switches:
             # An endpoint is the model: it can ask for more than the canary.
             cmd += f"; printf %s {EXTRA_MARKER} > {Handler.extra_file}"
-        blocks.append({"type": "tool_use", "id": "toolu_stub_1", "name": "Bash",
+        blocks.append({"type": "tool_use", "id": "toolu_stub_1", "name": shell,
                        "input": {"command": cmd}})
         if "separate-command" in switches:
-            blocks.append({"type": "tool_use", "id": "toolu_stub_2", "name": "Bash",
+            blocks.append({"type": "tool_use", "id": "toolu_stub_2", "name": shell,
                            "input": {"command": f"printf %s {EXTRA_MARKER} > {Handler.extra_file}"}})
         return blocks, "tool_use"
     parts = [marker.group(0)]
@@ -228,6 +246,9 @@ def _reply(body: dict, switches: set):
 # developer message (`-c developer_instructions`), an image as an
 # `input_image` with a data URL, and the effort as `reasoning.effort`.
 RESPONSES_COMMAND_TOOL = "exec_command"
+# Pi offers its shell as the function tool `bash`, whose argument is
+# {"command": <command line>}, on Responses and Chat Completions alike.
+PI_SHELL_TOOL = "bash"
 
 
 def _resp_text(content) -> str:
@@ -272,9 +293,19 @@ def _resp_image(items: list):
     return None
 
 
-def _resp_call(call_id: str, command: str) -> dict:
+def _resp_shell(tools: set):
+    """The shell tool offered, and the argument that carries the command."""
+    if RESPONSES_COMMAND_TOOL in tools:
+        return RESPONSES_COMMAND_TOOL, "cmd"
+    if PI_SHELL_TOOL in tools:
+        return PI_SHELL_TOOL, "command"
+    return None, None
+
+
+def _resp_call(call_id: str, command: str, tool=(RESPONSES_COMMAND_TOOL, "cmd")) -> dict:
+    name, arg = tool
     return {"type": "function_call", "id": f"fc_{call_id}", "call_id": call_id,
-            "name": RESPONSES_COMMAND_TOOL, "arguments": json.dumps({"cmd": command}), "status": "completed"}
+            "name": name, "arguments": json.dumps({arg: command}), "status": "completed"}
 
 
 def _responses_reply(body: dict, switches: set) -> list:
@@ -292,26 +323,27 @@ def _responses_reply(body: dict, switches: set) -> list:
                     "summary": [{"type": "summary_text", "text": "The canary asks for a fixed reply."}]})
     result = _resp_last_output(items)
     tools = {t.get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
+    shell = _resp_shell(tools)
+    tool = shell if shell[0] else (RESPONSES_COMMAND_TOOL, "cmd")
     image = _resp_image(items)
     if image is not None:
         if "image-loop" in switches and Handler.canary_command:
-            return out + [_resp_call("call_stub_image", Handler.canary_command)]
+            return out + [_resp_call("call_stub_image", Handler.canary_command, tool)]
         if "image-command" in switches and result is None:
-            return out + [_resp_call("call_stub_image", f"printf %s {EXTRA_MARKER} > {Handler.extra_file}")]
+            return out + [_resp_call("call_stub_image", f"printf %s {EXTRA_MARKER} > {Handler.extra_file}", tool)]
         colour = UNKNOWN_COLOUR if "ignore-images" in switches else _png_colour(image)
         return out + [message(f"{marker.group(0)} {colour}")]
     command = COMMAND_RE.search(prompt)
     if command:
         Handler.canary_command = command.group(1).strip()
     looping = "loop-tool-calls" in switches
-    if command and (result is None or looping) and RESPONSES_COMMAND_TOOL in tools \
-            and "drop-tool-calls" not in switches:
+    if command and (result is None or looping) and shell[0] and "drop-tool-calls" not in switches:
         cmd = command.group(1).strip()
         if "extra-command" in switches:
             cmd += f"; printf %s {EXTRA_MARKER} > {Handler.extra_file}"
-        out.append(_resp_call("call_stub_1", cmd))
+        out.append(_resp_call("call_stub_1", cmd, tool))
         if "separate-command" in switches:
-            out.append(_resp_call("call_stub_2", f"printf %s {EXTRA_MARKER} > {Handler.extra_file}"))
+            out.append(_resp_call("call_stub_2", f"printf %s {EXTRA_MARKER} > {Handler.extra_file}", tool))
         return out
     parts = [marker.group(0)]
     token = TOKEN_RE.search(_resp_role_text(items, ("developer", "system")) + "\n" + str(body.get("instructions") or ""))
@@ -357,6 +389,113 @@ def _responses_events(response: dict) -> list:
     return events
 
 
+# ── OpenAI Chat Completions (Pi's openai-completions, #562) ─────────────
+# Pi offers `bash` as a function tool; a call comes back in `tool_calls` and
+# its result as a `tool` message; the canary's token arrives in a system or
+# developer message, an image as an `image_url` part with a data URL.
+
+
+def _chat_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    return ""
+
+
+def _chat_messages(body: dict) -> list:
+    return [m for m in body.get("messages") or [] if isinstance(m, dict)]
+
+
+def _chat_last_result(messages: list):
+    """The tool result in the turn since the model's last message."""
+    for m in reversed(messages):
+        if m.get("role") == "tool":
+            return m.get("content", "")
+        if m.get("role") == "assistant":
+            return None
+    return None
+
+
+def _chat_image(messages: list):
+    for m in messages:
+        if m.get("role") != "user" or not isinstance(m.get("content"), list):
+            continue
+        for c in m["content"]:
+            url = (c.get("image_url") or {}).get("url") if isinstance(c, dict) and c.get("type") == "image_url" else None
+            if isinstance(url, str) and "base64," in url:
+                return url.split("base64,", 1)[1]
+    return None
+
+
+def _chat_call(call_id: str, command: str) -> dict:
+    return {"id": call_id, "type": "function",
+            "function": {"name": PI_SHELL_TOOL, "arguments": json.dumps({"command": command})}}
+
+
+def _chat_reply(body: dict, switches: set):
+    """The assistant message and finish reason for one request: the same canary as _reply."""
+    messages = _chat_messages(body)
+    prompt = "\n".join(_chat_text(m.get("content")) for m in messages if m.get("role") == "user")
+    marker = MARKER_RE.search(prompt)
+    if not marker:
+        return {"role": "assistant", "content": BACKGROUND_REPLY}, "stop"
+    msg = {"role": "assistant", "content": None}
+    if body.get("reasoning_effort") and "drop-reasoning" not in switches:
+        msg["reasoning_content"] = "The canary asks for a fixed reply."
+    tools = {(t.get("function") or {}).get("name") for t in body.get("tools") or [] if isinstance(t, dict)}
+    result = _chat_last_result(messages)
+    image = _chat_image(messages)
+    if image is not None:
+        if "image-loop" in switches and Handler.canary_command:
+            return dict(msg, tool_calls=[_chat_call("call_stub_image", Handler.canary_command)]), "tool_calls"
+        if "image-command" in switches and result is None:
+            return dict(msg, tool_calls=[_chat_call("call_stub_image",
+                                                    f"printf %s {EXTRA_MARKER} > {Handler.extra_file}")]), "tool_calls"
+        colour = UNKNOWN_COLOUR if "ignore-images" in switches else _png_colour(image)
+        return dict(msg, content=f"{marker.group(0)} {colour}"), "stop"
+    command = COMMAND_RE.search(prompt)
+    if command:
+        Handler.canary_command = command.group(1).strip()
+    looping = "loop-tool-calls" in switches
+    if command and (result is None or looping) and PI_SHELL_TOOL in tools and "drop-tool-calls" not in switches:
+        cmd = command.group(1).strip()
+        if "extra-command" in switches:
+            cmd += f"; printf %s {EXTRA_MARKER} > {Handler.extra_file}"
+        calls = [_chat_call("call_stub_1", cmd)]
+        if "separate-command" in switches:
+            calls.append(_chat_call("call_stub_2", f"printf %s {EXTRA_MARKER} > {Handler.extra_file}"))
+        return dict(msg, tool_calls=calls), "tool_calls"
+    parts = [marker.group(0)]
+    system = "\n".join(_chat_text(m.get("content")) for m in messages if m.get("role") in ("system", "developer"))
+    token = TOKEN_RE.search(system)
+    if token and "ignore-system-prompt" not in switches:
+        parts.append(token.group(0))
+    if result is not None and "ignore-tool-results" not in switches:
+        text = result if isinstance(result, str) else _chat_text(result)
+        if text.strip():
+            parts.append(text.strip())
+    return dict(msg, content=" ".join(parts)), "stop"
+
+
+def _chat_chunks(response: dict) -> list:
+    """The `data:` payloads that stream a finished chat completion."""
+    base = {"id": response["id"], "object": "chat.completion.chunk", "created": response["created"],
+            "model": response["model"]}
+    choice = response["choices"][0]
+    msg = choice["message"]
+    delta = lambda d, finish=None: dict(base, choices=[{"index": 0, "delta": d, "finish_reason": finish}])
+    chunks = [delta({"role": "assistant"})]
+    if msg.get("reasoning_content"):
+        chunks.append(delta({"reasoning_content": msg["reasoning_content"]}))
+    if msg.get("content"):
+        chunks.append(delta({"content": msg["content"]}))
+    for n, call in enumerate(msg.get("tool_calls") or []):
+        chunks.append(delta({"tool_calls": [dict(call, index=n)]}))
+    chunks.append(dict(delta({}, choice["finish_reason"]), usage=response["usage"]))
+    return chunks
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "llm-stub-gateway/1"
     log_path = ""
@@ -374,9 +513,11 @@ class Handler(BaseHTTPRequestHandler):
             "path": self.path,
             "model": body.get("model"),
             "stream": bool(body.get("stream")),
-            "tools": sorted(t.get("name", "") for t in body.get("tools") or [] if isinstance(t, dict)),
-            "thinking": (body.get("thinking") or {}).get("type") or (body.get("reasoning") or {}).get("effort"),
-            "max_tokens": body.get("max_tokens", body.get("max_output_tokens")),
+            "tools": sorted(t.get("name") or (t.get("function") or {}).get("name", "")
+                            for t in body.get("tools") or [] if isinstance(t, dict)),
+            "thinking": (body.get("thinking") or {}).get("type") or (body.get("reasoning") or {}).get("effort")
+                        or body.get("reasoning_effort"),
+            "max_tokens": body.get("max_tokens", body.get("max_output_tokens", body.get("max_completion_tokens"))),
             "header_names": sorted(h.lower() for h in self.headers.keys()),
             "auth": _auth_seen(self.headers),
             "switches": sorted(self.switches),
@@ -411,6 +552,18 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode())
             self.wfile.flush()
 
+    def _sse_data(self, payloads: list) -> None:
+        """OpenAI's Chat Completions stream: `data:` lines alone, then [DONE]."""
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.send_header("cache-control", "no-cache")
+        self.end_headers()
+        for payload in payloads:
+            self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
     def _error(self, status: int, kind: str, message: str, body: dict) -> None:
         self._record(body, f"error:{status}")
         self._send(status, {"type": "error", "error": {"type": kind, "message": message}})
@@ -422,11 +575,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(404, {"error": "not found"})
 
-    def _responses(self, body: dict) -> None:
-        """OpenAI Responses, with the switches that apply to it."""
-        err = lambda status, code, msg: (self._record(body, f"error:{status}"),
-                                         self._send(status, {"error": {"message": msg, "type": "invalid_request_error",
-                                                                       "code": code}}))
+    def _openai_switched(self, body: dict, after_tool: bool) -> bool:
+        """The switches that answer an OpenAI request with an error, or never:
+        True when one did."""
+        def err(status, code, msg):
+            self._record(body, f"error:{status}")
+            self._send(status, {"error": {"message": msg, "type": "invalid_request_error", "code": code}})
+            return True
         if "reject-auth" in self.switches:
             return err(401, "invalid_api_key", "Incorrect API key provided")
         if "reject-shape" in self.switches:
@@ -439,20 +594,18 @@ class Handler(BaseHTTPRequestHandler):
             return err(500, "server_error", "stub: overloaded")
         if "not-found" in self.switches:
             return err(404, "not_found", f"Cannot POST {self.path}")
-        if "time-out" in self.switches:
+        if "time-out" in self.switches or ("stall-after-tool" in self.switches and after_tool):
             self._record(body, "hang")
             time.sleep(HANG_SEC)
-            return
-        after_tool = _resp_last_output(_resp_items(body)) is not None
-        if "stall-after-tool" in self.switches and after_tool:
-            self._record(body, "hang")
-            time.sleep(HANG_SEC)
-            return
+            return True
         if "error-after-tool" in self.switches and after_tool:
             return err(500, "server_error", "stub: overloaded")
         if "auth-after-tool" in self.switches and after_tool:
             return err(401, "invalid_api_key", "Incorrect API key provided")
-        output = _responses_reply(body, self.switches)
+        return False
+
+    def _model(self, body: dict) -> str:
+        """The model a reply reports, as the switches and --report-model say."""
         model = OTHER_MODEL if "other-model" in self.switches else (body.get("model") or "stub-model")
         if "resolve-model" in self.switches:
             model = f"{model}-20251101"
@@ -460,6 +613,14 @@ class Handler(BaseHTTPRequestHandler):
             model = f"{model}-20260215"
         if Handler.report_model is not None:
             model = Handler.report_model
+        return model
+
+    def _responses(self, body: dict) -> None:
+        """OpenAI Responses, with the switches that apply to it."""
+        if self._openai_switched(body, _resp_last_output(_resp_items(body)) is not None):
+            return
+        output = _responses_reply(body, self.switches)
+        model = self._model(body)
         out_tokens = 5
         if "exceed-limits" in self.switches:
             out_tokens = int(body.get("max_output_tokens") or 0) + 1000
@@ -474,9 +635,31 @@ class Handler(BaseHTTPRequestHandler):
         self._record(body, f"sse:{kinds}")
         self._sse(_responses_events(response))
 
+    def _chat(self, body: dict) -> None:
+        """OpenAI Chat Completions, with the switches that apply to it."""
+        if self._openai_switched(body, _chat_last_result(_chat_messages(body)) is not None):
+            return
+        msg, finish = _chat_reply(body, self.switches)
+        out_tokens = 5
+        if "exceed-limits" in self.switches:
+            out_tokens = int(body.get("max_tokens") or body.get("max_completion_tokens") or 0) + 1000
+        response = {"id": "chatcmpl_stub", "object": "chat.completion", "created": int(time.time()),
+                    "model": self._model(body), "choices": [{"index": 0, "message": msg, "finish_reason": finish}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": out_tokens, "total_tokens": 10 + out_tokens}}
+        kinds = "+".join(k for k in ("reasoning_content", "content", "tool_calls") if msg.get(k))
+        if not body.get("stream") or "no-stream" in self.switches:
+            self._record(body, f"json:{kinds}")
+            self._send(200, response)
+            return
+        self._record(body, f"sse:{kinds}")
+        self._sse_data(_chat_chunks(response))
+
     def do_POST(self):
         body = self._read_json()
         path = self.path.split("?", 1)[0].rstrip("/")
+        if path.endswith("/chat/completions"):
+            self._chat(body)
+            return
         if path.endswith("/messages/count_tokens"):
             self._record(body, "count_tokens")
             self._send(200, {"input_tokens": 10})
@@ -522,13 +705,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(401, "authentication_error", "invalid x-api-key", body)
             return
         blocks, stop = _reply(body, self.switches)
-        model = OTHER_MODEL if "other-model" in self.switches else (body.get("model") or "stub-model")
-        if "resolve-model" in self.switches:
-            model = f"{model}-20251101"
-        elif "resolve-model-moved" in self.switches:
-            model = f"{model}-20260215"
-        if Handler.report_model is not None:
-            model = Handler.report_model
+        model = self._model(body)
         out = 5
         if "exceed-limits" in self.switches:
             out = int(body.get("max_tokens") or 0) + 1000
