@@ -908,15 +908,10 @@ llm_repo() {  # -> the checkout whose libraries --llm loads, or nothing
 
 llm_load_libs() {  # <repo>
   local lib
-  # The catalog's libraries are written for `set -e` and not for `set -u`,
-  # as the other launchers run them: loading them runs without it, and the
-  # launcher's own `set -u` is back once they are loaded (#569's review).
-  set +u
   for lib in llm-catalog llm-adapters/claude-code llm-adapters/codex llm-adapters/pi llm-resolve cct-statefile llm-compat llm-sessions; do
     # shellcheck source=/dev/null
     source "$1/scripts/lib/$lib.sh"
   done
-  set -u
 }
 
 # pi_classify <pi arguments...>: how the launch starts its session.
