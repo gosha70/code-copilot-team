@@ -455,6 +455,13 @@ if [[ "$ROUTING" == "1" ]]; then
   # never be retried. Acknowledging only once the run is genuinely
   # admitted keeps every one of those refusals retryable, which is
   # what they are.
+  # Only the launch that FIRST acknowledges a claimed generation is the
+  # wake. A later relaunch of the same generation (after a crash, say)
+  # finds it already acknowledged and keeps its eligibility window (#578).
+  WAKE_FRESH=0
+  if jq -e '.routing_wake.claimed != null and .routing_wake.acked != .routing_wake.claimed' "$RUN" >/dev/null 2>&1; then
+    WAKE_FRESH=1
+  fi
   if jq -e '.routing_wake.claimed != null' "$RUN" >/dev/null 2>&1; then
     WAKE_GEN_ACK=$(jq -r '.routing_wake.claimed' "$RUN")
     ledger_set '.routing_wake.acked = .routing_wake.claimed'
@@ -2638,7 +2645,22 @@ if [[ -n "$RECONCILE_TASK" ]]; then
   reconcile_run
   exit 70   # unreachable — reconcile_run always terminates
 fi
-[[ "$ROUTING" == "1" ]] && rt_startup
+if [[ "$ROUTING" == "1" ]]; then
+  rt_startup
+  # A wake STARTS A NEW ELIGIBILITY WINDOW (#578). The tick wakes a park
+  # only once a candidate is probe-qualified, and the window the run parked
+  # in still lists the profiles it failed over from: keeping it refuses
+  # exactly the profile that justified the wake. As after an eligibility
+  # sleep, only that window resets; request-local exclusions and retry
+  # budgets are kept. It runs AFTER rt_startup, so a recorded decision that
+  # recovery applies belongs to the window being closed.
+  if [[ "${WAKE_FRESH:-0}" == "1" && "$RT_EPOCH_ATTEMPTED" != "[]" ]]; then
+    RT_WAKE_CLEARED=$(jq -r 'join(", ")' <<< "$RT_EPOCH_ATTEMPTED")
+    RT_EPOCH_ATTEMPTED="[]"
+    rt_control_save
+    journal "routing_wake_window" "wake generation $WAKE_GEN_ACK starts a new eligibility window: $RT_WAKE_CLEARED may be selected again (request-local exclusions and retry budgets are PRESERVED)"
+  fi
+fi
 info "supervising feature '$FEATURE_ID' (backend=$BACKEND, worktree=$WORKTREE)"
 while true; do
   # Caps checked BEFORE each launch (FR-18/19).
