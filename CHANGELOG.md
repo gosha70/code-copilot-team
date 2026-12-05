@@ -91,9 +91,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   its target, with that target's `--model`. `cct llm test <target> --harness
   kiro` runs `kiro-cli chat --no-interactive` on the canary, with a guard
   agent whose preToolUse hook blocks every other tool call and stops Kiro
-  after four; it sends real prompts to Kiro's service under your login, and
-  says so; without a login it stops before anything is sent, and decides
-  nothing. Headless Kiro shows neither the model it served nor a stream, so
+  after four, and a command Kiro ran that the hook never let through makes
+  the test decide nothing; it sends real prompts to Kiro's service under
+  your login, says so, and deletes the session Kiro saved for it; without a
+  login it stops before anything is sent, and decides nothing. Headless Kiro shows neither the model it served nor a stream, so
   those two capabilities are not applicable to it. Kiro is a column of the
   feature catalogue now: every feature but the LLM catalog is `unsupported`
   on it, or `n/a` where the feature runs outside any adapter. Part of #400.

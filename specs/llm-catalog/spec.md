@@ -23,6 +23,7 @@ origin:
     - specs/llm-catalog/origin/2026-12-02-s8-rulings.md
     - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
     - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -789,7 +790,20 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   so a later default of v3, whose hooks no capture has seen, cannot turn
   the guard's refusals into a verdict. Each test sends real prompts to Kiro's service under the
   user's login, and says so; the real `kiro-cli` through `cct llm test` is
-  `verification/kiro-probe-capture.md`.
+  `verification/kiro-probe-capture.md`. *S8 review notes (2026-12-05), on
+  the owner's rulings of that day
+  (`origin/2026-12-05-s8-review-rulings.md`):* the guard's hook and its
+  count take the shell tool as `execute_bash` and as `shell`, the two names
+  the agent trusts. Kiro prints `[tool] Running: <command>` for each command
+  it runs and nothing of the kind for a call a hook blocks
+  (`kiro-capture.md`, section 5), so a test in which it ran more commands
+  than the guard let through decides nothing, before any failure; an
+  `agentSpawn` hook, which would have marked the guard's loading, does not
+  run headless (`verification/kiro-review-capture.md`, section 2). After
+  its run the test deletes the session Kiro saved for its scratch directory
+  with `chat --delete-session` (section 3): the one `chat --list-sessions`
+  lists for that directory whose own file names it, never a cloud session,
+  which Kiro lists from any directory; one it cannot delete is named.
 - **FR-16 Probe records.** Records live under the user home
   (FR-1) at `llm-compat/<harness>/<llm>@<binding>.json` with two
   parts: `latest_attempt` (every run: timestamp, outcome, matrix,
@@ -925,7 +939,10 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   a `messages.jsonl` record whose `payload.type` is `assistant`
   (`verification/kiro-v3-capture.md`). Such a session is matched on that
   model, so one whose model was changed inside Kiro before it was matched
-  stays unmatched.
+  stays unmatched. *S8 review note (2026-12-05):* the session files read
+  for a match are those last written since the day before the oldest
+  unmatched launch stamp, as Codex's day folders bound its; a stamp whose
+  time cannot be read leaves every file to read.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no
   `--llm`: restore the stamped binding when a stamp exists, else
