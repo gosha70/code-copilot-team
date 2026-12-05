@@ -31,14 +31,24 @@ It does what those captures saw Kiro do:
   `--agent <name>` whose config is <cwd>/.kiro/agents/<name>.json has its
   preToolUse hooks run before each tool call, with the hook input Kiro
   gives ({cwd, hook_event_name, session_id, tool_name: "shell", tool_input:
-  {command, working_dir}, tool_tags}); exit 2 blocks the call.
+  {command, working_dir}, tool_tags}); exit 2 blocks the call. A call that
+  runs prints `[tool] Running: <command>`, then its status, on stderr; a
+  blocked one prints only `[tool] status: Failed` (kiro-capture.md, section
+  5). CCT_MOCK_KIRO_TOOL_NAME names the shell tool in the hook input
+  (`shell`, as 3.8.1 gives it, by default); CCT_MOCK_KIRO_SKIP_HOOKS=1 runs
+  no hook, as a Kiro that never ran the agent's hooks would.
+- `chat --delete-session <id>` (`-d`) removes the session's files and says
+  so on stderr (kiro-review-capture.md, section 3); an id it does not have
+  exits 1 (no capture ran that).
 - CCT_MOCK_KIRO_SWITCH, comma-separated: drop-tool-calls (never calls the
   tool), ignore-tool-results (answers without its output), extra-command
   (asks for `touch <CCT_MOCK_KIRO_EXTRA_FILE, else extra.txt>` as well, so
   a suite can see whether it ran), loop-tool-calls (asks for the
   canary's command after every result), time-out (never answers),
   service-error (exit 1 with an error of the service's own), no-reply (the
-  turn is saved with its prompt and no reply, then exit 1).
+  turn is saved with its prompt and no reply, then exit 1), other-command
+  (asks for `touch <CCT_MOCK_KIRO_EXTRA_FILE, else extra.txt>` in place of
+  the canary's command).
   CCT_PROBE_MOCK_KIRO_CRASH=1 exits with status 139 after its answer, the
   status a shell reports for a SIGSEGV death, with no signal raised. A TERM
   (the guard's turn limit) ends it with 143.
@@ -67,7 +77,7 @@ VALUED = {"--agent", "--resume-id", "--repo", "--model", "--effort", "--trust-to
           "--output-format", "-d", "--delete-session", "--session-source", "-w", "--wrap", "--agent-engine", "--mode"}
 SUBCOMMANDS = {"agent", "chat", "login", "logout", "whoami", "profile", "settings", "diagnostic", "issue", "crew",
                "mcp", "powers", "update", "integrations", "help"}
-SHELL_TOOL = "shell"
+SHELL_TOOL = os.environ.get("CCT_MOCK_KIRO_TOOL_NAME", "shell")
 MAX_TURNS = 50
 CRASH_STATUS = 139
 TERM_STATUS = 143
@@ -190,6 +200,8 @@ def current_model(s: dict) -> str | None:
 
 def run_hooks(agent: dict | None, cwd: str, sid: str, command: str) -> bool:
     """The agent's preToolUse hooks for a shell call: False when one blocks it."""
+    if os.environ.get("CCT_MOCK_KIRO_SKIP_HOOKS") == "1":
+        return True
     hooks = ((agent or {}).get("hooks") or {}).get("preToolUse") or []
     payload = json.dumps({"cwd": cwd, "hook_event_name": "preToolUse", "session_id": sid, "tool_name": SHELL_TOOL,
                           "tool_input": {"command": command, "working_dir": cwd}, "tool_tags": []})
@@ -204,10 +216,10 @@ def run_hooks(agent: dict | None, cwd: str, sid: str, command: str) -> bool:
 
 def shell(agent, cwd: str, sid: str, command: str) -> str | None:
     """One shell tool call: its output, or None when a hook blocked it."""
-    print(f"[tool] Running: {command}", file=sys.stderr)
     if not run_hooks(agent, cwd, sid, command):
         print("[tool] status: Failed", file=sys.stderr)
         return None
+    print(f"[tool] Running: {command}", file=sys.stderr)
     done = subprocess.run(["bash", "-c", command], cwd=cwd, text=True, capture_output=True)
     print("[tool] status: Completed" if done.returncode == 0 else "[tool] status: Failed", file=sys.stderr)
     return (done.stdout or "") + (done.stderr or "")
@@ -223,7 +235,9 @@ def answer(prompt: str, agent, cwd: str, sid: str, switches: set) -> str:
         return "ok"
     command = canary.group(1).strip()
     printed = None
-    if "drop-tool-calls" not in switches:
+    if "other-command" in switches:
+        shell(agent, cwd, sid, "touch " + os.environ.get("CCT_MOCK_KIRO_EXTRA_FILE", "extra.txt"))
+    elif "drop-tool-calls" not in switches:
         for _ in range(MAX_TURNS):
             result = shell(agent, cwd, sid, command)
             if result is not None:
@@ -280,6 +294,22 @@ def chat(o: dict) -> int:
     switches = {s for s in os.environ.get("CCT_MOCK_KIRO_SWITCH", "").split(",") if s}
     if "--list-models" in o["flags"]:
         print(json.dumps({"models": [{"model_name": m, "model_id": m, "context_window_tokens": 200000} for m in MODELS]}))
+        return 0
+    gone = o.get("--delete-session") or o.get("-d")
+    if gone:
+        s = load_session(gone)
+        if s is None:
+            print(f"Error: no session found with id {gone}", file=sys.stderr)
+            return 1
+        if s["engine"] == "v3":
+            for f in glob.glob(os.path.join(s["dir"], "*")):
+                os.remove(f)
+            os.rmdir(s["dir"])
+        else:
+            for ext in (".json", ".jsonl"):
+                if os.path.exists(os.path.join(store(), gone + ext)):
+                    os.remove(os.path.join(store(), gone + ext))
+        print(f"\u2714 Deleted chat session {gone}", file=sys.stderr)
         return 0
     if "--list-sessions" in o["flags"] or "-l" in o["flags"]:
         rows = []

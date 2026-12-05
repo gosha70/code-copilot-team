@@ -578,18 +578,29 @@ lss_pi_effective_model() {
 lss_kiro_store_dir() { printf '%s\n' "$HOME/.kiro/sessions"; }
 lss_kiro_sessions_dir() { printf '%s\n' "$(lss_kiro_store_dir)/cli"; }
 
-# _lss_kiro_sessions: one JSON object for each of Kiro's sessions:
-# {start (UTC, to the second), id, cwd, model}.
+# _lss_kiro_sessions [<since>]: one JSON object for each of Kiro's sessions:
+# {start (UTC, to the second), id, cwd, model}. With <since> (UTC,
+# YYYY-MM-DDTHH:MM:SS), a session file last written a day or more before it
+# is skipped unread: a session written before the oldest unmatched launch
+# cannot be one it started (#577's review). A time that cannot be read, or
+# a touch that cannot set it, leaves every file to read.
 _lss_kiro_sessions() {
-    local f v2=() v3=()
+    local f v2=() v3=() ref="" t
+    if [[ -n "${1:-}" ]] && t=$(jq -rn --arg t "$1" '($t + "Z") | fromdateiso8601 - 86400 | todateiso8601' 2>/dev/null) \
+        && ref=$(mktemp "${TMPDIR:-/tmp}/cct-kiro-since.XXXXXX" 2>/dev/null); then
+        touch -d "$t" "$ref" 2>/dev/null || { rm -f "$ref"; ref=""; }
+    fi
     for f in "$(lss_kiro_sessions_dir)"/*.json; do
         [[ -f "$f" && ! -L "$f" ]] || continue
+        [[ -z "$ref" || "$f" -nt "$ref" ]] || continue
         [[ "$(basename "$f" .json)" =~ $LSS_UUID_RE ]] && v2+=("$f")
     done
     for f in "$(lss_kiro_store_dir)"/*/sess_*/session.json; do
         [[ -f "$f" && ! -L "$f" ]] || continue
+        [[ -z "$ref" || "$f" -nt "$ref" ]] || continue
         [[ "$(basename "$(dirname "$f")")" =~ $LSS_KIRO_ID_RE ]] && v3+=("$f")
     done
+    [[ -z "$ref" ]] || rm -f "$ref"
     if [[ ${#v2[@]} -gt 0 ]]; then
         jq -c 'select(type == "object")
             | {start: ((.created_at // "") | tostring | .[0:19]), id: (.session_id // "" | tostring),
@@ -645,7 +656,7 @@ lss_kiro_effective_model() {
 # removed. LSS_AMBIGUOUS lists the launch ids whose candidates were
 # ambiguous.
 lss_kiro_match() {
-    local h="${LLM_KR_HARNESS:-kiro}" dir f stamps sessions claims kind lid sid file stamp json model
+    local h="${LLM_KR_HARNESS:-kiro}" dir f stamps sessions claims kind lid sid file stamp json model since
     LSS_AMBIGUOUS=""
     dir=$(lss_dir "$h")
     set -- "$dir/$LSS_LAUNCH_PREFIX"*.json
@@ -656,7 +667,11 @@ lss_kiro_match() {
                         model: (.requested_model // ""), project: (.project // ""),
                         created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
              done | jq -sc .)
-    sessions=$(_lss_kiro_sessions | jq -sc .)
+    # The oldest unmatched launch bounds the session files read; one whose
+    # start cannot be read leaves them all to read.
+    since=$(jq -r '[.[] | select(.sid == null and .lid != null) | .created]
+                   | if length == 0 or any(.[]; . == "") then "" else min end' <<< "$stamps")
+    sessions=$(_lss_kiro_sessions "$since" | jq -sc .)
     claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" '
         [$st[] | select(.sid != null) | .sid] as $taken
         | [$st[] | select(.sid == null and .lid != null) as $l

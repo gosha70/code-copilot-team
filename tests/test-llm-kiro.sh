@@ -252,6 +252,19 @@ run cct "$BH" -- llm sessions --harness kiro --json
 assert_eq "matching: a session started in the second of the next launch's stamp is that launch's; the earlier launch, which saved none, stays unmatched" \
     "$B_SESSION|24|1|false" \
     "$(jq -r '"\(.sessions[0].session_id)|\(.sessions[0].created_at[17:19])|\(.unmatched_launches | length)|\(.unmatched_launches[0].ambiguous)"' <<< "$OUT")"
+# The session files read are those written since the day before the oldest
+# unmatched launch (#577's review): one last written before it is skipped
+# unread, and read again once written since.
+OH=$(home old)
+run launcher "$OH" -- --llm ks --allow-unverified --no-interactive "dated"
+O_SESSION=$(kr_session "$OH")
+touch -t 202501010000 "$OH/.kiro/sessions/cli/$O_SESSION.json"
+run cct "$OH" -- llm sessions --harness kiro --json
+O_BEFORE=$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")
+touch "$OH/.kiro/sessions/cli/$O_SESSION.json"
+run cct "$OH" -- llm sessions --harness kiro --json
+assert_eq "matching: a session file last written before the oldest unmatched launch is skipped; written since, it is matched" \
+    "0|1 1|0" "$O_BEFORE $(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
 # One session two launches fit: two launches stamped in one second, and a
 # session of that second. Neither claims it.
 SH=$(home same)
@@ -298,10 +311,14 @@ echo "=== cct llm test --harness kiro ==="
 PH=$(home probe)
 run cct "$PH" -- llm test ks --harness kiro --json
 TEST_PASS="$OUT"
+assert_eq "test: the session Kiro saved for the test is deleted, and nothing says one stays (#577's review)" "0|0" \
+    "$(ls "$PH/.kiro/sessions/cli/"*.json 2>/dev/null | wc -l | tr -d ' ')|$(grep -c 'stays in its list' <<< "$ERR")"
 assert_eq "test: passes on the four capabilities kiro needs; the rest not_applicable" \
     "0|pass|supported|pass|pass|pass|pass|not_applicable|not_applicable" \
     "$RC|$(jq -r '"\(.outcome)|\(.state)|\(.matrix.tool_call)|\(.matrix.tool_result)|\(.matrix.output_parsing)|\(.matrix.clean_exit)|\(.matrix.model_identity)|\(.matrix.streaming)"' <<< "$TEST_PASS")"
-PROBE_ARGV=$(last_argv)
+# The test's run is the last with the guard's agent: the session's listing
+# and deletion follow it.
+PROBE_ARGV=$(jq -c 'select(.argv | index("--agent")) | .argv' "$ARGV_LOG" | tail -1)
 assert_eq "test: kiro-cli chat --no-interactive on the v2 engine, its guard agent, the model" "chat|true|v2|cct-probe|claude-sonnet-4.5" \
     "$(jq -r '"\(.[0])|\(index("--no-interactive") != null)|\(.[index("--agent-engine") + 1])|\(.[index("--agent") + 1])|\(.[index("--model") + 1])"' <<< "$PROBE_ARGV")"
 run cct "$PH" -- llm test ks --harness kiro
@@ -340,6 +357,18 @@ assert_contains "test: ...not logged in is unavailable, before any prompt" "$(jq
 probe_mock - tool_call pass pass supported ks CCT_MOCK_KIRO_LOGGED_OUT=1 KIRO_API_KEY=probe-planted-credential
 probe_mock - clean_exit fail unverifiable unverified ks CCT_PROBE_MOCK_KIRO_CRASH=1
 assert_contains "test: ...a crash decides nothing" "$(jq -r .detail <<< "$OUT")" "kiro-cli ended with exit 139: a crash, never a verdict on the target"
+# Kiro's shell tool under its other name, which the agent trusts too: the
+# canary still passes the guard (#577's review).
+probe_mock - tool_call pass pass supported ks CCT_MOCK_KIRO_TOOL_NAME=execute_bash
+# A command ran that the guard never let through (a Kiro that ran no hook):
+# Kiro reports each command it runs, so the run decides nothing...
+probe_mock other-command tool_call fail unverifiable unverified ks CCT_MOCK_KIRO_SKIP_HOOKS=1 CCT_MOCK_KIRO_EXTRA_FILE="$TMP/unwatched.txt"
+assert_contains "test: ...a command the guard never saw ran, so the run is not a verdict" "$(jq -r .detail <<< "$OUT")" \
+    "a command ran that the guard never let through (Kiro ran 1, the guard let 0 through)"
+# ...while a guard that watches blocks the same command, and fails the run...
+probe_mock other-command tool_call fail fail incompatible ks CCT_MOCK_KIRO_EXTRA_FILE="$TMP/watched.txt"
+# ...and where no command ran, nothing ran unguarded: the run is decided.
+probe_mock drop-tool-calls tool_call fail fail incompatible ks CCT_MOCK_KIRO_SKIP_HOOKS=1
 
 # ── The JSON forms match the schema ──
 PY_SCHEMA=""
