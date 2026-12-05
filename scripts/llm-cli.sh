@@ -594,10 +594,13 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     elif ! lc_validate "$CATALOG" >/dev/null 2>&1; then
         catalog_err="the LLM catalog is not valid (cct llm validate): $CATALOG"
     fi
-    # Codex and Kiro name their sessions: each launch's stamp is matched to
-    # the session it started first (llm-sessions.sh), and the launches still
-    # unmatched are listed apart, the ambiguous ones said.
     if [[ "$h" == "$LLM_PI_HARNESS" ]]; then resume_cmd="pi-code --session <session>"; fi
+    # Codex and Kiro name their sessions: each launch's stamp is matched to
+    # the sessions it started (a Kiro launch's to the first), in
+    # llm-sessions.sh, and the launches still unmatched are listed apart, the
+    # ambiguous ones said. An interactive Codex launch that has claimed a
+    # session stays open for its later conversations, and is not listed (the
+    # owner's ruling of 2026-12-04).
     if [[ "$h" == "$LLM_CX_HARNESS" || "$h" == "$LLM_KR_HARNESS" ]]; then
         if [[ "$h" == "$LLM_CX_HARNESS" ]]; then
             resume_cmd="codex-code resume <session>"
@@ -611,7 +614,8 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
             [[ -f "$f" ]] || continue
             id=$(basename "$f" .json); id="${id#"$LSS_LAUNCH_PREFIX"}"
             item=$(sf_read "$f" 2>/dev/null | jq -c --arg id "$id" --arg only "$only" --argjson amb "$amb" '
-                select(type == "object" and ($only == "" or .project == $only))
+                select(type == "object" and ($only == "" or .project == $only)
+                       and ((.claimed_sessions // []) | length) == 0)
                 | {launch_id: $id, target: "\(.llm)@\(.binding)", llm, binding, project, created_at,
                    forked_from, ambiguous: ($amb | index($id) != null)}' 2>/dev/null) || item=""
             if [[ -n "$item" ]]; then jlaunch=$(jq -c --argjson i "$item" '. + [$i]' <<< "$jlaunch"); fi

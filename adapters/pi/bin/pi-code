@@ -909,12 +909,14 @@ llm_repo() {  # -> the checkout whose libraries --llm loads, or nothing
 llm_load_libs() {  # <repo>
   local lib
   # The catalog's libraries are written for `set -e` and not for `set -u`,
-  # as the other launchers run them.
+  # as the other launchers run them: loading them runs without it, and the
+  # launcher's own `set -u` is back once they are loaded (#569's review).
   set +u
   for lib in llm-catalog llm-adapters/claude-code llm-adapters/codex llm-adapters/pi llm-resolve cct-statefile llm-compat llm-sessions; do
     # shellcheck source=/dev/null
     source "$1/scripts/lib/$lib.sh"
   done
+  set -u
 }
 
 # pi_classify <pi arguments...>: how the launch starts its session.
@@ -926,27 +928,34 @@ llm_load_libs() {  # <repo>
 #   PI_SESSION_FLAG  the flag as written
 #   PI_NO_SESSION    1 with --no-session
 pi_classify() {
-  local a v given="" gid="" cont="" picker="" fork="" sess=""
-  PI_SESSION_MODE="new" PI_SESSION_ID="" PI_SESSION_FLAG="" PI_NO_SESSION=0
+  local a v given="" gid="" cont="" picker="" fork="" sess="" sdir="" i=0
+  PI_SESSION_MODE="new" PI_SESSION_ID="" PI_SESSION_FLAG="" PI_NO_SESSION=0 PI_SESSION_DIR=""
+  PI_SESSION_VALUE="" PI_SESSION_AT=-1
+  # i counts the arguments consumed, so PI_SESSION_AT is the index of the
+  # --session value (or of --session=<value>) among the arguments given.
   while [[ $# -gt 0 ]]; do
-    a="$1"; shift
+    a="$1"; shift; i=$((i + 1))
     case "$a" in
       --) break ;;
       --no-session) PI_NO_SESSION=1 ;;
       -c|--continue) cont="${cont:-$a}" ;;
       -r|--resume) picker="${picker:-$a}" ;;
       --session-id)
-        v="${1:-}"; [[ $# -gt 0 ]] && shift
+        v="${1:-}"; if [[ $# -gt 0 ]]; then shift; i=$((i + 1)); fi
         if [[ -z "$given" ]]; then given="$a" gid="$v"; fi ;;
       --session-id=*) if [[ -z "$given" ]]; then given="--session-id" gid="${a#*=}"; fi ;;
       --fork|--session)
-        v="${1:-}"; [[ $# -gt 0 ]] && shift
-        if [[ "$a" == --fork ]]; then fork="$v"; else sess="$v"; fi ;;
+        v="${1:-}"; if [[ $# -gt 0 ]]; then shift; i=$((i + 1)); fi
+        if [[ "$a" == --fork ]]; then fork="$v"; else sess="$v" PI_SESSION_AT=$((i - 1)); fi ;;
       --fork=*) fork="${a#*=}" ;;
-      --session=*) sess="${a#*=}" ;;
-      *) if [[ "$PI_OPTS_VALUE" == *" $a "* && $# -gt 0 ]]; then shift; fi ;;
+      --session=*) sess="${a#*=}" PI_SESSION_AT=$((i - 1)) ;;
+      --session-dir)
+        sdir="${1:-}"; if [[ $# -gt 0 ]]; then shift; i=$((i + 1)); fi ;;
+      --session-dir=*) sdir="${a#*=}" ;;
+      *) if [[ "$PI_OPTS_VALUE" == *" $a "* && $# -gt 0 ]]; then shift; i=$((i + 1)); fi ;;
     esac
   done
+  PI_SESSION_VALUE="$sess"
   if [[ -n "$given" ]]; then
     PI_SESSION_MODE="given" PI_SESSION_FLAG="$given"
     if [[ "$gid" =~ $PI_UUID_RE ]]; then PI_SESSION_ID=$(printf '%s' "$gid" | tr 'A-F' 'a-f'); fi
@@ -958,6 +967,11 @@ pi_classify() {
   elif [[ -n "$sess" ]]; then
     PI_SESSION_FLAG="--session"
     if [[ "$sess" =~ $PI_UUID_RE ]]; then PI_SESSION_MODE="exact" PI_SESSION_ID=$(printf '%s' "$sess" | tr 'A-F' 'a-f'); else PI_SESSION_MODE="picker"; fi
+  fi
+  # A --session-dir, made absolute: the stamp records it, so the session's
+  # file is found there (#569's review).
+  if [[ -n "$sdir" ]]; then
+    case "$sdir" in /*) PI_SESSION_DIR="$sdir" ;; *) PI_SESSION_DIR="$PWD/$sdir" ;; esac
   fi
   return 0
 }
@@ -1043,6 +1057,7 @@ llm_prepare() {
   if ! llm_pi_argv "$repo/adapters/pi/runtime"; then llm_refuse "$LLM_PI_REASON"; fi
   printf '[pi-code] --llm %s: %s%s\n' "$LLM_TARGET" "$LLM_PI_LABEL" "${LLM_GATE_NOTICE:+ ($LLM_GATE_NOTICE)}" >&2
   LLM_LAUNCH_ARGS=("${LLM_PI_ARGV[@]}")
+  LSS_PI_SESSION_DIR="$PI_SESSION_DIR"   # the stamp records a --session-dir
   if [[ "$PI_NO_SESSION" == 1 ]]; then
     printf '[pi-code] --no-session: the session is not saved, so it has no stamp\n' >&2
   else
@@ -1070,12 +1085,22 @@ llm_prepare() {
 # target its stamp names; one Pi picks gets a one-line notice, only where
 # --llm stamps exist.
 llm_restore_target() {
-  local repo rc=0
+  local repo rc=0 full
   pi_classify ${PI_ARGS[@]+"${PI_ARGS[@]}"}
   case "$PI_SESSION_MODE" in exact|continue|picker|given) ;; *) return 0 ;; esac
   repo=$(llm_repo) || return 0
   llm_load_libs "$repo"
   [[ -d "$(lss_dir "$LLM_PI_HARNESS")" ]] || return 0
+  # A --session prefix that names one session alone, a stamped one, is a
+  # resume by its id: its full id replaces the prefix (#569's review).
+  if [[ "$PI_SESSION_MODE" == picker && "$PI_SESSION_FLAG" == --session && "$PI_SESSION_AT" -ge 0 ]] \
+     && full=$(lss_pi_prefix_id "$PI_SESSION_VALUE" "$PI_SESSION_DIR") \
+     && lss_read "$LLM_PI_HARNESS" "$full" 2>/dev/null; then
+    if [[ "${PI_ARGS[PI_SESSION_AT]}" == --session=* ]]; then PI_ARGS[PI_SESSION_AT]="--session=$full"
+    else PI_ARGS[PI_SESSION_AT]="$full"; fi
+    printf '[pi-code] --session %s names session %s alone: resuming it by its id.\n' "$PI_SESSION_VALUE" "$full" >&2
+    PI_SESSION_MODE="exact" PI_SESSION_ID="$full"
+  fi
   if [[ "$PI_SESSION_MODE" == given ]]; then
     pi_given_is_resume || return 0
     PI_SESSION_MODE="exact"

@@ -15,9 +15,12 @@ import { fileURLToPath } from "node:url";
 
 import {
   buildChildArgv,
+  CATALOG_PROVIDER_ENV,
+  currentCatalogProvider,
   mapThinking,
   runChildSession,
 } from "../../adapters/pi/runtime/agents/child-session.ts";
+import registerCatalogProvider from "../../adapters/pi/runtime/llm/provider.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MOCK_PI = path.join(HERE, "fixtures", "mock-pi.mjs");
@@ -363,4 +366,77 @@ test("runChildSession: cap-exceeded reports NO scrub (no spawn happened)", async
   } finally {
     unsetParent();
   }
+});
+
+// ── a catalog target (#400 S7; the owner's ruling of 2026-12-04) ─────────────
+// A subagent of a `pi-code --llm` session runs on the same target: the child
+// loads the provider extension, runs on its provider and model, and keeps the
+// target's credential variable through the scrub.
+
+const CATALOG = {
+  json: JSON.stringify({ id: "cct-ds-pi", model: "ds-chat", baseUrl: "http://127.0.0.1:1/v1",
+    api: "openai-completions", apiKey: "$S7_TARGET_API_KEY" }),
+  id: "cct-ds-pi",
+  model: "ds-chat",
+  keyEnv: "S7_TARGET_API_KEY",
+  extension: "/abs/runtime/llm/provider.js",
+};
+
+test("buildChildArgv: on a catalog target the child loads the provider and runs on its model; a manifest model is reported, not applied", () => {
+  const { args, env, notEnforced } = buildChildArgv(opts(manifest({ model: "opus" }), { catalog: CATALOG }));
+  const at = args.indexOf("-e");
+  assert.deepEqual(args.slice(at, at + 6), ["-e", CATALOG.extension, "--provider", "cct-ds-pi", "--model", "ds-chat"]);
+  assert.equal(args.filter((a) => a === "--model").length, 1);
+  assert.equal(args.includes("opus"), false);
+  assert.ok(notEnforced.includes("model"));
+  assert.equal(env[CATALOG_PROVIDER_ENV], CATALOG.json);
+});
+
+test("runChildSession: on a catalog target the child gets the provider and keeps the target's credential variable, and no other", async () => {
+  const { argvOut, restore } = withMock();
+  const dump = envDumpFile();
+  const unsetParent = withParentEnv({
+    MOCK_PI_ENV_OUT: dump.file,
+    S7_TARGET_API_KEY: "planted-target-key",
+    OTHER_API_KEY: "planted-other-key",
+  });
+  try {
+    const r = await runChildSession(opts(manifest(), { catalog: CATALOG }), { runnerPath: MOCK_PI });
+    assert.equal(r.status, "ok", r.reason);
+    const passed = JSON.parse(fs.readFileSync(argvOut, "utf8"));
+    assert.equal(passed[passed.indexOf("--provider") + 1], "cct-ds-pi");
+    const child = JSON.parse(fs.readFileSync(dump.file, "utf8"));
+    assert.ok(child.names.includes("S7_TARGET_API_KEY"));
+    assert.equal(child.names.includes("OTHER_API_KEY"), false);
+    assert.ok(r.scrubbedEnv.includes("OTHER_API_KEY"));
+    assert.equal(child.sample.CCT_PI_PROVIDER, CATALOG.json);
+  } finally {
+    unsetParent();
+    restore();
+    dump.cleanup();
+  }
+});
+
+test("provider.js records the target, and a child of this process runs on it", async () => {
+  const key = Symbol.for("cct.pi.catalogProvider");
+  const registered = [];
+  const unsetParent = withParentEnv({ CCT_PI_PROVIDER: CATALOG.json });
+  const { argvOut, restore } = withMock();
+  try {
+    registerCatalogProvider({ registerProvider: (id, cfg) => registered.push([id, cfg]) });
+    assert.deepEqual(registered.map(([id]) => id), ["cct-ds-pi"]);
+    assert.equal(process.env.CCT_PI_PROVIDER, undefined);
+    const cur = currentCatalogProvider();
+    assert.deepEqual([cur.id, cur.model, cur.keyEnv, cur.json], ["cct-ds-pi", "ds-chat", "S7_TARGET_API_KEY", CATALOG.json]);
+    assert.ok(cur.extension.endsWith(path.join("runtime", "llm", "provider.js")));
+    const r = await runChildSession(opts(manifest()), { runnerPath: MOCK_PI });
+    assert.equal(r.status, "ok", r.reason);
+    const passed = JSON.parse(fs.readFileSync(argvOut, "utf8"));
+    assert.equal(passed[passed.indexOf("--provider") + 1], "cct-ds-pi");
+  } finally {
+    delete globalThis[key];
+    restore();
+    unsetParent();
+  }
+  assert.equal(currentCatalogProvider(), null);
 });
