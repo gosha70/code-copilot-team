@@ -21,7 +21,10 @@ origin:
     - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
     - specs/llm-catalog/origin/2026-12-01-s7-rulings.md
     - specs/llm-catalog/origin/2026-12-02-s8-rulings.md
+    - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
     - specs/llm-catalog/origin/2026-12-03-s9-rulings.md
+    - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -801,7 +804,20 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   so a later default of v3, whose hooks no capture has seen, cannot turn
   the guard's refusals into a verdict. Each test sends real prompts to Kiro's service under the
   user's login, and says so; the real `kiro-cli` through `cct llm test` is
-  `verification/kiro-probe-capture.md`.
+  `verification/kiro-probe-capture.md`. *S8 review notes (2026-12-05), on
+  the owner's rulings of that day
+  (`origin/2026-12-05-s8-review-rulings.md`):* the guard's hook and its
+  count take the shell tool as `execute_bash` and as `shell`, the two names
+  the agent trusts. Kiro prints `[tool] Running: <command>` for each command
+  it runs and nothing of the kind for a call a hook blocks
+  (`kiro-capture.md`, section 5), so a test in which it ran more commands
+  than the guard let through decides nothing, before any failure; an
+  `agentSpawn` hook, which would have marked the guard's loading, does not
+  run headless (`verification/kiro-review-capture.md`, section 2). After
+  its run the test deletes the session Kiro saved for its scratch directory
+  with `chat --delete-session` (section 3): the one `chat --list-sessions`
+  lists for that directory whose own file names it, never a cloud session,
+  which Kiro lists from any directory; one it cannot delete is named.
 - **FR-16 Probe records.** Records live under the user home
   (FR-1) at `llm-compat/<harness>/<llm>@<binding>.json` with two
   parts: `latest_attempt` (every run: timestamp, outcome, matrix,
@@ -867,14 +883,35 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   before Codex runs. At the next resume or `cct llm sessions --harness
   codex` it is matched to Codex's session file,
   `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, whose first
-  record names the id, the provider `cct-<binding>`, the working directory
-  (the physical path) and the start time, in UTC (section 9). A launch's
-  candidates are the sessions of its provider and project that started from
-  its stamp to the next stamp of the same binding and project, both ends
-  included, to the second. It claims one only when that session is its one
-  candidate and it is that session's one claimant, so two launches never
-  claim one session, and an ambiguous match claims nothing and is listed as
-  such; a claimed stamp is re-keyed `<session id>.json`. The session
+  record names the id, the provider, the working directory (the physical
+  path) and the start time, in UTC (section 9). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a launch that starts a session names its provider
+  `cct-<binding>-<launch id>`, which its stamp records (`codex_provider`)
+  and Codex writes in the session file, for `exec` and the TUI
+  (`verification/codex-provider-id-capture.md`). Its candidates are its
+  project's sessions recorded under that id, whenever they started: an
+  interactive session's file is written at its first message, so a
+  session's start time cannot tell two idle launches apart (the review of
+  `62a29c4`). A launch stamped before has no `codex_provider` and its
+  sessions record `cct-<binding>`: its candidates are those of its project
+  that started from its stamp's second up to the next stamp's of the same
+  binding and project, which is that next launch's (Nosherwan's re-check of
+  #560: Codex starts a headless session in the second its launch is
+  stamped, so a window ending on that second too gave launches in sequence
+  two candidates each). Such a launch claims one only when that session is
+  its one candidate and it is that session's one claimant, so two launches
+  never claim one session, and an ambiguous match claims nothing and is
+  listed as such; a claimed stamp is re-keyed `<session id>.json`. *S6
+  note (2026-12-04), on the owner's rulings of that day (the same record):*
+  every session recorded under a launch's own provider id is that launch's,
+  a second conversation inside one interactive session included: each one
+  gets the launch's stamp, its fork link read from the session's own record
+  (`forked_from_id`); a fork's file names the fork launch's provider id,
+  not its source's (`verification/codex-provider-id-capture.md`). An
+  interactive launch's stamp stays, listing what it claimed
+  (`claimed_sessions`), and is not listed as unmatched; an `exec` launch,
+  which runs one session, is settled at its claim (`codex_launch`). The session
   evidence is that file: a reply (an assistant message) promotes the stamp,
   and the effective model is the model of the turn that gave the last
   reply, as Codex records it, since it never records the model the endpoint
@@ -916,7 +953,10 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   a `messages.jsonl` record whose `payload.type` is `assistant`
   (`verification/kiro-v3-capture.md`). Such a session is matched on that
   model, so one whose model was changed inside Kiro before it was matched
-  stays unmatched.
+  stays unmatched. *S8 review note (2026-12-05):* the session files read
+  for a match are those last written since the day before the oldest
+  unmatched launch stamp, as Codex's day folders bound its; a stamp whose
+  time cannot be read leaves every file to read.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no
   `--llm`: restore the stamped binding when a stamp exists, else
@@ -968,7 +1008,18 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `--continue` and picker are, refused with `--llm` and run with the
   notice without it, and `fork <id>` is the fork. The arguments are read
   with codex-cli 0.147.0's options that take a value
-  (`verification/codex-capture.md`, section 14).
+  (`verification/codex-capture.md`, section 14). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a Codex session whose file names a `cct-` provider and which has no
+  stamp, a launch not matched, is refused by id, with `--llm` and without
+  it, naming that provider: without the overlay Codex resumes a session on
+  its own default provider and model, whatever it was started on
+  (`verification/codex-capture.md`, section 5). A fork onto its target is
+  the way on. A session Codex started on its own provider resumes natively,
+  as before. *S6 note (2026-12-04), on the owner's ruling of that day:* a
+  `cct-` id that no catalog binding has is refused as well, the refusal
+  adding that a provider of the user's own is resumed with plain
+  `codex resume <id>`.
   *S7 note (2026-12-01):* for Pi an exact id is a full session id after
   `--session`; `--continue`, `--resume` (the picker), and a `--session` or
   `--fork` value that is not a full id (Pi completes a prefix itself,
@@ -1101,7 +1152,16 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   code-mode `exec` it offers its own models, `view_image`, `update_plan`
   and an MCP server's tools; it offers no `apply_patch`, `write_stdin`
   reaches only a process an allowed command left running, and the canary's
-  leaves none (`verification/codex-capture.md`, section 16).
+  leaves none (`verification/codex-capture.md`, section 16). *S6 notes
+  (2026-12-03), on the owner's rulings of that day
+  (`origin/2026-12-03-s6-recheck-rulings.md`):* a launch that starts a
+  session names the provider `cct-<binding>-<launch id>` (FR-17's note of
+  that day); a resume and the probe keep `cct-<binding>`, and Codex
+  resumes on either id. codex-cli 0.147.0 reads
+  `/etc/codex/requirements.toml`, whose keys `allow_managed_hooks_only` and
+  `feature_requirements` may keep the guard from running; not exercised,
+  since it is a system file, and the guide says so. A test whose guard did
+  not run is `unverifiable`, never a pass.
 - **FR-22 Pi.** With `--llm`: `--provider cct-<binding> --model
   <remote>` against a provider entry CCT supplies. How the entry is
   supplied is decided by the slice's first task, a capture comparing
@@ -1160,7 +1220,21 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `errorMessage` starts with the status in the protocol's wording: `401
   <body>` on Anthropic Messages, `401: <error>` on Chat Completions, and
   `OpenAI API error (401): <error>` on Responses
-  (`verification/pi-probe-capture.md`).
+  (`verification/pi-probe-capture.md`). *S7 notes (2026-12-04), on the
+  owner's rulings of that day (`origin/2026-12-04-s7-review-rulings.md`):*
+  `provider.js` records the target for its process, and CCT's child
+  sessions (`agents/child-session.ts`) start a subagent of a `--llm`
+  session on the same target: the extension, `--provider` and `--model`,
+  the provider's JSON in the child's environment, and the credential's
+  variable kept through the scrub; a manifest's own model is reported as
+  not enforced. No production caller starts child sessions yet
+  (`agents.subagents` is disabled). The guard writes `guard-loaded` when
+  it loads, and a probe run without it is `unverifiable`, before any
+  failure is decided. `pi-code` restores `set -u` once the libraries are
+  loaded. A stamp records a `--session-dir` (`pi_session_dir`), where the
+  session's file is looked for first; and a `--session` prefix without
+  `--llm` that names one session alone, a stamped one, is a resume by
+  its id, the full id passed to Pi (FR-18).
 - **FR-23 Kiro.** A managed-model-only launcher `adapters/kiro/bin/
   kiro-code` (slice E): with `--llm`, `--model <llm.model>`; resume by
   `--resume-id`; the provider is `managed` with `credential_mode =
@@ -1301,7 +1375,22 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   state can override or alter the CCT-selected LLM target. Newly
   discovered Claude Code variables remain untouched until their
   semantics are demonstrated. Variable names or binary-string presence
-  alone are not sufficient evidence."
+  alone are not sufficient evidence." *#540 note (2026-11-30):* the 71
+  older names are decided one at a time, each by a run of the real Claude
+  Code against a stub (`verification/capture-claude-env.sh`, its record
+  `claude-code-env-capture.md`), and `tests/test-llm-launch.sh` reads the
+  record's decision lines and checks the launcher against them. Decided so
+  far, on 2.1.332: `CLAUDE_CODE_EXTRA_BODY` is cleared on every selected
+  launch (it replaced the selected model, with the
+  `rejects-dynamic-tools` quirk's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`
+  too; its other fields go with it, and the managed decision is inferred
+  from the api runs); `ANTHROPIC_PROFILE` is kept on both: it does
+  nothing on an api launch, where a credential is always set, and on a
+  managed launch it is one of Claude Code's own sign-in forms, so an
+  inherited profile deciding the session is what a profile is for (review
+  of #563, 2026-12-01); `CLAUDE_CODE_API_BASE_URL` redirected nothing in
+  either and is kept, its managed evidence covering the first connection
+  only.
 
 ## Constraints / What NOT to Build
 

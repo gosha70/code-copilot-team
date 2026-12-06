@@ -1484,8 +1484,13 @@ XRUN="$WRUN"
 printf '#!/usr/bin/env bash\ntouch "%s/EXEC-PWNED"\n' "$WK" > "$WK/pwn2.sh"; chmod +x "$WK/pwn2.sh"
 jq --arg p "$WK/pwn2.sh" '.routing_wake.claimed = null | .routing_argv = [$p, "--evil"]' \
     "$XRUN" > "$WK/x.tmp" && mv "$WK/x.tmp" "$XRUN"
+# A woken run gets as far as an attempt (#578): it runs the park's own
+# harness, never the real auto-build loop, against a state file of its own,
+# since that attempt writes the profile's cooldown there.
+recovered "$WK/exec-recovered.json"
 XOUT=$( set +e; cd "$REPO_DIR"
-    CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/unatt-recovered.json" \
+    CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/exec-recovered.json" \
+    CCT_SUPERVISOR_HARNESS_CMD="FIXTURE='$WFIX' bash '$WK/blocked.sh'" CCT_SUPERVISOR_SLEEP=true \
     bash "$CLI" tick --due --once --wake --ledger-root "$WK/exec/.cct/supervisor" 2>&1 )
 assert "exec: the real (non-dry-run) wake launches" grep -q "relaunching the recorded run" <<< "$XOUT"
 XWAIT=0
@@ -1709,18 +1714,24 @@ assert "launch-ack: the supervisor stamps 'acked' only after every startup prere
 park fast unattended
 FRUN2="$WRUN"
 jq '.routing_wake.claimed = null' "$FRUN2" > "$WK/f2.tmp" && mv "$WK/f2.tmp" "$FRUN2"
-( set +e; cd "$REPO_DIR"        # a REAL launch — a dry run never execs
-  CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/unatt-recovered.json" \
+recovered "$WK/fast-recovered.json"   # its own: the woken run's attempt writes to it (#578)
+FOUT=$( set +e; cd "$REPO_DIR"        # a REAL launch — a dry run never execs
+  CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/fast-recovered.json" \
+  CCT_SUPERVISOR_HARNESS_CMD="FIXTURE='$WFIX' bash '$WK/blocked.sh'" CCT_SUPERVISOR_SLEEP=true \
   bash "$CLI" tick --due --once --wake \
-    --ledger-root "$WK/fast/.cct/supervisor" >/dev/null 2>&1 )
-assert_eq "launch-ack: (fixture) generation 1 was claimed" "1" \
-    "$(jq -r '.routing_wake.claimed | tostring' "$FRUN2")"
+    --ledger-root "$WK/fast/.cct/supervisor" 2>&1 )
+# The supervisor the tick launched outlives it and writes the same run.json:
+# once it has acknowledged, it can park the run again (no eligible profile),
+# which mints generation 2 and clears the claim (#561). So the claim and its
+# release are read from the tick's own output, which nothing else writes.
+assert "launch-ack: (fixture) generation 1 was claimed" \
+    grep -q "claimed wake generation 1;" <<< "$FOUT"
 FW=0
 while [[ "$FW" -lt 150 ]] && [[ "$(jq -r '.routing_wake.acked | tostring' "$FRUN2")" == "null" ]]; do sleep 0.1; FW=$((FW+1)); done
 assert_eq "launch-ack: a real relaunch leaves a DURABLE acked generation" "1" \
     "$(jq -r '.routing_wake.acked | tostring' "$FRUN2")"
-assert_eq "launch-ack: ...and the claim is NOT cleared for an acknowledged launch" "1" \
-    "$(jq -r '.routing_wake.claimed | tostring' "$FRUN2")"
+assert "launch-ack: ...and the tick does not release an acknowledged claim" \
+    bash -c 'grep -q "1 run(s) woken" <<< "$1" && ! grep -q "wake_launch_failed" <<< "$1"' _ "$FOUT"
 # an old timeout must not clear a NEWER generation's claim
 assert "launch-ack: the release is a generation CAS, not a blind write" \
     bash -c "grep -q 'if (.routing_wake.claimed == \\\$g) and (.routing_wake.acked != \\\$g)' '$CLI'"
@@ -1768,6 +1779,74 @@ assert "startup-refusal: the ack is stamped only AFTER the fail-closed startup c
              C=\$(grep -n 'fail_corrupt \"not valid JSON\"' '$SUPV' | head -1 | cut -d: -f1)
              T=\$(grep -n 'terminated_policy' '$SUPV' | sed -n '3p' | cut -d: -f1)
              [ \"\$A\" -gt \"\$C\" ] && [ \"\$A\" -gt \"\$T\" ]"
+
+# ── a woken run starts a NEW eligibility window (#578) ──
+# The park left alpha in the window it failed over from, and the wake exists
+# because alpha recovered: the relaunch must be able to select it again, and
+# keeps what is not that window's (request-local exclusions, retry budgets).
+park wakewin unattended
+WWRUN="$WRUN"; WWLED="$WK/wakewin/.cct/supervisor/demo-wakewin"
+WWCTL="$WK/wakewin/.cct/auto-build/demo-wakewin/routing/control.json"
+assert_eq "wake window: (fixture) the park left alpha in its eligibility window" '["alpha"]' \
+    "$(jq -c '.epoch_attempted' "$WWCTL")"
+jq '.attempt_local_excluded = ["gamma"] | .retry_counts = {"gamma": 1}' "$WWCTL" > "$WK/ww.tmp" && mv "$WK/ww.tmp" "$WWCTL"
+jq '.routing_wake.claimed = null' "$WWRUN" > "$WK/ww.tmp" && mv "$WK/ww.tmp" "$WWRUN"
+recovered "$WK/wakewin-recovered.json"
+( set +e; cd "$REPO_DIR"
+  CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/wakewin-recovered.json" \
+  CCT_SUPERVISOR_HARNESS_CMD="FIXTURE='$WFIX' bash '$WK/blocked.sh'" CCT_SUPERVISOR_SLEEP=true \
+  bash "$CLI" tick --due --once --wake --ledger-root "$WK/wakewin/.cct/supervisor" >/dev/null 2>&1 )
+# the relaunched supervisor outlives the tick: read its record once it is done
+WW=0
+while [[ "$WW" -lt 150 ]] && [[ -e "$WWLED/routing-run.lock" ]]; do sleep 0.1; WW=$((WW+1)); done
+# a run still going after the wait fails HERE, not as the bug below
+assert "wake window: (fixture) the woken run finished within the wait" \
+    test ! -e "$WWLED/routing-run.lock"
+assert "wake window: the woken run journals a new eligibility window" \
+    jq -e 'select(.event == "routing_wake_window") | .detail | test("alpha may be selected again")' "$WWLED/events.jsonl"
+assert "wake window: ...and launches an attempt on the profile whose recovery woke it" \
+    jq -e -s '(map(.event) | index("wake_acked")) as $i | $i != null and (.[$i:] | any(.event == "launch" and (.detail | test("via profile .alpha."))))' "$WWLED/events.jsonl"
+assert_eq "wake window: ...keeping request-local exclusions and retry budgets" '[["gamma"],{"gamma":1}]' \
+    "$(jq -c '[.attempt_local_excluded, .retry_counts]' "$WWCTL")"
+assert_eq "wake window: ...and saving the reset with the generation that made it" "1" \
+    "$(jq -r '.wake_window_generation | tostring' "$WWCTL")"
+
+# A relaunch of a generation whose reset is already saved (after a crash
+# later in that run, say) is not a new wake: its window stays, so alpha is
+# still refused.
+park wakekeep unattended
+WKRUN="$WRUN"; WKLED="$WK/wakekeep/.cct/supervisor/demo-wakekeep"
+WKCTL="$WK/wakekeep/.cct/auto-build/demo-wakekeep/routing/control.json"
+jq '.routing_wake.claimed = .routing_wake.generation | .routing_wake.acked = .routing_wake.generation' \
+    "$WKRUN" > "$WK/wk.tmp" && mv "$WK/wk.tmp" "$WKRUN"
+jq --argjson g "$(jq '.routing_wake.generation' "$WKRUN")" '.wake_window_generation = $g' \
+    "$WKCTL" > "$WK/wk.tmp" && mv "$WK/wk.tmp" "$WKCTL"
+recovered "$WK/wakekeep-recovered.json"
+( set +e; cd "$REPO_DIR"
+  env CCT_SUPERVISOR_HARNESS_CMD="FIXTURE='$WFIX' bash '$WK/blocked.sh'" CCT_SUPERVISOR_SLEEP=true \
+      CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/wakekeep-recovered.json" \
+      bash "$SUPV" demo-wakekeep --routing --worktree "$WK/wakekeep" --profile unattended >/dev/null 2>&1 )
+assert "wake window: a relaunch of a generation whose reset is saved keeps its window" \
+    bash -c "! jq -e 'select(.event == \"routing_wake_window\")' '$WKLED/events.jsonl' >/dev/null 2>&1"
+assert "wake window: ...so alpha is still refused as already attempted, and nothing launches" \
+    jq -e -s '(map(.event) | index("wake_acked")) as $i | $i != null and (.[$i:] | (any(.event == "launch") | not) and any(.event == "routing_candidate" and (.detail | startswith("alpha: rejected") and test("already attempted"))))' "$WKLED/events.jsonl"
+
+# A crash between acknowledging the wake and saving the reset (#580's
+# review): the generation is acknowledged but no reset is saved for it, so
+# the relaunch still starts the new window.
+park wakecrash unattended
+WCRUN="$WRUN"; WCLED="$WK/wakecrash/.cct/supervisor/demo-wakecrash"
+jq '.routing_wake.claimed = .routing_wake.generation | .routing_wake.acked = .routing_wake.generation' \
+    "$WCRUN" > "$WK/wc.tmp" && mv "$WK/wc.tmp" "$WCRUN"
+recovered "$WK/wakecrash-recovered.json"
+( set +e; cd "$REPO_DIR"
+  env CCT_SUPERVISOR_HARNESS_CMD="FIXTURE='$WFIX' bash '$WK/blocked.sh'" CCT_SUPERVISOR_SLEEP=true \
+      CCT_ROUTING_REGISTRY="$TK/reg.toml" CCT_ROUTING_STATE="$WK/wakecrash-recovered.json" \
+      bash "$SUPV" demo-wakecrash --routing --worktree "$WK/wakecrash" --profile unattended >/dev/null 2>&1 )
+assert "wake window: a relaunch after a crash before the reset still starts the new window" \
+    jq -e 'select(.event == "routing_wake_window") | .detail | test("alpha may be selected again")' "$WCLED/events.jsonl"
+assert "wake window: ...and launches an attempt on the recovered profile" \
+    jq -e -s '(map(.event) | index("wake_acked")) as $i | $i != null and (.[$i:] | any(.event == "launch" and (.detail | test("via profile .alpha."))))' "$WCLED/events.jsonl"
 
 # ── structured invocation replay ──
 # `--wake` is explicit operator action. The supervisor records the run

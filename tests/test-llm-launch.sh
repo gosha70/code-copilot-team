@@ -274,6 +274,9 @@ DIRTY=(
     CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR="9"
     ANTHROPIC_IDENTITY_TOKEN="ambient-identity-token"
     ANTHROPIC_IDENTITY_TOKEN_FILE="/tmp/ambient-identity-token.jwt"
+    CLAUDE_CODE_EXTRA_BODY='{"model":"ambient-model"}'
+    ANTHROPIC_PROFILE="ambient-profile"
+    CLAUDE_CODE_API_BASE_URL="https://ambient-api.example"
 )
 # The other forms of Claude Code's own credentials, and what DIRTY gives each.
 OWN_CREDENTIAL_FORMS="CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_GATEWAY_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE"
@@ -306,6 +309,9 @@ assert_eq "native: the ambient gateway switch and socket are untouched" "1 /tmp/
 for _v in $OWN_CREDENTIAL_FORMS; do
     assert_eq "native: ambient $_v is untouched" "$(ambient_value "$_v")" "$(claude_env "$_v")"
 done
+assert_eq "native: the ambient extra body, profile and API base URL are untouched" \
+    '{"model":"ambient-model"} ambient-profile https://ambient-api.example' \
+    "$(claude_env CLAUDE_CODE_EXTRA_BODY) $(claude_env ANTHROPIC_PROFILE) $(claude_env CLAUDE_CODE_API_BASE_URL)"
 assert_not_contains "native: no selection notice" "$OUTPUT" "--llm"
 # The assertions above have teeth: a launcher whose default target is
 # set (the guard removed) fails them.
@@ -391,6 +397,32 @@ for _v in $OWN_CREDENTIAL_FORMS; do
     assert_eq "managed: $_v passes through, it is the harness's own" "$(ambient_value "$_v")" "$(claude_env "$_v")"
 done
 assert_contains "managed: the notice says how it signs in" "$OUTPUT" "Anthropic · opus · Claude Code's own login"
+
+# ── The variables #540 decided, each by the capture's own decision line ──
+ENV_REC="$REPO_DIR/specs/llm-catalog/verification/claude-code-env-capture.md"
+ENV_DECISIONS=$(sed -n 's/^- `\([A-Z_]*\)`: api=\([a-z]*\) managed=\([a-z]*\)$/\1 \2 \3/p' "$ENV_REC")
+assert_eq "env decisions: the capture records one for each variable decided so far" "3" "$(grep -c . <<< "$ENV_DECISIONS")"
+ambient_of() {
+    local d
+    for d in "${DIRTY[@]}"; do
+        if [[ "$d" == "$1="* ]]; then printf '%s' "${d#*=}"; return 0; fi
+    done
+    printf '<not in DIRTY>'
+}
+new_logs
+run_launcher "${DIRTY[@]}" -- --llm deepseek -p x
+assert_exit "env decisions: an api launch from a dirty shell" 0 "$RC"
+API_ENV=$(while read -r _n _a _m; do printf '%s=%s\n' "$_n" "$(claude_env "$_n")"; done <<< "$ENV_DECISIONS")
+new_logs
+run_launcher "${DIRTY[@]}" -- --llm opus -p x
+assert_exit "env decisions: a managed launch from a dirty shell" 0 "$RC"
+MANAGED_ENV=$(while read -r _n _a _m; do printf '%s=%s\n' "$_n" "$(claude_env "$_n")"; done <<< "$ENV_DECISIONS")
+while read -r _n _a _m; do
+    if [[ "$_a" == clear ]]; then _want="<unset>"; else _want="$(ambient_of "$_n")"; fi
+    assert_eq "env decisions: $_n on an api launch follows the capture ($_a)" "$_n=$_want" "$(grep "^$_n=" <<< "$API_ENV")"
+    if [[ "$_m" == clear ]]; then _want="<unset>"; else _want="$(ambient_of "$_n")"; fi
+    assert_eq "env decisions: $_n on a managed launch follows the capture ($_m)" "$_n=$_want" "$(grep "^$_n=" <<< "$MANAGED_ENV")"
+done <<< "$ENV_DECISIONS"
 
 # ── Refusals: before claude runs, exit 3, with the reason ──
 refused() {  # <name> <expected text> [VAR=value ...] -- <launcher args>

@@ -34,6 +34,11 @@
 # capture, section 15), so the overlay, which goes before the subcommand,
 # holds only while no -c comes after it: codex-code refuses one there.
 #
+# A launch that starts a session names its provider cct-<binding>-<launch
+# id> (llm_cx_launch_provider; the owner's ruling of 2026-12-03): Codex
+# records the provider id in the session file (codex-provider-id-capture.md),
+# so the session is that launch's, whenever its first message comes.
+#
 # bash 3.2 compatible, safe under `set -e` and `set -u`.
 
 LLM_CX_HARNESS="codex"
@@ -51,7 +56,9 @@ LLM_CX_VAR_API_KEY="CODEX_API_KEY"
 # Sets:
 #   LLM_CX_STATE     unverified | unsupported | unavailable
 #   LLM_CX_REASON    why it is not launchable
-#   LLM_CX_PROVIDER  the overlay's provider id, cct-<binding>
+#   LLM_CX_BINDING   the binding
+#   LLM_CX_PROVIDER  the overlay's provider id, cct-<binding> (a launch
+#                    that starts a session sets its own, below)
 #   LLM_CX_MODEL     the remote model
 #   LLM_CX_URL_FROM  lit:<url> or env:<NAME> (base_url_env)
 #   LLM_CX_ENV_KEY   the credential's variable NAME, or empty
@@ -67,6 +74,7 @@ llm_cx_plan() {
     local b="bindings.$1" l e="" lp pname pkind ep mode="" header="" proto cred="" name origin="" url_shown=""
     LLM_CX_STATE="unverified"
     LLM_CX_REASON=""
+    LLM_CX_BINDING="$1"
     LLM_CX_PROVIDER="${LLM_CX_PROVIDER_PREFIX}$1"
     LLM_CX_URL_FROM=""
     LLM_CX_ENV_KEY=""
@@ -152,6 +160,14 @@ _llm_cx_overlay() {  # <base url>: the overlay, one argument per line
 
 _llm_cx_argv_json() {  # <base url as shown> -> the overlay as a JSON array
     _llm_cx_overlay "$1" | jq -R . | jq -sc .
+}
+
+# llm_cx_launch_provider <launch-id>: the provider id of a launch that
+# starts a session, cct-<binding>-<launch id>, in LLM_CX_PROVIDER, for the
+# llm_cx_argv that follows. A resume keeps cct-<binding>: it starts no
+# session, and Codex resumes on either id (codex-provider-id-capture.md).
+llm_cx_launch_provider() {
+    LLM_CX_PROVIDER="${LLM_CX_PROVIDER_PREFIX}${LLM_CX_BINDING}-$1"
 }
 
 # llm_cx_argv: LLM_CX_ARGV, the overlay to put right after `codex`, with

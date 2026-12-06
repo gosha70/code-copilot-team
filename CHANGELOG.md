@@ -27,10 +27,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   the selection's), when Codex would pick the session (`resume --last`, the
   picker, a name), and for `-C`. A binding with no credential removes
   `CODEX_API_KEY`, which Codex would otherwise send to its endpoint. Codex names its sessions itself, so a
-  launch is stamped under a launch id and matched to the session Codex
-  started at the next resume or `cct llm sessions --harness codex`; two
-  sessions that fit one launch are never guessed between. A session resumed
-  by its id keeps its target. `cct llm test <target> --harness codex` runs
+  launch is stamped under a launch id and names its provider
+  `cct-<binding>-<launch id>`, which Codex records in the session file, so
+  the session is matched to its own launch at the next resume or `cct llm
+  sessions --harness codex`, whenever its first message came, and so is a
+  second conversation in one interactive session. A session resumed by its
+  id keeps its target; one started on a catalog target that has no stamp
+  is refused, since Codex would resume it on its own default provider, and
+  a fork onto its target is the way on (a `cct-` id that no binding has
+  may be a provider of your own: plain `codex resume` resumes it). `cct llm test <target> --harness codex` runs
   `codex exec` on the canary with a guard hook that stops it after four tool
   calls; for that run, any hook enabled in your own Codex configuration also
   runs without its trust review, and the test says so. Codex shows neither
@@ -54,12 +59,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   (`--continue`, `--resume`, a prefix to `--session` or `--fork`), and for
   a `--session-id` of your own: the launcher chooses the session's id and
   stamps it, so `pi-code --session <id>` resumes a session on its own
-  target and `--fork <id>` starts a new one on any. `cct llm test <target> --harness
-  pi` runs `pi -p` on the canary with a guard extension that blocks every
-  other tool call and ends the run after four turns that ask for a tool;
-  your own Pi extensions load for that run, as in a launch. Pi records only
-  the model it was set to, so `model_identity` is not applicable to it.
-  Part of #400.
+  target, as does a `--session` prefix that names one stamped session
+  alone, and `--fork <id>` starts a new one on any; a session saved with
+  `--session-dir` is found there. CCT's subagents, once enabled, run on
+  the launch's target too. `cct llm test <target> --harness pi` runs
+  `pi -p` on the canary with a guard extension that blocks every other
+  tool call and ends the run after four turns that ask for a tool, and a
+  run the guard never watched decides nothing; your own Pi extensions load
+  for that run, as in a launch. Pi records only the model it was set to,
+  so `model_identity` is not applicable to it. Part of #400.
 
 - **Kiro takes `--llm`.** `kiro-code`, installed by
   `./scripts/setup.sh --kiro`, runs `kiro-cli` with your arguments,
@@ -83,9 +91,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   its target, with that target's `--model`. `cct llm test <target> --harness
   kiro` runs `kiro-cli chat --no-interactive` on the canary, with a guard
   agent whose preToolUse hook blocks every other tool call and stops Kiro
-  after four; it sends real prompts to Kiro's service under your login, and
-  says so; without a login it stops before anything is sent, and decides
-  nothing. Headless Kiro shows neither the model it served nor a stream, so
+  after four, and a command Kiro ran that the hook never let through makes
+  the test decide nothing; it sends real prompts to Kiro's service under
+  your login, says so, and deletes the session Kiro saved for it; without a
+  login it stops before anything is sent, and decides nothing. Headless Kiro shows neither the model it served nor a stream, so
   those two capabilities are not applicable to it. Kiro is a column of the
   feature catalogue now: every feature but the LLM catalog is `unsupported`
   on it, or `n/a` where the feature runs outside any adapter. Part of #400.
@@ -312,9 +321,30 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `docs/llm-catalog.md` and the cookbook say which to use. A catalog
   copied from 2.1.0's example keeps the old meaning: its `spark-qwen`
   still reaches the gateway.
+- **A `--llm` launch clears `CLAUDE_CODE_EXTRA_BODY`.** Claude Code merges
+  `CLAUDE_CODE_EXTRA_BODY` into every request body, so a `model` field in
+  it replaced the model a launch selected, with or without the
+  `rejects-dynamic-tools` quirk. It is cleared whole: anyone who passed
+  other fields through it, such as a routing or metadata field for their
+  endpoint, loses them on a `--llm` launch, and no binding key sets them
+  yet. `ANTHROPIC_PROFILE` and `CLAUDE_CODE_API_BASE_URL` were tested and
+  stay on both kinds of launch; a profile is one of Claude Code's own
+  sign-in forms. These are the first three of #540's 71 variables, each
+  decided by a run of Claude Code 2.1.332 against a stub
+  (`capture-claude-env.sh`). Part of #540.
 
 ### Fixed
 
+- **A woken run now resumes on the profile that recovered.** `cct routing tick
+  --wake` relaunches a parked run once a profile has passed its recovery
+  probes. The relaunched run, though, still counted that profile as already
+  tried in the eligibility window it parked in. It rejected the profile,
+  parked again under the next generation and launched nothing, so a wake
+  never resumed work. Now the launch that acknowledges a wake starts a new
+  eligibility window, journaled as `routing_wake_window`. Request-local
+  exclusions and retry budgets carry over, as after an eligibility sleep.
+  The reset is saved with the wake's generation, so it happens once per
+  wake, even when the supervisor stops before saving it (#578).
 - **`ask` no longer returns a path from an opted-out project on Windows.** The
   check that drops a graph value naming an opted-out project looked for the
   project's path followed by a literal `/`, so a file inside the project,

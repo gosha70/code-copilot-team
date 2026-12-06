@@ -54,12 +54,16 @@
 // `--version` prints "0.83.0". The mock stops after MAX_TURNS, a cap of its
 // own. CCT_PROBE_MOCK_PI_CRASH=1 exits with status 139 after its answer, the
 // status a shell reports for a SIGSEGV death, with no signal raised.
+// CCT_MOCK_PI_SKIP_EXT=<file name> leaves the extension of that name
+// unloaded, as a Pi that failed to load it would; with
+// CCT_MOCK_PI_SKIP_EXT_IN=image only in a run given an image, and with
+// CCT_MOCK_PI_SKIP_EXT_IN=text only in one given none.
 
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const VERSION = "0.83.0";
@@ -160,7 +164,10 @@ async function loadExtensions(agentDir, opts) {
     for (const n of readdirSync(discovered).sort()) if (/\.m?js$/.test(n)) paths.push(join(discovered, n));
   }
   paths.push(...opts.ext.filter((p) => !p.endsWith(".ts")));
+  const only = process.env.CCT_MOCK_PI_SKIP_EXT_IN;
+  const skip = !only || only === (opts.images.length ? "image" : "text") ? process.env.CCT_MOCK_PI_SKIP_EXT : "";
   for (const p of paths) {
+    if (skip && basename(p) === skip) continue;
     const mod = await import(pathToFileURL(resolve(p)).href);
     await mod.default(api);
   }
