@@ -277,6 +277,13 @@ DIRTY=(
     CLAUDE_CODE_EXTRA_BODY='{"model":"ambient-model"}'
     ANTHROPIC_PROFILE="ambient-profile"
     CLAUDE_CODE_API_BASE_URL="https://ambient-api.example"
+    ANTHROPIC_CONFIG_DIR="/tmp/ambient-anthropic-config"
+    ANTHROPIC_FEDERATION_RULE_ID="ambient-federation-rule"
+    ANTHROPIC_ORGANIZATION_ID="ambient-organization"
+    ANTHROPIC_WORKSPACE_ID="ambient-workspace"
+    ANTHROPIC_SERVICE_ACCOUNT_ID="ambient-service-account"
+    ANTHROPIC_SCOPE="ambient-scope"
+    CLAUDE_CODE_FEDERATION_CACHE_DIR="/tmp/ambient-federation-cache"
 )
 # The other forms of Claude Code's own credentials, and what DIRTY gives each.
 OWN_CREDENTIAL_FORMS="CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_GATEWAY_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE"
@@ -312,6 +319,9 @@ done
 assert_eq "native: the ambient extra body, profile and API base URL are untouched" \
     '{"model":"ambient-model"} ambient-profile https://ambient-api.example' \
     "$(claude_env CLAUDE_CODE_EXTRA_BODY) $(claude_env ANTHROPIC_PROFILE) $(claude_env CLAUDE_CODE_API_BASE_URL)"
+assert_eq "native: the ambient config directory and identity settings are untouched" \
+    "/tmp/ambient-anthropic-config ambient-federation-rule ambient-organization ambient-workspace ambient-service-account ambient-scope /tmp/ambient-federation-cache" \
+    "$(claude_env ANTHROPIC_CONFIG_DIR) $(claude_env ANTHROPIC_FEDERATION_RULE_ID) $(claude_env ANTHROPIC_ORGANIZATION_ID) $(claude_env ANTHROPIC_WORKSPACE_ID) $(claude_env ANTHROPIC_SERVICE_ACCOUNT_ID) $(claude_env ANTHROPIC_SCOPE) $(claude_env CLAUDE_CODE_FEDERATION_CACHE_DIR)"
 assert_not_contains "native: no selection notice" "$OUTPUT" "--llm"
 # The assertions above have teeth: a launcher whose default target is
 # set (the guard removed) fails them.
@@ -401,7 +411,7 @@ assert_contains "managed: the notice says how it signs in" "$OUTPUT" "Anthropic 
 # ── The variables #540 decided, each by the capture's own decision line ──
 ENV_REC="$REPO_DIR/specs/llm-catalog/verification/claude-code-env-capture.md"
 ENV_DECISIONS=$(sed -n 's/^- `\([A-Z_]*\)`: api=\([a-z]*\) managed=\([a-z]*\)$/\1 \2 \3/p' "$ENV_REC")
-assert_eq "env decisions: the capture records one for each variable decided so far" "3" "$(grep -c . <<< "$ENV_DECISIONS")"
+assert_eq "env decisions: the capture records one for each variable decided so far" "10" "$(grep -c . <<< "$ENV_DECISIONS")"
 ambient_of() {
     local d
     for d in "${DIRTY[@]}"; do
