@@ -41,9 +41,6 @@ LC_AUTH_HEADERS="none bearer x-api-key"
 LC_QUIRKS="rejects-dynamic-tools"
 LC_INPUTS="text image"
 LC_HARNESSES="claude-code codex pi kiro"
-# The harnesses whose launcher takes --llm today. A binding for another
-# one is refused by name until its launcher exists.
-LC_HARNESSES_BUILT="claude-code codex pi"
 
 LC_PROVIDER_KEYS="display_name kind credential_mode credential_env"
 LC_ENDPOINT_KEYS="provider protocol base_url base_url_env auth_header quirks"
@@ -508,19 +505,19 @@ _lc_check_binding() {
         if ! _lc_in "$h" "$LC_HARNESSES"; then
             _lc_v "$ctx" harness "harness '$(_lc_q "$h")' is not accepted (${LC_HARNESSES// / | })"
             h=""
-        elif ! _lc_in "$h" "$LC_HARNESSES_BUILT"; then
-            _lc_v "$ctx" harness "harness '$h' has no --llm launcher in this version (${LC_HARNESSES_BUILT// /, } only)"
-            h=""
         fi
     fi
-    # A binding's own keys are checked only for a harness that has a
-    # launcher; the refusal above already covers the others.
+    # A binding's own keys, by its harness; the refusal above covers a
+    # harness outside the set.
     if [[ "$h" == "claude-code" ]]; then
         _lc_closed_keys "$ctx" "$LC_BINDING_KEYS $LC_BINDING_KEYS_CLAUDE_CODE"
     elif [[ "$h" == "codex" ]]; then
         _lc_closed_keys "$ctx" "$LC_BINDING_KEYS $LC_BINDING_KEYS_CODEX"
     elif [[ "$h" == "pi" ]]; then
         _lc_closed_keys "$ctx" "$LC_BINDING_KEYS $LC_BINDING_KEYS_PI"
+    elif [[ "$h" == "kiro" ]]; then
+        # A Kiro launch passes --model and nothing else (FR-23): no tuning key.
+        _lc_closed_keys "$ctx" "$LC_BINDING_KEYS"
     fi
 
     rc=0; _lc_typed "$ctx" llm string || rc=$?

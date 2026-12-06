@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# kiro-code — the Code Copilot Team launcher for the Kiro CLI (CCT-MANAGED)
+#
+# Without --llm, `kiro-cli` runs with your arguments, byte for byte (#400
+# FR-11, FR-27). With --llm <target>, a Kiro session runs on a target from
+# the LLM catalog (${CCT_HOME:-~/.cct}/llms.toml; `cct llm list` shows it),
+# for this launch only (#400 FR-23, D12; slice S8, #566): Kiro serves its
+# own models under its own login, so the launch passes `--model <model>` to
+# `kiro-cli chat` and nothing else. Nothing is written to Kiro's settings
+# and nothing is exported or removed; `cct harness explain kiro --llm
+# <target>` prints the launch.
+#
+# Usage:
+#   kiro-code [kiro-cli arguments...]                     kiro-cli, as it is
+#   kiro-code --llm <target> [chat arguments...]          a new session on <target>
+#   kiro-code --llm <target> --no-interactive "<prompt>"  the same, headless
+#   kiro-code --resume-id <session-id>                    a --llm session resumes on its target
+#
+# A launch with --llm is refused (exit 3, with the reason and the way out)
+# before Kiro runs when:
+#   - the target is not launchable: it launches once `cct llm test <target>
+#     --harness kiro` passes, or untested with --allow-unverified (FR-12);
+#   - --model would change the model the target selects;
+#   - the session it continues is one Kiro picks: -r/--resume or the
+#     resume picker (FR-18); or it starts no session, or none on this
+#     machine: a subcommand other than chat, --help, --version, the session
+#     and model lists, --delete-session, --sessions, --cloud, --repo.
+#
+# Kiro names a session itself, and no option sets the name, so a --llm
+# launch is stamped under a launch id of its own before Kiro runs, and the
+# stamp is matched to the session Kiro started at the next resume or `cct
+# llm sessions --harness kiro` (the owner's ruling of 2026-12-02): see
+# scripts/lib/llm-sessions.sh. A session resumed by its id without --llm
+# keeps the target its stamp names, with that target's --model (FR-18,
+# FR-19; the owner's ruling of 2026-12-02).
+#
+# bash 3.2 compatible.
+
+set -e
+
+# Baked by adapters/kiro/setup.sh at install time: the checkout this
+# launcher was installed from, whose libraries the --llm path loads.
+# CCT_REPO_DIR always wins.
+CCT_REPO_DIR_DEFAULT=""
+KIRO_CMD="kiro-cli"
+LLM_EXIT_REFUSED=3
+LLM_TARGET=""
+LLM_ALLOW_UNVERIFIED=0
+LLM_GATE_NOTICE=""
+KR_ARGS=()
+LAUNCHER_SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+# A session's id: a UUID on Kiro's v2 engine, sess_<uuid> on v3
+# (specs/llm-catalog/verification/kiro-v3-capture.md).
+KR_ID_RE='^(sess_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+
+# kiro-cli 3.8.1's options that take a value, from `kiro-cli --help` and
+# `kiro-cli chat --help` (specs/llm-catalog/verification/kiro-capture.md,
+# section 0; 2.36.0 took the same): every other option takes none.
+KR_OPTS_VALUE=" --agent --resume-id --repo --model --effort --trust-tools -f --format --output-format -d --delete-session --session-source -w --wrap --agent-engine --mode "
+KR_SUBCOMMANDS=" agent chat login logout whoami profile settings diagnostic issue crew mcp powers update integrations help "
+
+# Takes --llm and --allow-unverified out of the arguments before any --;
+# everything else is kiro-cli's, in order: LLM_TARGET, LLM_ALLOW_UNVERIFIED,
+# KR_ARGS.
+llm_split_args() {
+    local after=0
+    KR_ARGS=()
+    while [[ $# -gt 0 ]]; do
+        if [[ "$after" == 1 ]]; then KR_ARGS+=("$1"); shift; continue; fi
+        case "$1" in
+            --llm)
+                if [[ -z "${2:-}" || "${2:0:1}" == "-" ]]; then echo "Error: --llm requires a target (cct llm list shows them)" >&2; exit 1; fi
+                LLM_TARGET="$2"; shift 2 ;;
+            --llm=*)
+                LLM_TARGET="${1#*=}"
+                if [[ -z "$LLM_TARGET" ]]; then echo "Error: --llm requires a target (cct llm list shows them)" >&2; exit 1; fi
+                shift ;;
+            --allow-unverified) LLM_ALLOW_UNVERIFIED=1; shift ;;
+            --) after=1; KR_ARGS+=("$1"); shift ;;
+            *) KR_ARGS+=("$1"); shift ;;
+        esac
+    done
+}
+
+# kr_classify <kiro-cli arguments...>: what Kiro makes of them.
+#   KR_SUB        the subcommand: "" (a chat session), chat, or another one
+#   KR_CHAT_AT    the index of the chat subcommand in the arguments, or -1
+#   KR_ID         the session --resume-id names, lower case, when it is a
+#                 full id (a UUID, or v3's sess_<uuid>); KR_BADID the value
+#                 when it is not
+#   KR_RESUME     -r or --resume, as written: the most recent session
+#   KR_PICKER     --resume-picker or --list, as written
+#   KR_INFO       1 with --help, -h, --version or -V
+#   KR_NOSESSION  the first of the session and model lists,
+#                 --delete-session and --sessions, as written: no session
+#   KR_CLOUD      --cloud or --repo, as written: a session in a cloud sandbox
+# A value-taking option takes the next argument, whatever it is;
+# --option=value gives one; after -- everything is text.
+kr_classify() {
+    local a i=0 v
+    KR_SUB="" KR_CHAT_AT=-1 KR_ID="" KR_BADID="" KR_RESUME="" KR_PICKER="" KR_INFO=0 KR_NOSESSION="" KR_CLOUD=""
+    while [[ $i -lt $# ]]; do
+        i=$((i + 1))
+        a="${!i}"
+        case "$a" in
+            --) break ;;
+            -h|--help|-V|--version) KR_INFO=1 ;;
+            -r|--resume) KR_RESUME="${KR_RESUME:-$a}" ;;
+            --resume-picker|--list) KR_PICKER="${KR_PICKER:-$a}" ;;
+            -l|--list-sessions|--list-models|--sessions) KR_NOSESSION="${KR_NOSESSION:-$a}" ;;
+            -d|--delete-session) KR_NOSESSION="${KR_NOSESSION:-$a}"; i=$((i + 1)) ;;
+            --delete-session=*) KR_NOSESSION="${KR_NOSESSION:---delete-session}" ;;
+            --cloud) KR_CLOUD="${KR_CLOUD:-$a}" ;;
+            --repo|--repo=*) KR_CLOUD="${KR_CLOUD:---repo}"; [[ "$a" == *=* ]] || i=$((i + 1)) ;;
+            --resume-id|--resume-id=*)
+                if [[ "$a" == *=* ]]; then v="${a#*=}"; else i=$((i + 1)); v="${!i:-}"; fi
+                if [[ "$v" =~ $KR_ID_RE ]]; then KR_ID=$(printf '%s' "$v" | tr 'A-F' 'a-f'); else KR_BADID="$v"; fi ;;
+            --*=*) ;;
+            -?*)
+                if [[ "$KR_OPTS_VALUE" == *" $a "* ]]; then i=$((i + 1)); fi ;;
+            *)
+                if [[ -z "$KR_SUB" && "$KR_SUBCOMMANDS" == *" $a "* ]]; then
+                    KR_SUB="$a"
+                    [[ "$a" == chat ]] && KR_CHAT_AT=$((i - 1))
+                fi ;;
+        esac
+    done
+    return 0
+}
+
+llm_refuse() {  # <reason> [<remedy line>...]
+    printf '[kiro-code] --llm %s refused: %s\n' "$LLM_TARGET" "$1" >&2
+    shift
+    local line
+    for line in "$@"; do printf '  %s\n' "$line" >&2; done
+    exit "$LLM_EXIT_REFUSED"
+}
+
+llm_repo() {  # -> the checkout whose libraries the --llm path loads, or nothing
+    local repo="${CCT_REPO_DIR:-$CCT_REPO_DIR_DEFAULT}"
+    if [[ -z "$repo" || ! -f "$repo/scripts/lib/llm-catalog.sh" ]]; then
+        # Fallback: this launcher is a checkout's own copy.
+        repo="$(cd "$(dirname "$LAUNCHER_SELF")/../../.." 2>/dev/null && pwd)" || repo=""
+    fi
+    [[ -n "$repo" && -f "$repo/scripts/lib/llm-catalog.sh" ]] || return 1
+    printf '%s\n' "$repo"
+}
+
+llm_load_libs() {  # <repo>
+    local lib
+    for lib in cct-home llm-catalog llm-adapters/claude-code llm-adapters/kiro llm-resolve cct-statefile llm-compat llm-sessions; do
+        # shellcheck source=/dev/null
+        source "$1/scripts/lib/$lib.sh"
+    done
+}
+
+# The launch as lss_rules reads it (LSS_MODE and the rest; llm-sessions.sh).
+llm_session_mode() {
+    LSS_MODE="new" LSS_RESUME_ID="" LSS_CONT_FLAG="" LSS_LINKED_FLAG="" LSS_ID_GIVEN=0
+    if [[ -n "$KR_RESUME" ]]; then LSS_MODE="continue" LSS_CONT_FLAG="$KR_RESUME"
+    elif [[ -n "$KR_PICKER" || -n "$KR_BADID" ]]; then LSS_MODE="picker"
+    elif [[ -n "$KR_ID" ]]; then LSS_MODE="exact" LSS_RESUME_ID="$KR_ID"; fi
+}
+
+# The user's arguments with the chat subcommand taken out: the launch puts
+# its own `chat --model <model>` ahead of them, and every option chat takes
+# that kiro-cli also takes at its top level is chat's (the S8 capture).
+llm_user_args() {
+    local i=0 a
+    KR_REST=()
+    for a in ${KR_ARGS[@]+"${KR_ARGS[@]}"}; do
+        [[ "$i" -eq "$KR_CHAT_AT" ]] || KR_REST+=("$a")
+        i=$((i + 1))
+    done
+}
+
+# FR-12, D7 (S3): the gate, in the environment the session runs in. A
+# supported target launches, with a notice when it passed on an older
+# kiro-cli; an unverified one only with --allow-unverified, which the stamp
+# records; any other state is refused, with the way out.
+llm_gate() {
+    local rc=0 target="$LR_LLM@$LR_BINDING" h="$LLM_KR_HARNESS"
+    LLM_GATE_NOTICE="" LSS_GATE_BYPASSED=false
+    lcm_state "$h" "$target" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then llm_refuse "the compatibility state of $target cannot be computed: ${LCM_ERR:-unknown}"; fi
+    LSS_GATE_STATE="$LCM_STATE" LSS_GATE_TARGET="$h:$target"
+    case "$LCM_STATE" in
+        supported)
+            if [[ -n "$LCM_TESTED_ON" ]]; then
+                LLM_GATE_NOTICE="it passed its test on $LCM_EXE $LCM_TESTED_ON; $LCM_EXE is now $LCM_HV, which has not been tested: cct llm test $target --harness $h tests it again"
+            fi ;;
+        unverified)
+            if [[ "$LLM_ALLOW_UNVERIFIED" != 1 ]]; then
+                llm_refuse "$target has not passed a test on $h: $LCM_REASON" \
+                    "Test it: cct llm test $target --harness $h" \
+                    "Or launch it untested: add --allow-unverified."
+            fi
+            LSS_GATE_BYPASSED=true
+            LLM_GATE_NOTICE="untested, launched with --allow-unverified: $LCM_REASON" ;;
+        incompatible)
+            llm_refuse "$target is incompatible with $h: $LCM_REASON" \
+                "--allow-unverified does not apply to it. Fix the binding, then test it again: cct llm test $target --harness $h" ;;
+        *)
+            llm_refuse "$target is $LCM_STATE on $h: $LCM_REASON" ;;
+    esac
+}
+
+# Everything a --llm launch checks before Kiro runs, then its stamp, then
+# `kiro-cli chat --model <model>` ahead of the user's arguments.
+llm_launch() {
+    local repo catalog rc=0 line remedies=() id
+    repo=$(llm_repo) || llm_refuse "cannot locate the code-copilot-team checkout (scripts/lib/llm-catalog.sh)" \
+        "Set CCT_REPO_DIR to your checkout, or re-run adapters/kiro/setup.sh from it."
+    llm_load_libs "$repo"
+    catalog="$(lc_catalog_path)"
+    if [[ ! -e "$catalog" ]]; then
+        llm_refuse "there is no LLM catalog at $catalog" \
+            "Copy shared/templates/llm/llms.toml.example from your checkout there and edit it (docs/llm-catalog.md)."
+    fi
+    lc_validate "$catalog" >/dev/null || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        printf '[kiro-code] --llm %s refused: the LLM catalog is not valid (%s)\n' "$LLM_TARGET" "$catalog" >&2
+        { lc_validate "$catalog" || true; } | sed 's/^/  /' >&2
+        exit "$LLM_EXIT_REFUSED"
+    fi
+    if ! lr_resolve "$LLM_KR_HARNESS" "$LLM_TARGET" "$PWD"; then llm_refuse "$LR_REFUSAL"; fi
+    if [[ "$LLM_KR_STATE" != "unverified" ]]; then
+        llm_refuse "$LR_LLM@$LR_BINDING is $LLM_KR_STATE on $LLM_KR_HARNESS: $LLM_KR_REASON"
+    fi
+    if [[ "$KR_INFO" == 1 ]]; then
+        llm_refuse "--help and --version start no session" "Run them without --llm."
+    fi
+    if [[ -n "$KR_SUB" && "$KR_SUB" != chat ]]; then
+        llm_refuse "'$KR_SUB' starts no session, and --llm selects a session's LLM" \
+            "Run it without --llm, or start a session: kiro-code --llm $LLM_TARGET [chat arguments]."
+    fi
+    if [[ -n "$KR_NOSESSION" ]]; then
+        llm_refuse "$KR_NOSESSION starts no session, and --llm selects a session's LLM" "Run it without --llm."
+    fi
+    if [[ -n "$KR_CLOUD" ]]; then
+        llm_refuse "$KR_CLOUD runs the session in a cloud sandbox, whose session this machine never sees" \
+            "Run it without --llm, or start a session here: kiro-code --llm $LLM_TARGET."
+    fi
+    if ! llm_kr_conflict ${KR_ARGS[@]+"${KR_ARGS[@]}"}; then
+        llm_refuse "'$LLM_KR_CONFLICT' would change the model --llm $LLM_TARGET selects" \
+            "Drop it, or choose another target: cct llm list shows them."
+    fi
+    llm_session_mode
+    if [[ "$LSS_MODE" == exact ]]; then lss_kiro_match; fi
+    lss_rules "$LLM_KR_HARNESS" || rc=$?
+    if [[ "$rc" -ne 0 ]]; then
+        while IFS= read -r line; do [[ -n "$line" ]] && remedies+=("$line"); done <<< "$LSS_REMEDY"
+        llm_refuse "$LSS_REFUSAL" ${remedies[@]+"${remedies[@]}"}
+    fi
+    if [[ -n "$LSS_NOTICE" ]]; then printf '[kiro-code] note: %s\n' "$LSS_NOTICE" >&2; fi
+    llm_gate
+    llm_kr_argv
+    llm_user_args
+
+    printf '[kiro-code] --llm %s: %s%s\n' "$LLM_TARGET" "$LLM_KR_LABEL" "${LLM_GATE_NOTICE:+ ($LLM_GATE_NOTICE)}" >&2
+    case "$LSS_MODE" in
+        new)
+            id=$(lss_new_id) || llm_refuse "cannot generate a launch id (uuidgen, /proc/sys/kernel/random/uuid or python3 is needed)"
+            lss_stamp_launch "$LLM_KR_HARNESS" "$id" || llm_refuse "cannot write the stamp of launch $id: $LSS_ERR"
+            printf '[kiro-code] launch %s: its session is matched to it at the next resume or `cct llm sessions --harness kiro`\n' "$id" >&2 ;;
+        exact)
+            lss_promote "$LLM_KR_HARNESS" "$LSS_RESUME_ID" || true
+            lss_stamp_refresh "$LLM_KR_HARNESS" "$LSS_RESUME_ID" || llm_refuse "cannot refresh the stamp of session $LSS_RESUME_ID: $LSS_ERR"
+            printf '[kiro-code] session %s (resume it with kiro-code --resume-id %s)\n' "$LSS_RESUME_ID" "$LSS_RESUME_ID" >&2 ;;
+    esac
+    exec "$KIRO_CMD" "$LLM_KR_SUBCOMMAND" "${LLM_KR_ARGV[@]}" ${KR_REST[@]+"${KR_REST[@]}"}
+}
+
+# FR-18 for a launch without --llm. A session resumed by its id keeps the
+# target its stamp names, re-resolved like a fresh --llm (FR-19), with that
+# target's --model; one without a stamp, and anything else, runs natively.
+# A resume Kiro picks gets a one-line notice, only where --llm stamps exist.
+llm_restore_target() {
+    local repo rc=0
+    [[ -n "$KR_ID" || -n "$KR_RESUME" || -n "$KR_PICKER" || -n "$KR_BADID" ]] || return 0
+    repo=$(llm_repo) || return 0
+    llm_load_libs "$repo"
+    [[ -d "$(lss_dir "$LLM_KR_HARNESS")" ]] || return 0
+    if [[ -n "$KR_ID" && -z "$KR_RESUME" && -z "$KR_PICKER" ]]; then
+        lss_kiro_match
+        LLM_TARGET="(the target of session $KR_ID)"   # names the launch in a refusal until it is read
+        lss_read "$LLM_KR_HARNESS" "$KR_ID" || rc=$?
+        case "$rc" in
+            0) LLM_TARGET="$LSS_STAMP_TARGET"
+               printf '[kiro-code] session %s was started with --llm %s: resuming it on that target.\n' "$KR_ID" "$LLM_TARGET" >&2 ;;
+            1) LLM_TARGET="" ;;
+            *) llm_refuse "$LSS_ERR" ;;
+        esac
+    else
+        printf '[kiro-code] note: this resumes a session Kiro picks, with no check of the LLM it was started with; resume by id (kiro-code --resume-id <session-id>) for that check.\n' >&2
+    fi
+}
+
+llm_split_args "$@"
+kr_classify ${KR_ARGS[@]+"${KR_ARGS[@]}"}
+if [[ -z "$LLM_TARGET" && "$LLM_ALLOW_UNVERIFIED" == 0 && -z "$KR_ID" && -z "$KR_RESUME" && -z "$KR_PICKER" && -z "$KR_BADID" ]]; then
+    exec "$KIRO_CMD" "$@"
+fi
+if [[ -z "$LLM_TARGET" ]]; then llm_restore_target; fi
+if [[ -z "$LLM_TARGET" ]]; then
+    if [[ "$LLM_ALLOW_UNVERIFIED" == 1 ]]; then
+        echo "Error: --allow-unverified applies only to a launch with --llm <target>, or to a resume of a session started with one" >&2
+        exit 1
+    fi
+    exec "$KIRO_CMD" "$@"
+fi
+llm_launch

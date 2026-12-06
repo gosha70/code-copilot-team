@@ -20,8 +20,10 @@ origin:
     - specs/llm-catalog/origin/2026-11-26-s3-rulings.md
     - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
     - specs/llm-catalog/origin/2026-12-01-s7-rulings.md
+    - specs/llm-catalog/origin/2026-12-02-s8-rulings.md
     - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
     - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -589,7 +591,12 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   to, never the one the endpoint reports, so it reads `not_applicable` for
   Pi; `limit_controls` stays, since a registered model's `maxTokens` reaches
   the request (`verification/pi-capture.md`, section 10). The table is
-  version 4.
+  version 4. *S8 note (2026-12-02), on the owner's ruling of that day
+  (`origin/2026-12-02-s8-rulings.md`):* from S8's capture, the `kiro` row
+  requires neither `model_identity` nor `streaming`: headless Kiro prints
+  only its final reply and records only the model it was set to
+  (`verification/kiro-capture.md`, sections 2 and 3), so both read
+  `not_applicable` for Kiro. The table is version 5.
 - **FR-15 Behavioral probe.** `cct llm test <target> --harness <h>`
   is the controlled probe path: it may execute a target that is
   statically supported and available even while its state is
@@ -767,6 +774,36 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     which can test them. The watchdog's `KILL` follows `TERM` by ten
     seconds through an argument the shared runner gained; routing keeps
     its two.
+  *S8 note (2026-12-02), on the owner's rulings of that day:* Kiro's
+  matrix also reads `model_identity` and `streaming` `not_applicable`
+  (FR-14's S8 note), so a Kiro test covers `tool_call`, `tool_result`,
+  `output_parsing` and `clean_exit`. A logged-in `kiro-cli` needs no
+  `KIRO_API_KEY` (`verification/kiro-capture.md`, section 0), so the
+  `unavailable` control is a failing `kiro-cli whoami` with no
+  `KIRO_API_KEY` set, decided before any prompt is sent. The guard is a
+  preToolUse hook in a temporary local agent, `.kiro/agents/cct-probe.json`
+  in the probe's directory, run with `--agent cct-probe`: the capture shows
+  such a hook letting one shell command through and blocking the others
+  with exit 2 (section 5). As Codex's, it counts the calls and stops Kiro
+  past four. The probe names `--agent-engine v2`, the engine Kiro runs
+  headless by default (section 0) and the one the guard was captured on,
+  so a later default of v3, whose hooks no capture has seen, cannot turn
+  the guard's refusals into a verdict. Each test sends real prompts to Kiro's service under the
+  user's login, and says so; the real `kiro-cli` through `cct llm test` is
+  `verification/kiro-probe-capture.md`. *S8 review notes (2026-12-05), on
+  the owner's rulings of that day
+  (`origin/2026-12-05-s8-review-rulings.md`):* the guard's hook and its
+  count take the shell tool as `execute_bash` and as `shell`, the two names
+  the agent trusts. Kiro prints `[tool] Running: <command>` for each command
+  it runs and nothing of the kind for a call a hook blocks
+  (`kiro-capture.md`, section 5), so a test in which it ran more commands
+  than the guard let through decides nothing, before any failure; an
+  `agentSpawn` hook, which would have marked the guard's loading, does not
+  run headless (`verification/kiro-review-capture.md`, section 2). After
+  its run the test deletes the session Kiro saved for its scratch directory
+  with `chat --delete-session` (section 3): the one `chat --list-sessions`
+  lists for that directory whose own file names it, never a cloud session,
+  which Kiro lists from any directory; one it cannot delete is named.
 - **FR-16 Probe records.** Records live under the user home
   (FR-1) at `llm-compat/<harness>/<llm>@<binding>.json` with two
   parts: `latest_attempt` (every run: timestamp, outcome, matrix,
@@ -886,6 +923,26 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   and times (section 12), so, as for Codex, an entry whose id the source's
   file holds is not the fork's and its reply does not promote the stamp.
   `--no-session` saves nothing, so it has no stamp.
+  *S8 note (2026-12-02), on the owner's ruling of that day:* Kiro chooses
+  a session's id and no option sets it (`verification/kiro-capture.md`,
+  section 2), so, as for Codex, a launch is stamped under a launch id and
+  matched later to Kiro's session file, `~/.kiro/sessions/cli/<id>.json`,
+  by directory, start time (`created_at`, UTC) and the model of its first
+  turn, one to one. The session evidence is its `<id>.jsonl` holding an
+  `AssistantMessage`, and the effective model is the one Kiro records for
+  the last turn, the one it was set to (section 3). That is Kiro's v2
+  engine, which runs headless sessions. Its v3 engine, kiro-cli 3.8's
+  default for an interactive one, keeps a session as `sess_<uuid>` under
+  `~/.kiro/sessions/<workspace hash>/`: `session.json` names the workspace
+  (`workspacePaths`), the start time (`createdAt`, UTC) and the model the
+  session is set to now (`modelId`), with no model per turn, and a reply is
+  a `messages.jsonl` record whose `payload.type` is `assistant`
+  (`verification/kiro-v3-capture.md`). Such a session is matched on that
+  model, so one whose model was changed inside Kiro before it was matched
+  stays unmatched. *S8 review note (2026-12-05):* the session files read
+  for a match are those last written since the day before the oldest
+  unmatched launch stamp, as Codex's day folders bound its; a stamp whose
+  time cannot be read leaves every file to read.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no
   `--llm`: restore the stamped binding when a stamp exists, else
@@ -957,6 +1014,15 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   fork. Pi resumes the session `--session-id` names when one has that id
   (section 4), so a `--session-id` naming a stamped session is a resume by
   its id; any other is refused with `--llm`.
+  *S8 note (2026-12-02):* for Kiro an exact id is a full session id after
+  `--resume-id`, a UUID or a v3 session's `sess_<uuid>`; `-r`/`--resume`
+  and the picker (`--resume-picker`, or
+  `--list`) are what Claude Code's `--continue` and picker are, refused with
+  `--llm` and run with the notice without it. Kiro has no fork, so a resume
+  with another target is refused, and the way out is a new session. On the
+  owner's ruling of that day a restored resume passes the target's
+  `--model`, since Kiro switches a resumed session's model only when told
+  (`verification/kiro-capture.md`, section 3).
 - **FR-19 Restored target is re-resolved.** A restored stamp goes
   through the same resolver and compatibility gate as a fresh `--llm`.
   A launch-identity digest that differs from the stamp's (another
@@ -1172,7 +1238,15 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   the installed `kiro-cli` (model ids, `--model` on new and resumed
   sessions, session id discovery, headless output format); a Kiro
   launcher is not a Kiro adapter (rules, hooks, setup), which remains
-  a separate decision.
+  a separate decision. *S8 note (2026-12-02):* built as specified:
+  `chat --model <llm.model>` after `kiro-cli`, nothing set or removed. On
+  the owner's ruling of that day the launcher is
+  `adapters/kiro/bin/kiro-code`, installed by `adapters/kiro/setup.sh`
+  (`scripts/setup.sh --kiro`), and Kiro is a column of the feature
+  catalogue, every feature classifying it (`unsupported` but the LLM
+  catalog's `enforced`, and `neutral` for the three that run outside any
+  adapter, as for every adapter); no Kiro rules, hooks or settings are
+  installed (D12). The "adapter not implemented" refusal went with the slice.
 
 ### Project policy, routing, Studio, compatibility, state files
 
@@ -1426,6 +1500,9 @@ before slice D builds; the approved spec's history stays in git.
   withdrawn because #400 names Kiro selection explicitly. The ruling
   here is scope only; model ids, resume and headless details come from
   slice E's capture. Recommended. **Ruled 2026-11-10 by the owner: accepted as recommended.**
+  *S8 note (2026-12-02):* the capture ran with the owner's own login, on
+  the owner's word (`verification/capture-kiro.sh`), and
+  `origin/2026-12-02-s8-rulings.md` records the five rulings it left open.
 - **D13 Project policy.** `[llm].allowed` only. Recommended.
   **Ruled 2026-11-10 by the owner: accepted as recommended.**
 - **D14 Studio.** Edits non-secret fields, explains, generates the
