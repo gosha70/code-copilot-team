@@ -2,7 +2,7 @@
 // page shows for each state of the catalog, the fields grouped by entry,
 // the edits a form makes, and the id-only command to copy. Pure functions,
 // so states-check.mjs runs them without a browser.
-import type { LlmCatalogView, LlmField } from "@/lib/api";
+import type { LlmCatalogView, LlmEditAffected, LlmField } from "@/lib/api";
 
 export type LlmsPhase =
   | { kind: "absent"; catalog: string | null }
@@ -92,11 +92,26 @@ export function stateKind(state: string | null | undefined): string {
   }
 }
 
-/** What a save's refusal says, by the status the API answered. */
+/** What a save's refusal says, by the status the API answered. A 409 is the
+ * command line's own refusal, in its own words: the catalog changed since
+ * this page read it (reload, and edit again), or it cannot be replaced at
+ * all, a symlinked catalog for one, which no reload mends (S9 review). */
 export function editRefusal(status: number, message: string): string {
-  if (status === 409)
-    return "The catalog changed since this page read it. Reload, and make the edit again.";
-  if (status === 422) return `Nothing was written: ${message}`;
+  if (status === 409 || status === 422) return `Nothing was written: ${message}`;
   if (status === 0) return `The Studio API could not be reached: ${message}`;
   return message;
+}
+
+/** What a save says: how many fields, and each target the edit changed,
+ * which must pass a test again before it launches; one whose launch
+ * identity changed keeps no resumable session (S9 review). */
+export function savedNote(fields: number, affected: LlmEditAffected[]): string {
+  const saved = `Saved ${fields} field${fields === 1 ? "" : "s"}.`;
+  if (affected.length === 0) return saved;
+  const named = (a: LlmEditAffected) => `${a.target} on ${a.harness}`;
+  const lost = affected.filter((a) => a.changed.includes("launch_identity")).map(named);
+  return (
+    `${saved} Test again before launching: ${affected.map(named).join(", ")}.` +
+    (lost.length ? ` Sessions started before this edit on ${lost.join(", ")} will not resume.` : "")
+  );
 }

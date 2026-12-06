@@ -1241,8 +1241,16 @@ try {
   else if (llv.editsFrom(llFields, { "llms.m.model": "" }).length !== 0) fail("editsFrom required");
   else console.log("  ok  an edit is a changed field; emptying an optional one removes it; a required one is never emptied");
   if (llv.stateKind("supported") !== "valid" || llv.stateKind("incompatible") !== "invalid_evidence" || llv.stateKind("unavailable") !== "stale") fail("stateKind");
-  else if (!/changed since this page read it/.test(llv.editRefusal(409, "")) || !/Nothing was written: x/.test(llv.editRefusal(422, "x"))) fail("editRefusal");
-  else console.log("  ok  launch states and refused saves read as what they are");
+  else if (llv.editRefusal(409, "refusing to write through a symlink: llms.toml") !== "Nothing was written: refusing to write through a symlink: llms.toml"
+           || !/Nothing was written: x/.test(llv.editRefusal(422, "x"))) fail("editRefusal");
+  else console.log("  ok  launch states and refused saves read as what they are, a 409 in the command line's own words");
+  const llSaved = llv.savedNote(2, [
+    { target: "m", harness: "claude-code", changed: ["launch_identity", "options"] },
+    { target: "m2", harness: "codex", changed: ["options"] },
+  ]);
+  if (llv.savedNote(1, []) !== "Saved 1 field.") fail("savedNote with nothing changed");
+  else if (llSaved !== "Saved 2 fields. Test again before launching: m on claude-code, m2 on codex. Sessions started before this edit on m on claude-code will not resume.") fail(`savedNote: ${llSaved}`);
+  else console.log("  ok  a save names each target it changed, to test again, and those that keep no resumable session");
 
   const a2fv = await import(pathToFileURL(join(out, "lib/filterView.js")));
   const a2fromUrl = a2fv.filtersFromParams((k) => ({ tool: "bash", min_cost: "0.5", max_cost: "abc", date_to: "2026-09-22", label: "" })[k] ?? null);

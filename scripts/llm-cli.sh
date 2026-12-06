@@ -182,11 +182,78 @@ load_catalog() {  # <command> <json>
 
 null_if_empty() { if [[ -z "$1" ]]; then printf 'null'; else jq -nc --arg v "$1" '$v'; fi; }
 
+# _edit_bindings <field>=<value>...: the bindings that read an edited table,
+# one per line, each once: a binding's own table, its llm's, and the provider
+# of its llm or of its endpoint. Only their digests can move, and digests
+# take many jq runs, so no other binding's are computed.
+_edit_bindings() {
+    local edit path table id b l p ep end seen=$'\n'
+    for edit in "$@"; do
+        path="${edit%%=*}"; table="${path%%.*}"; id="${path#*.}"; id="${id%.*}"
+        while IFS= read -r b; do
+            [[ -z "$b" || "$seen" == *$'\n'"$b"$'\n'* ]] && continue
+            l=$(lc_get "bindings.$b" llm) || l=""
+            case "$table" in
+                bindings) [[ "$b" == "$id" ]] || continue ;;
+                llms) [[ "$l" == "$id" ]] || continue ;;
+                providers)
+                    p=$(lc_get "llms.$l" provider) || p=""
+                    ep=""
+                    if end=$(lc_get "bindings.$b" endpoint); then ep=$(lc_get "endpoints.$end" provider) || ep=""; fi
+                    [[ "$p" == "$id" || "$ep" == "$id" ]] || continue ;;
+                *) continue ;;
+            esac
+            seen="${seen}${b}"$'\n'
+            printf '%s\n' "$b"
+        done <<< "$(lc_ids bindings)"
+    done
+}
+
+# _edit_digests < binding ids: one line per target the parsed catalog
+# resolves among them, on its binding's harness: <harness> TAB <target> TAB
+# <launch-identity digest> TAB <options digest>. Read before an edit and
+# after it, so that the edit can name the targets it changes (the owner's
+# ruling of 2026-12-06 on S9's review).
+_edit_digests() {
+    local b l h target
+    while IFS= read -r b; do
+        [[ -z "$b" ]] && continue
+        l=$(lc_get "bindings.$b" llm) || continue
+        h=$(lc_get "bindings.$b" harness) || continue
+        target=$(target_of "$l" "$b" "$h")
+        lr_resolve "$h" "$target" >/dev/null 2>&1 || continue
+        lr_digests || continue
+        printf '%s\t%s\t%s\t%s\n' "$h" "$target" "$LR_DIGEST_LAUNCH" "$LR_DIGEST_OPTIONS"
+    done
+}
+
+# _edit_affected <before> <after> -> JSON: each target whose launch identity
+# or options the edit changed, and which. Either moves the evidence digest,
+# so the target's test no longer applies.
+_edit_affected() {
+    jq -nc --arg b "$1" --arg a "$2" '
+        def rows($s): $s | split("\n") | map(select(length > 0) | split("\t") | {h: .[0], t: .[1], li: .[2], o: .[3]});
+        (rows($b) | map({key: (.h + " " + .t), value: .}) | from_entries) as $old
+        | [rows($a)[] | . as $n | $old[$n.h + " " + $n.t] as $o | select($o != null)
+           | {target: $n.t, harness: $n.h,
+              changed: [(select($o.li != $n.li) | "launch_identity"), (select($o.o != $n.o) | "options")]}
+           | select(.changed | length > 0)]'
+}
+
+# _edit_notes <affected JSON>: what each changed target now needs.
+_edit_notes() {
+    jq -r '.[] | "\(.target) on \(.harness): its " + (if (.changed | index("launch_identity")) then "launch identity" else "options" end)
+        + " changed. Its test no longer applies: until cct llm test \(.target) --harness \(.harness) passes again, a launch is refused (unless --allow-unverified)"
+        + (if (.changed | index("launch_identity")) then ", and its sessions stamped before this edit refuse to resume."
+           else "; its sessions resume with the new options." end)' <<< "$1"
+}
+
 # cmd_edit <json> <expect> [<field>=<value>...] (#400 FR-26, D14; S9): with
 # no edit, the editable fields, their values and the catalog's sha256, the
-# hash an edit is made against; with edits, le_apply's verdict.
+# hash an edit is made against; with edits, le_apply's verdict, and the
+# targets the edit changed (_edit_affected).
 cmd_edit() {
-    local json="$1" expect="$2" rc=0 valid=true sha fields p v
+    local json="$1" expect="$2" rc=0 valid=true sha fields p v related="" before="" after="" affected='[]'
     shift 2
     CATALOG="$(lc_catalog_path)"
     if [[ ! -e "$CATALOG" ]]; then
@@ -212,11 +279,19 @@ cmd_edit() {
         if [[ "$valid" != true ]]; then echo "The catalog has violations now (cct llm validate); an edit is refused unless it leaves none."; fi
         return 0
     fi
+    if lc_parse "$CATALOG" 2>/dev/null; then
+        related=$(_edit_bindings "$@")
+        if [[ -n "$related" ]]; then before=$(_edit_digests <<< "$related"); fi
+    fi
     le_apply "$CATALOG" "$expect" "$@" || rc=$?
+    if [[ "$rc" -eq 0 && -n "$before" ]] && lc_parse "$CATALOG" 2>/dev/null; then
+        after=$(_edit_digests <<< "$related")
+        affected=$(_edit_affected "$before" "$after")
+    fi
     if [[ "$json" == 1 ]]; then
         if [[ "$rc" -eq 0 ]]; then
-            envelope edit "$(printf '%s\n' "$@" | jq -R . | jq -sc --arg f "$CATALOG" --arg s "$LE_SHA" \
-                '{catalog: $f, sha256: $s, edited: map(capture("^(?<path>[^=]+)=(?<value>.*)$") | .value |= (if . == "" then null else . end))}')"
+            envelope edit "$(printf '%s\n' "$@" | jq -R . | jq -sc --arg f "$CATALOG" --arg s "$LE_SHA" --argjson af "$affected" \
+                '{catalog: $f, sha256: $s, edited: map(capture("^(?<path>[^=]+)=(?<value>.*)$") | .value |= (if . == "" then null else . end)), affected: $af}')"
         else
             envelope edit "$(printf '%s\n' "$LE_VIOLATIONS" | jq -R -s -c --arg f "$CATALOG" --arg e "$LE_ERR" \
                 '{catalog: $f, error: $e, violations: [split("\n")[] | select(length > 0)]}')"
@@ -226,6 +301,7 @@ cmd_edit() {
     if [[ "$rc" -eq 0 ]]; then
         echo "Edited $CATALOG:"
         for p in "$@"; do v="${p#*=}"; echo "  ${p%%=*}  ${v:-(removed)}"; done
+        _edit_notes "$affected"
         return 0
     fi
     echo "cct llm edit: $LE_ERR" >&2
