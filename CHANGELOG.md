@@ -112,10 +112,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   credential, a provider's kind or what a binding uses. Only the edited
   lines change and comments stay; the result is validated first, and the
   file is replaced atomically, refused when it changed since the hash the
-  edit was made against. Studio gains an **LLMs** tab: the targets, their
-  launch states, the launch `cct harness explain` describes, a form for
-  those fields, saved through `cct llm edit`, and the command to copy.
-  Studio never starts a harness. Part of #400.
+  edit was made against. An edit that changes a model or tuning keys names
+  each target whose test it voids, to be tested again. Studio gains an
+  **LLMs** tab: the targets, their launch states, the launch `cct harness
+  explain` describes, a form for those fields, saved through `cct llm
+  edit`, and the command to copy. A refused save shows the command's own
+  reason. Studio never starts a harness. Part of #400.
 
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and

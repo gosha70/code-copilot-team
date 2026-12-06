@@ -25,6 +25,7 @@ origin:
     - specs/llm-catalog/origin/2026-12-03-s9-rulings.md
     - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
     - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-06-s9-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -1318,6 +1319,19 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   The command to copy is `cct harness start <harness> --llm <target>`.
   The states shown are those Studio's server computes, in its own
   environment; the page says so.
+  *S9 review note (2026-12-06), on the owner's rulings of that day
+  (`origin/2026-12-06-s9-review-rulings.md`):* a refused save shows the
+  command's own reason, since `cct llm edit` exits 3 both when the
+  catalog changed and when it cannot be replaced (a symlinked catalog);
+  the command and the API are unchanged. An edit that changes a target's
+  launch identity (a model) or options (tuning keys) names each such
+  target and what changed, `affected` in `--json`: its test no longer
+  applies, and with a changed launch identity its stamped sessions
+  refuse to resume (FR-13, FR-17). Studio shows the same after a save.
+  Only the bindings that read an edited table have their digests
+  computed. The cost of a page load (three commands, each asking every
+  harness for its version) is left as it is, and the guide says a
+  shared `CCT_HOME` becomes private to whoever edits first.
 - **FR-27 Backward compatibility.** Every existing invocation of
   `claude-code`, `pi-code`, `cct start`, the supervisor and the
   benchmark backends without `--llm` is byte-for-byte unchanged in
