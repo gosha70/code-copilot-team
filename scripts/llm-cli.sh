@@ -24,6 +24,10 @@
 #                                      capability did (#400 FR-15, S3);
 #                                      refused when the harness's hooks
 #                                      are off, unless --without-guard
+#   cct llm edit [<field>=<value>...] [--expect <sha256>] [--json]
+#                                      the catalog's non-secret fields, listed,
+#                                      or changed in place: validated first,
+#                                      replaced atomically (#400 S9)
 #   cct harness explain <harness> --llm <target> [--project <dir>] [--json]
 #                                      the launch plan: what a launch from
 #                                      that project (default: here) would
@@ -31,7 +35,8 @@
 #                                      and why it would be refused, the
 #                                      project's [llm] allow-list included
 #
-# Only `test` starts a harness, through the plan a launch would use, and
+# Only `edit` writes the catalog, and only the fields scripts/lib/llm-edit.sh
+# lists. Only `test` starts a harness, through the plan a launch would use, and
 # its credential goes to the harness alone. Nothing else here starts a
 # harness or reads a credential's value: a credential is reported by its
 # variable's NAME and whether it is set, and an endpoint by its origin
@@ -72,6 +77,8 @@ source "$SCRIPT_DIR/lib/llm-compat.sh"
 source "$SCRIPT_DIR/lib/llm-sessions.sh"
 # shellcheck source=lib/llm-probe.sh
 source "$SCRIPT_DIR/lib/llm-probe.sh"
+# shellcheck source=lib/llm-edit.sh
+source "$SCRIPT_DIR/lib/llm-edit.sh"
 
 LLM_EXAMPLE_REL="shared/templates/llm/llms.toml.example"
 LLM_NO_CATALOG="no LLM catalog"
@@ -105,6 +112,12 @@ USAGE
                                     Refused when the harness's hooks are off,
                                     since the test's guard is one; then
                                     --without-guard runs it unguarded
+  cct llm edit [<field>=<value>...] [--expect <sha256>] [--json]
+                                    without an edit, the fields it changes and
+                                    their values; with one, change them in
+                                    place (an empty value removes an optional
+                                    field): checked by validate first, refused
+                                    when the catalog changed since --expect
   cct harness explain <harness> --llm <target> [--project <dir>] [--json]
                                     what a launch from that project (default:
                                     here) would set and remove, by name, and
@@ -168,6 +181,57 @@ load_catalog() {  # <command> <json>
 }
 
 null_if_empty() { if [[ -z "$1" ]]; then printf 'null'; else jq -nc --arg v "$1" '$v'; fi; }
+
+# cmd_edit <json> <expect> [<field>=<value>...] (#400 FR-26, D14; S9): with
+# no edit, the editable fields, their values and the catalog's sha256, the
+# hash an edit is made against; with edits, le_apply's verdict.
+cmd_edit() {
+    local json="$1" expect="$2" rc=0 valid=true sha fields p v
+    shift 2
+    CATALOG="$(lc_catalog_path)"
+    if [[ ! -e "$CATALOG" ]]; then
+        if [[ "$json" == 1 ]]; then json_error edit "$LLM_NO_CATALOG"; else no_catalog "$CATALOG"; fi
+        return 2
+    fi
+    if [[ $# -eq 0 ]]; then
+        lc_validate "$CATALOG" >/dev/null 2>&1 || valid=false
+        if ! lc_parse "$CATALOG"; then
+            if [[ "$json" == 1 ]]; then json_error edit "$CATALOG does not parse; fix it by hand first (cct llm validate)"
+            else echo "cct llm edit: $CATALOG does not parse; fix it by hand first (cct llm validate)" >&2; fi
+            return 2
+        fi
+        sha=$(_lr_sha256 < "$CATALOG")
+        fields=$(le_fields_json)
+        if [[ "$json" == 1 ]]; then
+            envelope edit "$(jq -nc --arg f "$CATALOG" --arg s "$sha" --argjson ok "$valid" --argjson fl "$fields" \
+                '{catalog: $f, sha256: $s, valid: $ok, fields: $fl}')"
+            return 0
+        fi
+        echo "The fields cct llm edit changes in $CATALOG (sha256 ${sha:0:12}):"
+        jq -r '.[] | "  \(.path)  \(if .value == null then "(not set)" else (.value | tostring) end)"' <<< "$fields"
+        if [[ "$valid" != true ]]; then echo "The catalog has violations now (cct llm validate); an edit is refused unless it leaves none."; fi
+        return 0
+    fi
+    le_apply "$CATALOG" "$expect" "$@" || rc=$?
+    if [[ "$json" == 1 ]]; then
+        if [[ "$rc" -eq 0 ]]; then
+            envelope edit "$(printf '%s\n' "$@" | jq -R . | jq -sc --arg f "$CATALOG" --arg s "$LE_SHA" \
+                '{catalog: $f, sha256: $s, edited: map(capture("^(?<path>[^=]+)=(?<value>.*)$") | .value |= (if . == "" then null else . end))}')"
+        else
+            envelope edit "$(printf '%s\n' "$LE_VIOLATIONS" | jq -R -s -c --arg f "$CATALOG" --arg e "$LE_ERR" \
+                '{catalog: $f, error: $e, violations: [split("\n")[] | select(length > 0)]}')"
+        fi
+        return "$rc"
+    fi
+    if [[ "$rc" -eq 0 ]]; then
+        echo "Edited $CATALOG:"
+        for p in "$@"; do v="${p#*=}"; echo "  ${p%%=*}  ${v:-(removed)}"; done
+        return 0
+    fi
+    echo "cct llm edit: $LE_ERR" >&2
+    if [[ -n "$LE_VIOLATIONS" ]]; then printf '%s\n' "$LE_VIOLATIONS" | sed 's/^/  /' >&2; fi
+    return "$rc"
+}
 
 cmd_validate() {
     local file="${1:-}" json="$2" rc=0 out
@@ -836,6 +900,20 @@ case "$cmd" in
         if [[ $# -gt 1 ]]; then usage_error validate "cct llm validate takes at most one file"; fi
         cmd_validate "${1:-}" "$JSON"
         ;;
+    edit)
+        x="" edits=()
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --expect)   x="${2:-}"; [[ -n "$x" ]] || usage_error edit "cct llm edit: --expect needs the catalog's sha256"; shift 2 ;;
+                --expect=*) x="${1#*=}"; [[ -n "$x" ]] || usage_error edit "cct llm edit: --expect needs the catalog's sha256"; shift ;;
+                -*)         usage_error edit "cct llm edit: unknown option '$1'" ;;
+                *=*)        edits+=("$1"); shift ;;
+                *)          usage_error edit "cct llm edit: an edit is <field>=<value>, not '$1' (cct llm edit lists the fields)" ;;
+            esac
+        done
+        if [[ -n "$x" && ! "$x" =~ ^[0-9a-f]{64}$ ]]; then usage_error edit "cct llm edit: --expect takes the catalog's sha256 (64 hex digits)"; fi
+        cmd_edit "$JSON" "$x" ${edits[@]+"${edits[@]}"}
+        ;;
     compatibility)
         t="" h=""
         while [[ $# -gt 0 ]]; do
@@ -895,7 +973,7 @@ case "$cmd" in
         # `cct harness explain <harness> --llm <target>`, dispatched here by scripts/cct.
         sub="${1:-}"; [[ $# -gt 0 ]] && shift
         if [[ "$sub" != "explain" ]]; then
-            usage_error "" "usage: cct harness explain <harness> --llm <target> [--project <dir>] [--json]"
+            usage_error "" "usage: cct harness explain <harness> --llm <target> [--project <dir>] [--json] | cct harness start|exec <harness> [--llm <target>] [arguments...]"
         fi
         h="" t="" p="."
         while [[ $# -gt 0 ]]; do
@@ -918,7 +996,7 @@ case "$cmd" in
         ;;
     help|-h|--help) usage ;;
     *)
-        msg="cct llm: unknown command '$cmd' (list | show | validate | compatibility | sessions | test)"
+        msg="cct llm: unknown command '$cmd' (list | show | validate | edit | compatibility | sessions | test)"
         if [[ "$JSON" == 1 ]]; then usage_error "" "$msg"; fi
         echo "$msg" >&2; usage >&2; exit 2
         ;;

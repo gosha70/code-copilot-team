@@ -107,11 +107,18 @@ COMMANDS
                                                  record what each capability did; a
                                                  --llm launch needs a passing test
                   Each takes --json.
-  harness         What a harness launch would do, before it runs:
+  harness         One entry for every harness (claude-code, codex, pi, kiro):
                     cct harness explain <harness> --llm <target> [--project <dir>] [--json]
                                                  what it sets and removes, by name,
                                                  and why it would be refused, from
                                                  that project (default: here)
+                    cct harness start <harness> [--llm <target>] [arguments...]
+                                                 start a session through the installed
+                                                 launcher: claude-code's opens a cmux or
+                                                 tmux pane, the others run here
+                    cct harness exec <harness> [--llm <target>] [arguments...]
+                                                 the same in this shell, never in a
+                                                 multiplexer
   help            Show this help.
 
 EXAMPLES
@@ -157,6 +164,61 @@ installed_launcher() {
   return 2
 }
 
+# The installed launcher of each harness, and the setup flag that installs it.
+harness_launcher_name() {  # <harness>
+  case "$1" in
+    claude-code) echo "claude-code" ;;
+    codex) echo "codex-code" ;;
+    pi) echo "pi-code" ;;
+    kiro) echo "kiro-code" ;;
+    *) return 1 ;;
+  esac
+}
+
+# harness_entry start|exec <harness> [arguments...] (#400 FR-6, D15; S9,
+# #567): one entry for every harness, through its INSTALLED launcher, which
+# reads the catalog, validates the target and runs the harness; cct reads
+# nothing. start lets the launcher choose the session vehicle: claude-code's
+# opens a cmux or tmux pane, and codex-code, pi-code and kiro-code run in
+# this terminal. exec is the child step, never a multiplexer: claude-code is
+# given --shell direct (the owner's ruling of 2026-12-03), except on a
+# headless -p run, which opens no pane.
+harness_entry() {
+  local sub="$1" h="${2:-}" name path a
+  if [[ -z "$h" ]]; then
+    echo "usage: cct harness $sub <claude-code|codex|pi|kiro> [--llm <target>] [arguments...]" >&2
+    exit 2
+  fi
+  shift 2
+  name="$(harness_launcher_name "$h")" || {
+    echo "cct harness $sub: unknown harness '$h' (one of: claude-code, codex, pi, kiro)" >&2
+    exit 2
+  }
+  if [[ "$h" == claude-code ]]; then
+    path="$(installed_launcher "harness $sub")" || exit $?
+  elif path="$(command -v "$name" 2>/dev/null)"; then :
+  elif [[ -x "$HOME/.local/bin/$name" ]]; then path="$HOME/.local/bin/$name"
+  else
+    echo "cct harness $sub: the $name launcher is not installed." >&2
+    echo "Run ./scripts/setup.sh --$h from your checkout, then retry." >&2
+    exit 2
+  fi
+  if [[ "$sub" == exec && "$h" == claude-code ]]; then
+    for a in "$@"; do
+      case "$a" in
+        --shell|--shell=*)
+          echo "cct harness exec: --shell chooses a session vehicle, and exec runs in this shell." >&2
+          echo "For a cmux or tmux pane: cct harness start claude-code ..." >&2
+          exit 2 ;;
+        -p|--print|--version) exec "$path" "$@" ;;
+        init|list|sync|playwright|permissions|build|help|-h|--help) break ;;
+      esac
+    done
+    exec "$path" --shell direct "$@"
+  fi
+  exec "$path" "$@"
+}
+
 case "$cmd" in
   start)
     launcher="$(installed_launcher start)" || exit $?
@@ -199,6 +261,9 @@ case "$cmd" in
     exec bash "$SCRIPT_DIR/llm-cli.sh" "$@"
     ;;
   harness)
+    case "${1:-}" in
+      start|exec) harness_entry "$@" ;;
+    esac
     exec bash "$SCRIPT_DIR/llm-cli.sh" harness "$@"
     ;;
   help|-h|--help) usage ;;

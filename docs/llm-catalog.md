@@ -155,6 +155,30 @@ It also prints three digests:
 
 Compatibility records and session stamps are keyed on them. `shared/schemas/llm-catalog-cli.schema.json` describes the `--json` output. When a command cannot answer (a usage error, no catalog, a catalog with violations, `show` naming an llm the catalog does not define, `compatibility` or `test` unable to read its rule table or resolve its target, or `test` refusing a target or unable to run its probe), `--json` still prints the envelope, with an `error` field and nothing else, and exits as the text form does. A usage error's envelope has no `catalog`, and its `command` is null when no command was recognized.
 
+## Start any harness the same way
+
+`cct harness start <harness>` and `cct harness exec <harness>` start a session through that harness's installed launcher, with or without `--llm`:
+
+```bash
+cct harness start claude-code --llm deepseek ~/projects/my-app   # as cct start: a cmux or tmux pane
+cct harness start codex --llm gpt-coder                          # codex-code, in this terminal
+cct harness exec claude-code --llm deepseek .                    # claude in this shell, never in a pane
+```
+
+`start` lets the launcher choose where the session runs: Claude Code's opens a cmux or tmux pane, as `cct start` does, and `codex-code`, `pi-code` and `kiro-code` run in the terminal you are in. `exec` runs the session in this shell and never in a multiplexer. For Claude Code it passes `--shell direct`, which runs claude in the current shell; a headless `-p` run, which opens no pane, is passed as it is, and a `--shell` of your own is refused. Every other argument goes to the launcher as you wrote it, and the launcher checks the target as it always does. Both run the installed launchers (`./scripts/setup.sh --<harness>`), never a checkout's copy.
+
+## Change a field
+
+`cct llm edit` changes the catalog's non-secret fields in place. Studio's LLMs tab edits the catalog through it.
+
+```bash
+cct llm edit                                                 # the fields it changes, their values, the catalog's sha256
+cct llm edit llms.deepseek.model=deepseek-v4                 # change one
+cct llm edit bindings.deepseek-claude.max_output_tokens=     # an empty value removes an optional field
+```
+
+It changes a provider's `display_name`; an llm's `model`, `context_window`, `reasoning` and `input` (`input=text,image`); and a binding's tuning keys, those its harness takes. It never changes an endpoint's URL or URL variable, a credential mode or variable, a provider's kind, or which llm or endpoint a binding uses: whatever decides where a request or a credential goes, you edit by hand. Only the edited lines change, and every comment stays. The edited catalog is checked by `cct llm validate` first, and nothing is written when it has a violation (exit 1). The file is replaced atomically, under the lock CCT's other files use, and keeps its mode; the CCT home is made private (0700), as CCT keeps its own directories. `--expect <sha256>` refuses the edit when the catalog changed since you read that hash (exit 3), as Studio does; without it, the edit is checked against the catalog as the command read it. A catalog that is a symbolic link, or in a directory that is one, is refused.
+
 ## Compatibility
 
 ```bash
@@ -406,6 +430,10 @@ cct llm sessions --harness kiro                                    # the session
 
 A resume by id of a stamped session passes the target's `--model` again, so the session is back on its target even when its model was changed inside Kiro since. The rules of [Sessions and resuming](#sessions-and-resuming) apply, in Kiro's words: `-r`/`--resume` and the resume picker (`--resume-picker`, or `--list`) are refused with `--llm`, because Kiro picks the session; without `--llm` they run, with a note where stamps exist. Kiro has no fork, so a session stays on the target it was started with; for another target, start a new session with `--llm`. Switching the model inside Kiro, with `/model`, can't be checked: the launcher runs only at launch.
 
+## In Studio
+
+Studio's **LLMs** tab shows the catalog's targets, each one's launch state and reason, the launch `cct harness explain` describes, and the command that starts it (`cct harness start <harness> --llm <target>`) to copy into a terminal. It edits the fields `cct llm edit` changes, through `cct llm edit`. Studio never starts a harness: the commands it runs ask each harness only for its version. The states are those Studio's server sees: a credential counts as set when its variable is set in Studio's environment, and a launch checks again in its own shell.
+
 ## Not in this version
 
-Specified in #400 and not built yet: a Studio page.
+Specified in #400 and not built yet: `llm =` and `binding =` in routing profiles.

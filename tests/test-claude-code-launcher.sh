@@ -241,6 +241,39 @@ new_logs
 run_launcher --shell cmux --peer-review-off "$PEER_PROJ"
 assert_contains "--peer-review-off is typed into a new workspace too" "$(cat "$MUX_LOG")" "env CCT_PEER_REVIEW_ENABLED=false "
 
+# ── --shell direct and cct harness start|exec (#400 S9, #567) ──
+# --shell direct runs claude in this shell, never a multiplexer, from
+# outside one as well; `cct harness exec claude-code` passes it, and `cct
+# harness start` runs the installed launcher as `cct start` does.
+new_logs
+run_launcher --shell direct --peer-review-off "$PEER_PROJ"
+assert_eq "--shell direct: claude runs here, in the project, and no multiplexer is touched" "$PEER_PROJ|false|" \
+    "$(grep -m1 '^PWD:' "$CLAUDE_LOG" | sed 's/^PWD://')|$(peer_seen | cut -d' ' -f1)|$(cat "$MUX_LOG")"
+assert_contains "--shell direct: says so" "$OUTPUT" "--shell direct: launching Claude in this shell."
+ENTRY_BIN=$(mktemp -d)
+for n in claude-code codex-code pi-code kiro-code; do
+    printf '#!/bin/sh\necho "%s:$*"\n' "$n" > "$ENTRY_BIN/$n"; chmod +x "$ENTRY_BIN/$n"
+done
+entry() { RC=0; OUTPUT=$(env -i HOME="$FAKE_HOME" PATH="$ENTRY_BIN:/usr/bin:/bin" bash "$REPO_DIR/scripts/cct" harness "$@" 2>&1) || RC=$?; }
+entry start codex --llm gpt a
+assert_eq "cct harness start codex: the installed codex-code, with the arguments" "0|codex-code:--llm gpt a" "$RC|$OUTPUT"
+entry start claude-code --llm t .
+assert_eq "cct harness start claude-code: the installed launcher, as cct start runs it" "0|claude-code:--llm t ." "$RC|$OUTPUT"
+entry exec claude-code --llm t .
+assert_eq "cct harness exec claude-code: --shell direct, ahead of the arguments" "0|claude-code:--shell direct --llm t ." "$RC|$OUTPUT"
+entry exec claude-code -p hi
+assert_eq "cct harness exec claude-code -p: headless, which opens no pane, as it is" "0|claude-code:-p hi" "$RC|$OUTPUT"
+entry exec claude-code --shell tmux .
+assert_eq "cct harness exec claude-code --shell: refused, exec runs in this shell" "2|1" "$RC|$(grep -c 'exec runs in this shell' <<< "$OUTPUT")"
+entry exec kiro --llm k x
+assert_eq "cct harness exec kiro: the installed kiro-code, with the arguments" "0|kiro-code:--llm k x" "$RC|$OUTPUT"
+rm "$ENTRY_BIN/pi-code"
+entry start pi --llm p
+assert_eq "cct harness start pi, not installed: refused, naming the setup flag" "2|1" "$RC|$(grep -c 'setup.sh --pi' <<< "$OUTPUT")"
+entry start vim
+assert_eq "cct harness start with an unknown harness: refused" "2|1" "$RC|$(grep -c "unknown harness 'vim'" <<< "$OUTPUT")"
+rm -rf "$ENTRY_BIN"
+
 rm -rf "$FAKE_REPO" "$PROJ" "$DRIVER_LOG" "$SHIM_HOME" "$FAKE_CCT" "$PEER_PROJ"
 
 echo ""

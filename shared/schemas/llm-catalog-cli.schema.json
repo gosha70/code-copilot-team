@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/gosha70/code-copilot-team/shared/schemas/llm-catalog-cli.schema.json",
   "title": "cct llm and cct harness explain --json output",
-  "description": "What `cct llm list|show|validate|compatibility|sessions|test --json` and `cct harness explain <harness> --llm <target> --json` print (#400 FR-6, S1, S2, S4, S3). No value of any variable appears: a credential is its variable's NAME and whether it is set, and an endpoint is its origin (scheme://host[:port]).",
+  "description": "What `cct llm list|show|validate|edit|compatibility|sessions|test --json` and `cct harness explain <harness> --llm <target> --json` print (#400 FR-6, S1, S2, S4, S3). No value of any variable appears: a credential is its variable's NAME and whether it is set, and an endpoint is its origin (scheme://host[:port]).",
   "type": "object",
   "required": ["schema_version", "command"],
   "oneOf": [
@@ -13,7 +13,8 @@
     {"$ref": "#/$defs/error"},
     {"$ref": "#/$defs/compatibility"},
     {"$ref": "#/$defs/sessions"},
-    {"$ref": "#/$defs/test"}
+    {"$ref": "#/$defs/test"},
+    {"$ref": "#/$defs/edit"}
   ],
   "$defs": {
     "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"},
@@ -222,7 +223,7 @@
       "additionalProperties": false,
       "properties": {
         "schema_version": {"const": 1},
-        "command": {"enum": ["list", "show", "validate", "explain", "compatibility", "sessions", "test", null]},
+        "command": {"enum": ["list", "show", "validate", "explain", "compatibility", "sessions", "test", "edit", null]},
         "catalog": {"type": "string"},
         "error": {"type": "string", "minLength": 1}
       }
@@ -257,6 +258,50 @@
             "rule_version": {"type": "integer"}
           }
         }
+      ]
+    },
+    "edit": {
+      "description": "cct llm edit (#400 FR-26, D14; S9): with no edit, the fields it changes, their values and the catalog's sha256, the hash an edit is made against; with edits, what was written and the new sha256, or why nothing was: the error and, when the edited catalog would have violations, those violations. Exit 0 listed or written, 1 violations, 2 a request that cannot be applied, 3 refused (the catalog changed since --expect, or cannot be replaced).",
+      "type": "object",
+      "required": ["schema_version", "command", "catalog"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {"const": 1},
+        "command": {"const": "edit"},
+        "catalog": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "valid": {"type": "boolean"},
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "type", "value", "required"],
+            "additionalProperties": false,
+            "properties": {
+              "path": {"type": "string", "pattern": "^(providers|llms|bindings)\\.[A-Za-z0-9][A-Za-z0-9_-]*\\.[a-z_]+$"},
+              "type": {"enum": ["string", "integer", "boolean", "array"]},
+              "value": {},
+              "required": {"type": "boolean"},
+              "choices": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "edited": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "value"],
+            "additionalProperties": false,
+            "properties": {"path": {"type": "string"}, "value": {"type": ["string", "null"]}}
+          }
+        },
+        "error": {"type": "string", "minLength": 1},
+        "violations": {"type": "array", "items": {"type": "string"}}
+      },
+      "oneOf": [
+        {"required": ["sha256", "valid", "fields"]},
+        {"required": ["sha256", "edited"]},
+        {"required": ["error", "violations"]}
       ]
     },
     "test": {

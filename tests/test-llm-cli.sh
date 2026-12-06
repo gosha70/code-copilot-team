@@ -350,10 +350,10 @@ assert_eq "explain --json, a usage error: exit 2 and the envelope alone" \
     "2|explain|usage: cct harness explain <harness> --llm <target> [--project <dir>] [--json]" "$(json_err)"
 cctx "$BASE_HOME" -- harness bogus --json
 assert_eq "harness --json, an unknown subcommand: a null command" \
-    "2|null|usage: cct harness explain <harness> --llm <target> [--project <dir>] [--json]" "$(json_err)"
+    "2|null|usage: cct harness explain <harness> --llm <target> [--project <dir>] [--json] | cct harness start|exec <harness> [--llm <target>] [arguments...]" "$(json_err)"
 cctx "$BASE_HOME" -- llm frob --json; ERR_NO_COMMAND="$OUT"
 assert_eq "--json, an unknown command: a null command" \
-    "2|null|cct llm: unknown command 'frob' (list | show | validate | compatibility | sessions | test)" "$(json_err)"
+    "2|null|cct llm: unknown command 'frob' (list | show | validate | edit | compatibility | sessions | test)" "$(json_err)"
 cctx "$BASE_HOME" -- llm sessions extra --json; ERR_SESSIONS="$OUT"
 assert_eq "sessions --json, a usage error: exit 2 and the envelope alone" "2|sessions|cct llm sessions: unknown argument 'extra'" "$(json_err)"
 cctx "$BASE_HOME" -- llm sessions --harness bogus --json
@@ -987,6 +987,45 @@ assert_eq "test: routing's canary prompt comes from the shared primitives (D6), 
     "$(printf 'Health canary. Do BOTH, nothing else:\n1. Run this exact shell command with your Bash tool: sh canary.sh\n2. Then reply with exactly this single line: CCT_PROBE_OK:abc')" \
     "$ROUTING_PROMPT"
 
+# ── cct llm edit: the non-secret fields, in place (#400 S9; the owner's rulings of 2026-12-03) ──
+EH=$(home edit)
+printf '# a comment an edit keeps\n' >> "$EH/llms.toml"
+chmod 644 "$EH/llms.toml"
+cctx "$EH" -- llm edit --json; EDIT_FIELDS="$OUT"
+SHA0=$(jq -r .sha256 <<< "$EDIT_FIELDS")
+assert_eq "edit: a provider's name, an llm's model (required) and descriptions, a binding's tuning keys; never an endpoint, a credential, a kind or what a binding uses" \
+    "true|true|true|true|0" \
+    "$(jq -r '[(.fields | any(.path == "providers.p.display_name")), (.fields | any(.path == "llms.m.model" and .required)), (.fields | any(.path == "llms.m.input" and .choices == ["text", "image"])), (.fields | any(.path == "bindings.b.max_output_tokens" and .type == "integer")), (.fields | map(select(.path | test("endpoint|credential|kind|base_url|harness|[.]llm$"))) | length)] | map(tostring) | join("|")' <<< "$EDIT_FIELDS")"
+assert_eq "edit: nothing it prints holds a credential or an endpoint's path" "0" "$(grep -cF -e "$SECRET" -e "$PATH_TOKEN" <<< "$EDIT_FIELDS")"
+cp "$EH/llms.toml" "$TMP/edit-before.toml"
+cctx "$EH" -- llm edit --expect "$SHA0" llms.m.model=model-three bindings.b.max_output_tokens=8000 --json; EDIT_DONE="$OUT"
+assert_eq "edit: only the edited lines change (one replaced, one added), the comment and the mode stay, and the new hash is said" \
+    "0|1|2|1|644|$(_sha() { { command -v sha256sum >/dev/null && sha256sum || shasum -a 256; } | cut -d' ' -f1; }; _sha < "$EH/llms.toml")" \
+    "$RC|$(diff "$TMP/edit-before.toml" "$EH/llms.toml" | grep -c '^<')|$(diff "$TMP/edit-before.toml" "$EH/llms.toml" | grep -c '^>')|$(grep -c '^# a comment an edit keeps$' "$EH/llms.toml")|$(stat -c %a "$EH/llms.toml" 2>/dev/null || stat -f %Lp "$EH/llms.toml")|$(jq -r .sha256 <<< "$EDIT_DONE")"
+cp "$EH/llms.toml" "$TMP/edit-before.toml"
+cctx "$EH" -- llm edit --expect "$SHA0" llms.m.model=model-four
+assert_eq "edit: refused when the catalog changed since the hash it was made against, and nothing is written" "3|1|same" \
+    "$RC|$(grep -c 'changed since it was read' <<< "$OUT")|$(cmp -s "$TMP/edit-before.toml" "$EH/llms.toml" && echo same || echo changed)"
+# The hash is checked again at the swap, under the catalog's lock, against a
+# writer that changed the catalog after the edit read it.
+SWAP_RC=0
+SWAP_OUT=$(bash -c 'set -u; for l in llm-catalog llm-resolve llm-edit; do source "$1/scripts/lib/$l.sh"; done; printf "" | _le_swap "$2" "$3" /dev/null' \
+    _ "$REPO_DIR" "$EH/llms.toml" "$(printf '0%.0s' $(seq 64))" 2>&1) || SWAP_RC=$?
+assert_eq "edit: the hash is checked again at the swap, under the lock" "1|1" "$SWAP_RC|$(grep -c 'changed since it was read' <<< "$SWAP_OUT")"
+cctx "$EH" -- llm edit endpoints.e.base_url=https://other.example
+assert_eq "edit: an endpoint's URL is not a field it changes" "2|1" "$RC|$(grep -c 'is not a field cct llm edit changes' <<< "$OUT")"
+cctx "$EH" -- llm edit bindings.b.llm=m2
+assert_eq "edit: what a binding uses is not a field it changes" "2|1" "$RC|$(grep -c 'is not a field cct llm edit changes' <<< "$OUT")"
+cctx "$EH" -- llm edit 'providers.p.display_name=say "hi"'
+assert_eq "edit: a value with a quote is refused" "2|1" "$RC|$(grep -c 'may not hold a quote' <<< "$OUT")"
+cctx "$EH" -- llm edit bindings.b.max_output_tokens=0 --json; EDIT_VIOL="$OUT"
+assert_eq "edit: an edit that leaves a violation writes nothing, and names it" "1|1|same" \
+    "$RC|$(jq -r '.violations | map(select(test("max_output_tokens"))) | length' <<< "$EDIT_VIOL")|$(cmp -s "$TMP/edit-before.toml" "$EH/llms.toml" && echo same || echo changed)"
+cctx "$EH" -- llm edit bindings.b.max_output_tokens=
+assert_eq "edit: an empty value removes an optional field, its line with it" "0|0" "$RC|$(grep -c '^max_output_tokens' "$EH/llms.toml")"
+cctx "$EH" -- llm edit llms.m.model=
+assert_eq "edit: a required field cannot be removed" "2|1" "$RC|$(grep -c 'is required' <<< "$OUT")"
+
 # ── every --json document against the schema ──
 cctx "$BASE_HOME" -- llm show m --json; SHOW="$OUT"
 cctx "$BASE_HOME" -- harness explain pi --llm m --json; REFUSED="$OUT"
@@ -1003,6 +1042,7 @@ jsonschema.Draft202012Validator(schema).validate(json.load(sys.stdin))' "$SCHEMA
 }
 SCHEMA_DOCS="LIST SHOW VALID BROKEN PLAN REFUSED ERR_MISSING ERR_INVALID ERR_EXPLAIN ERR_UNKNOWN ERR_USAGE ERR_NO_COMMAND"
 SCHEMA_DOCS="$SCHEMA_DOCS SESSIONS SESSIONS_MOVED SESSIONS_PI ERR_SESSIONS TEST_PASS NT_JSON ERR_TEST_REFUSED ERR_TEST_USAGE"
+SCHEMA_DOCS="$SCHEMA_DOCS EDIT_FIELDS EDIT_DONE EDIT_VIOL"
 if [[ -n "$PY_SCHEMA" ]]; then
     for doc in $SCHEMA_DOCS; do
         if schema_ok "${!doc}"; then PASS=$((PASS+1)); echo "  PASS: schema: the $doc document";
@@ -1064,6 +1104,7 @@ assert_contains "cct help documents show" "$HELP" "cct llm show <llm>"
 assert_contains "cct help documents harness explain" "$HELP" "cct harness explain <harness> --llm <target>"
 assert_contains "cct help documents sessions" "$HELP" "cct llm sessions"
 assert_contains "cct help documents test" "$HELP" "cct llm test <target>"
+assert_contains "cct help documents harness start and exec" "$HELP" "cct harness exec <harness> [--llm <target>]"
 
 echo ""
 echo "========================================="
