@@ -286,6 +286,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **A woken run now resumes on the profile that recovered.** `cct routing tick
+  --wake` relaunches a parked run once a profile has passed its recovery
+  probes. The relaunched run, though, still counted that profile as already
+  tried in the eligibility window it parked in. It rejected the profile,
+  parked again under the next generation and launched nothing, so a wake
+  never resumed work. Now the launch that acknowledges a wake starts a new
+  eligibility window, journaled as `routing_wake_window`. Request-local
+  exclusions and retry budgets carry over, as after an eligibility sleep.
+  The reset is saved with the wake's generation, so it happens once per
+  wake, even when the supervisor stops before saving it (#578).
 - **`ask` no longer returns a path from an opted-out project on Windows.** The
   check that drops a graph value naming an opted-out project looked for the
   project's path followed by a literal `/`, so a file inside the project,
