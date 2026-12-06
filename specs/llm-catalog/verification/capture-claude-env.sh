@@ -158,8 +158,8 @@ rm -f "$H/.claude/.credentials.json"
 run identity-managed managed "${IDENT[@]}" ANTHROPIC_IDENTITY_TOKEN_FILE=@IDFILE CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE -- "${ASK[@]}"
 run managed-nologin managed CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
 run identity-managed-notoken managed "${IDENT[@]}" CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
-printf '{"claudeAiOauth":{"accessToken":"capture-stored-login","refreshToken":"capture-stored-login","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}
-'   > "$H/.claude/.credentials.json"
+printf '{"claudeAiOauth":{"accessToken":"capture-stored-login","refreshToken":"capture-stored-login","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}\n' \
+  > "$H/.claude/.credentials.json"
 run identity-managed-stored-login managed "${IDENT[@]}" CLAUDE_CODE_FEDERATION_CACHE_DIR=@CACHE CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
 run identity-managed-stored-login-pair managed ANTHROPIC_FEDERATION_RULE_ID=capture-rule ANTHROPIC_ORGANIZATION_ID=capture-org CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
 run identity-managed-stored-login-rule managed ANTHROPIC_FEDERATION_RULE_ID=capture-rule CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
@@ -303,6 +303,8 @@ need(not hits("identity-managed", "B") and not hits("identity-managed", "A") and
 need(not hits("identity-managed-notoken", "A") and not hits("identity-managed-notoken", "B")
      and proxied("identity-managed-notoken") == proxied("managed-nologin"),
      "identity-managed-notoken: the proxy was asked for the same hosts as with no sign-in at all; <A> and <B> got nothing")
+need(result("managed-nologin").startswith("Not logged in") and "requires an identity token" in result("identity-managed-notoken"),
+     "identity-managed-notoken: it ended asking for an identity token, where managed-nologin ended not logged in")
 for label in ("identity-managed-stored-login", "identity-managed-stored-login-pair"):
     need(not hits(label, "A") and not hits(label, "B") and not proxied(label) and "requires an identity token" in result(label),
          f"{label}: the settings took over from the stored login, which then asked for an identity token")
@@ -357,7 +359,8 @@ lines += [
     "- On a managed launch they are one of Claude Code's own sign-in forms, and they come before a stored login. With",
     "  a token file the session's first connection was for `api.anthropic.com:443`, <A> and <B> untouched (run 24);",
     "  the run ends when the proxy refuses it, so the managed evidence covers that connection only. With no token and",
-    "  no stored login, the proxy was asked for nothing, as in a session with no sign-in at all (runs 25 and 26).",
+    "  no stored login, the session contacted nothing, as with no sign-in at all, but it ended asking for an identity",
+    "  token where the other ended 'Not logged in' (runs 26 and 25): the settings already decide how it signs in.",
     "  With a stored login, `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` together took over from it:",
     "  the session contacted nothing and asked for an identity token (runs 27 and 28). Either one alone left the",
     "  stored login's session as it was (runs 29 and 30). They stay, as `ANTHROPIC_PROFILE` does.",

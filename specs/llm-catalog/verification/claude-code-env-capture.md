@@ -249,7 +249,8 @@ Batch 2 (account, organization and identity):
 - On a managed launch they are one of Claude Code's own sign-in forms, and they come before a stored login. With
   a token file the session's first connection was for `api.anthropic.com:443`, <A> and <B> untouched (run 24);
   the run ends when the proxy refuses it, so the managed evidence covers that connection only. With no token and
-  no stored login, the proxy was asked for nothing, as in a session with no sign-in at all (runs 25 and 26).
+  no stored login, the session contacted nothing, as with no sign-in at all, but it ended asking for an identity
+  token where the other ended 'Not logged in' (runs 26 and 25): the settings already decide how it signs in.
   With a stored login, `ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID` together took over from it:
   the session contacted nothing and asked for an identity token (runs 27 and 28). Either one alone left the
   stored login's session as it was (runs 29 and 30). They stay, as `ANTHROPIC_PROFILE` does.
