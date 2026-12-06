@@ -322,7 +322,7 @@
       }
     },
     "sessions": {
-      "description": "The stamps of one harness's --llm sessions (FR-6, FR-17, S4), newest first, only one project's under --project. A stamp is attempted until the harness's own transcript for that session records a reply, then established with the model the reply names. resume.eligible is the check a resume by the session's id makes now (FR-18, FR-19); when it is false, reason says why. A stamp that cannot be read is said on stderr, and the exit code is 2.",
+      "description": "The stamps of one harness's --llm sessions (FR-6, FR-17, S4), newest first, only one project's under --project. A stamp is attempted until the harness's own transcript for that session records a reply (Codex: its session file), then established with the model the reply names (Codex: the model its turn was set to). resume.eligible is the check a resume by the session's id makes now (FR-18, FR-19); when it is false, reason says why. A stamp that cannot be read is said on stderr, and the exit code is 2.",
       "type": "object",
       "required": ["schema_version", "command", "harness", "sessions_dir", "sessions"],
       "additionalProperties": false,
@@ -338,7 +338,7 @@
             "required": ["session_id", "harness", "target", "llm", "binding", "requested_model", "effective_model", "status", "project", "forked_from", "created_at", "refreshed_at", "established_at", "resume"],
             "additionalProperties": false,
             "properties": {
-              "session_id": {"type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
+              "session_id": {"type": "string", "description": "a UUID; a Kiro v3 session's is sess_<uuid>", "pattern": "^(sess_)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
               "harness": {"enum": ["claude-code", "codex", "pi", "kiro"]},
               "target": {"type": "string"},
               "llm": {"$ref": "#/$defs/id"},
@@ -363,6 +363,25 @@
                 "then": {"properties": {"reason": {"type": "string", "minLength": 1}}},
                 "else": {"properties": {"reason": {"type": "null"}}}
               }
+            }
+          }
+        },
+        "unmatched_launches": {
+          "description": "Codex only (S6): the --llm launches whose stamp is not yet matched to the session Codex started, newest first. ambiguous is true when more than one session fits a launch, which then claims none (the owner's ruling of 2026-11-30).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["launch_id", "target", "llm", "binding", "project", "created_at", "forked_from", "ambiguous"],
+            "additionalProperties": false,
+            "properties": {
+              "launch_id": {"type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
+              "target": {"type": "string"},
+              "llm": {"$ref": "#/$defs/id"},
+              "binding": {"$ref": "#/$defs/id"},
+              "project": {"type": ["string", "null"]},
+              "created_at": {"type": ["string", "null"]},
+              "forked_from": {"type": ["string", "null"]},
+              "ambiguous": {"type": "boolean"}
             }
           }
         }

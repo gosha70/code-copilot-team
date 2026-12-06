@@ -40,11 +40,12 @@ while [[ $# -gt 0 ]]; do
     --claude-code)      TOOLS+=("claude-code"); shift ;;
     --codex)            TOOLS+=("codex"); shift ;;
     --pi)               TOOLS+=("pi"); shift ;;
+    --kiro)             TOOLS+=("kiro"); shift ;;
     --cursor)           TOOLS+=("cursor"); shift ;;
     --github-copilot)   TOOLS+=("github-copilot"); shift ;;
     --windsurf)         TOOLS+=("windsurf"); shift ;;
     --aider)            TOOLS+=("aider"); shift ;;
-    --all)              TOOLS=("claude-code" "codex" "pi" "cursor" "github-copilot" "windsurf" "aider"); shift ;;
+    --all)              TOOLS=("claude-code" "codex" "pi" "kiro" "cursor" "github-copilot" "windsurf" "aider"); shift ;;
     --sync)             SYNC=true; shift ;;
     --wiki)             WIKI_REQUIRED=true; shift ;;
     --playwright)       PLAYWRIGHT_ARGS+=("--playwright"); shift ;;
@@ -87,8 +88,9 @@ if $SHOW_HELP; then
   echo "Tools (global install — no project dir needed):"
   echo "  --claude-code     Install Claude Code config to ~/.claude/"
   echo "  --playwright      Also install the Playwright MCP server (Claude Code only)"
-  echo "  --codex           Install Codex config to ~/.codex/"
+  echo "  --codex           Install Codex config to ~/.codex/, and the codex-code launcher"
   echo "  --pi              Install Pi adapter (pi-code + runtime) to ~/.cct/pi/"
+  echo "  --kiro            Install the kiro-code launcher (Kiro's own settings untouched)"
   echo ""
   echo "Tools (project install — requires project dir):"
   echo "  --cursor          Install Cursor .mdc rules"
@@ -139,6 +141,10 @@ if [[ ${#TOOLS[@]} -eq 0 ]]; then
   if command -v pi >/dev/null 2>&1 || [[ -d "$HOME/.pi" ]]; then
     TOOLS+=("pi")
     echo "  Detected: Pi"
+  fi
+  if command -v kiro-cli >/dev/null 2>&1; then
+    TOOLS+=("kiro")
+    echo "  Detected: Kiro"
   fi
   if [[ ${#TOOLS[@]} -eq 0 ]]; then
     if [[ ${#PLAYWRIGHT_ARGS[@]} -gt 0 ]]; then
@@ -256,6 +262,9 @@ for tool in "${TOOLS[@]+"${TOOLS[@]}"}"; do
       else
         bash "$ADAPTERS/pi/setup.sh" && INSTALLED=$((INSTALLED + 1)) || FAILED=$((FAILED + 1))
       fi
+      ;;
+    kiro)
+      bash "$ADAPTERS/kiro/setup.sh" && INSTALLED=$((INSTALLED + 1)) || FAILED=$((FAILED + 1))
       ;;
     cursor)
       bash "$ADAPTERS/cursor/setup.sh" "$PROJECT_DIR" && INSTALLED=$((INSTALLED + 1)) || FAILED=$((FAILED + 1))

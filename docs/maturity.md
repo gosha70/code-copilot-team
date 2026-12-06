@@ -46,10 +46,11 @@ how that adapter delivers the feature, not how good the adapter is:
 |---|---|---|---|---|---|
 | `aider` | Advisory | 0 | 5 | 11 | 4 |
 | `claude-code` | **Enforced** | 16 | 0 | 0 | 4 |
-| `codex` | **Enforced** | 6 | 9 | 2 | 3 |
+| `codex` | **Enforced** | 7 | 9 | 1 | 3 |
 | `cursor` | Advisory | 0 | 9 | 8 | 3 |
 | `github-copilot` | Advisory | 0 | 9 | 8 | 3 |
-| `pi` | **Enforced** | 8 | 7 | 1 | 4 |
+| `kiro` | **Enforced** | 1 | 0 | 16 | 3 |
+| `pi` | **Enforced** | 9 | 7 | 0 | 4 |
 | `windsurf` | Advisory | 0 | 5 | 12 | 3 |
 <!-- generated:end enforcement-tiers -->
 

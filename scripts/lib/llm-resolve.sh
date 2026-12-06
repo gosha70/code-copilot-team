@@ -139,22 +139,25 @@ lr_digests_once() {
 # always passes one). Sets
 # LR_HARNESS, LR_TARGET, LR_LLM, LR_BINDING, LR_STATE, LR_REASON,
 # LR_REFUSAL, the identity (LR_PROVIDER, LR_PROVIDER_KIND, LR_MODEL,
-# LR_ENDPOINT_ID, LR_PROTOCOL, LR_ORIGIN), and through the adapter its
-# LLM_CC_* plan. It clears the digests; lr_digests computes them.
-# Only claude-code has an adapter; every other harness is refused with
-# "adapter not implemented" until its slice lands (FR-21 to FR-23).
+# LR_ENDPOINT_ID, LR_PROTOCOL, LR_ORIGIN), the adapter's plan (its LLM_CC_*
+# or LLM_CX_* variables) and the plan as every harness reads it:
+# LR_PLAN_EXE, LR_PLAN_ASSIGN, LR_PLAN_CLEAR, LR_PLAN_ARGV (JSON, a URL
+# shown by its origin) and LR_PLAN_LABEL. It clears the digests;
+# lr_digests computes them. claude-code, codex, pi and kiro have adapters;
+# a harness whose adapter the caller did not source is refused, by name.
 lr_resolve() {
     LR_HARNESS="$1"
     LR_TARGET="$2"
     LR_LLM="" LR_BINDING="" LR_STATE="" LR_REASON="" LR_REFUSAL=""
     LR_DIGEST_CATALOG="" LR_DIGEST_LAUNCH="" LR_DIGEST_OPTIONS=""
     LR_PROVIDER="" LR_PROVIDER_KIND="" LR_MODEL="" LR_ENDPOINT_ID="" LR_PROTOCOL="" LR_ORIGIN=""
+    LR_PLAN_EXE="" LR_PLAN_ASSIGN="" LR_PLAN_CLEAR="" LR_PLAN_ARGV="[]" LR_PLAN_LABEL=""
     case " $LR_HARNESSES " in
         *" $1 "*) ;;
         *) LR_REFUSAL="unknown harness '$1' (one of: ${LR_HARNESSES// /, })"; return 1 ;;
     esac
-    if [[ "$1" != "$LLM_CC_HARNESS" ]]; then
-        LR_REFUSAL="adapter not implemented: --llm for $1 arrives with its own slice of #400"
+    if ! _lr_has_adapter "$1"; then
+        LR_REFUSAL="the $1 adapter is not loaded here, so --llm for $1 cannot be resolved"
         return 1
     fi
     if ! lc_resolve "$1" "$2"; then
@@ -180,11 +183,40 @@ lr_resolve() {
     fi
     LR_LLM="$LC_R_LLM"
     LR_BINDING="$LC_R_BINDING"
-    llm_cc_plan "$LR_BINDING"
-    LR_STATE="$LLM_CC_STATE"
-    LR_REASON="$LLM_CC_REASON"
+    _lr_adapter_plan "$1" "$LR_BINDING"
     _lr_identity "$LR_BINDING"
     return 0
+}
+
+_lr_has_adapter() {  # <harness>: 0 when its adapter is sourced
+    case "$1" in
+        "${LLM_CC_HARNESS:-claude-code}") declare -F llm_cc_plan >/dev/null 2>&1 ;;
+        "${LLM_CX_HARNESS:-codex}") declare -F llm_cx_plan >/dev/null 2>&1 ;;
+        "${LLM_PI_HARNESS:-pi}") declare -F llm_pi_plan >/dev/null 2>&1 ;;
+        "${LLM_KR_HARNESS:-kiro}") declare -F llm_kr_plan >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+_lr_adapter_plan() {  # <harness> <binding>: the adapter's plan, and LR_STATE, LR_REASON, LR_PLAN_*
+    case "$1" in
+        "${LLM_CC_HARNESS:-claude-code}")
+            llm_cc_plan "$2"
+            LR_STATE="$LLM_CC_STATE" LR_REASON="$LLM_CC_REASON" LR_PLAN_EXE="$LLM_CC_EXECUTABLE"
+            LR_PLAN_ASSIGN="$LLM_CC_ASSIGN" LR_PLAN_CLEAR="$LLM_CC_CLEAR" LR_PLAN_ARGV="[]" LR_PLAN_LABEL="$LLM_CC_LABEL" ;;
+        "${LLM_CX_HARNESS:-codex}")
+            llm_cx_plan "$2"
+            LR_STATE="$LLM_CX_STATE" LR_REASON="$LLM_CX_REASON" LR_PLAN_EXE="$LLM_CX_EXECUTABLE"
+            LR_PLAN_ASSIGN="$LLM_CX_ASSIGN" LR_PLAN_CLEAR="$LLM_CX_CLEAR" LR_PLAN_ARGV="$LLM_CX_ARGV_SHOWN" LR_PLAN_LABEL="$LLM_CX_LABEL" ;;
+        "${LLM_PI_HARNESS:-pi}")
+            llm_pi_plan "$2"
+            LR_STATE="$LLM_PI_STATE" LR_REASON="$LLM_PI_REASON" LR_PLAN_EXE="$LLM_PI_EXECUTABLE"
+            LR_PLAN_ASSIGN="$LLM_PI_ASSIGN" LR_PLAN_CLEAR="$LLM_PI_CLEAR" LR_PLAN_ARGV="$LLM_PI_ARGV_SHOWN" LR_PLAN_LABEL="$LLM_PI_LABEL" ;;
+        "${LLM_KR_HARNESS:-kiro}")
+            llm_kr_plan "$2"
+            LR_STATE="$LLM_KR_STATE" LR_REASON="$LLM_KR_REASON" LR_PLAN_EXE="$LLM_KR_EXECUTABLE"
+            LR_PLAN_ASSIGN="$LLM_KR_ASSIGN" LR_PLAN_CLEAR="$LLM_KR_CLEAR" LR_PLAN_ARGV="$LLM_KR_ARGV_SHOWN" LR_PLAN_LABEL="$LLM_KR_LABEL" ;;
+    esac
 }
 
 _lr_env_names_json() {  # the plan's variables, by NAME: set or not, and where a copied value comes from
@@ -200,12 +232,12 @@ _lr_env_names_json() {  # the plan's variables, by NAME: set or not, and where a
         else
             out=$(jq -c --arg n "$name" '. + [{name: $n, set: true}]' <<< "$out")
         fi
-    done <<< "$LLM_CC_ASSIGN"
+    done <<< "$LR_PLAN_ASSIGN"
     printf '%s' "$out"
 }
 
 _lr_clear_json() {  # the names the launch removes, in order, each once
-    printf '%s\n' $LLM_CC_CLEAR | awk 'NF && !seen[$0]++' | jq -R . | jq -sc .
+    printf '%s\n' $LR_PLAN_CLEAR | awk 'NF && !seen[$0]++' | jq -R . | jq -sc .
 }
 
 # lr_plan_json: the plan of the last lr_resolve as canonical JSON. Names
@@ -229,9 +261,9 @@ lr_plan_json() {
         --arg proto "$LR_PROTOCOL" --arg model "$LR_MODEL" \
         --arg state "$LR_STATE" --arg reason "$LR_REASON" \
         --arg dc "$LR_DIGEST_CATALOG" --arg dl "$LR_DIGEST_LAUNCH" --arg dopt "$LR_DIGEST_OPTIONS" \
-        --argjson refusal "$refusal" --arg exe "$LLM_CC_EXECUTABLE" \
+        --argjson refusal "$refusal" --arg exe "$LR_PLAN_EXE" --argjson argv "$LR_PLAN_ARGV" \
         '{schema_version: $v, harness: $h, target: $t, llm: $l, binding: $b,
-          executable: $exe, argv: [], env_names: $env, env_clear: $clear, overlay: [],
+          executable: $exe, argv: $argv, env_names: $env, env_clear: $clear, overlay: [],
           identity: {harness: $h, llm: $l, binding: $b, provider: $p, provider_kind: $kind,
                      endpoint: (if $origin == "" then null else $origin end),
                      protocol: (if $proto == "" then null else $proto end), model: $model},

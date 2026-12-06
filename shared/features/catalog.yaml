@@ -27,6 +27,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: advisory
@@ -49,6 +50,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: advisory
@@ -70,6 +72,7 @@ features:
       claude-code: enforced
       pi: advisory
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: advisory
@@ -89,6 +92,7 @@ features:
       claude-code: enforced
       pi: advisory
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: advisory
@@ -113,6 +117,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: enforced
+      kiro: unsupported
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
@@ -138,6 +143,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: enforced
+      kiro: unsupported
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
@@ -158,6 +164,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: enforced
+      kiro: unsupported
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
@@ -179,6 +186,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: enforced
+      kiro: unsupported
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
@@ -199,6 +207,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: enforced
+      kiro: unsupported
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
@@ -220,6 +229,7 @@ features:
       claude-code: enforced
       pi: advisory
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: unsupported
@@ -242,6 +252,7 @@ features:
       claude-code: enforced
       pi: advisory
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: unsupported
@@ -264,6 +275,7 @@ features:
       claude-code: enforced
       pi: advisory
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: unsupported
@@ -284,6 +296,7 @@ features:
       claude-code: enforced
       pi: advisory
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: advisory
@@ -308,6 +321,7 @@ features:
       claude-code: neutral
       pi: neutral
       codex: neutral
+      kiro: neutral
       cursor: neutral
       github-copilot: neutral
       windsurf: neutral
@@ -327,6 +341,7 @@ features:
       claude-code: neutral
       pi: neutral
       codex: unsupported
+      kiro: unsupported
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
@@ -346,6 +361,7 @@ features:
       claude-code: neutral
       pi: neutral
       codex: neutral
+      kiro: neutral
       cursor: neutral
       github-copilot: neutral
       windsurf: neutral
@@ -365,6 +381,7 @@ features:
       claude-code: enforced
       pi: enforced
       codex: enforced
+      kiro: unsupported
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported
@@ -393,6 +410,7 @@ features:
       claude-code: enforced
       pi: advisory
       codex: advisory
+      kiro: unsupported
       cursor: advisory
       github-copilot: advisory
       windsurf: unsupported
@@ -418,6 +436,7 @@ features:
       claude-code: neutral
       pi: neutral
       codex: neutral
+      kiro: neutral
       cursor: neutral
       github-copilot: neutral
       windsurf: neutral
@@ -434,8 +453,9 @@ features:
     since: v2.1.0
     adapters:
       claude-code: enforced
-      pi: unsupported
-      codex: unsupported
+      pi: enforced
+      codex: enforced
+      kiro: enforced
       cursor: unsupported
       github-copilot: unsupported
       windsurf: unsupported

@@ -13,7 +13,7 @@ cct start .                        # unchanged: Claude Code as you configured it
 
 `cct start` passes its arguments to the `claude-code` launcher, so `claude-code --llm <target> [path]` is the same thing. Headless runs take it too: `cct start --llm deepseek -p "…"`.
 
-This is the first slice of the catalog specified in [#400](https://github.com/gosha70/code-copilot-team/issues/400): Claude Code only. What it does not do yet is listed [at the end](#not-in-this-version).
+The catalog is specified in [#400](https://github.com/gosha70/code-copilot-team/issues/400). Claude Code, Codex and Pi take `--llm` so far; [Codex](#codex) and [Pi](#pi) have sections of their own. What it does not do yet is listed [at the end](#not-in-this-version).
 
 ## Why not environment variables
 
@@ -86,7 +86,7 @@ An id is letters, digits, `_` and `-`. The grammar is the routing registry's: `k
 | Key | Value |
 |---|---|
 | `provider` | An `api` provider. |
-| `protocol` | `anthropic-messages`, `openai-chat` or `openai-responses`. Claude Code speaks only `anthropic-messages`; a binding to another one is refused at launch. |
+| `protocol` | `anthropic-messages`, `openai-chat` or `openai-responses`. Claude Code speaks only `anthropic-messages`, and Codex only `openai-responses`; a binding to another one is refused at launch. Pi speaks all three. |
 | `base_url` or `base_url_env` | Exactly one. An absolute `http(s)` URL with no user, query or fragment, or the name of a variable that holds one. |
 | `auth_header` | `bearer` or `x-api-key` for a provider with a credential; `none` for one without. |
 | `quirks` | Optional. `["rejects-dynamic-tools"]` for an endpoint that rejects Claude Code's dynamic tool blocks (DeepSeek answers 422 `unknown variant tool_definition`; vLLM 0.28.1rc1 answers 400 `Unexpected item type in content.` to a `tool_reference` block): tool search, experimental betas and the feedback command are turned off for sessions on it. |
@@ -97,17 +97,18 @@ An id is letters, digits, `_` and `-`. The grammar is the routing registry's: `k
 |---|---|
 | `provider` | The provider that serves it. |
 | `model` | The model id the provider expects. For Claude Code a `[1m]` suffix asks for 1M-context handling, as it does in `/model`. |
-| `context_window`, `reasoning`, `input` | Optional descriptions (an integer, a boolean, `["text", "image"]`). Nothing reads them yet. |
+| `context_window`, `reasoning`, `input` | Optional descriptions (an integer, a boolean, `["text", "image"]`). `cct llm test` checks thinking and images when they are declared, and a Pi launch describes the model to Pi with them; Claude Code and Codex launches do not read them. |
 
 ### `[bindings.<id>]`
 
 | Key | Value |
 |---|---|
-| `harness` | `claude-code`. The other harnesses are refused until their launchers take `--llm`. |
+| `harness` | `claude-code`, `codex`, `pi` or `kiro`. Kiro serves its own models and takes no endpoint: see [Kiro](#kiro). |
 | `llm` | The model to run. |
 | `endpoint` | Required for an `api` provider's model; not accepted for a `managed` one. |
-| `small_fast_model` | Optional. The model for Claude Code's small, fast requests (the `Haiku` alias). Without it every alias is the main model. |
-| `max_output_tokens`, `auto_compact_window`, `reasoning_effort` | Optional tuning for sessions on this binding. |
+| `small_fast_model` | Optional, Claude Code only. The model for Claude Code's small, fast requests (the `Haiku` alias). Without it every alias is the main model. |
+| `max_output_tokens`, `auto_compact_window`, `reasoning_effort` | Optional tuning for sessions on this binding. A `codex` binding takes `reasoning_effort` alone, a `pi` binding `max_output_tokens` and `thinking`, and a `kiro` binding none. |
+| `thinking` | Optional, Pi only: its thinking level, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. |
 
 `--llm <llm>` uses the one binding the llm has for the harness. When it has several, name one: `--llm <llm>@<binding>`. A binding is never guessed.
 
@@ -152,7 +153,7 @@ It also prints three digests:
 - **launch identity:** changes only when what the launch executes as changes: the endpoint's full URL (its path too, which is never shown), the protocol, the auth header, the credential's variable and mode, the model, the quirks;
 - **options:** the tuning keys (`small_fast_model`, `max_output_tokens`, `reasoning_effort`, `auto_compact_window`).
 
-Compatibility records and session stamps are keyed on them. `shared/schemas/llm-catalog-cli.schema.json` describes the `--json` output. When a command cannot answer (a usage error, no catalog, a catalog with violations, `show` naming an llm the catalog does not define, `compatibility` or `test` unable to read its rule table or resolve its target, or `test` refusing a target or unable to run its probe), `--json` still prints the envelope, with an `error` field and nothing else, and exits as the text form does. A usage error's envelope has no `catalog`, and its `command` is null when no command was recognized. A harness other than `claude-code`, and `pi-code --llm`, are refused with "not implemented" until their slice of #400 lands.
+Compatibility records and session stamps are keyed on them. `shared/schemas/llm-catalog-cli.schema.json` describes the `--json` output. When a command cannot answer (a usage error, no catalog, a catalog with violations, `show` naming an llm the catalog does not define, `compatibility` or `test` unable to read its rule table or resolve its target, or `test` refusing a target or unable to run its probe), `--json` still prints the envelope, with an `error` field and nothing else, and exits as the text form does. A usage error's envelope has no `catalog`, and its `command` is null when no command was recognized.
 
 ## Compatibility
 
@@ -238,6 +239,7 @@ One thing in a settings file is said and not refused: `CLAUDE_CODE_MAX_OUTPUT_TO
 - **Ollama.** It serves the Anthropic Messages API itself: `base_url = "http://localhost:11434"`, `credential_mode = "none"`, `auth_header = "none"`.
 - **vLLM.** A build that serves the Anthropic Messages API (`/v1/messages`) is reached directly: `base_url` is the vLLM server's own origin, `credential_mode = "none"`, `auth_header = "none"`, and the `rejects-dynamic-tools` quirk. Run [the trailing-system test](dgx-spark/setup-cookbook.md#the-test-that-decides-whether-you-can-drop-the-bridge) against your build first: one that fails it answers HTTP 200 with the tool call as text, and belongs behind a gateway.
 - **OpenAI and anything else that speaks only OpenAI's protocols.** Claude Code needs a gateway in front that translates to Anthropic Messages; the endpoint in the catalog is that gateway. [The DGX Spark cookbook](dgx-spark/setup-cookbook.md) sets one up with the LiteLLM proxy.
+- **Kiro.** A `managed` provider for the `kiro` harness alone: `kind = "managed"`, `credential_mode = "native"`, an llm whose `model` is a Kiro model id, and a binding with no endpoint. See [Kiro](#kiro).
 
 The example file has a target for each.
 
@@ -275,8 +277,135 @@ Without `--llm`, `--continue` and the picker work as before; where stamps exist,
 
 `/resume` inside a session can open a stamped session on the current session's target, which the launcher can't check: it runs only at launch. To keep a stamped session on its own target, resume it from the shell with `--resume <id>`.
 
-`cct llm sessions` lists the stamped sessions, newest first: each one's id, target, model, state, project, and whether a resume by its id would go ahead now, with the reason when it would not. `--project <dir>` shows only the sessions started in that directory, and `--harness <h>` another harness's (only Claude Code's are stamped so far). A session is `attempted` until Claude Code's own transcript for it records a reply; it is then `established`, with the model that reply names. An API error, which Claude Code also records in the transcript, is not a reply, and neither is the history a fork copies from its source. `--json` prints the same, with the stamps' directory.
+`cct llm sessions` lists the stamped sessions, newest first: each one's id, target, model, state, project, and whether a resume by its id would go ahead now, with the reason when it would not. `--project <dir>` shows only the sessions started in that directory, and `--harness <h>` another harness's (Claude Code's, [Codex's](#codex-sessions), [Pi's](#pi-sessions) and [Kiro's](#kiro-sessions) are stamped). A session is `attempted` until Claude Code's own transcript for it records a reply; it is then `established`, with the model that reply names. An API error, which Claude Code also records in the transcript, is not a reply, and neither is the history a fork copies from its source. `--json` prints the same, with the stamps' directory.
+
+## Codex
+
+`codex-code` is the launcher for the Codex CLI. Without `--llm` it runs `codex` with your arguments, unchanged. With `--llm <target>` the session runs on a catalog target:
+
+```bash
+./scripts/setup.sh --codex                           # installs codex-code in ~/.local/bin (CCT_BIN_DIR moves it)
+cct harness explain codex --llm gpt-coder            # the arguments the launch would pass
+cct llm test gpt-coder --harness codex               # run Codex on it once; a launch needs this to pass
+codex-code --llm gpt-coder                           # an interactive session on it
+codex-code --llm gpt-coder exec "fix the failing test"   # the same, headless
+```
+
+A `codex` binding needs an endpoint that speaks `openai-responses`, the only protocol Codex speaks, with `auth_header = "bearer"` or `"none"`; an `x-api-key` endpoint and a `managed` provider are `unsupported` (for Codex's own login, run `codex` itself). Its one tuning key is `reasoning_effort`.
+
+Codex reads its provider from its configuration, so a launch passes the target as overrides right after `codex`, ahead of your own arguments: `-m <model>`, `-c model_provider=cct-<binding>`, and that provider's table, `-c model_providers.cct-<binding>.base_url=…`, `.env_key=<the credential's variable>` and `.wire_api="responses"`, plus `-c model_reasoning_effort=…` when the binding sets one. Codex reads the credential from your own variable, which is named, never copied. The base URL is on Codex's command line, so the process list (`ps`) shows it while Codex runs, a `base_url_env`'s value too; the catalog refuses a URL that carries userinfo, a query or a fragment, so no credential travels in it. Nothing is written to Codex's configuration. One variable is removed, for a binding with no credential (`auth_header = "none"`): `CODEX_API_KEY`, which Codex would otherwise send to that endpoint as its token. With these overrides `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_ORGANIZATION` and `OPENAI_PROJECT` never reach the endpoint, and with a credential named, neither does `CODEX_API_KEY` (`specs/llm-catalog/verification/codex-capture.md`, sections 7 and 13). A launch that starts a session, new or forked, names its provider `cct-<binding>-<launch id>` instead, so that the session records which launch started it ([Codex sessions](#codex-sessions)); a resume keeps `cct-<binding>`. The provider ids `cct-…` are the launcher's: keep them out of your own `config.toml`.
+
+Refused for Codex as well, before it starts, with exit code 3:
+
+| Refused | Because |
+|---|---|
+| `-m`, `--model`, `--oss`, `--local-provider` or `--remote`, or a `-c`/`--config` of `model`, `model_provider` or `model_providers.*`, in any form | it would change the model or provider the target selects |
+| a `-c`/`--config` after the subcommand (`exec -c …`) | Codex then drops every `-c` given before the subcommand, the selection's included. Put yours before it: `codex-code --llm <target> -c key=value exec …` |
+| `-C`/`--cd` | the session's stamp names the directory `codex-code` runs in; `cd` there instead |
+| a subcommand other than `exec`, `resume` and `fork`, or `--help` and `--version`, with `--llm` | they start no session; run them without `--llm` |
+| `resume <id>` or `exec resume <id>`, without `--llm`, of a session started on a catalog target (its file names a `cct-` provider) that has no stamp | without the overlay Codex resumes a session on its own default provider and model, whatever it was started on (`codex-capture.md`, section 5). Fork it onto its target: `codex-code --llm <target> fork <id>`, which names a provider of its own. A `cct-` id that no catalog binding has may be a provider of your own: resume that session with plain `codex resume <id>` |
+
+### Testing a Codex target
+
+`cct llm test <target> --harness codex` runs `codex exec --json` once on the target, as a launch would, in a scratch directory, without writing a session file. As for Claude Code, Codex is asked to run one script and answer one line, and a hook blocks every tool call but that script's. Codex runs a hook it has not reviewed only under `--dangerously-bypass-hook-trust`, so the test passes it, and `-c features.hooks=true` keeps hooks on when your `config.toml` turns them off. **For that run, any hook enabled in your own Codex configuration runs too, without its trust review.** The test says so before it starts. A managed `/etc/codex/requirements.toml` may keep the hook from running all the same: Codex 0.147 reads keys there such as `allow_managed_hooks_only` and `feature_requirements` (not tried here, since it is a system file). A test whose hook did not run cannot pass, as below.
+
+Codex has no turn limit of its own, so the hook also counts the tool calls and stops Codex after four in a run (the test needs one); that stop decides nothing, but a capability that already failed still fails the test. Codex never shows the model the endpoint reports, and no Codex setting puts an output cap on a request, so `model_identity` and `limit_controls` are `not_applicable` for Codex. A canary script that ran with no call in the hook's log means the hook did not run, and such a test never passes. `--without-guard` is Claude Code's alone. Every other rule of [Testing a target](#testing-a-target) and [Launches need a passing test](#launches-need-a-passing-test) is the same.
+
+### Codex sessions
+
+Codex names a session itself, and no option names it for it. So a `--llm` launch records its target under a launch id of its own, which it prints, before Codex runs, and the record is matched to the session Codex started at the next resume or `cct llm sessions --harness codex`: by the provider id the launch named, `cct-<binding>-<launch id>`, and the directory, which Codex writes in its session file (`$CODEX_HOME/sessions/…/rollout-…-<id>.jsonl`; `specs/llm-catalog/verification/codex-provider-id-capture.md`). An interactive session's file is written at its first message, which may come long after another launch, and it is still its own launch's. Every session recorded under a launch's own provider id is that launch's: a second conversation inside one interactive session is stamped too, since an interactive launch stays open for later ones, while an `exec` launch, which runs one session, is settled once its session is stamped. A launch stamped by an earlier `codex-code`, whose session records `cct-<binding>`, is matched by the start time instead, from its stamp up to the next launch of its binding in that directory, and claims a session only when that session is the one that fits it and no other launch fits it too; when two sessions fit such a launch, neither is claimed, and `cct llm sessions --harness codex` lists that launch as ambiguous. The session is `established` once its file holds a reply, with the model its turn was set to. A fork's file opens with its source's history, so a reply copied from there is not the fork's: a fork is `established` by its own first reply. An `exec --ephemeral` run saves no session, so it is not recorded at all.
+
+```bash
+codex-code resume <session-id>                     # on the target it was started with, said at start
+codex-code exec resume <session-id> "carry on"     # the same, headless
+codex-code --llm gpt-coder fork <session-id>       # a new session from it, on a target of your choice
+cct llm sessions --harness codex                   # the sessions, the launches not matched yet, and whether each can resume
+```
+
+The rules of [Sessions and resuming](#sessions-and-resuming) apply, in Codex's words: `resume --last`, `exec resume --last`, `fork --last`, the resume picker and a session's name are refused with `--llm`, because Codex picks the session; without `--llm` they run, with a note where stamps exist. A session started on a catalog target that has no stamp (an earlier launch's ambiguous match, or a stamp that is gone) is refused by its id, with `--llm` and without it, and a fork onto its target is the way on. Resuming a session by its id inside Codex's TUI can't be checked, as with `/resume` in Claude Code.
+
+## Pi
+
+`pi-code` is the launcher for the Pi coding agent. Without `--llm` it runs `pi` with CCT's runtime extension and your arguments, as before. With `--llm <target>` the session runs on a catalog target:
+
+```bash
+./scripts/setup.sh --pi                          # installs pi-code in ~/.local/bin, and its runtime in ~/.cct/pi/
+cct harness explain pi --llm gpt-coder           # the arguments the launch would pass
+cct llm test gpt-coder --harness pi              # run Pi on it once; a launch needs this to pass
+pi-code --llm gpt-coder                          # an interactive session on it
+pi-code --llm gpt-coder -p "fix the failing test"   # the same, headless
+```
+
+Pi speaks all three protocols; the catalog's `openai-chat` is what Pi calls `openai-completions`. On the OpenAI protocols Pi sends the credential as a Bearer token, so an `x-api-key` endpoint there is `unsupported`. On Anthropic Messages it sends it as `x-api-key`, and an endpoint with `auth_header = "bearer"` gets it as a Bearer token too: the key then goes in both the `Authorization` and the `x-api-key` header of every request, so whatever logs either header there sees it. An endpoint with no credential gets the placeholder key `cct-no-credential`, because Pi runs no model without a key. A `managed` provider is `unsupported`: for a login of Pi's own, run `pi` itself. A `pi` binding takes two tuning keys: `max_output_tokens`, the output cap of every request (Pi's own default, 16384, without it), and `thinking`, Pi's thinking level, passed as `--thinking`.
+
+A launch registers the target as a provider for that launch alone, with an extension: `-e <runtime>/llm/provider.js --provider cct-<binding> --model <model>` go ahead of your own arguments. The extension reads the provider from `CCT_PI_PROVIDER`, which holds names and a URL, never a credential: Pi reads the key from your own variable, named there as `$VAR`. The extension removes `CCT_PI_PROVIDER` from Pi's process once read, so no command Pi runs inherits it. CCT's subagents, its Pi child sessions (`agents.subagents`, not enabled yet), run on the same target when they start under such a launch: the child loads the extension, runs on the target's provider and model, and keeps the target's credential variable through its environment scrub; a subagent's own model is not applied there, and is reported as not enforced. Nothing is written to your Pi agent directory, and a `cct-<binding>` entry in your own `models.json` does not redirect the launch (`specs/llm-catalog/verification/pi-capture.md`, section 9). On an OpenAI protocol two variables are removed, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID`, which Pi would send to the endpoint as the `OpenAI-Organization` and `OpenAI-Project` headers; no other credential or base URL variable reaches the endpoint (section 11). The provider ids `cct-<binding>` are the launcher's: keep them out of your own extensions.
+
+Refused for Pi as well, before it starts, with exit code 3:
+
+| Refused | Because |
+|---|---|
+| `--provider`, `--model`, `--models` or `--api-key` | it would change the provider, model or key the target selects |
+
+### Testing a Pi target
+
+`cct llm test <target> --harness pi` runs `pi -p --mode json --no-session` once on the target, as a launch would, in a scratch directory, without saving a session. As for Claude Code, Pi is asked to run one script and answer one line. A second extension of CCT's is the guard: it lets that script's command through Pi's `bash` tool and blocks every other tool call, and Pi blocks a call whose handler fails, too. The guard leaves a marker when it loads: a run without it was never guarded, and the test is unverifiable, neither a pass nor a fail. **Your own Pi extensions load for that run, as they do in a launch.**
+
+Pi has no turn limit of its own, so the guard also counts the turns in which the endpoint asks for a tool, and ends the run after four (the test needs one); Pi's own retries of a failed request do not count. That stop decides nothing, but a capability that already failed still fails the test. Pi records only the model it was set to, never the one the endpoint reports, so `model_identity` is `not_applicable` for Pi. `limit_controls` compares the output tokens Pi reports with the binding's `max_output_tokens`. Pi exits 0 when the endpoint fails, so the test reads the failure from the run's last message. `--without-guard` is Claude Code's alone. Every other rule of [Testing a target](#testing-a-target) and [Launches need a passing test](#launches-need-a-passing-test) is the same.
+
+### Pi sessions
+
+As for Claude Code, a `--llm` launch chooses its session's id, passes it as `--session-id`, records the target under it before Pi runs, and prints it. The session is `established` once Pi's session file for that id (`~/.pi/agent/sessions/<project>/<time>_<id>.jsonl`, or under `PI_CODING_AGENT_SESSION_DIR`, or under the `--session-dir` the launch was given, which the stamp records) holds a reply, with the model its turn was set to. A fork's file begins with its source's entries, so a fork is `established` by its own first reply, not by one it copied. `--no-session` saves nothing, so it gets no stamp.
+
+```bash
+pi-code --session <session-id>                     # on the target it was started with, said at start
+pi-code --llm gpt-coder --fork <session-id>        # a new session from it, on a target of your choice
+cct llm sessions --harness pi                      # the sessions, and whether each can be resumed now
+```
+
+The rules of [Sessions and resuming](#sessions-and-resuming) apply, in Pi's words: `--continue`, `--resume` (the picker), and `--session` or `--fork` with anything but a full session id (Pi completes a prefix itself) are refused with `--llm`, because Pi picks the session; without `--llm` they run, with a note where stamps exist, except a `--session` prefix that names one session alone, a stamped one, which is resumed by its full id on its target. Pi resumes the session `--session-id` names when one has that id, so the id of a stamped session there is a resume by its id, with or without `--llm`; any other `--session-id` is refused with `--llm`, because the launcher chooses the id. Resuming a session inside Pi can't be checked, as with `/resume` in Claude Code.
+
+## Kiro
+
+`kiro-code` is the launcher for the Kiro CLI. Without `--llm` it runs `kiro-cli` with your arguments, unchanged. With `--llm <target>` a Kiro session runs on a catalog target:
+
+```bash
+./scripts/setup.sh --kiro                            # installs kiro-code in ~/.local/bin (CCT_BIN_DIR moves it)
+cct harness explain kiro --llm kiro-sonnet           # the arguments the launch would pass
+cct llm test kiro-sonnet --harness kiro              # run Kiro on it once; a launch needs this to pass
+kiro-code --llm kiro-sonnet                          # an interactive session on it
+kiro-code --llm kiro-sonnet --no-interactive "fix the failing test"   # the same, headless
+```
+
+Kiro serves its own models under its own login, so a `kiro` binding names an llm of a `managed` provider (`kind = "managed"`, `credential_mode = "native"`) and no endpoint; a binding with an endpoint is `unsupported`. The llm's `model` is one of the ids `kiro-cli chat --list-models` lists, such as `claude-sonnet-4.5`, or `auto`, Kiro's own router. A `kiro` binding takes no tuning key. Log in with `kiro-cli login` first, as for `kiro-cli` itself.
+
+A launch passes `chat --model <model>` right after `kiro-cli`, ahead of your own arguments; a `chat` of your own is folded into the launch's. Nothing else is passed: no variable is set or removed, nothing is written to Kiro's settings or agents, and a `KIRO_API_KEY` you use for headless runs stays yours, never read by CCT.
+
+Refused for Kiro as well, before it starts, with exit code 3:
+
+| Refused | Because |
+|---|---|
+| `--model` | it would change the model the target selects |
+| a subcommand other than `chat`, `--help`, `--version`, `--list-models`, `--list-sessions`, `--delete-session` or `--sessions` (the session dashboard), with `--llm` | they start no session; run them without `--llm` |
+| `--cloud` or `--repo` | the session runs in a cloud sandbox, which this machine never sees |
+
+### Testing a Kiro target
+
+`cct llm test <target> --harness kiro` runs `kiro-cli chat --no-interactive` once on the target, as a launch would, in a scratch directory. **Kiro has no endpoint a test could stand in for, so each test sends real prompts to Kiro's service under your login,** and it says so before it starts. Not logged in (`kiro-cli whoami` fails and `KIRO_API_KEY` is not set), the test stops before anything is sent, and is recorded as `unavailable`, which decides nothing. As for Claude Code, Kiro is asked to run one script and answer one line. The guard is an agent of the test's own, `cct-probe`, in the scratch directory's `.kiro/agents/`, run with `--agent cct-probe`: its preToolUse hook lets that script's command through Kiro's shell tool, under either of the tool's names (`shell`, `execute_bash`), and blocks every other tool call. Kiro prints each command it runs, so a test in which a command ran that the hook never let through decides nothing: the guard was not watching. The test runs Kiro's v2 engine (`--agent-engine v2`), the one a headless run uses and the one the guard was captured on. Kiro has no option that saves no session, so the test deletes the one it saved for its scratch directory afterwards (`kiro-cli chat --delete-session`), and no other: your cloud sessions, which Kiro lists from any directory, are left alone. One it cannot delete is named, with the command that removes it.
+
+Kiro has no turn limit of its own, so the hook also counts the tool calls and stops Kiro after four (the test needs one); that stop decides nothing, but a capability that already failed still fails the test. Headless Kiro prints only its answer, and records only the model it was set to, so `model_identity` and `streaming` are `not_applicable` for Kiro, and the test checks the tool call and its result, its own output and a clean exit. A model id Kiro does not offer fails the test: Kiro says the model is not available. Any other error of Kiro's own is recorded and decides nothing. `--without-guard` is Claude Code's alone. Every other rule of [Testing a target](#testing-a-target) and [Launches need a passing test](#launches-need-a-passing-test) is the same.
+
+### Kiro sessions
+
+Kiro names a session itself, and no option names it for it. So, as for Codex, a `--llm` launch records its target under a launch id of its own, which it prints, before Kiro runs, and the record is matched to the session Kiro started at the next resume or `cct llm sessions --harness kiro`: by the directory, the start time and the model, which Kiro writes in its session file. On its v2 engine, which runs headless sessions, that is `~/.kiro/sessions/cli/<id>.json`, with each turn's model; on its v3 engine, Kiro 3.8's default for an interactive session, it is `~/.kiro/sessions/<…>/sess_<id>/session.json`, with only the model the session is set to now. A launch claims a session only when that session is the one that fits it and no other launch fits it too; when two sessions fit one launch, neither is claimed, and `cct llm sessions --harness kiro` lists that launch as ambiguous. Kiro records nothing a launch can choose, so the start time decides, from a launch's stamp up to the next launch of its binding in that directory: a session whose recorded start comes after a later launch of the same target falls in that launch's window, and with that launch's own session neither is claimed. (Codex's sessions are matched by a provider id of each launch's own instead.) A launch that no session fits yet is listed as well, and so is one whose v3 session had its model changed inside Kiro before it was matched. The session is `established` once its messages hold a reply, with the model of its last turn (on v3, the model it is set to): Kiro records the model it was set to, never the one its router chose, so a target on `auto` shows `auto`.
+
+```bash
+kiro-code --resume-id <session-id>                                 # on the target it was started with, said at start
+kiro-code --resume-id <session-id> --no-interactive "carry on"     # the same, headless
+cct llm sessions --harness kiro                                    # the sessions, the launches not matched yet, and whether each can resume
+```
+
+A resume by id of a stamped session passes the target's `--model` again, so the session is back on its target even when its model was changed inside Kiro since. The rules of [Sessions and resuming](#sessions-and-resuming) apply, in Kiro's words: `-r`/`--resume` and the resume picker (`--resume-picker`, or `--list`) are refused with `--llm`, because Kiro picks the session; without `--llm` they run, with a note where stamps exist. Kiro has no fork, so a session stays on the target it was started with; for another target, start a new session with `--llm`. Switching the model inside Kiro, with `/model`, can't be checked: the launcher runs only at launch.
 
 ## Not in this version
 
-Specified in #400 and not built yet: a Studio page, and `--llm` on the Codex, Pi and Kiro launchers.
+Specified in #400 and not built yet: a Studio page.

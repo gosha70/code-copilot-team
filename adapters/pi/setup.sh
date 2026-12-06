@@ -131,7 +131,14 @@ if [[ -f "$LAUNCHER_TARGET" ]] && ! launcher_is_ours "$LAUNCHER_TARGET"; then
   echo "        Move it aside or set CCT_BIN_DIR to another directory."
   exit 1
 fi
-install -m 0755 "$SCRIPT_DIR/bin/pi-code" "$LAUNCHER_TARGET"
+# The checkout is baked in, single-quoted, for `pi-code --llm`, which loads
+# its libraries (#400 S7); CCT_REPO_DIR still wins.
+LAUNCHER_TMP="$(mktemp "$BIN_DIR/.pi-code.XXXXXX")"
+CCT_REPO_ROOT="$(cd "$REPO_DIR" && pwd)" awk '
+  /^CCT_REPO_DIR_DEFAULT=/ { p = ENVIRON["CCT_REPO_ROOT"]; gsub(/\047/, "\047\\\047\047", p); printf "CCT_REPO_DIR_DEFAULT=\047%s\047\n", p; next }
+  { print }' "$SCRIPT_DIR/bin/pi-code" > "$LAUNCHER_TMP"
+chmod 0755 "$LAUNCHER_TMP"
+mv "$LAUNCHER_TMP" "$LAUNCHER_TARGET"
 echo "  Installed launcher: $LAUNCHER_TARGET"
 
 # Pi review-provider adapter (T3.2) — on PATH so the [providers.pi] command

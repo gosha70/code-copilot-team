@@ -14,7 +14,6 @@ REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/test-counts.env"
 CCT="$REPO_DIR/scripts/cct"
-PI_CODE="$REPO_DIR/adapters/pi/bin/pi-code"
 SCHEMA="$REPO_DIR/shared/schemas/llm-catalog-cli.schema.json"
 
 PASS=0; FAIL=0; SKIPPED=0
@@ -178,12 +177,13 @@ assert_contains "explain: ...and the state" "$OUT" "state     unavailable"
 
 # ── refusals ──
 cctx "$BASE_HOME" -- harness explain pi --llm m
-assert_exit "explain: pi has no adapter yet" 3 "$RC"
-assert_contains "explain: ...and says so" "$OUT" "adapter not implemented"
+assert_exit "explain: an llm with no pi binding is refused" 3 "$RC"
+assert_contains "explain: ...saying which binding to add" "$OUT" "llm 'm' has no binding for pi"
 cctx "$BASE_HOME" -- harness explain codex --llm m
-assert_exit "explain: codex has no adapter yet" 3 "$RC"
+assert_exit "explain: an llm with no codex binding is refused" 3 "$RC"
 cctx "$BASE_HOME" -- harness explain kiro --llm m
-assert_exit "explain: kiro has no adapter yet" 3 "$RC"
+assert_exit "explain: an llm with no kiro binding is refused" 3 "$RC"
+assert_contains "explain: ...saying which binding to add" "$OUT" "llm 'm' has no binding for kiro"
 cctx "$BASE_HOME" -- harness explain vim --llm m
 assert_exit "explain: an unknown harness is refused" 3 "$RC"
 assert_contains "explain: ...by name" "$OUT" "unknown harness 'vim'"
@@ -193,10 +193,6 @@ cctx "$BASE_HOME" -- harness explain
 assert_exit "explain: no harness and no target is a usage error" 2 "$RC"
 cctx "$BASE_HOME" -- harness bogus
 assert_exit "cct harness: an unknown subcommand is a usage error" 2 "$RC"
-mkdir -p "$TMP/pi-home"
-PI_RC=0; PI_OUT=$(env -i HOME="$TMP/pi-home" PATH="/usr/bin:/bin" bash "$PI_CODE" --llm m 2>&1) || PI_RC=$?
-assert_exit "pi-code --llm is refused until the Pi adapter lands" 3 "$PI_RC"
-assert_contains "pi-code --llm: ...and says why" "$PI_OUT" "--llm is not implemented for pi-code yet"
 
 # ── cct harness explain --json: the LaunchPlan ──
 cctx "$BASE_HOME" -- harness explain claude-code --llm m --json

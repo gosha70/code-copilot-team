@@ -41,15 +41,17 @@ LC_AUTH_HEADERS="none bearer x-api-key"
 LC_QUIRKS="rejects-dynamic-tools"
 LC_INPUTS="text image"
 LC_HARNESSES="claude-code codex pi kiro"
-# The harnesses whose launcher takes --llm today. A binding for another
-# one is refused by name until its launcher exists.
-LC_HARNESSES_BUILT="claude-code"
 
 LC_PROVIDER_KEYS="display_name kind credential_mode credential_env"
 LC_ENDPOINT_KEYS="provider protocol base_url base_url_env auth_header quirks"
 LC_LLM_KEYS="provider model context_window reasoning input"
 LC_BINDING_KEYS="harness llm endpoint"
 LC_BINDING_KEYS_CLAUDE_CODE="small_fast_model max_output_tokens auto_compact_window reasoning_effort"
+LC_BINDING_KEYS_CODEX="reasoning_effort"
+# Pi: `pi --thinking <level>` (FR-22) and the output cap a model registered
+# for the launch declares (#562).
+LC_BINDING_KEYS_PI="thinking max_output_tokens"
+LC_PI_THINKING_LEVELS="off minimal low medium high xhigh max"
 # Named in #400 for a later slice; refused until something consumes it.
 LC_KEYS_NOT_BUILT="data_policy"
 
@@ -503,15 +505,19 @@ _lc_check_binding() {
         if ! _lc_in "$h" "$LC_HARNESSES"; then
             _lc_v "$ctx" harness "harness '$(_lc_q "$h")' is not accepted (${LC_HARNESSES// / | })"
             h=""
-        elif ! _lc_in "$h" "$LC_HARNESSES_BUILT"; then
-            _lc_v "$ctx" harness "harness '$h' has no --llm launcher in this version (${LC_HARNESSES_BUILT// /, } only)"
-            h=""
         fi
     fi
-    # A binding's own keys are checked only for a harness that has a
-    # launcher; the refusal above already covers the others.
+    # A binding's own keys, by its harness; the refusal above covers a
+    # harness outside the set.
     if [[ "$h" == "claude-code" ]]; then
         _lc_closed_keys "$ctx" "$LC_BINDING_KEYS $LC_BINDING_KEYS_CLAUDE_CODE"
+    elif [[ "$h" == "codex" ]]; then
+        _lc_closed_keys "$ctx" "$LC_BINDING_KEYS $LC_BINDING_KEYS_CODEX"
+    elif [[ "$h" == "pi" ]]; then
+        _lc_closed_keys "$ctx" "$LC_BINDING_KEYS $LC_BINDING_KEYS_PI"
+    elif [[ "$h" == "kiro" ]]; then
+        # A Kiro launch passes --model and nothing else (FR-23): no tuning key.
+        _lc_closed_keys "$ctx" "$LC_BINDING_KEYS"
     fi
 
     rc=0; _lc_typed "$ctx" llm string || rc=$?
@@ -551,6 +557,18 @@ _lc_check_binding() {
         fi
         _lc_positive_int "$ctx" max_output_tokens
         _lc_positive_int "$ctx" auto_compact_window
+    fi
+    if [[ "$h" == "pi" ]]; then
+        _lc_positive_int "$ctx" max_output_tokens
+        rc=0; _lc_typed "$ctx" thinking string || rc=$?
+        if [[ $rc -eq 0 ]]; then
+            v=$(lc_get "$ctx" thinking) || v=""
+            if ! _lc_in "$v" "$LC_PI_THINKING_LEVELS"; then
+                _lc_v "$ctx" thinking "thinking '$(_lc_q "$v")' is not one of ${LC_PI_THINKING_LEVELS// /, }"
+            fi
+        fi
+    fi
+    if [[ "$h" == "claude-code" || "$h" == "codex" ]]; then
         rc=0; _lc_typed "$ctx" reasoning_effort string || rc=$?
         if [[ $rc -eq 0 ]]; then
             v=$(lc_get "$ctx" reasoning_effort) || v=""

@@ -18,6 +18,12 @@ origin:
     - specs/llm-catalog/origin/2026-11-19-launch-first-ruling.md
     - specs/llm-catalog/origin/2026-11-25-s4-rulings.md
     - specs/llm-catalog/origin/2026-11-26-s3-rulings.md
+    - specs/llm-catalog/origin/2026-11-30-s6-rulings.md
+    - specs/llm-catalog/origin/2026-12-01-s7-rulings.md
+    - specs/llm-catalog/origin/2026-12-02-s8-rulings.md
+    - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
+    - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -571,7 +577,26 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   slice's departure 3). The table is `shared/llm/compat-rules.json`;
   its Codex and Pi rows carry S0's captures. A declared quirk
   is configuration, never evidence. Changing the table changes
-  `rule_version`, which degrades `supported` to `unverified`.
+  `rule_version`, which degrades `supported` to `unverified`. *S6 note
+  (2026-11-30), on the owner's ruling of that day
+  (`origin/2026-11-30-s6-rulings.md`):* from S6's capture, the `codex`
+  row requires neither `model_identity` nor `limit_controls`: Codex shows
+  neither the model the endpoint reports nor an output cap
+  (`verification/codex-capture.md`, sections 4 and 12), so both read
+  `not_applicable` for Codex. The table is version 3, and a target tested
+  under version 2 reads `unverified` until tested again. *S7 note
+  (2026-12-01), on the owner's ruling of that day
+  (`origin/2026-12-01-s7-rulings.md`):* from S7's capture, the `pi` row
+  does not require `model_identity`: Pi records only the model it was set
+  to, never the one the endpoint reports, so it reads `not_applicable` for
+  Pi; `limit_controls` stays, since a registered model's `maxTokens` reaches
+  the request (`verification/pi-capture.md`, section 10). The table is
+  version 4. *S8 note (2026-12-02), on the owner's ruling of that day
+  (`origin/2026-12-02-s8-rulings.md`):* from S8's capture, the `kiro` row
+  requires neither `model_identity` nor `streaming`: headless Kiro prints
+  only its final reply and records only the model it was set to
+  (`verification/kiro-capture.md`, sections 2 and 3), so both read
+  `not_applicable` for Kiro. The table is version 5.
 - **FR-15 Behavioral probe.** `cct llm test <target> --harness <h>`
   is the controlled probe path: it may execute a target that is
   statically supported and available even while its state is
@@ -749,6 +774,36 @@ catalog.sh` and `tests/test-llm-launch.sh`.
     which can test them. The watchdog's `KILL` follows `TERM` by ten
     seconds through an argument the shared runner gained; routing keeps
     its two.
+  *S8 note (2026-12-02), on the owner's rulings of that day:* Kiro's
+  matrix also reads `model_identity` and `streaming` `not_applicable`
+  (FR-14's S8 note), so a Kiro test covers `tool_call`, `tool_result`,
+  `output_parsing` and `clean_exit`. A logged-in `kiro-cli` needs no
+  `KIRO_API_KEY` (`verification/kiro-capture.md`, section 0), so the
+  `unavailable` control is a failing `kiro-cli whoami` with no
+  `KIRO_API_KEY` set, decided before any prompt is sent. The guard is a
+  preToolUse hook in a temporary local agent, `.kiro/agents/cct-probe.json`
+  in the probe's directory, run with `--agent cct-probe`: the capture shows
+  such a hook letting one shell command through and blocking the others
+  with exit 2 (section 5). As Codex's, it counts the calls and stops Kiro
+  past four. The probe names `--agent-engine v2`, the engine Kiro runs
+  headless by default (section 0) and the one the guard was captured on,
+  so a later default of v3, whose hooks no capture has seen, cannot turn
+  the guard's refusals into a verdict. Each test sends real prompts to Kiro's service under the
+  user's login, and says so; the real `kiro-cli` through `cct llm test` is
+  `verification/kiro-probe-capture.md`. *S8 review notes (2026-12-05), on
+  the owner's rulings of that day
+  (`origin/2026-12-05-s8-review-rulings.md`):* the guard's hook and its
+  count take the shell tool as `execute_bash` and as `shell`, the two names
+  the agent trusts. Kiro prints `[tool] Running: <command>` for each command
+  it runs and nothing of the kind for a call a hook blocks
+  (`kiro-capture.md`, section 5), so a test in which it ran more commands
+  than the guard let through decides nothing, before any failure; an
+  `agentSpawn` hook, which would have marked the guard's loading, does not
+  run headless (`verification/kiro-review-capture.md`, section 2). After
+  its run the test deletes the session Kiro saved for its scratch directory
+  with `chat --delete-session` (section 3): the one `chat --list-sessions`
+  lists for that directory whose own file names it, never a cloud session,
+  which Kiro lists from any directory; one it cannot delete is named.
 - **FR-16 Probe records.** Records live under the user home
   (FR-1) at `llm-compat/<harness>/<llm>@<binding>.json` with two
   parts: `latest_attempt` (every run: timestamp, outcome, matrix,
@@ -806,6 +861,88 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   or `unverified` under `--allow-unverified`, which `bypassed` records;
   a resume's refresh writes the gate of that launch. The gate runs where
   the launch-identity check runs, so both processes compute the state.
+  *S6 note (2026-11-30), on the owner's ruling of that day
+  (`origin/2026-11-30-s6-rulings.md`):* Codex names a session itself and
+  no option names it (`verification/codex-capture.md`, section 6), so a
+  launch writes its stamp under a launch id of its own,
+  `llm-sessions/codex/launch-<launch id>.json` with `session_id` null,
+  before Codex runs. At the next resume or `cct llm sessions --harness
+  codex` it is matched to Codex's session file,
+  `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl`, whose first
+  record names the id, the provider, the working directory (the physical
+  path) and the start time, in UTC (section 9). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a launch that starts a session names its provider
+  `cct-<binding>-<launch id>`, which its stamp records (`codex_provider`)
+  and Codex writes in the session file, for `exec` and the TUI
+  (`verification/codex-provider-id-capture.md`). Its candidates are its
+  project's sessions recorded under that id, whenever they started: an
+  interactive session's file is written at its first message, so a
+  session's start time cannot tell two idle launches apart (the review of
+  `62a29c4`). A launch stamped before has no `codex_provider` and its
+  sessions record `cct-<binding>`: its candidates are those of its project
+  that started from its stamp's second up to the next stamp's of the same
+  binding and project, which is that next launch's (Nosherwan's re-check of
+  #560: Codex starts a headless session in the second its launch is
+  stamped, so a window ending on that second too gave launches in sequence
+  two candidates each). Such a launch claims one only when that session is
+  its one candidate and it is that session's one claimant, so two launches
+  never claim one session, and an ambiguous match claims nothing and is
+  listed as such; a claimed stamp is re-keyed `<session id>.json`. *S6
+  note (2026-12-04), on the owner's rulings of that day (the same record):*
+  every session recorded under a launch's own provider id is that launch's,
+  a second conversation inside one interactive session included: each one
+  gets the launch's stamp, its fork link read from the session's own record
+  (`forked_from_id`); a fork's file names the fork launch's provider id,
+  not its source's (`verification/codex-provider-id-capture.md`). An
+  interactive launch's stamp stays, listing what it claimed
+  (`claimed_sessions`), and is not listed as unmatched; an `exec` launch,
+  which runs one session, is settled at its claim (`codex_launch`). The session
+  evidence is that file: a reply (an assistant message) promotes the stamp,
+  and the effective model is the model of the turn that gave the last
+  reply, as Codex records it, since it never records the model the endpoint
+  reports. *Note on #560's review (2026-12-01):* a fork's file opens with
+  its source's history, copied with the source's turn ids
+  (`verification/codex-capture.md`, section 17), so a reply in a turn whose
+  id the source's file holds is not the fork's and does not promote its
+  stamp; with the source's file gone, nothing does. A match reads the day
+  folders of each unmatched launch's window, a day wider on each side, and
+  only each file's first record, so a launch that never found its session
+  costs its own window, never every folder since; an `exec --ephemeral`
+  launch saves no session and gets no stamp.
+  *S7 note (2026-12-01):* Pi creates a session with the id
+  `--session-id <id>` names (`verification/pi-capture.md`, sections 3 and
+  12), so a Pi launch is stamped under the id it chooses, as Claude Code's
+  is (D9), and the id goes ahead of the user's arguments. A fork is
+  `--fork <id> --session-id <new>`, stamped under the new id. The session
+  evidence is Pi's session file, `<agent dir>/sessions/--<cwd>--/<time>_<id>.jsonl`,
+  or under `PI_CODING_AGENT_SESSION_DIR`: an assistant message that ended
+  as a reply (`stop`, `toolUse` or `length`) promotes the stamp, and the
+  effective model is the model Pi records for it, the one it was set to.
+  A fork's file holds its source's entries first, copied with their ids
+  and times (section 12), so, as for Codex, an entry whose id the source's
+  file holds is not the fork's and its reply does not promote the stamp.
+  `--no-session` saves nothing, so it has no stamp.
+  *S8 note (2026-12-02), on the owner's ruling of that day:* Kiro chooses
+  a session's id and no option sets it (`verification/kiro-capture.md`,
+  section 2), so, as for Codex, a launch is stamped under a launch id and
+  matched later to Kiro's session file, `~/.kiro/sessions/cli/<id>.json`,
+  by directory, start time (`created_at`, UTC) and the model of its first
+  turn, one to one. The session evidence is its `<id>.jsonl` holding an
+  `AssistantMessage`, and the effective model is the one Kiro records for
+  the last turn, the one it was set to (section 3). That is Kiro's v2
+  engine, which runs headless sessions. Its v3 engine, kiro-cli 3.8's
+  default for an interactive one, keeps a session as `sess_<uuid>` under
+  `~/.kiro/sessions/<workspace hash>/`: `session.json` names the workspace
+  (`workspacePaths`), the start time (`createdAt`, UTC) and the model the
+  session is set to now (`modelId`), with no model per turn, and a reply is
+  a `messages.jsonl` record whose `payload.type` is `assistant`
+  (`verification/kiro-v3-capture.md`). Such a session is matched on that
+  model, so one whose model was changed inside Kiro before it was matched
+  stays unmatched. *S8 review note (2026-12-05):* the session files read
+  for a match are those last written since the day before the oldest
+  unmatched launch stamp, as Codex's day folders bound its; a stamp whose
+  time cannot be read leaves every file to read.
 - **FR-18 Resume rules.** New session, no `--llm`: native. New
   session with `--llm`: bind and stamp. Resume by exact id, no
   `--llm`: restore the stamped binding when a stamp exists, else
@@ -851,6 +988,41 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   inside a session can open a stamped session on the current
   session's target. The launcher runs only at launch and cannot check
   it, so the guide says to resume a stamped session from the shell.
+  *S6 note (2026-11-30):* for Codex an exact id is a UUID after `resume`,
+  `exec resume` or `fork`; `--last` (after which Codex reads a word as the
+  prompt), no id (the picker) and a session's name are what Claude Code's
+  `--continue` and picker are, refused with `--llm` and run with the
+  notice without it, and `fork <id>` is the fork. The arguments are read
+  with codex-cli 0.147.0's options that take a value
+  (`verification/codex-capture.md`, section 14). *S6 note (2026-12-03), on
+  the owner's ruling of that day (`origin/2026-12-03-s6-recheck-rulings.md`):*
+  a Codex session whose file names a `cct-` provider and which has no
+  stamp, a launch not matched, is refused by id, with `--llm` and without
+  it, naming that provider: without the overlay Codex resumes a session on
+  its own default provider and model, whatever it was started on
+  (`verification/codex-capture.md`, section 5). A fork onto its target is
+  the way on. A session Codex started on its own provider resumes natively,
+  as before. *S6 note (2026-12-04), on the owner's ruling of that day:* a
+  `cct-` id that no catalog binding has is refused as well, the refusal
+  adding that a provider of the user's own is resumed with plain
+  `codex resume <id>`.
+  *S7 note (2026-12-01):* for Pi an exact id is a full session id after
+  `--session`; `--continue`, `--resume` (the picker), and a `--session` or
+  `--fork` value that is not a full id (Pi completes a prefix itself,
+  section 12) are what Claude Code's `--continue` and picker are, refused
+  with `--llm` and run with the notice without it. `--fork <id>` is the
+  fork. Pi resumes the session `--session-id` names when one has that id
+  (section 4), so a `--session-id` naming a stamped session is a resume by
+  its id; any other is refused with `--llm`.
+  *S8 note (2026-12-02):* for Kiro an exact id is a full session id after
+  `--resume-id`, a UUID or a v3 session's `sess_<uuid>`; `-r`/`--resume`
+  and the picker (`--resume-picker`, or
+  `--list`) are what Claude Code's `--continue` and picker are, refused with
+  `--llm` and run with the notice without it. Kiro has no fork, so a resume
+  with another target is refused, and the way out is a new session. On the
+  owner's ruling of that day a restored resume passes the target's
+  `--model`, since Kiro switches a resumed session's model only when told
+  (`verification/kiro-capture.md`, section 3).
 - **FR-19 Restored target is re-resolved.** A restored stamp goes
   through the same resolver and compatibility gate as a fresh `--llm`.
   A launch-identity digest that differs from the stamp's (another
@@ -933,7 +1105,49 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CODEX_HOME` overrides and the
   provider-switch variables the capture identifies. Until the slice
   lands a `codex` launch with `--llm` refuses with "adapter not
-  implemented".
+  implemented". *S6 notes (2026-11-30), on the owner's rulings of that
+  day (`origin/2026-11-30-s6-rulings.md`):* `codex-code` puts the
+  overrides right after `codex`, ahead of the user's arguments and
+  subcommand, and the capture shows Codex honouring them there for `exec`
+  and `exec resume`, and in its TUI for a new session, `resume <id>` and
+  `fork <id>` (`verification/codex-capture.md`, section 8). Nothing is
+  written for Codex, so the plan's `overlay` is empty and its `argv`
+  holds the overrides. Beside `--llm` it refuses an argument that would
+  change the model or provider (`-m`, `--oss`, `--local-provider`,
+  `--remote`, a `-c` of `model`, `model_provider` or `model_providers.*`),
+  `-C`/`--cd`, which would move the session away from its stamp's project,
+  a subcommand that starts no session, and a `-c` after the subcommand:
+  Codex then drops every `-c` given before it, the overrides' included
+  (section 15). The user's `CODEX_HOME` is used. Clear-list, under
+  D-S4-env: `CODEX_API_KEY` for a binding with no credential, since with
+  no `env_key` Codex sends it to the endpoint as its Bearer token, and
+  nothing for one with a credential, whose named variable Codex sends
+  instead; `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_ORGANIZATION` and
+  `OPENAI_PROJECT` never reach the endpoint (sections 7 and 13). The probe (FR-15)
+  for Codex runs `codex exec --json --ephemeral`, every `-c` of its own
+  beside the overrides, before `exec`, with the guard as
+  `-c hooks.PreToolUse` under `--dangerously-bypass-hook-trust` and `-c
+  features.hooks=true`, with the user's `CODEX_HOME`: the user's own
+  enabled hooks run unreviewed for that run, and the guide says so. Codex
+  has no turn limit, so the guard stops it past four tool calls in a run,
+  each of the probe's two runs counted on its own, and the probe records
+  the stop as the turn limit, `unverifiable`, as ruled for Claude Code on
+  2026-11-28 (`verification/codex-probe-capture.md`). *Note on #560's
+  review (2026-12-01):* the hook sees every tool Codex 0.147.0 can run
+  for the endpoint: its shell as `Bash`, also when called from the
+  code-mode `exec` it offers its own models, `view_image`, `update_plan`
+  and an MCP server's tools; it offers no `apply_patch`, `write_stdin`
+  reaches only a process an allowed command left running, and the canary's
+  leaves none (`verification/codex-capture.md`, section 16). *S6 notes
+  (2026-12-03), on the owner's rulings of that day
+  (`origin/2026-12-03-s6-recheck-rulings.md`):* a launch that starts a
+  session names the provider `cct-<binding>-<launch id>` (FR-17's note of
+  that day); a resume and the probe keep `cct-<binding>`, and Codex
+  resumes on either id. codex-cli 0.147.0 reads
+  `/etc/codex/requirements.toml`, whose keys `allow_managed_hooks_only` and
+  `feature_requirements` may keep the guard from running; not exercised,
+  since it is a system file, and the guide says so. A test whose guard did
+  not run is `unverifiable`, never a pass.
 - **FR-22 Pi.** With `--llm`: `--provider cct-<binding> --model
   <remote>` against a provider entry CCT supplies. How the entry is
   supplied is decided by the slice's first task, a capture comparing
@@ -952,6 +1166,61 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   enumerates them. The slice carries the stamp, exact-id resume and
   native contracts (FR-17–19, FR-27); until it lands a `pi` launch
   with `--llm` refuses with "adapter not implemented".
+  *S7 notes (2026-12-01), on the owner's rulings of that day
+  (`origin/2026-12-01-s7-rulings.md`):* D11 is a one-launch extension.
+  `pi-code` puts `-e <runtime>/llm/provider.js --provider cct-<binding>
+  --model <remote>` (and `--thinking <level>` when the binding sets one)
+  ahead of the user's arguments, and the extension registers the provider
+  from `CCT_PI_PROVIDER`, names and a URL as JSON: the id, `baseUrl`, Pi's
+  `api` (the catalog's `openai-chat` is Pi's `openai-completions`),
+  `apiKey` as `$<credential_env>`, the model, and the llm's `reasoning`,
+  `input` and `context_window`. The extension removes the variable from
+  its process once read. Nothing is written to the agent directory, and
+  a `cct-<binding>` entry in the user's `models.json` does not redirect the
+  launch (`verification/pi-capture.md`, section 9). Pi sends the key as
+  `x-api-key` on Anthropic Messages and as a Bearer token on the OpenAI
+  protocols, so an `x-api-key` endpoint on an OpenAI protocol is
+  `unsupported`, and a Bearer endpoint on Anthropic Messages gets
+  `authHeader: true`, which adds the Bearer token; Pi runs no model
+  without a key, so an endpoint with no credential gets the placeholder
+  `cct-no-credential`; a `managed` provider is `unsupported`. Binding keys:
+  `thinking` (Pi's levels) and `max_output_tokens`, the registered model's
+  `maxTokens`; a registered model has no default, and went out with no cap
+  at all, so the extension gives it Pi's own, 16384 (section 10).
+  Clear-list, under D-S4-env: `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` on
+  the OpenAI protocols, which Pi sends to the endpoint as headers, and
+  nothing else: no built-in provider's credential or base URL variable
+  reaches a registered provider's endpoint (section 11), and
+  `PI_CODING_AGENT_DIR` is the user's agent directory, which the ruling
+  uses as it is. Without `--llm` the launcher passes no extension of the
+  catalog's. The probe (FR-15) for Pi runs `pi -p --mode json
+  --no-session` with the provider extension, the user's own extensions
+  loaded as a launch loads them, and the guard as an extension of CCT's
+  (`llm/guard.js`): it lets the canary's command through Pi's `bash` tool,
+  blocks every other call (an error in its handler blocks the call too),
+  and after four turns in which the endpoint asked for a tool (Pi retries
+  a failed request as a run of its own, whose turns do not count) writes a
+  marker and aborts the run, which the probe records as the turn limit,
+  `unverifiable`. Pi exits 0 when the endpoint fails, so the probe reads
+  the run's last message, whose `stopReason` is `error` and whose
+  `errorMessage` starts with the status in the protocol's wording: `401
+  <body>` on Anthropic Messages, `401: <error>` on Chat Completions, and
+  `OpenAI API error (401): <error>` on Responses
+  (`verification/pi-probe-capture.md`). *S7 notes (2026-12-04), on the
+  owner's rulings of that day (`origin/2026-12-04-s7-review-rulings.md`):*
+  `provider.js` records the target for its process, and CCT's child
+  sessions (`agents/child-session.ts`) start a subagent of a `--llm`
+  session on the same target: the extension, `--provider` and `--model`,
+  the provider's JSON in the child's environment, and the credential's
+  variable kept through the scrub; a manifest's own model is reported as
+  not enforced. No production caller starts child sessions yet
+  (`agents.subagents` is disabled). The guard writes `guard-loaded` when
+  it loads, and a probe run without it is `unverifiable`, before any
+  failure is decided. `pi-code` restores `set -u` once the libraries are
+  loaded. A stamp records a `--session-dir` (`pi_session_dir`), where the
+  session's file is looked for first; and a `--session` prefix without
+  `--llm` that names one session alone, a stamped one, is a resume by
+  its id, the full id passed to Pi (FR-18).
 - **FR-23 Kiro.** A managed-model-only launcher `adapters/kiro/bin/
   kiro-code` (slice E): with `--llm`, `--model <llm.model>`; resume by
   `--resume-id`; the provider is `managed` with `credential_mode =
@@ -969,7 +1238,15 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   the installed `kiro-cli` (model ids, `--model` on new and resumed
   sessions, session id discovery, headless output format); a Kiro
   launcher is not a Kiro adapter (rules, hooks, setup), which remains
-  a separate decision.
+  a separate decision. *S8 note (2026-12-02):* built as specified:
+  `chat --model <llm.model>` after `kiro-cli`, nothing set or removed. On
+  the owner's ruling of that day the launcher is
+  `adapters/kiro/bin/kiro-code`, installed by `adapters/kiro/setup.sh`
+  (`scripts/setup.sh --kiro`), and Kiro is a column of the feature
+  catalogue, every feature classifying it (`unsupported` but the LLM
+  catalog's `enforced`, and `neutral` for the three that run outside any
+  adapter, as for every adapter); no Kiro rules, hooks or settings are
+  installed (D12). The "adapter not implemented" refusal went with the slice.
 
 ### Project policy, routing, Studio, compatibility, state files
 
@@ -1216,13 +1493,25 @@ before slice D builds; the approved spec's history stays in git.
   overlay is preferred if it preserves Pi behaviour. The earlier
   "merge a `cct-` key" recommendation was withdrawn: it assumed
   ownership of a key the user may already own. **Deferred to slice
-  D's capture; ruled at that slice's Task 0, not here.**
+  D's capture; ruled at that slice's Task 0, not here.** **Ruled
+  2026-12-01 by the owner, at S7's Task 0: a one-launch extension**
+  (`pi -e`) that registers `cct-<binding>` from names and a URL in the
+  environment, the user's agent directory used as it is. The capture
+  showed the overlay working, but Pi rewrites `auth.json` when it
+  refreshes an OAuth token and locks it beside the path it is given, so
+  an overlay's linked `auth.json` is not locked against a native session;
+  the owned merge writes the user's file. Evidence:
+  `origin/2026-12-01-s7-rulings.md`, `verification/pi-capture.md`
+  (sections 4, 8 and 9); FR-22's S7 notes.
 - **D12 Kiro.** In scope as a managed-model-only launcher (FR-23) in
   slice E, after a capture of the installed CLI; a Kiro rules/hooks
   adapter remains a separate decision. The earlier deferral was
   withdrawn because #400 names Kiro selection explicitly. The ruling
   here is scope only; model ids, resume and headless details come from
   slice E's capture. Recommended. **Ruled 2026-11-10 by the owner: accepted as recommended.**
+  *S8 note (2026-12-02):* the capture ran with the owner's own login, on
+  the owner's word (`verification/capture-kiro.sh`), and
+  `origin/2026-12-02-s8-rulings.md` records the five rulings it left open.
 - **D13 Project policy.** `[llm].allowed` only. Recommended.
   **Ruled 2026-11-10 by the owner: accepted as recommended.**
 - **D14 Studio.** Edits non-secret fields, explains, generates the
