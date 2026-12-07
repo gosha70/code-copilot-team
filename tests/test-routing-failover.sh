@@ -1609,6 +1609,23 @@ assert_eq "allow-list end to end: a tested target the project does not allow nev
     "$([[ -e "$TMP/s10-deny/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-deny/mock/count-alpha" 2>/dev/null)"
 assert "allow-list end to end: ...the journal names the project's refusal" \
     grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is refused on claude-code: --llm ds-chat@ds-claude is not allowed in this project" "$TMP/s10-deny/led/demo-feat/events.jsonl"
+# cct routing status and explain name an llm profile's target, and explain
+# rejects one whose target has not passed its test, as selection does.
+s10_cli() {  # <cct-home> <args...>
+    ( set +e; CCT_HOME="$1" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" CCT_ROUTING_REGISTRY="$S10REG" \
+        CCT_ROUTING_STATE="$TMP/s10-cli-absent-state.json" bash "$REPO_DIR/scripts/routing-cli.sh" "${@:2}" 2>&1 )
+}
+OUT=$(s10_cli "$S10H" status)
+assert "status: an llm profile is marked with its target" grep -qE '^routed .*\(--llm ds-chat@ds-claude\)$' <<< "$OUT"
+assert "status: ...and a profile without one is not" bash -c '! grep -qE "^alpha .*--llm" <<< "$1"' _ "$OUT"
+OUT=$(s10_cli "$S10H" explain --route-class tier1_only)
+assert "explain: a tested target's profile is eligible, and launches with --llm" \
+    grep -qxF "  routed: eligible in tier1 at priority 5 (state: unknown — never treated as healthy) — launches with --llm ds-chat@ds-claude" <<< "$OUT"
+OUT=$(s10_cli "$TMP/s10-home-untested" explain --route-class tier1_only)
+assert "explain: an untested target's profile is rejected, in selection's words" \
+    grep -qxF "  routed: rejected — its LLM catalog target ds-chat@ds-claude is unverified on claude-code: never tested; test it: cct llm test ds-chat@ds-claude --harness claude-code" <<< "$OUT"
+assert "explain: ...and a profile without a target reads as before" \
+    grep -qxF "  alpha: eligible in tier1 at priority 10 (state: unknown — never treated as healthy)" <<< "$OUT"
 
 echo ""
 echo "========================================="
