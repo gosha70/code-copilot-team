@@ -22,8 +22,10 @@ origin:
     - specs/llm-catalog/origin/2026-12-01-s7-rulings.md
     - specs/llm-catalog/origin/2026-12-02-s8-rulings.md
     - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
+    - specs/llm-catalog/origin/2026-12-03-s9-rulings.md
     - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
     - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-06-s9-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -433,6 +435,19 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   resolves the plan, applies the compatibility gate, writes the stamp,
   materializes credentials and execs the harness. `start` never
   reads a credential value; `exec` never touches a multiplexer.
+  *S9 note (2026-12-03), on the owner's rulings of that day
+  (`origin/2026-12-03-s9-rulings.md`):* `cct harness start <harness>`
+  runs the harness's installed launcher, which chooses the vehicle and
+  validates the target before any harness runs: claude-code's opens a cmux
+  or tmux pane, and codex-code, pi-code and kiro-code run in the current
+  terminal. `cct harness exec <harness>` runs the same launcher and never
+  a multiplexer: claude-code is given `--shell direct`, a new launcher
+  option that runs claude in the current shell (ruling 1), except on a
+  headless `-p` run, which opens no pane. The launchers are each already
+  the child-side step, so neither command reads the catalog itself.
+  `cct llm edit` joins the commands: without an edit it lists the fields
+  FR-26 lets Studio change, their values and the catalog's sha256; with
+  edits it changes them in place (FR-26's S9 note).
 - **FR-7 Redaction.** Every output path (text, JSON, stamps, records,
   journal lines, error messages) passes through one redaction
   function that prints credential variable names only and renders an
@@ -1286,6 +1301,37 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   are unaffected. This narrows the issue's "start harness" to
   generating the command; it is recorded as a narrowing for the owner
   to approve (D14), with an amendment to #400's slice F text.
+  *S9 note (2026-12-03), on the owner's rulings of that day:* the page is
+  Studio's **LLMs** tab (ruling 4), beside Routing, which amends
+  `specs/harness-studio-nav/` (FR-2, FR-3). Its server reads the three
+  commands and `cct llm edit --json`, side by side, with a time limit, and
+  shows the home directory as `~`; `cct harness explain` runs from a
+  private empty directory, so no project's allow-list applies. The fields
+  it edits are a provider's `display_name`, an llm's `model`,
+  `context_window`, `reasoning` and `input`, and a binding's tuning keys
+  (ruling 2): never an endpoint's URL or URL variable, a credential mode or
+  variable, a provider's kind, or which llm or endpoint a binding uses. An
+  edit goes through `cct llm edit` (ruling 3): only the edited lines
+  change and comments stay; the result is validated on a private copy and
+  replaced atomically through `cct-statefile.sh`, which also makes the CCT
+  home 0700; the catalog keeps its mode; a catalog that changed since the
+  hash the edit was made against is refused, checked again under the lock.
+  The command to copy is `cct harness start <harness> --llm <target>`.
+  The states shown are those Studio's server computes, in its own
+  environment; the page says so.
+  *S9 review note (2026-12-06), on the owner's rulings of that day
+  (`origin/2026-12-06-s9-review-rulings.md`):* a refused save shows the
+  command's own reason, since `cct llm edit` exits 3 both when the
+  catalog changed and when it cannot be replaced (a symlinked catalog);
+  the command and the API are unchanged. An edit that changes a target's
+  launch identity (a model) or options (tuning keys) names each such
+  target and what changed, `affected` in `--json`: its test no longer
+  applies, and with a changed launch identity its stamped sessions
+  refuse to resume (FR-13, FR-17). Studio shows the same after a save.
+  Only the bindings that read an edited table have their digests
+  computed. The cost of a page load (three commands, each asking every
+  harness for its version) is left as it is, and the guide says a
+  shared `CCT_HOME` becomes private to whoever edits first.
 - **FR-27 Backward compatibility.** Every existing invocation of
   `claude-code`, `pi-code`, `cct start`, the supervisor and the
   benchmark backends without `--llm` is byte-for-byte unchanged in
@@ -1518,10 +1564,16 @@ before slice D builds; the approved spec's history stays in git.
   id-only command; never spawns a harness. This is a narrowing of the
   issue's "start harness" and needs the owner's explicit approval.
   Recommended: approve the narrowing. **Ruled 2026-11-10 by the owner: accepted as recommended.**
+  *S9 note (2026-12-03):* the owner ruled which fields, how they are
+  written and where the page lives (`origin/2026-12-03-s9-rulings.md`,
+  rulings 2 to 4; FR-26's S9 note). "Never spawns a harness" holds: the
+  commands Studio runs ask each harness for its version and nothing else.
 - **D15 Unified entry.** `start` and `exec` semantics defined in A
   (FR-6); `cct start --llm` for Claude Code from B; `cct harness
   start <harness>` and `cct harness exec` with F. Recommended.
   **Ruled 2026-11-10 by the owner: accepted as recommended.**
+  *S9 note (2026-12-03):* built as FR-6's S9 note says; for Claude Code,
+  exec's `--shell direct` is the owner's ruling 1 of that day.
 
 ## Success Criteria
 

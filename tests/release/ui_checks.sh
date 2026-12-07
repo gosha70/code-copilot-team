@@ -77,7 +77,7 @@ settle 4
 echo "navigation marks where you are (P0-3)"
 for route in "/:Overview" "/sessions:Sessions" "/graph:Graph" "/team:Team" \
              "/learn:Guides" "/settings:Settings" "/routing:Routing" \
-             "/analysis:Analysis pipeline"; do
+             "/llms:LLMs" "/analysis:Analysis pipeline"; do
   path="${route%%:*}"; want="${route##*:}"
   P goto "$URL$path" >/dev/null 2>&1; settle 2
   got=$(ev '() => [...document.querySelectorAll("[aria-current=page]")].map(e=>e.textContent.trim()).join(",")')

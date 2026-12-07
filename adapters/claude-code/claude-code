@@ -40,6 +40,9 @@ CCT_REPO_DIR_DEFAULT=""
 BACKEND_AUTO="auto"
 BACKEND_TMUX="tmux"
 BACKEND_CMUX="cmux"
+# `--shell direct` (#400 S9, #567): claude in this shell, never a
+# multiplexer; `cct harness exec claude-code` passes it.
+BACKEND_DIRECT="direct"
 LAUNCHER_CONFIG="$HOME/.claude/launcher.json"
 SESSION_BACKEND="$BACKEND_AUTO"
 
@@ -136,7 +139,7 @@ resolve_session_backend() {
 
     # If already inside a multiplexer, reuse it (avoids nesting)
     if [[ -n "${ZELLIJ_SESSION_NAME:-}" ]]; then
-        printf '%s\n' "direct"
+        printf '%s\n' "$BACKEND_DIRECT"
         return
     fi
     if is_inside_cmux; then
@@ -599,7 +602,8 @@ OPTIONS:
     --review-max-rounds <n>  Max review rounds before breaker (default: 5)
     --continue, -c       Continue the most recent Claude session
     --resume, -r [id]    Resume the session with that id; without one, the picker
-    --shell <auto|cmux|tmux>  Session backend (default: auto)
+    --shell <auto|cmux|tmux|direct>  Session backend (default: auto); direct
+                         runs Claude in this shell, never in a multiplexer
     --llm <target>       Run this session on a target from the LLM catalog
                          (${CCT_HOME:-~/.cct}/llms.toml): <llm>, or <llm>@<binding>.
                          Sets the provider, credential and model for this session
@@ -1589,8 +1593,9 @@ start_session() {
 
     selected_backend=$(resolve_session_backend)
 
-    # Inside an unsupported multiplexer (e.g. Zellij) — run directly
-    if [[ "$selected_backend" == "direct" ]]; then
+    # `--shell direct`, or inside an unsupported multiplexer (e.g. Zellij):
+    # run in this shell, touching no multiplexer.
+    if [[ "$selected_backend" == "$BACKEND_DIRECT" ]]; then
         if [[ ! -d "$project_dir" ]]; then
             echo "Error: Directory '$project_dir' does not exist."
             exit 1
@@ -1599,7 +1604,11 @@ start_session() {
         local dir_name log_file
         dir_name=$(basename "$project_dir")
         log_file=$(create_log_file "$dir_name")
-        echo "[info] Detected active Zellij session — launching Claude directly (Zellij is no longer a managed backend)."
+        if [[ "$SESSION_BACKEND" == "$BACKEND_DIRECT" ]]; then
+            echo "[info] --shell direct: launching Claude in this shell."
+        else
+            echo "[info] Detected active Zellij session — launching Claude directly (Zellij is no longer a managed backend)."
+        fi
         exec_claude_in_current_shell "$project_dir" "$log_file"
     fi
 
@@ -2255,15 +2264,15 @@ while [[ $# -gt 0 ]]; do
             ;;
         --shell)
             if [[ -z "${2:-}" ]]; then
-                echo "Error: --shell requires one of: auto, cmux, tmux"
+                echo "Error: --shell requires one of: auto, cmux, tmux, direct"
                 exit 1
             fi
             SESSION_BACKEND="${2:-$BACKEND_AUTO}"
             case "$SESSION_BACKEND" in
-                "$BACKEND_AUTO"|"$BACKEND_CMUX"|"$BACKEND_TMUX")
+                "$BACKEND_AUTO"|"$BACKEND_CMUX"|"$BACKEND_TMUX"|"$BACKEND_DIRECT")
                     ;;
                 *)
-                    echo "Error: Unsupported shell backend '$SESSION_BACKEND'. Use auto, cmux, or tmux."
+                    echo "Error: Unsupported shell backend '$SESSION_BACKEND'. Use auto, cmux, tmux, or direct."
                     exit 1
                     ;;
             esac
