@@ -1322,9 +1322,12 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   any spend.
   *S10 review note (2026-12-06), on the owner's rulings of that day
   (`origin/2026-12-06-s10-review-rulings.md`):* the supervisor reads each
-  llm profile's gate again before every selection, so a target whose test
-  is voided during a run is skipped from then on and one tested meanwhile
-  becomes eligible. The probe scrubs the target's credential from what the
+  llm profile's gate again before every selection, against the catalog
+  parsed again then, so a target whose test is voided during a run (an
+  edit of its model included) is skipped from then on, one tested meanwhile
+  becomes eligible, and the launch identity it journals follows the edit; a
+  catalog that has become invalid refuses every llm profile, and the other
+  profiles keep routing. The probe scrubs the target's credential from what the
   child prints, as the supervisor's launch does, and removes the stamp the
   launcher writes for the probe's session. While any profile names an llm,
   a missing or invalid catalog fails the whole registry's validation, which

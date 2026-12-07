@@ -132,8 +132,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   codex-code exec instead of the raw codex binary. Each resolves, gates and
   stamps the session, and the journal and the attempt's started record
   carry the target and the launch-identity digest the stamp records. The
-  supervisor checks the target's test again before every selection, so a
-  long run skips a target whose test no longer stands. The routing probe
+  supervisor checks the target's test again before every selection, against
+  the catalog as it is then, so a long run skips a target whose test no
+  longer stands, an edit of its model included. The routing probe
   runs such a profile with `--llm` too, scrubs the target's credential from
   what it prints, and removes the stamp the launcher writes for the probe's
   session. `cct routing status` marks such a profile with its target, and

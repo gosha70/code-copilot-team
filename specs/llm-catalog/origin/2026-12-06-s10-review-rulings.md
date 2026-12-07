@@ -33,6 +33,15 @@ profile's test state again before every selection (build, delegate,
 reconcile): a voided target is skipped and journaled, as ruling 2 of
 2026-12-03 says, and one tested during the run becomes eligible.
 
+The re-check of `aec9814` found that the check read the catalog the run
+started with: it saw a changed test record, but not a model changed in the
+catalog file during the run. That fell short of the ruling, so it was fixed
+under it, with no new ruling: the supervisor parses the catalog again before
+each selection, in its own shell, so the gate and the launch identity it
+journals both follow an edit. A catalog that has become invalid during a run
+refuses every llm profile until it is valid again, and the other profiles
+keep routing.
+
 ## Nit 2: each probe of an llm profile left a session stamp
 
 The probe runs the launcher with `--llm`, and the launcher stamps every such
