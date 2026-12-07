@@ -32,6 +32,34 @@ export const AGENT_CORRELATION_ENV = "CCT_AGENT_CORRELATION_ID";
 /** SIGTERM grace before SIGKILL when killing a timed-out/cancelled child. */
 const KILL_GRACE_MS = 2000;
 
+/** The env var a catalog launch names its provider in, read by llm/provider.js (#400 S7). */
+export const CATALOG_PROVIDER_ENV = "CCT_PI_PROVIDER";
+/** The global llm/provider.js records the process's catalog target under. */
+const CATALOG_PROVIDER_KEY = Symbol.for("cct.pi.catalogProvider");
+
+/**
+ * The catalog target a `pi-code --llm` session runs on, as llm/provider.js
+ * records it: names and a URL, never a secret.
+ */
+export interface CatalogProvider {
+  /** The CATALOG_PROVIDER_ENV JSON the launch passed. */
+  json: string;
+  /** The provider id, cct-<binding>. */
+  id: string;
+  /** The remote model. */
+  model: string;
+  /** The variable Pi reads the credential from, or null for none. */
+  keyEnv: string | null;
+  /** The provider extension's path. */
+  extension: string;
+}
+
+/** The catalog target this process runs on, or null (a launch without --llm). */
+export function currentCatalogProvider(): CatalogProvider | null {
+  const c = (globalThis as Record<symbol, unknown>)[CATALOG_PROVIDER_KEY];
+  return c && typeof c === "object" ? (c as CatalogProvider) : null;
+}
+
 export interface ChildRunOptions {
   manifest: AgentManifest;
   prompt: string;
@@ -47,6 +75,13 @@ export interface ChildRunOptions {
    * a ScrubPolicy -> used as given (caller resolved config + trust).
    */
   scrub?: ScrubPolicy | false;
+  /**
+   * The catalog target the child runs on (#400 S7; the owner's ruling of
+   * 2026-12-04): a subagent of a `pi-code --llm` session runs on the same
+   * provider and model, its credential's variable kept through the scrub.
+   * Omitted -> this process's own (currentCatalogProvider); null -> none.
+   */
+  catalog?: CatalogProvider | null;
 }
 
 export type ChildStatus =
@@ -100,8 +135,12 @@ export interface BuiltArgv {
 export function buildChildArgv(o: ChildRunOptions): BuiltArgv {
   const m = o.manifest;
   const args = ["--mode", "json", "-p", o.prompt, "--no-session"];
+  const cat = o.catalog ?? null;
 
-  if (m.model && m.model !== "inherit") args.push("--model", m.model);
+  // On a catalog target the child loads the provider extension and runs on
+  // the same provider and model; a manifest model is not applied there.
+  if (cat) args.push("-e", cat.extension, "--provider", cat.id, "--model", cat.model);
+  else if (m.model && m.model !== "inherit") args.push("--model", m.model);
 
   const thinking = mapThinking(m.thinking);
   if (thinking) args.push("--thinking", thinking);
@@ -110,6 +149,7 @@ export function buildChildArgv(o: ChildRunOptions): BuiltArgv {
 
   // Fields with a request but no pi surface -> reported, not applied.
   const notEnforced: string[] = [];
+  if (cat && m.model && m.model !== "inherit") notEnforced.push("model");
   if (m.permissions && m.permissions !== "inherit")
     notEnforced.push("permissions");
   if (m.skills.length > 0) notEnforced.push("skills");
@@ -119,6 +159,7 @@ export function buildChildArgv(o: ChildRunOptions): BuiltArgv {
     [AGENT_CORRELATION_ENV]: o.correlationId,
     [AGENT_DEPTH_ENV]: String(o.depth + 1),
   };
+  if (cat) env[CATALOG_PROVIDER_ENV] = cat.json;
 
   return { args, env, notEnforced };
 }
@@ -159,9 +200,13 @@ function parseEnvelope(stdout: string): {
  * (tests point it at a mock).
  */
 export function runChildSession(
-  o: ChildRunOptions,
+  given: ChildRunOptions,
   opts: { runnerPath?: string; signal?: AbortSignal } = {},
 ): Promise<ChildResult> {
+  const o: ChildRunOptions = {
+    ...given,
+    catalog: given.catalog === undefined ? currentCatalogProvider() : given.catalog,
+  };
   const built = buildChildArgv(o);
 
   if (recursionExceeded(o.depth, o.maxRecursion)) {
@@ -182,11 +227,14 @@ export function runChildSession(
 
   // #173 (FR-2): scrub the inherited host env BEFORE spawn — names only,
   // values never read. built.env (the CCT contract vars) is applied after
-  // scrubbing and therefore always survives.
+  // scrubbing and therefore always survives. A catalog target's credential
+  // variable is kept by its exact name: the child needs it to run there.
+  const policy: ScrubPolicy = o.scrub || defaultScrubPolicy();
+  const keyEnv = o.catalog?.keyEnv;
   const scrubbed: ScrubResult =
     o.scrub === false
       ? { env: { ...process.env }, removed: [] }
-      : scrubEnv(process.env, o.scrub ?? defaultScrubPolicy());
+      : scrubEnv(process.env, keyEnv ? { ...policy, keep: [...policy.keep, keyEnv] } : policy);
   const base: Omit<ChildResult, "status" | "ran"> = {
     exitCode: null,
     sessionId: null,

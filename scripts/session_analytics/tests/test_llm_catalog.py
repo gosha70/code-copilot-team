@@ -87,6 +87,16 @@ class TestCatalogEdit(_CatalogHome):
         self.assertEqual(doc["edited"], [{"path": "llms.deepseek.model", "value": "deepseek-v4"}])
         self.assertNotEqual(doc["sha256"], sha)
 
+    def test_an_edit_names_the_targets_it_changes(self) -> None:
+        # A model is part of the launch identity, so the target's test no
+        # longer applies; a display name changes no launch (S9 review).
+        rc, doc = llm_catalog.edit(self._sha(), [{"path": "llms.deepseek.model", "value": "deepseek-v4"}])
+        self.assertEqual(rc, 0, doc)
+        self.assertEqual(doc["affected"], [{"target": "deepseek", "harness": "claude-code", "changed": ["launch_identity"]}])
+        rc, doc = llm_catalog.edit(self._sha(), [{"path": "providers.deepseek.display_name", "value": "DeepSeek AI"}])
+        self.assertEqual(rc, 0, doc)
+        self.assertEqual(doc["affected"], [])
+
     def test_an_edit_against_a_stale_hash_is_refused(self) -> None:
         sha = self._sha()
         self.catalog.write_text(self.catalog.read_text(encoding="utf-8") + "# changed elsewhere\n", encoding="utf-8")

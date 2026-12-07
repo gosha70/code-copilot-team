@@ -277,7 +277,13 @@ threshold used by wake and failback.
   mutable ledger cannot grant wider automatic execution. The tick claims a
   per-park generation before launch, and requires a durable startup
   acknowledgement. Live run locks and claimed generations prevent
-  duplicate launches.
+  duplicate launches. A woken run starts a new eligibility window
+  (journaled `routing_wake_window`), so it can select the profile whose
+  recovery woke it; request-local exclusions and retry budgets carry
+  over, as after an eligibility sleep. The reset is saved with its wake
+  generation, so each wake makes it once: a relaunch of the same
+  generation keeps its window, unless the supervisor stopped before
+  saving the reset, in which case the relaunch makes it.
 - **Failback happens only between attempts.** The preferred profile
   must meet the configured consecutive-probe threshold and dwell;
   the active fallback must independently meet its tenure dwell.

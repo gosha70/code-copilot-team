@@ -389,6 +389,9 @@ RT_CONTROL_APPLIED="[]"    # attempt ids whose CONTROL effects are applied —
                            # control.json is its own idempotency domain: a
                            # crash between the T1 state write and the control
                            # write must not double-apply either side
+RT_WAKE_WINDOW_GEN="null"  # the wake generation that opened THIS eligibility
+                           # window (#578); saved with it, so a wake resets
+                           # the window exactly once
 RT_RUN_TAG=""
 RT_NOPROGRESS=0
 RT_BOUNDARY_TARGET=""
@@ -500,8 +503,9 @@ rt_control_save() {
   tmp=$(mktemp "$RT_DIR/.control.XXXXXX")
   jq -n --argjson ea "$RT_EPOCH_ATTEMPTED" --argjson le "$RT_LOCAL_EXCLUDED" \
         --argjson rc "$RT_RETRY_COUNTS" --argjson ap "$RT_CONTROL_APPLIED" \
+        --argjson wg "$RT_WAKE_WINDOW_GEN" \
         '{epoch_attempted:$ea, attempt_local_excluded:$le, retry_counts:$rc,
-          applied_attempts:$ap}' > "$tmp"
+          applied_attempts:$ap, wake_window_generation:$wg}' > "$tmp"
   mv -f "$tmp" "$RT_CONTROL"
 }
 rt_control_load() {
@@ -509,10 +513,13 @@ rt_control_load() {
   if ! jq -e 'type == "object" and (.epoch_attempted|type=="array")
               and (.attempt_local_excluded|type=="array")
               and (.retry_counts|type=="object")
-              and (.applied_attempts|type=="array")' "$RT_CONTROL" >/dev/null 2>&1; then
+              and (.applied_attempts|type=="array")
+              and (.wake_window_generation == null
+                   or (.wake_window_generation|type=="number"))' "$RT_CONTROL" >/dev/null 2>&1; then
     rt_refuse "routing_unknown_failure" "routing control state $RT_CONTROL is malformed — refusing to guess exclusions or retry budgets (inspect or remove it)"
   fi
   RT_EPOCH_ATTEMPTED=$(jq -c '.epoch_attempted' "$RT_CONTROL")
+  RT_WAKE_WINDOW_GEN=$(jq -c '.wake_window_generation' "$RT_CONTROL")
   RT_LOCAL_EXCLUDED=$(jq -c '.attempt_local_excluded' "$RT_CONTROL")
   RT_RETRY_COUNTS=$(jq -c '.retry_counts' "$RT_CONTROL")
   RT_CONTROL_APPLIED=$(jq -c '.applied_attempts' "$RT_CONTROL")
@@ -2696,7 +2703,27 @@ if [[ -n "$RECONCILE_TASK" ]]; then
   reconcile_run
   exit 70   # unreachable — reconcile_run always terminates
 fi
-[[ "$ROUTING" == "1" ]] && rt_startup
+if [[ "$ROUTING" == "1" ]]; then
+  rt_startup
+  # A wake STARTS A NEW ELIGIBILITY WINDOW (#578). The tick wakes a park
+  # only once a candidate is probe-qualified, and the window the run parked
+  # in still lists the profiles it failed over from: keeping it refuses
+  # exactly the profile that justified the wake. As after an eligibility
+  # sleep, only that window resets; request-local exclusions and retry
+  # budgets are kept. It runs AFTER rt_startup, so a recorded decision that
+  # recovery applies belongs to the window being closed.
+  # The reset is saved with the generation that made it, in one write, so it
+  # happens once per wake: a relaunch of that generation after the reset
+  # keeps its window, and one after a crash that came before it still
+  # resets (#580's review).
+  if [[ -n "${WAKE_GEN_ACK:-}" && "$RT_WAKE_WINDOW_GEN" != "$WAKE_GEN_ACK" ]]; then
+    RT_WAKE_CLEARED=$(jq -r 'join(", ")' <<< "$RT_EPOCH_ATTEMPTED")
+    RT_EPOCH_ATTEMPTED="[]"
+    RT_WAKE_WINDOW_GEN="$WAKE_GEN_ACK"
+    rt_control_save
+    journal "routing_wake_window" "wake generation $WAKE_GEN_ACK starts a new eligibility window${RT_WAKE_CLEARED:+: $RT_WAKE_CLEARED may be selected again} (request-local exclusions and retry budgets are PRESERVED)"
+  fi
+fi
 info "supervising feature '$FEATURE_ID' (backend=$BACKEND, worktree=$WORKTREE)"
 while true; do
   # Caps checked BEFORE each launch (FR-18/19).

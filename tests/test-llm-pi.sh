@@ -335,14 +335,47 @@ run cct "$H" -- llm sessions --harness pi --json
 SESSIONS="$OUT"
 assert_eq "sessions: promoted from Pi's session file, with the model it was set to" "established|probe-model" \
     "$(jq -r --arg s "$SID" '.sessions[] | select(.session_id == $s) | "\(.status)|\(.effective_model)"' <<< "$SESSIONS")"
+assert_eq "sessions: a stamp that records no session directory, as none did before #569's review, is found in Pi's own" \
+    "false|established" \
+    "$(jq -r 'has("pi_session_dir")' "$H/.cct/llm-sessions/pi/$SID.json")|$(jq -r --arg s "$SID" '.sessions[] | select(.session_id == $s) | .status' <<< "$SESSIONS")"
 run cct "$H" -- llm sessions --harness pi
 assert_contains "sessions: the text says how to resume one" "$OUT" "Resume one by its id, on the target it was started with: pi-code --session <session>"
+# A session saved with --session-dir: its stamp records the directory, so
+# the session is found there and established (#569's review).
+SDH=$(home sessiondir "$GW_PORT")
+run launcher "$SDH" -- --llm pm@pa --allow-unverified --session-dir "$TMP/own-sessions" -p --mode json "elsewhere"
+SD_SID=$(sed -nE 's/^\[pi-code\] session ([0-9a-f-]{36}) \(resume it with .*/\1/p' <<< "$ERR")
+run cct "$SDH" -- llm sessions --harness pi --json
+assert_eq "sessions: one saved with --session-dir is found there, the directory in its stamp, and established" \
+    "$TMP/own-sessions|established" \
+    "$(jq -r '.pi_session_dir' "$SDH/.cct/llm-sessions/pi/$SD_SID.json" 2>/dev/null)|$(jq -r --arg s "$SD_SID" '.sessions[] | select(.session_id == $s) | .status' <<< "$OUT")"
 run launcher "$H" -- --session "$SID" -p again
 assert_eq "resume without --llm: the stamped target is restored, and the gate still applies" "3|1|1" \
     "$RC|$(grep -c "session $SID was started with --llm pm@pa: resuming it on that target." <<< "$ERR")|$(grep -c 'has not passed a test on pi' <<< "$ERR")"
 run launcher "$H" -- --allow-unverified --session "$SID" -p again
 assert_eq "resume without --llm: ...restored: the extension and the provider come back, ahead of --session" "0|cct-pa|--session $SID -p again" \
     "$RC|$(last_argv | jq -r '.[index("--provider") + 1]')|$(last_argv | jq -r '.[-4:] | join(" ")')"
+# A --session prefix that names one stamped session alone resumes it by its
+# id, on its target (#569's review); one that names none leaves Pi to
+# complete it, with the note.
+run launcher "$H" -- --allow-unverified --session "${SID:0:8}" -p again
+assert_eq "resume by a prefix without --llm: one stamped session alone is resumed by its full id, on its target" \
+    "0|1|cct-pa|--session $SID -p again" \
+    "$RC|$(grep -c "session ${SID:0:8} names session $SID alone: resuming it by its id." <<< "$ERR")|$(last_argv | jq -r '.[index("--provider") + 1] // "none"')|$(last_argv | jq -r '.[-4:] | join(" ")')"
+run launcher "$H" -- --session "ffffffff" -p again
+assert_eq "resume by a prefix without --llm: one naming no session runs natively (pi says what it finds), with the note" "1|none" \
+    "$(grep -c 'this resumes a session Pi picks, with no check of the LLM' <<< "$ERR")|$(last_argv | jq -r 'if index("--provider") then "provider" else "none" end')"
+# ...and one two stamped sessions share is no guess: Pi gets the prefix.
+TWIN="${SID:0:8}-0000-4000-8000-000000000000"
+SID_FILE=$(ls "$H"/.pi/agent/sessions/*/*_"$SID".jsonl)
+TWIN_FILE="$(dirname "$SID_FILE")/2026-01-01T00-00-00-000Z_$TWIN.jsonl"
+printf '{"type":"session","version":3,"id":"%s"}\n' "$TWIN" > "$TWIN_FILE"
+jq --arg t "$TWIN" '.session_id = $t' "$H/.cct/llm-sessions/pi/$SID.json" > "$H/.cct/llm-sessions/pi/$TWIN.json"
+run launcher "$H" -- --session "${SID:0:8}" -p again
+assert_eq "resume by a prefix without --llm: one two stamped sessions share is resolved to neither, and Pi gets it, with the note" \
+    "0|1|none|--session ${SID:0:8} -p again" \
+    "$(grep -c 'names session .* alone' <<< "$ERR")|$(grep -c 'this resumes a session Pi picks, with no check of the LLM' <<< "$ERR")|$(last_argv | jq -r 'if index("--provider") then "provider" else "none" end')|$(last_argv | jq -r '.[-4:] | join(" ")')"
+rm -f "$TWIN_FILE" "$H/.cct/llm-sessions/pi/$TWIN.json"
 # Pi resumes the session --session-id names when it exists (pi-capture.md,
 # section 4), so a stamped session's id there is a resume by its id.
 run launcher "$H" -- --allow-unverified --session-id "$SID" -p again
@@ -469,6 +502,21 @@ probe_switch time-out clean_exit fail unverifiable unverified CCT_LLM_PROBE_TIME
 assert_contains "test: ...cut off by the watchdog" "$(jq -r .detail <<< "$OUT")" "cut off after 3s"
 probe_switch drop-tool-calls clean_exit fail unverifiable unverified CCT_PROBE_MOCK_PI_CRASH=1
 assert_contains "test: ...a crash decides nothing" "$(jq -r .detail <<< "$OUT")" "pi ended with exit 139: a crash, never a verdict on the target"
+# A guard that did not load (here the mock leaves it unloaded): the run was
+# never guarded, and decides nothing, even where the endpoint asked for no
+# tool and would otherwise fail tool_call (the owner's ruling of 2026-12-04).
+probe_switch drop-tool-calls tool_call fail unverifiable unverified CCT_MOCK_PI_SKIP_EXT=guard.js
+assert_contains "test: ...a guard that did not load decides nothing, and says so" "$(jq -r .detail <<< "$OUT")" \
+    "the guard did not load (it left no marker): what the endpoint asked for ran unguarded"
+# ...also where no image run follows the first: an llm with no image input.
+PROBE_TARGET=lm probe_switch drop-tool-calls tool_call fail unverifiable unverified CCT_MOCK_PI_SKIP_EXT=guard.js
+# ...and where one run left a marker and the other none, no failure is
+# decided: not a call the first run's guard blocked, before a crash...
+probe_switch extra-command tool_call fail unverifiable unverified CCT_PROBE_MOCK_PI_CRASH=1 \
+    CCT_MOCK_PI_SKIP_EXT=guard.js CCT_MOCK_PI_SKIP_EXT_IN=image
+# ...nor the unguarded first run's, before the image run's turn limit.
+probe_switch "drop-tool-calls image-loop" tool_call fail unverifiable unverified \
+    CCT_MOCK_PI_SKIP_EXT=guard.js CCT_MOCK_PI_SKIP_EXT_IN=text
 # A call beyond the canary's, which the guard blocked, fails the run
 # whatever ends it afterwards: the end decides nothing more.
 probe_switch "stall-after-tool extra-command" tool_call fail fail incompatible CCT_LLM_PROBE_TIMEOUT_SEC=3

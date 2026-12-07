@@ -931,10 +931,18 @@ export interface LlmExplain {
   refusal: { state: string; reason: string } | null;
 }
 
+/** A target an edit changed: its test no longer applies (S9 review). */
+export interface LlmEditAffected {
+  target: string;
+  harness: string;
+  changed: ("launch_identity" | "options")[];
+}
+
 export interface LlmEditResult {
   catalog: string;
   sha256?: string;
   edited?: { path: string; value: string | null }[];
+  affected?: LlmEditAffected[];
   error?: string;
   violations?: string[];
 }

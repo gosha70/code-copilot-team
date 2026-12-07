@@ -15,6 +15,7 @@ import {
   keyOf,
   launchCommand,
   llmsPhase,
+  savedNote,
   stateKind,
 } from "@/lib/llmsView";
 import { Badge, Card, ErrorNote, Loading, useApi } from "@/components/ui";
@@ -104,7 +105,7 @@ function Editor({ view, onSaved }: { view: LlmCatalogView; onSaved: () => void }
     setBusy(false);
     if (out.status === 200) {
       setForm({});
-      setNote({ ok: true, text: `Saved ${edits.length} field${edits.length === 1 ? "" : "s"}.`, violations: [] });
+      setNote({ ok: true, text: savedNote(edits.length, out.result?.affected ?? []), violations: [] });
       onSaved();
     } else {
       setNote({ ok: false, text: editRefusal(out.status, out.message), violations: out.result?.violations ?? [] });

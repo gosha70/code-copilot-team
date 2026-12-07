@@ -1002,6 +1002,19 @@ cctx "$EH" -- llm edit --expect "$SHA0" llms.m.model=model-three bindings.b.max_
 assert_eq "edit: only the edited lines change (one replaced, one added), the comment and the mode stay, and the new hash is said" \
     "0|1|2|1|644|$(_sha() { { command -v sha256sum >/dev/null && sha256sum || shasum -a 256; } | cut -d' ' -f1; }; _sha < "$EH/llms.toml")" \
     "$RC|$(diff "$TMP/edit-before.toml" "$EH/llms.toml" | grep -c '^<')|$(diff "$TMP/edit-before.toml" "$EH/llms.toml" | grep -c '^>')|$(grep -c '^# a comment an edit keeps$' "$EH/llms.toml")|$(stat -c %a "$EH/llms.toml" 2>/dev/null || stat -f %Lp "$EH/llms.toml")|$(jq -r .sha256 <<< "$EDIT_DONE")"
+# The edit names each target it changed (the owner's ruling of 2026-12-06 on
+# S9's review): a model is part of the launch identity, a tuning key of the
+# options, and either voids the target's test.
+assert_eq "edit: it names each target the edit changed, on its harness, and what changed" \
+    '[{"target":"m","harness":"claude-code","changed":["launch_identity","options"]}]' "$(jq -c .affected <<< "$EDIT_DONE")"
+cctx "$EH" -- llm edit llms.m.model=model-five
+assert_eq "edit: a changed model voids the target's test, says how to test it again, and that its stamped sessions refuse to resume" \
+    "0|1|1|1" "$RC|$(grep -c '^m on claude-code: its launch identity changed' <<< "$OUT")|$(grep -c 'cct llm test m --harness claude-code passes again' <<< "$OUT")|$(grep -c 'refuse to resume' <<< "$OUT")"
+cctx "$EH" -- llm edit bindings.b.max_output_tokens=9000
+assert_eq "edit: changed tuning keys void the test too, and its sessions resume with the new options" \
+    "0|1|1" "$RC|$(grep -c '^m on claude-code: its options changed' <<< "$OUT")|$(grep -c 'resume with the new options' <<< "$OUT")"
+cctx "$EH" -- llm edit providers.p.display_name=Other --json
+assert_eq "edit: a display name changes no target's launch, so none is named" "0|[]" "$RC|$(jq -c .affected <<< "$OUT")"
 cp "$EH/llms.toml" "$TMP/edit-before.toml"
 cctx "$EH" -- llm edit --expect "$SHA0" llms.m.model=model-four
 assert_eq "edit: refused when the catalog changed since the hash it was made against, and nothing is written" "3|1|same" \

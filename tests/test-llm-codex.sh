@@ -186,8 +186,8 @@ run() {
 runs() { { jq -c 'select(.argv != ["--version"])' "$ARGV_LOG" 2>/dev/null || true; } | grep -c . || true; }
 last_argv() { jq -c 'select(.argv != ["--version"]) | .argv' "$ARGV_LOG" | tail -1; }
 stamps() { ls "$1/.cct/llm-sessions/codex" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
-cx_session() { grep -l "\"model_provider\": \"cct-$2\"" $(find "$1/.codex/sessions" -name 'rollout-*.jsonl' 2>/dev/null) /dev/null 2>/dev/null \
-    | sed -nE 's/.*-([0-9a-f-]{36})\.jsonl$/\1/p' | tail -1; }   # <home> <binding>: the newest session of that provider
+cx_session() { grep -lE "\"model_provider\": \"cct-$2(-[0-9a-f-]{36})?\"" $(find "$1/.codex/sessions" -name 'rollout-*.jsonl' 2>/dev/null) /dev/null 2>/dev/null \
+    | sed -nE 's/.*-([0-9a-f-]{36})\.jsonl$/\1/p' | tail -1; }   # <home> <binding>: the newest session of that binding's provider
 
 # ── The catalog and the rule table (S6.2) ──
 echo "=== catalog, rules and plan ==="
@@ -312,19 +312,20 @@ assert_eq "launch: the stamp is written before codex runs (codex failed at once,
 
 run launcher "$H" -- --llm pm@cx --allow-unverified exec --json "say hi"
 LAUNCH_ERR="$ERR"
-assert_eq "launch: codex gets the overlay right after it, then the user's arguments" \
-    "[\"-m\",\"probe-model\",\"-c\",\"model_provider=cct-cx\",\"-c\",\"model_providers.cct-cx.name=\\\"cct cct-cx\\\"\",\"-c\",\"model_providers.cct-cx.base_url=\\\"http://127.0.0.1:$GW_PORT/$PATH_TOKEN/v1\\\"\",\"-c\",\"model_providers.cct-cx.env_key=\\\"TEST_LLM_KEY\\\"\",\"-c\",\"model_providers.cct-cx.wire_api=\\\"responses\\\"\",\"-c\",\"model_reasoning_effort=\\\"high\\\"\",\"exec\",\"--json\",\"say hi\"]" \
+LID=$(sed -nE 's/^\[codex-code\] launch ([0-9a-f-]{36}): .*/\1/p' <<< "$LAUNCH_ERR")
+LP="cct-cx-$LID"
+assert_eq "launch: codex gets the overlay right after it, its provider named after the launch, then the user's arguments" \
+    "[\"-m\",\"probe-model\",\"-c\",\"model_provider=$LP\",\"-c\",\"model_providers.$LP.name=\\\"cct $LP\\\"\",\"-c\",\"model_providers.$LP.base_url=\\\"http://127.0.0.1:$GW_PORT/$PATH_TOKEN/v1\\\"\",\"-c\",\"model_providers.$LP.env_key=\\\"TEST_LLM_KEY\\\"\",\"-c\",\"model_providers.$LP.wire_api=\\\"responses\\\"\",\"-c\",\"model_reasoning_effort=\\\"high\\\"\",\"exec\",\"--json\",\"say hi\"]" \
     "$(last_argv)"
 assert_eq "launch: the endpoint got the model and the planted credential, at the catalog's path" \
     "/$PATH_TOKEN/v1/responses|probe-model|$SECRET" \
     "$(tail -1 "$TMP/gw-base.jsonl" | jq -r '"\(.path)|\(.model)|\(.auth.authorization | sub("^Bearer "; ""))"')"
 assert_contains "launch: the notice names the target and the gate's bypass" "$LAUNCH_ERR" \
     "[codex-code] --llm pm@cx: Provider P · probe-model · http://127.0.0.1:$GW_PORT (untested, launched with --allow-unverified: never tested)"
-LID=$(sed -nE 's/^\[codex-code\] launch ([0-9a-f-]{36}): .*/\1/p' <<< "$LAUNCH_ERR")
 LSTAMP="$H/.cct/llm-sessions/codex/launch-$LID.json"
-assert_eq "launch: stamped under its launch id: attempted, no session id yet, the gate's bypass, nothing cleared" \
-    "attempted|null|$LID|codex|0.147.0|unverified true|[]|$PROJ" \
-    "$(jq -r '"\(.status)|\(.session_id)|\(.launch_id)|\(.harness)|\(.harness_version)|\(.gate.state) \(.gate.bypassed)|\(.env_clear | tojson)|\(.project)"' "$LSTAMP" 2>/dev/null)"
+assert_eq "launch: stamped under its launch id: attempted, no session id yet, the gate's bypass, nothing cleared, the provider it named, an exec launch" \
+    "attempted|null|$LID|codex|0.147.0|unverified true|[]|$PROJ|$LP|exec" \
+    "$(jq -r '"\(.status)|\(.session_id)|\(.launch_id)|\(.harness)|\(.harness_version)|\(.gate.state) \(.gate.bypassed)|\(.env_clear | tojson)|\(.project)|\(.codex_provider)|\(.codex_launch)"' "$LSTAMP" 2>/dev/null)"
 assert_eq "launch: no credential value or endpoint path in what the launcher printed or stamped" "0" \
     "$(printf '%s\n' "$LAUNCH_ERR" "$(cat "$LSTAMP")" | grep -cF -e "$SECRET" -e "$PATH_TOKEN")"
 
@@ -420,24 +421,167 @@ run cct "$AWH" PATH="$TMP/datebin:$MOCK_BIN:$PATH" -- llm sessions --harness cod
 assert_eq "sessions: ...nor an awk dialect: with an awk that has no nextfile, the session is still found" "1|0" \
     "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
 
-# Two sessions in one launch's window: neither is claimed.
+# Two sessions under one launch's provider id, as a second conversation in
+# one interactive session records: both are the launch's, each stamped (the
+# owner's ruling of 2026-12-04), and this exec launch is settled at its claim.
 AH=$(home ambiguous "$GW_PORT")
 run launcher "$AH" -- --llm pm@cx --allow-unverified exec --json "first"
 OVERLAY=$(last_argv | jq -r '.[0:14][]')
 OV=(); while IFS= read -r a; do OV+=("$a"); done <<< "$OVERLAY"
 ( cd "$PROJ" && env HOME="$AH" CODEX_HOME="$AH/.codex" PATH="$MOCK_BIN:$PATH" TEST_LLM_KEY="$SECRET" codex "${OV[@]}" exec --json "second" < /dev/null > /dev/null 2>&1 )
 run cct "$AH" -- llm sessions --harness codex --json
-AMB="$OUT"
-assert_eq "ambiguous: a launch two sessions fit claims neither, and is listed as ambiguous" "0|1|true" \
-    "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)|\(.unmatched_launches[0].ambiguous)"' <<< "$AMB")"
-run cct "$AH" -- llm sessions --harness codex
-assert_contains "ambiguous: ...the text says none is claimed, and how to go on" "$OUT" "more than one Codex session fits it, so none is claimed"
+assert_eq "matching: two sessions under one launch's provider id are both the launch's, each stamped, and the exec launch is settled" \
+    "2|0|pm@cx pm@cx|0" \
+    "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)|\([.sessions[].target] | join(" "))"' <<< "$OUT")|$(ls "$AH/.cct/llm-sessions/codex/"launch-*.json 2>/dev/null | grep -c .)"
 OH=$(home other-project "$GW_PORT")
 run launcher "$OH" -- --llm pm@cx --allow-unverified exec --json "elsewhere"
 ( mkdir -p "$TMP/proj2" && cd "$TMP/proj2" && env HOME="$OH" CODEX_HOME="$OH/.codex" PATH="$MOCK_BIN:$PATH" TEST_LLM_KEY="$SECRET" \
     codex "${OV[@]}" exec --json "another project" < /dev/null > /dev/null 2>&1 )
 run cct "$OH" -- llm sessions --harness codex --json
 assert_eq "matching: a session of another project never fits a launch" "1|0" "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")"
+# An interactive launch stays open: its first conversation is claimed, and
+# so is one started later in the same session, each with its own fork link,
+# read from the session's own record (the owner's ruling of 2026-12-04).
+# This one is a fork: its first session names the source, a later
+# conversation none.
+IH=$(home interactive "$GW_PORT")
+run launcher "$IH" -- --llm pm@cx --allow-unverified exec --json "interactive"
+IHD="$IH/.cct/llm-sessions/codex"
+IH_STAMP=$(cat "$(ls "$IHD"/launch-*.json | head -1)")
+rm -f "$IHD"/launch-*.json
+find "$IH/.codex/sessions" -name 'rollout-*.jsonl' -exec rm -f {} +
+mkdir -p "$IH/.codex/sessions/2026/11/30"
+IL="50000000-0000-4000-8000-000000000001"; IP="cct-cx-$IL"; ISRC="60000000-0000-4000-8000-000000000001"
+jq -c --arg l "$IL" --arg p "$IP" --arg s "$ISRC" \
+    '.launch_id = $l | .created_at = "2026-11-30T12:00:10Z" | .codex_provider = $p | .codex_launch = "interactive" | .forked_from = $s' \
+    <<< "$IH_STAMP" > "$IHD/launch-$IL.json"
+ih_session() {  # <session id> <second> [<forked from>]: a session recorded under the launch's provider id
+    jq -nc --arg id "$1" --arg ts "2026-11-30T12:00:$2.000Z" --arg cwd "$PROJ" --arg p "$IP" --arg f "${3:-}" \
+        '{timestamp: $ts, type: "session_meta",
+          payload: ({id: $id, timestamp: $ts, cwd: $cwd, model_provider: $p} + (if $f == "" then {} else {forked_from_id: $f} end))}' \
+        > "$IH/.codex/sessions/2026/11/30/rollout-2026-11-30T12-00-$2-$1.jsonl"
+}
+ih_session 70000000-0000-4000-8000-000000000001 20 "$ISRC"
+run cct "$IH" -- llm sessions --harness codex --json
+assert_eq "interactive: its first conversation is claimed, and the launch stays open, not listed as unmatched" "1|0|open" \
+    "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")|$([[ -f "$IHD/launch-$IL.json" ]] && echo open || echo gone)"
+ih_session 70000000-0000-4000-8000-000000000002 40
+run cct "$IH" -- llm sessions --harness codex --json
+assert_eq "interactive: a later conversation in the same session is claimed too, each with its own fork link" \
+    "2|0|$ISRC|null" \
+    "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)"' <<< "$OUT")|$(jq -r '.forked_from // "null"' "$IHD/70000000-0000-4000-8000-000000000001.json" 2>/dev/null)|$(jq -r '.forked_from // "null"' "$IHD/70000000-0000-4000-8000-000000000002.json" 2>/dev/null)"
+# A launch stamped before, matched by time, that two sessions fit claims
+# neither, and is listed as ambiguous.
+LG=$(home legacy-ambiguous "$GW_PORT")
+run launcher "$LG" -- --llm pm@cx --allow-unverified exec --json "legacy"
+LGD="$LG/.cct/llm-sessions/codex"
+LG_STAMP=$(jq -c 'del(.codex_provider, .codex_launch)' "$(ls "$LGD"/launch-*.json | head -1)")
+rm -f "$LGD"/launch-*.json
+find "$LG/.codex/sessions" -name 'rollout-*.jsonl' -exec rm -f {} +
+mkdir -p "$LG/.codex/sessions/2026/11/30"
+jq -c '.launch_id = "80000000-0000-4000-8000-000000000001" | .created_at = "2026-11-30T12:00:10Z"' \
+    <<< "$LG_STAMP" > "$LGD/launch-80000000-0000-4000-8000-000000000001.json"
+for s in 1 2; do
+    jq -nc --arg id "90000000-0000-4000-8000-00000000000$s" --arg ts "2026-11-30T12:00:2$s.000Z" --arg cwd "$PROJ" \
+        '{timestamp: $ts, type: "session_meta", payload: {id: $id, timestamp: $ts, cwd: $cwd, model_provider: "cct-cx"}}' \
+        > "$LG/.codex/sessions/2026/11/30/rollout-2026-11-30T12-00-2$s-90000000-0000-4000-8000-00000000000$s.jsonl"
+done
+run cct "$LG" -- llm sessions --harness codex --json
+AMB="$OUT"
+assert_eq "ambiguous: a launch stamped before that two sessions fit by time claims neither, and is listed as ambiguous" "0|1|true" \
+    "$(jq -r '"\(.sessions | length)|\(.unmatched_launches | length)|\(.unmatched_launches[0].ambiguous)"' <<< "$AMB")"
+run cct "$LG" -- llm sessions --harness codex
+assert_contains "ambiguous: ...the text says none is claimed, and how to go on" "$OUT" "more than one Codex session fits it, so none is claimed"
+# A session recorded under a catalog target's provider that has no stamp
+# (here its launch's stamp is gone). Without --llm Codex would resume it on
+# its own default provider (the S6 capture, section 5), so the resume is
+# refused before Codex runs, and a fork onto its target is the way on (the
+# owner's ruling of 2026-12-03); a cct- id no catalog binding has is
+# refused with the plain resume for a provider of the user's own as well
+# (the owner's ruling of 2026-12-04). A codex that records its arguments
+# shows whether it ran; a session Codex started on its own provider still
+# resumes.
+mkdir -p "$TMP/noop-bin"
+printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.147.0"; exit 0; fi\necho "$*" > "%s/noop-argv"\nexit 0\n' "$TMP" > "$TMP/noop-bin/codex"
+chmod +x "$TMP/noop-bin/codex"
+lg_session() {  # <session id> <provider>: a session in LG's project, with no stamp
+    jq -nc --arg id "$1" --arg cwd "$PROJ" --arg p "$2" \
+        '{timestamp: "2026-11-30T12:00:50.000Z", type: "session_meta", payload: {id: $id, timestamp: "2026-11-30T12:00:50.000Z", cwd: $cwd, model_provider: $p}}' \
+        > "$LG/.codex/sessions/2026/11/30/rollout-2026-11-30T12-00-50-$1.jsonl"
+}
+UNST_SID="a1000000-0000-4000-8000-000000000001"
+lg_session "$UNST_SID" "cct-cx-a0000000-0000-4000-8000-000000000001"
+rm -f "$TMP/noop-argv"
+run launcher "$LG" PATH="$TMP/noop-bin:$OTHER_PATH" -- exec resume "$UNST_SID" again
+assert_eq "plain resume: a session started on a catalog target with no stamp is refused before codex runs, naming its provider and the fork onto its target" \
+    "3|1|1|not run" \
+    "$RC|$(grep -c "it was started on cct-cx-a0000000-0000-4000-8000-000000000001, a catalog target's provider, and has no stamp" <<< "$ERR")|$(grep -cF "codex-code --llm pm@cx fork $UNST_SID" <<< "$ERR")|$([[ -e "$TMP/noop-argv" ]] && echo ran || echo 'not run')"
+run launcher "$LG" PATH="$TMP/noop-bin:$OTHER_PATH" -- --llm pm@cx --allow-unverified exec resume "$UNST_SID" again
+assert_eq "resume with --llm of that session: refused, its launch not matched, the fork its way on" "3|1|1" \
+    "$RC|$(grep -c "was started on cct-cx-a0000000-0000-4000-8000-000000000001, a catalog target's provider, but its launch is not matched" <<< "$ERR")|$(grep -cF "Fork it onto pm@cx: fork $UNST_SID --llm pm@cx" <<< "$ERR")"
+OWN_SID="a2000000-0000-4000-8000-000000000001"
+lg_session "$OWN_SID" "cct-mine"
+run launcher "$LG" PATH="$TMP/noop-bin:$OTHER_PATH" -- exec resume "$OWN_SID" again
+assert_eq "plain resume: a cct- id no catalog binding has is refused too, naming the plain codex resume for a provider of the user's own" \
+    "3|1|1|not run" \
+    "$RC|$(grep -c "it was started on cct-mine, a provider id codex-code keeps for catalog targets" <<< "$ERR")|$(grep -cF "If cct-mine is a provider of your own, resume it with plain codex: codex resume $OWN_SID" <<< "$ERR")|$([[ -e "$TMP/noop-argv" ]] && echo ran || echo 'not run')"
+NAT_SID="40000000-0000-4000-8000-000000000001"
+lg_session "$NAT_SID" "openai"
+run launcher "$LG" PATH="$TMP/noop-bin:$OTHER_PATH" -- exec resume "$NAT_SID" again
+assert_eq "plain resume: a session Codex started on its own provider still resumes natively" "0|exec resume $NAT_SID again" \
+    "$RC|$(cat "$TMP/noop-argv" 2>/dev/null)"
+# Older launches, stamped before a launch named its own provider, are
+# matched by time. In sequence (#560's review, at ee52d51): six launches a
+# few seconds apart, each session starting in the second its launch was
+# stamped, as Codex starts one at once. A window that took in the next
+# stamp's second gave each session two launches, and none was claimed. One
+# real launch gives the stamp; its copies, without the provider it named,
+# carry the review's six times.
+SQ=$(home sequence "$GW_PORT")
+run launcher "$SQ" -- --llm pm@cx --allow-unverified exec --json "sequence"
+SQD="$SQ/.cct/llm-sessions/codex"
+SQ_STAMP=$(jq -c 'del(.codex_provider)' "$(ls "$SQD"/launch-*.json | head -1)")
+rm -f "$SQD"/launch-*.json
+find "$SQ/.codex/sessions" -name 'rollout-*.jsonl' -exec rm -f {} +
+mkdir -p "$SQ/.codex/sessions/2026/11/30"
+i=0
+for t in "21 21.300" "24 24.900" "28 28.500" "31 32.100" "35 35.900" "39 39.500"; do
+    i=$((i + 1)); read -r st ss <<< "$t"
+    jq -c --arg l "10000000-0000-4000-8000-00000000000$i" --arg c "2026-11-30T12:00:${st}Z" \
+        '.launch_id = $l | .created_at = $c' <<< "$SQ_STAMP" > "$SQD/launch-10000000-0000-4000-8000-00000000000$i.json"
+    jq -nc --arg id "00000000-0000-4000-8000-00000000000$i" --arg ts "2026-11-30T12:00:${ss}Z" --arg cwd "$PROJ" \
+        '{timestamp: $ts, type: "session_meta", payload: {id: $id, timestamp: $ts, cwd: $cwd, model_provider: "cct-cx"}}' \
+        > "$SQ/.codex/sessions/2026/11/30/rollout-2026-11-30T12-00-$st-00000000-0000-4000-8000-00000000000$i.jsonl"
+done
+run cct "$SQ" -- llm sessions --harness codex --json
+assert_eq "matching: older launches in sequence each claim their own session by time, one starting in the next launch's second being that launch's" \
+    "21=1 24=2 28=3 31=4 35=5 39=6|0" \
+    "$(jq -r '"\([.sessions[] | "\(.created_at[17:19])=\(.session_id[-1:])"] | sort | join(" "))|\(.unmatched_launches | length)"' <<< "$OUT")"
+# Late starts (the review of 62a29c4): an interactive session's file is
+# written at its first message, so launches at :10 and :20 can find their
+# sessions starting at :30 and :25, the first launch's last. Each launch
+# named its own provider, and claims the session recorded under it.
+LT=$(home late "$GW_PORT")
+run launcher "$LT" -- --llm pm@cx --allow-unverified exec --json "late"
+LTD="$LT/.cct/llm-sessions/codex"
+LT_STAMP=$(cat "$(ls "$LTD"/launch-*.json | head -1)")
+rm -f "$LTD"/launch-*.json
+find "$LT/.codex/sessions" -name 'rollout-*.jsonl' -exec rm -f {} +
+mkdir -p "$LT/.codex/sessions/2026/11/30"
+i=0
+for t in "10 30.000" "20 25.000"; do
+    i=$((i + 1)); read -r st ss <<< "$t"
+    l="20000000-0000-4000-8000-00000000000$i"
+    jq -c --arg l "$l" --arg c "2026-11-30T12:00:${st}Z" --arg p "cct-cx-$l" \
+        '.launch_id = $l | .created_at = $c | .codex_provider = $p' <<< "$LT_STAMP" > "$LTD/launch-$l.json"
+    jq -nc --arg id "30000000-0000-4000-8000-00000000000$i" --arg ts "2026-11-30T12:00:${ss}Z" --arg cwd "$PROJ" --arg p "cct-cx-$l" \
+        '{timestamp: $ts, type: "session_meta", payload: {id: $id, timestamp: $ts, cwd: $cwd, model_provider: $p}}' \
+        > "$LT/.codex/sessions/2026/11/30/rollout-2026-11-30T12-00-${ss%%.*}-30000000-0000-4000-8000-00000000000$i.jsonl"
+done
+run cct "$LT" -- llm sessions --harness codex --json
+assert_eq "matching: launches that named their own providers each claim the session recorded under theirs, whenever it started" \
+    "10=1 20=2|0" \
+    "$(jq -r '"\([.sessions[] | "\(.created_at[17:19])=\(.session_id[-1:])"] | sort | join(" "))|\(.unmatched_launches | length)"' <<< "$OUT")"
 
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="

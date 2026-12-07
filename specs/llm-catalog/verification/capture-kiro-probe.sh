@@ -10,8 +10,9 @@
 # service under the owner's own login (two: one per run). It runs only
 # when asked to, with --use-my-login. The catalog, the test records and the
 # probe's scratch directories are a throwaway CCT_HOME's and TMPDIR's; only
-# kiro-cli reads the real HOME, for its login. The sessions the runs start
-# stay in Kiro's own session list, for the probe's scratch directories.
+# kiro-cli reads the real HOME, for its login. Each test deletes the session
+# Kiro saved for its scratch directory (the review of PR 577), and the
+# record counts the sessions Kiro still keeps for those directories.
 #
 # Usage: capture-kiro-probe.sh --use-my-login [record.md]   (default: kiro-probe-capture.md beside it)
 # Needs: kiro-cli (logged in), jq.
@@ -78,11 +79,27 @@ run_case() {  # <name> <target>: one `cct llm test`; prints the case's record li
     || echo "| $name | $target | $(cat "$d/rc") | - | - | no JSON: $(head -c 200 "$d/err.txt" | tr '\n' ' ') |"
 }
 
+left_sessions() {  # the sessions Kiro keeps whose directory is under the work directory
+  local n=0 f
+  for f in "$HOME/.kiro/sessions/cli/"*.json; do
+    [[ -f "$f" ]] || continue
+    jq -e --arg w "$W/" --arg p "$WP/" '(.cwd // "" | tostring) as $c | ($c | startswith($w)) or ($c | startswith($p))' \
+      "$f" >/dev/null 2>&1 && n=$((n + 1))
+  done
+  for f in "$HOME/.kiro/sessions/"*/sess_*/session.json; do
+    [[ -f "$f" ]] || continue
+    jq -e --arg w "$W/" --arg p "$WP/" '((.workspacePaths // [])[0] // "" | tostring) as $c | ($c | startswith($w)) or ($c | startswith($p))' \
+      "$f" >/dev/null 2>&1 && n=$((n + 1))
+  done
+  echo "$n"
+}
+
 scrubbed() {  # <file>: its text, with the work directory and home abbreviated
   sed -e "s#$WP#<work>#g" -e "s#$W#<work>#g" -e "s#$HOME#~#g" "$1"
 }
 
-LINES="$(run_case base "kh@kh-kiro")"$'\n'"$(run_case unknown-model "kx@kx-kiro")"
+LINES="$(run_case base "kh@kh-kiro")"; LEFT_BASE=$(left_sessions)
+LINES="$LINES"$'\n'"$(run_case unknown-model "kx@kx-kiro")"; LEFT_BOTH=$(left_sessions)
 
 {
   echo "# Capture — \`cct llm test --harness kiro\` on the real Kiro CLI (#400, S8)"
@@ -92,6 +109,8 @@ LINES="$(run_case base "kh@kh-kiro")"$'\n'"$(run_case unknown-model "kx@kx-kiro"
   echo "| Case | Target | Exit | Outcome | State | Capabilities checked (the rest not_applicable) |"
   echo "|---|---|---|---|---|---|"
   printf '%s\n' "$LINES"
+  echo
+  echo "Sessions Kiro keeps for the tests' scratch directories: $LEFT_BASE after \`base\`, $LEFT_BOTH after both."
   echo
   for n in base unknown-model; do
     echo "## $n"

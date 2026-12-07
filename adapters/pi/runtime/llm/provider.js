@@ -20,14 +20,28 @@
 // it declares none (docs/models.md); a registered one gets no default, and
 // went out with no max_tokens at all, which Anthropic's API refuses (the S7
 // capture). So Pi's own defaults stand in for what the catalog leaves out.
+//
+// The target is also recorded for the process, under CATALOG_PROVIDER_KEY,
+// so that CCT's child sessions (agents/child-session.ts) run a subagent of an
+// --llm session on the same target (the owner's ruling of 2026-12-04): the
+// JSON above, the provider id and model, the credential's variable name,
+// and this file's path. Names and a URL, never a secret.
+import { fileURLToPath } from "node:url";
+
 const PI_DEFAULT_MAX_TOKENS = 16384;
 const PI_DEFAULT_CONTEXT_WINDOW = 128000;
+export const CATALOG_PROVIDER_KEY = Symbol.for("cct.pi.catalogProvider");
 
 export default function (pi) {
   const raw = process.env.CCT_PI_PROVIDER;
   if (!raw) return;
   delete process.env.CCT_PI_PROVIDER;
   const p = JSON.parse(raw);
+  globalThis[CATALOG_PROVIDER_KEY] = Object.freeze({
+    json: raw, id: p.id, model: p.model,
+    keyEnv: typeof p.apiKey === "string" && p.apiKey.startsWith("$") ? p.apiKey.slice(1) : null,
+    extension: fileURLToPath(import.meta.url),
+  });
   const model = { id: p.model, name: p.model, reasoning: Boolean(p.reasoning), input: p.input || ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: p.contextWindow || PI_DEFAULT_CONTEXT_WINDOW, maxTokens: p.maxTokens || PI_DEFAULT_MAX_TOKENS };

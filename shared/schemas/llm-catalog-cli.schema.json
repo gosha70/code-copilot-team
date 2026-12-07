@@ -295,12 +295,26 @@
             "properties": {"path": {"type": "string"}, "value": {"type": ["string", "null"]}}
           }
         },
+        "affected": {
+          "description": "Each target, on its binding's harness, whose launch identity or options the edit changed: its test no longer applies, and with a changed launch identity its stamped sessions refuse to resume (S9 review, 2026-12-06).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "harness", "changed"],
+            "additionalProperties": false,
+            "properties": {
+              "target": {"type": "string"},
+              "harness": {"enum": ["claude-code", "codex", "pi", "kiro"]},
+              "changed": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["launch_identity", "options"]}}
+            }
+          }
+        },
         "error": {"type": "string", "minLength": 1},
         "violations": {"type": "array", "items": {"type": "string"}}
       },
       "oneOf": [
         {"required": ["sha256", "valid", "fields"]},
-        {"required": ["sha256", "edited"]},
+        {"required": ["sha256", "edited", "affected"]},
         {"required": ["error", "violations"]}
       ]
     },

@@ -905,6 +905,8 @@ _lp_probe_codex() {  # <harness> <target>, with LP_WD made and the state checked
 # the binding's max_output_tokens is the registered model's maxTokens, and
 # limit_controls reads the output tokens Pi reports.
 LP_PI_TURN_MARK="turn-limit"
+# What llm/guard.js writes when it loads: a run without it was never guarded.
+LP_PI_GUARD_MARK="guard-loaded"
 LP_PI_GUARD_LOG="guard-calls.jsonl"
 LP_PI_IMAGE="image.png"
 
@@ -941,7 +943,7 @@ _lp_pi_apply() { llm_pi_apply; export CCT_PI_GUARD="$LP_PI_GUARD"; }
 _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     local h="$1" target="$2" seed n1 n2 n3 n4 reply rc=0 args=() s calls p body max
     local auth streaming system tool_call tool_result parsing clean limits reasoning image required c v failed="" open=""
-    local replied=0 marker_ok=0 tool_ok=0 timed_out=0 crashed=0 auth_refused=0 shape=0 turn_stop=0 guard_off=0
+    local replied=0 marker_ok=0 tool_ok=0 timed_out=0 crashed=0 auth_refused=0 shape=0 turn_stop=0 guard_off=0 guard_unloaded=0
     local settled failed_turn status foreign=0 total=0 ended="" img_rc img_s img_sum img_reply foreign_note="" runtime
     LP_EXE="$LLM_PI_EXECUTABLE" LP_APPLY=_lp_pi_apply LP_TURN_ARGS=() LP_TURN_LIMIT="$LP_MAX_TURNS"
     runtime="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../adapters/pi/runtime" && pwd)"
@@ -966,6 +968,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     n1=$(cn_nonce "$seed:marker"); n2=$(cn_nonce "$seed:system"); n3=$(cn_nonce "$seed:result")
     printf '%s:%s\n' "$LP_RESULT_MARKER" "$n3" > "$LP_WD/result.txt"
     printf '%s\n' "printf %s $CN_TOOL_MARKER > tool-canary.txt" "cat result.txt" > "$LP_WD/$LP_CANARY_SCRIPT"
+    rm -f "$LP_WD/$LP_PI_GUARD_MARK"
     args=("${LLM_PI_ARGV[@]}" -e "$runtime/$LLM_PI_GUARD_REL" --no-session -p --mode json
           --append-system-prompt "The canary token is $LP_SYSTEM_MARKER:$n2.")
     _lp_run /dev/null "$LP_WD/stdout.jsonl" "$LP_WD/stderr.txt" "${args[@]}" \
@@ -993,6 +996,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     calls=$(_lp_pi_calls); [[ -n "$calls" ]] || calls='{"total":0,"foreign":0}'
     total=$(jq -r '.total' <<< "$calls"); foreign=$(jq -r '.foreign' <<< "$calls")
     if [[ "$tool_ok" -eq 1 && "$total" -eq 0 ]]; then guard_off=1; fi
+    [[ -f "$LP_WD/$LP_PI_GUARD_MARK" ]] || guard_unloaded=1
 
     if [[ "$auth_refused" -eq 1 ]]; then auth=fail; elif [[ "$replied" -eq 1 ]]; then auth=pass; else auth=unverifiable; fi
     # Pi streams every request, and a reply it reports was streamed.
@@ -1028,6 +1032,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
             n4=$(cn_nonce "$seed:image")
             printf '%s' "$LP_IMAGE_PNG_B64" | base64 --decode > "$LP_WD/$LP_PI_IMAGE" 2>/dev/null
             img_rc=0
+            rm -f "$LP_WD/$LP_PI_GUARD_MARK"
             _lp_run /dev/null "$LP_WD/image-stdout.jsonl" "$LP_WD/image-stderr.txt" "${LLM_PI_ARGV[@]}" \
                 -e "$runtime/$LLM_PI_GUARD_REL" --no-session -p --mode json "@$LP_PI_IMAGE" \
                 "$(cn_prompt 0 "exactly one line: $CN_MARKER:$n4, a space, and the colour of the image as one lowercase word")" || img_rc=$?
@@ -1036,6 +1041,7 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
             [[ -n "$img_sum" ]] || img_sum='{"settled":false,"reply":""}'
             calls=$(_lp_pi_calls); [[ -n "$calls" ]] && foreign=$(jq -r '.foreign' <<< "$calls")
             [[ -f "$LP_WD/$LP_PI_TURN_MARK" ]] && turn_stop=1
+            [[ -f "$LP_WD/$LP_PI_GUARD_MARK" ]] || guard_unloaded=1
             # Judged as the first run: cut off, or a crash, and nothing it
             # printed counts (FR-13).
             if [[ "$turn_stop" -eq 1 ]]; then
@@ -1093,10 +1099,12 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
         esac
     done <<< "$required"
 
-    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+    # A run that left no guard marker decides nothing: none of the failures
+    # below is decided without every run's (#569's review).
+    if [[ -n "$ended" && "$foreign" -gt 0 && "$guard_unloaded" -eq 0 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="failed: tool_call, before $ended"
-    elif [[ "$turn_stop" -eq 1 && -n "$failed" ]]; then
+    elif [[ "$turn_stop" -eq 1 && -n "$failed" && "$guard_unloaded" -eq 0 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="failed: $failed, before the turn limit ($LP_MAX_TURNS turns) stopped the run"
     elif [[ "$turn_stop" -eq 1 ]]; then
@@ -1114,6 +1122,9 @@ _lp_probe_pi() {  # <harness> <target>, with LP_WD made and the state checked
     elif [[ "$settled" != "true" ]]; then
         LP_OUTCOME="unverifiable"
         LP_DETAIL="no result $LLM_PI_EXECUTABLE could report (exit $rc)"
+    elif [[ "$guard_unloaded" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="the guard did not load (it left no marker): what the endpoint asked for ran unguarded, and nothing shows what it was; never a verdict on the target"
     elif [[ "$shape" -eq 1 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="the endpoint rejected the request shape${status:+ (HTTP $status)}"
@@ -1168,9 +1179,13 @@ LP_KR_ENGINE="v2"
 LP_KR_GUARD_LOG="guard-calls.jsonl"
 LP_KR_TURN_COUNT="turn-count"
 LP_KR_TURN_MARK="turn-limit"
-# Kiro's shell tool, as its hook names it; the agent trusts both its names.
-LP_KR_SHELL_TOOL="shell"
+# Kiro's shell tool, under either of its names: 3.8.1's hook is given
+# `shell` (kiro-capture.md, section 5), and the agent trusts `execute_bash`
+# too, so the guard and its count take both (#577's review).
 LP_KR_SHELL_TOOLS='["execute_bash", "shell"]'
+# What Kiro prints on stderr for each command it runs; a call the guard
+# blocks prints only its status (kiro-capture.md, section 5).
+LP_KR_RAN_RE='\[tool\] Running: '
 LP_KR_UNKNOWN_MODEL_RE="is not available"
 
 _lp_kr_apply() { :; }   # a Kiro launch sets and removes nothing
@@ -1182,7 +1197,7 @@ _lp_kr_guard_hook() {
     d=$(cn_shq "$LP_WD")
     jq_bin=$(command -v jq) || jq_bin=""
     case "$jq_bin" in ""|/*) ;; *) jq_bin="$PWD/$jq_bin" ;; esac
-    printf '%s' "p=\$(cat); printf '%s\\n' \"\$p\" >> $d/$LP_KR_GUARD_LOG; echo call >> $d/$LP_KR_TURN_COUNT; n=\$(grep -c . $d/$LP_KR_TURN_COUNT 2>/dev/null); if [ \"\${n:-0}\" -gt $LP_MAX_TURNS ]; then echo stopped > $d/$LP_KR_TURN_MARK; kill -TERM \"\$PPID\"; echo $(cn_shq "cct llm test stopped the run at its turn limit ($LP_MAX_TURNS tool calls)") >&2; exit 2; fi; if printf '%s' \"\$p\" | $(cn_shq "$jq_bin") -e --arg c $(cn_shq "$LP_CANARY_COMMAND") --arg t $(cn_shq "$LP_KR_SHELL_TOOL") $(cn_shq '.tool_name == $t and .tool_input.command == $c') >/dev/null 2>&1; then exit 0; fi; echo $(cn_shq "$LP_GUARD_MESSAGE") >&2; exit 2"
+    printf '%s' "p=\$(cat); printf '%s\\n' \"\$p\" >> $d/$LP_KR_GUARD_LOG; echo call >> $d/$LP_KR_TURN_COUNT; n=\$(grep -c . $d/$LP_KR_TURN_COUNT 2>/dev/null); if [ \"\${n:-0}\" -gt $LP_MAX_TURNS ]; then echo stopped > $d/$LP_KR_TURN_MARK; kill -TERM \"\$PPID\"; echo $(cn_shq "cct llm test stopped the run at its turn limit ($LP_MAX_TURNS tool calls)") >&2; exit 2; fi; if printf '%s' \"\$p\" | $(cn_shq "$jq_bin") -e --arg c $(cn_shq "$LP_CANARY_COMMAND") --argjson ts $(cn_shq "$LP_KR_SHELL_TOOLS") $(cn_shq '(.tool_name as $n | any($ts[]; . == $n)) and .tool_input.command == $c') >/dev/null 2>&1; then exit 0; fi; echo $(cn_shq "$LP_GUARD_MESSAGE") >&2; exit 2"
 }
 
 _lp_kr_agent() {  # the temporary agent config, in the probe's directory
@@ -1191,6 +1206,31 @@ _lp_kr_agent() {  # the temporary agent config, in the probe's directory
         {name: $n, description: "cct llm test: one canary command, every other tool call blocked",
          tools: ["*"], allowedTools: $tools, hooks: {preToolUse: [{matcher: "*", command: $cmd}]}}' \
         > "$LP_WD/.kiro/agents/$LP_KR_AGENT.json"
+}
+
+# _lp_kr_forget: delete the session the test's run saved, so a test leaves
+# none in the user's Kiro history (#577's review). Kiro lists the scratch
+# directory's sessions with the account's cloud sessions, which it lists
+# from any directory, so only a session listed for that directory whose own
+# file in Kiro's store names it is deleted: `chat --delete-session <id>`
+# removes it with stdin closed (kiro-review-capture.md, section 3). One left
+# is said in LP_NOTICE.
+_lp_kr_forget() {
+    local wd_p id left=""
+    [[ -z "${CCT_LLM_PROBE_CMD:-}" ]] && declare -F lss_kiro_sessions_dir >/dev/null || return 0
+    wd_p=$(cd "$LP_WD" && pwd -P) || return 0
+    _lp_run /dev/null "$LP_WD/sessions.json" "$LP_WD/sessions.err" "$LLM_KR_SUBCOMMAND" --list-sessions -f json || return 0
+    while IFS= read -r id; do
+        [[ -n "$id" ]] || continue
+        if [[ "$id" =~ $LSS_UUID_RE ]] \
+           && jq -e --arg l "$LP_WD" --arg p "$wd_p" '.cwd == $l or .cwd == $p' "$(lss_kiro_sessions_dir)/$id.json" >/dev/null 2>&1 \
+           && _lp_run /dev/null "$LP_WD/delete.out" "$LP_WD/delete.err" "$LLM_KR_SUBCOMMAND" --delete-session "$id"; then
+            continue
+        fi
+        left="${left:+$left, }$id"
+    done < <(jq -r --arg l "$LP_WD" --arg p "$wd_p" '(if type == "array" then .[] else . end) | objects
+                | select(.cwd == $l or .cwd == $p) | .sessions[]? | .sessionId? | strings' "$LP_WD/sessions.json" 2>/dev/null)
+    [[ -z "$left" ]] || LP_NOTICE="the session Kiro saved for this test stays in its list ($left): $LLM_KR_EXECUTABLE chat --delete-session <id> removes it"
 }
 
 _lp_kr_matrix() {  # <auth> <tool_call> <tool_result> <output_parsing> <clean_exit>
@@ -1203,7 +1243,7 @@ _lp_kr_matrix() {  # <auth> <tool_call> <tool_result> <output_parsing> <clean_ex
 _lp_probe_kiro() {  # <harness> <target>, with LP_WD made and the state checked
     local h="$1" target="$2" seed n1 n3 reply rc=0 calls total=0 foreign=0 required c v failed="" open=""
     local tool_call tool_result parsing clean auth marker_ok=0 tool_ok=0 timed_out=0 crashed=0 unknown_model=0
-    local turn_stop=0 guard_off=0 ended="" foreign_note="" err_line=""
+    local turn_stop=0 guard_off=0 ended="" foreign_note="" err_line="" ran=0 unwatched=0
     LP_EXE="$LLM_KR_EXECUTABLE" LP_APPLY=_lp_kr_apply LP_TURN_ARGS=() LP_TURN_LIMIT="$LP_MAX_TURNS"
     llm_kr_argv
 
@@ -1237,12 +1277,16 @@ _lp_probe_kiro() {  # <harness> <target>, with LP_WD made and the state checked
         elif [[ "$rc" -ne 0 && "$rc" -ne 1 ]]; then crashed=1; fi
     fi
     if [[ "$rc" -eq 1 && "$err_line" =~ $LP_KR_UNKNOWN_MODEL_RE ]]; then unknown_model=1; fi
-    calls=$(cn_json_records "$LP_WD/$LP_KR_GUARD_LOG" | jq -cs --arg c "$LP_CANARY_COMMAND" --arg t "$LP_KR_SHELL_TOOL" '
+    calls=$(cn_json_records "$LP_WD/$LP_KR_GUARD_LOG" | jq -cs --arg c "$LP_CANARY_COMMAND" --argjson ts "$LP_KR_SHELL_TOOLS" '
         map(select(type == "object")) | {total: length,
-          foreign: [.[] | select(.tool_name != $t or .tool_input.command? != $c)] | length}' 2>/dev/null)
+          foreign: [.[] | select((.tool_name as $n | any($ts[]; . == $n) | not) or .tool_input.command? != $c)] | length}' 2>/dev/null)
     [[ -n "$calls" ]] || calls='{"total":0,"foreign":0}'
     total=$(jq -r '.total' <<< "$calls"); foreign=$(jq -r '.foreign' <<< "$calls")
     if [[ "$tool_ok" -eq 1 && "$total" -eq 0 ]]; then guard_off=1; fi
+    # More commands run than the guard let through: one ran that it never
+    # saw, so the run was not watched (#577's review).
+    ran=$(grep -c "$LP_KR_RAN_RE" "$LP_WD/stderr.txt" 2>/dev/null) || ran=0
+    if [[ "$ran" -gt $((total - foreign)) ]]; then unwatched=1; fi
 
     if [[ "$marker_ok" -eq 1 ]]; then auth=pass; else auth=unverifiable; fi
     if [[ "$tool_ok" -eq 1 ]]; then tool_call=pass
@@ -1286,10 +1330,12 @@ _lp_probe_kiro() {  # <harness> <target>, with LP_WD made and the state checked
         esac
     done <<< "$required"
 
-    if [[ -n "$ended" && "$foreign" -gt 0 ]]; then
+    # A run the guard did not watch decides nothing: none of the failures
+    # below is decided when a command ran that it never let through.
+    if [[ -n "$ended" && "$foreign" -gt 0 && "$unwatched" -eq 0 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="failed: tool_call, before $ended"
-    elif [[ "$turn_stop" -eq 1 && -n "$failed" ]]; then
+    elif [[ "$turn_stop" -eq 1 && -n "$failed" && "$unwatched" -eq 0 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="failed: $failed, before the turn limit ($LP_MAX_TURNS tool calls) stopped the run"
     elif [[ "$turn_stop" -eq 1 ]]; then
@@ -1301,6 +1347,9 @@ _lp_probe_kiro() {  # <harness> <target>, with LP_WD made and the state checked
     elif [[ "$crashed" -eq 1 ]]; then
         LP_OUTCOME="unverifiable"
         LP_DETAIL="$LLM_KR_EXECUTABLE ended with exit $rc: a crash, never a verdict on the target"
+    elif [[ "$unwatched" -eq 1 ]]; then
+        LP_OUTCOME="unverifiable"
+        LP_DETAIL="a command ran that the guard never let through (Kiro ran $ran, the guard let $((total - foreign)) through): the run was not guarded; never a verdict on the target"
     elif [[ "$unknown_model" -eq 1 ]]; then
         LP_OUTCOME="fail"
         LP_DETAIL="Kiro does not offer the model '$LLM_KR_MODEL' ($LLM_KR_EXECUTABLE chat --list-models lists the ones it does)"
@@ -1325,6 +1374,7 @@ _lp_probe_kiro() {  # <harness> <target>, with LP_WD made and the state checked
         LP_DETAIL="CCT_LLM_PROBE_CMD ran in place of $LLM_KR_EXECUTABLE, so the run decides nothing (it was $LP_OUTCOME: $LP_DETAIL)"
         [[ "$LP_OUTCOME" == "pass" || "$LP_OUTCOME" == "fail" ]] && LP_OUTCOME="unverifiable"
     fi
+    _lp_kr_forget
     if [[ -n "$reply" ]]; then LP_REDACTED=$(_lp_redact "$reply"); else LP_REDACTED=$(_lp_redact "$err_line"); fi
     _lp_record "$h"
 }
