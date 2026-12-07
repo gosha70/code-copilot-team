@@ -131,11 +131,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   through the launchers' `--llm`: claude-code -p, pi-code -p, and
   codex-code exec instead of the raw codex binary. Each resolves, gates and
   stamps the session, and the journal and the attempt's started record
-  carry the target and the launch-identity digest the stamp records.
-  `cct routing status` marks such a profile with its target, and `cct
-  routing explain` rejects one whose target has not passed its test, as
+  carry the target and the launch-identity digest the stamp records. The
+  supervisor checks the target's test again before every selection, so a
+  long run skips a target whose test no longer stands. The routing probe
+  runs such a profile with `--llm` too, scrubs the target's credential from
+  what it prints, and removes the stamp the launcher writes for the probe's
+  session. `cct routing status` marks such a profile with its target, and
+  `cct routing explain` rejects one whose target has not passed its test, as
   selection does. A registry with no such profile runs as before and needs
-  no catalog. The last slice of #400.
+  no catalog; while one does, a missing or invalid catalog stops routing for
+  the whole registry. The last slice of #400.
 
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and

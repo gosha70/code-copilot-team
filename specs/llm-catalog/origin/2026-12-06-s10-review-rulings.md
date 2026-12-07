@@ -1,0 +1,50 @@
+# S10 review rulings — the gate during a run, the probe's leftovers, a catalog that fails
+
+The review of PR 582 (S10) at `ea4d339` found two things to fix before merge
+and three nits. The two fixes are defects and were made as found; the owner
+ruled on the three nits on 2026-12-06.
+
+## Fixed: the probe did not scrub an llm profile's credential
+
+The routing probe scrubbed only a key it wired itself. For a profile that
+names a catalog target it wires nothing, because the launcher reads the
+credential, so a child that printed the credential kept it in the probe's
+transcript. The supervisor's launch already scrubbed that case. The probe now
+scrubs the target's credential the same way, named by its variable.
+
+## Fixed: the new tests failed under a caller's gateway variables
+
+With `ANTHROPIC_BASE_URL` exported, the checks that the supervisor "wires no
+endpoint or credential" failed: the stub harnesses, which stand in for
+launchers that clear those variables, saw the caller's own. The three routing
+suites concerned now start without the caller's Anthropic gateway variables,
+as CI does.
+
+## Nit 1: the gate was read once, at the start of a run
+
+Whether a target had passed its test was read at supervisor startup and kept
+for the run, which can last hours. A target whose test was voided during a run
+(by a `cct llm edit` of its model, say) was still selected; the launcher
+refused it, and the run parked as an unclassified failure instead of skipping
+to the next profile.
+
+The owner: "Check before each selection". The supervisor reads each llm
+profile's test state again before every selection (build, delegate,
+reconcile): a voided target is skipped and journaled, as ruling 2 of
+2026-12-03 says, and one tested during the run becomes eligible.
+
+## Nit 2: each probe of an llm profile left a session stamp
+
+The probe runs the launcher with `--llm`, and the launcher stamps every such
+session, the probe's throwaway one included, with the probe's private
+directory as its project. A run of the launcher, headless, confirmed it.
+
+The owner: "The probe removes its stamp". After the probe, the stamps whose
+project is the probe's own directory are removed, and no other.
+
+## Nit 3: an invalid catalog stops routing for the whole registry
+
+While a profile names an llm, a missing or invalid catalog makes the registry
+fail validation, so routing stops for every profile, ordinary ones included.
+The owner: "Say so in the guide". Behaviour unchanged; `docs/llm-routing.md`
+says it.

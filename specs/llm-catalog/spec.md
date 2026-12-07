@@ -27,6 +27,7 @@ origin:
     - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
     - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
     - specs/llm-catalog/origin/2026-12-06-s9-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-06-s10-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -1319,6 +1320,15 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   routing probe runs an llm profile with `--llm`; a codex target, which
   the probe (claude-code or pi) cannot run, is unverifiable there, before
   any spend.
+  *S10 review note (2026-12-06), on the owner's rulings of that day
+  (`origin/2026-12-06-s10-review-rulings.md`):* the supervisor reads each
+  llm profile's gate again before every selection, so a target whose test
+  is voided during a run is skipped from then on and one tested meanwhile
+  becomes eligible. The probe scrubs the target's credential from what the
+  child prints, as the supervisor's launch does, and removes the stamp the
+  launcher writes for the probe's session. While any profile names an llm,
+  a missing or invalid catalog fails the whole registry's validation, which
+  stops routing for every profile; the routing guide says so.
 - **FR-26 Studio (F).** Studio reads `cct llm list --json`,
   `compatibility --json` and `harness explain --json`, renders
   targets, states and the explained launch, edits non-secret catalog
