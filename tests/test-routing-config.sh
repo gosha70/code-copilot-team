@@ -1568,6 +1568,10 @@ model = "ds-chat"
 provider = "anth"
 model = "opus"
 
+[llms.ds-coder]
+provider = "ds"
+model = "ds-coder"
+
 [llms.ks]
 provider = "kiro"
 model = "claude-sonnet-4.5"
@@ -1580,6 +1584,11 @@ endpoint = "ds"
 [bindings.opus-claude]
 harness = "claude-code"
 llm = "opus"
+
+[bindings.ds-coder-claude]
+harness = "claude-code"
+llm = "ds-coder"
+endpoint = "ds"
 
 [bindings.ks-kiro]
 harness = "kiro"
@@ -1598,6 +1607,14 @@ HANDREG=$(llm_reg llm-hand $'backend = "claude-code"\nprovider = "ds"\nmodel = "
 assert_eq "it executes as the profile written out by hand: the same identity tuple" \
     "$(bash -c 'source "$1"; rc_parse "$2" >/dev/null; rc_profile_tuple 3' _ "$LIB" "$HANDREG")" \
     "$(CCT_HOME="$CCTH" bash -c 'source "$1"; rc_parse "$2" >/dev/null; rc_profile_tuple 3' _ "$LIB" "$LLMREG")"
+# Observations are keyed by the identity digest, whose tuple starts with the
+# profile id (ids are unique, so two profiles never share one); re-pointed
+# to a target with another model, a profile gets a new key.
+CODERREG=$(llm_reg llm-coder $'llm = "ds-coder"\nbinding = "ds-coder-claude"')
+assert "identity: re-pointing a profile to a target with another model gives it a new observation key" \
+    bash -c '[[ -n "$1" && -n "$2" && "$1" != "$2" ]]' _ \
+    "$(CCT_HOME="$CCTH" bash -c 'source "$1"; rc_parse "$2" >/dev/null; rc_identity_digest 3' _ "$LIB" "$LLMREG")" \
+    "$(CCT_HOME="$CCTH" bash -c 'source "$1"; rc_parse "$2" >/dev/null; rc_identity_digest 3' _ "$LIB" "$CODERREG")"
 CCT_HOME="$CCTH" assert_reject "a field the catalog decides, written beside llm, is a conflict" "$(llm_reg llm-conflict $'llm = "ds-chat"\nbinding = "ds-claude"\nmodel = "other"')" "'model' comes from the LLM catalog when a profile names an llm"
 CCT_HOME="$CCTH" assert_reject "llm needs a binding" "$(llm_reg llm-nobind 'llm = "ds-chat"')" "llm needs binding"
 CCT_HOME="$CCTH" assert_reject "a binding alone is refused" "$(llm_reg llm-bindonly $'binding = "ds-claude"\nbackend = "claude-code"\nprovider = "ds"\nmodel = "m"\ncredential_env = "DS_API_KEY"\ndata_policy = "approved-cloud"')" "binding is only accepted beside llm"
