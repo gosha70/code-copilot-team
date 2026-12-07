@@ -78,7 +78,7 @@ code-copilot-team/
 │   ├── test-auto-build-loop.sh        1437 auto-build driver tests
 │   ├── test-ui-harness.sh              87 visual-harness contract tests
 │   ├── test-routing-config.sh         379 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
-│   ├── test-routing-failover.sh       256 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)
+│   ├── test-routing-failover.sh       260 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-tasks.sh          160 task metadata + floor + task-addressed explain tests (#254 C)
 │   ├── test-routing-packet.sh         102 immutable delegation-packet tests (#254 C T2)
 │   ├── test-routing-delegation.sh     186 route-class + packet execution + reconciliation tests (#254 C T3-T5), profiles that name an LLM catalog target (#400)

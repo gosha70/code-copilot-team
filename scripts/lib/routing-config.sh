@@ -319,24 +319,54 @@ rc_llm_catalog_reload() {
     [[ -z "$RC_LLM_CATALOG_REFUSAL" ]]
 }
 
+# _rc_llm_tuple_fields <llm>@<binding>: the fields an llm profile's identity
+# tuple takes from the catalog as this shell parsed it last, derived as
+# _rc_derive_llm derives them and in rc_profile_tuple's form:
+# [backend, provider, model, data_policy, credential, endpoint]. rc 1 when
+# the target is not in the catalog.
+_rc_llm_tuple_fields() {
+    local llm="${1%@*}" binding="${1#*@}" h prov model dp mode cred ep="none" e v
+    lc_has "llms.$llm" && lc_has "bindings.$binding" || return 1
+    h=$(lc_get "bindings.$binding" harness) || return 1
+    prov=$(lc_get "llms.$llm" provider) || return 1
+    model=$(lc_get "llms.$llm" model) || model=""
+    dp=$(lc_get "providers.$prov" data_policy) || dp=""
+    mode=$(lc_get "providers.$prov" credential_mode) || mode=""
+    if [[ "$mode" == env ]]; then cred="env:$(lc_get "providers.$prov" credential_env)"; else cred="mode:$mode"; fi
+    if e=$(lc_get "bindings.$binding" endpoint); then
+        if v=$(lc_get "endpoints.$e" base_url); then ep="url:$v"
+        elif v=$(lc_get "endpoints.$e" base_url_env); then ep="urlenv:$v"; fi
+    fi
+    jq -nc --arg h "$h" --arg p "$prov" --arg m "$model" --arg dp "$dp" --arg c "$cred" --arg e "$ep" \
+        '[$h, $p, $m, $dp, $c, $e]'
+}
+
 # rc_llm_gates_refresh <effective-json> [project-dir] [catalog-refusal]:
 # the effective policy with each llm profile's gate computed again, as
 # rc_effective computes it, for a selection made after the policy was
 # composed: a run can outlast a target's test or an edit of the catalog, or
 # see a test pass (#400 S10; the owner's ruling of 2026-12-06). The caller
 # reads the catalog again first (rc_llm_catalog_reload) and passes its
-# refusal, which refuses every llm profile. The rest of the document is
-# unchanged.
+# refusal, which refuses every llm profile. A profile whose catalog entry
+# now gives its tuple other fields is refused for the rest of the run, which
+# keeps the record it started with (the owner's ruling of 2026-12-07). The
+# rest of the document is unchanged.
 rc_llm_gates_refresh() {
-    local eff="$1" project="${2:-}" refusal="${3:-}" g="{}" id tgt backend gate
+    local eff="$1" project="${2:-}" refusal="${3:-}" g="{}" id tgt backend gate started now
     if [[ "$(jq -r '(.llm_targets // {}) | length' <<< "$eff")" == "0" ]]; then
         printf '%s\n' "$eff"
         return 0
     fi
     while IFS=$'\t' read -r id tgt backend; do
         [[ -z "$id" ]] && continue
+        started=$(jq -c --arg id "$id" '.candidates[] | select(.[0] == $id) | [.[1], .[2], .[3], .[9], .[10], .[11]]' <<< "$eff")
         if [[ -n "$refusal" ]]; then
             gate="refused${RC_US}${refusal}"
+        elif now=$(_rc_llm_tuple_fields "$tgt") && [[ "$now" != "$started" ]]; then
+            gate="refused${RC_US}its catalog entry changed during the run ($(jq -rn --argjson s "$started" --argjson n "$now" \
+                '["backend", "provider", "model", "data_policy", "credential", "endpoint"] as $k
+                 | [range(0; 6) as $i | select($s[$i] != $n[$i]) | "\($k[$i]) was \($s[$i]), now \($n[$i])"]
+                 | join("; ")')); the run keeps the record it started with, so the next run takes the edit"
         else
             gate=$(_rc_llm_gate "$backend" "$tgt" "$project")
         fi

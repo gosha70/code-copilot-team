@@ -1718,22 +1718,42 @@ s10_digest() {  # <cct-home>: the launch identity of ds-chat@ds-claude in that c
                lc_validate "$(lc_catalog_path)" >/dev/null || exit 1
                rc_llm_launch_digest claude-code ds-chat@ds-claude' _ "$REPO_DIR" ) || true
 }
-# An edit of the model voids the test, as the launcher would find.
+# An edit of the model, seen in the catalog as it is then, keeps the profile
+# from the next selection (its test no longer applies, and the run's record
+# names the old model).
 cp -R "$S10H" "$TMP/s10-home-edit"
 s10_midrun s10-edit "$TMP/s10-home-edit" "$(s10_model_edit "$TMP/s10-home-edit")"
-assert_eq "gate refresh: a model edited mid-run voids the test; the profile is skipped and the next one runs" "absent|1" \
+assert_eq "gate refresh: a model edited mid-run keeps the profile from the next selection; the next one runs" "absent|1" \
     "$([[ -e "$TMP/s10-edit/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-edit/mock/count-beta" 2>/dev/null)"
-assert "gate refresh: ...saying the test no longer applies" \
-    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is unverified on claude-code: the test of" "$TMP/s10-edit/led/demo-feat/events.jsonl"
-# Edited and tested again meanwhile, the profile runs, and the launch
-# identity journaled is the edited one, the one the launcher stamps.
+assert "gate refresh: ...saying its catalog entry changed, which the run's record of it would contradict" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is refused on claude-code: its catalog entry changed during the run (model was ds-chat, now ds-chat-2)" "$TMP/s10-edit/led/demo-feat/events.jsonl"
+# Edited and tested again meanwhile, a profile whose record would change
+# (its model here) is still refused for the rest of the run, which keeps the
+# record it started with (the owner's ruling of 2026-12-07).
 cp -R "$S10H" "$TMP/s10-home-retest"
 s10_midrun s10-retest "$TMP/s10-home-retest" "$(s10_model_edit "$TMP/s10-home-retest") && bash '$TMP/s10-seed.sh' '$REPO_DIR' ds-chat@ds-claude"
-S10_NEW_DIGEST=$(s10_digest "$TMP/s10-home-retest"); S10_OLD_DIGEST=$(s10_digest "$S10H")
-assert_eq "gate refresh: edited and tested again mid-run, the profile runs" "1" "$(cat "$TMP/s10-retest/mock/count-routed" 2>/dev/null)"
+assert_eq "gate refresh: a model edited and tested again mid-run is refused for the run, whose record it would contradict; the next profile runs" "absent|1" \
+    "$([[ -e "$TMP/s10-retest/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-retest/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...naming what changed" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is refused on claude-code: its catalog entry changed during the run (model was ds-chat, now ds-chat-2)" "$TMP/s10-retest/led/demo-feat/events.jsonl"
+# A data_policy edited mid-run needs no new test to apply, and is refused
+# the same way: the run's record of the profile names the old one.
+cp -R "$S10H" "$TMP/s10-home-dp"
+s10_midrun s10-dp "$TMP/s10-home-dp" "sed 's/^data_policy = \"approved-cloud\"\$/data_policy = \"local-only\"/' '$TMP/s10-home-dp/llms.toml' > '$TMP/s10-home-dp/llms.new' && mv '$TMP/s10-home-dp/llms.new' '$TMP/s10-home-dp/llms.toml'"
+assert_eq "gate refresh: a data_policy edited mid-run refuses the profile for the run; the next profile runs" "absent|1" \
+    "$([[ -e "$TMP/s10-dp/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-dp/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...naming what changed" \
+    grep -qF "its catalog entry changed during the run (data_policy was approved-cloud, now local-only)" "$TMP/s10-dp/led/demo-feat/events.jsonl"
+# An edit outside the record (the endpoint's auth header), tested again
+# meanwhile, runs, and the launch identity journaled is the edited one, the
+# one the launcher stamps.
+cp -R "$S10H" "$TMP/s10-home-auth"
+s10_midrun s10-auth "$TMP/s10-home-auth" "sed 's/^auth_header = \"bearer\"\$/auth_header = \"x-api-key\"/' '$TMP/s10-home-auth/llms.toml' > '$TMP/s10-home-auth/llms.new' && mv '$TMP/s10-home-auth/llms.new' '$TMP/s10-home-auth/llms.toml' && bash '$TMP/s10-seed.sh' '$REPO_DIR' ds-chat@ds-claude"
+S10_NEW_DIGEST=$(s10_digest "$TMP/s10-home-auth"); S10_OLD_DIGEST=$(s10_digest "$S10H")
+assert_eq "gate refresh: an auth header edited and tested again mid-run runs" "1" "$(cat "$TMP/s10-auth/mock/count-routed" 2>/dev/null)"
 assert "gate refresh: ...and the journal carries the edited launch identity, not the one the run started with" \
     bash -c '[[ -n "$1" && "$1" != "$2" ]] && grep -qF "it launches with --llm ds-chat@ds-claude (launch identity $1)" "$3"' _ \
-    "$S10_NEW_DIGEST" "$S10_OLD_DIGEST" "$TMP/s10-retest/led/demo-feat/events.jsonl"
+    "$S10_NEW_DIGEST" "$S10_OLD_DIGEST" "$TMP/s10-auth/led/demo-feat/events.jsonl"
 # A catalog that becomes invalid mid-run refuses the llm profiles; an
 # ordinary profile keeps routing.
 cp -R "$S10H" "$TMP/s10-home-broken"
