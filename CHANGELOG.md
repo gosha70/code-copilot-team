@@ -134,7 +134,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   carry the target and the launch-identity digest the stamp records. The
   supervisor checks the target's test again before every selection, against
   the catalog as it is then, so a long run skips a target whose test no
-  longer stands, an edit of its model included. The routing probe
+  longer stands; one whose provider, model, endpoint, credential or data
+  policy changed is not selected again in that run, which keeps the record
+  it started with. The routing probe
   runs such a profile with `--llm` too, scrubs the target's credential from
   what it prints, and removes the stamp the launcher writes for the probe's
   session. `cct routing status` marks such a profile with its target, and

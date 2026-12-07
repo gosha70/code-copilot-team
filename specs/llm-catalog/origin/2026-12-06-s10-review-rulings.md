@@ -42,6 +42,22 @@ journals both follow an edit. A catalog that has become invalid during a run
 refuses every llm profile until it is valid again, and the other profiles
 keep routing.
 
+### The re-check of `d1f1661`: the profile's own record
+
+The re-check of `d1f1661` found that the check followed an edit, but the
+run's record of the profile did not. A target edited and tested again during
+a run would be launched on the new values, while the profile's provider,
+model, endpoint, credential reference and `data_policy` in the run, and the
+identity its observations are keyed by, stayed the ones the run started
+with. The attempt's record would then be false.
+
+The owner, on 2026-12-07: "Fix it here". For the rest of the run, an llm
+profile is refused once its catalog entry gives its identity tuple other
+fields than the run started with, and the journal names the change. The
+next run takes the edit. An edit outside those fields (an endpoint's auth
+header, say), once tested again, launches as before, and the journal
+records its launch identity.
+
 ## Nit 2: each probe of an llm profile left a session stamp
 
 The probe runs the launcher with `--llm`, and the launcher stamps every such

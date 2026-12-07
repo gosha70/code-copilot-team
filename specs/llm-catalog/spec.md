@@ -1327,7 +1327,10 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   edit of its model included) is skipped from then on, one tested meanwhile
   becomes eligible, and the launch identity it journals follows the edit; a
   catalog that has become invalid refuses every llm profile, and the other
-  profiles keep routing. The probe scrubs the target's credential from what the
+  profiles keep routing. A profile whose catalog entry changes a field its
+  identity tuple records (backend, provider, model, data_policy,
+  credential, endpoint) is refused for the rest of the run, which keeps the
+  record it started with (the owner's ruling of 2026-12-07). The probe scrubs the target's credential from what the
   child prints, as the supervisor's launch does, and removes the stamp the
   launcher writes for the probe's session. While any profile names an llm,
   a missing or invalid catalog fails the whole registry's validation, which
