@@ -299,6 +299,26 @@ _rc_llm_gate() {
     printf '%s%s%s' "${LCM_STATE:-unverified}" "$RC_US" "${LCM_REASON:-${LCM_ERR:-unknown}}"
 }
 
+# rc_llm_gates_refresh <effective-json> [project-dir]: the effective policy
+# with each llm profile's gate computed again, as rc_effective computes it,
+# for a selection made after the policy was composed: a run can outlast a
+# target's test, or see one pass (#400 S10; the owner's ruling of
+# 2026-12-06). The rest of the document is unchanged.
+rc_llm_gates_refresh() {
+    local eff="$1" project="${2:-}" g="{}" id tgt backend gate
+    if [[ "$(jq -r '(.llm_targets // {}) | length' <<< "$eff")" == "0" ]]; then
+        printf '%s\n' "$eff"
+        return 0
+    fi
+    while IFS=$'\t' read -r id tgt backend; do
+        [[ -z "$id" ]] && continue
+        gate=$(_rc_llm_gate "$backend" "$tgt" "$project")
+        g=$(jq -c --arg id "$id" --arg s "${gate%%"$RC_US"*}" --arg r "${gate#*"$RC_US"}" \
+            '. + {($id): {state: $s, reason: $r}}' <<< "$g")
+    done < <(jq -r '(.llm_targets // {}) as $t | .candidates[] | select($t[.[0]] != null) | [.[0], $t[.[0]], .[1]] | @tsv' <<< "$eff")
+    jq -c --argjson g "$g" '.llm_gates = $g' <<< "$eff"
+}
+
 # rc_llm_target <idx>: the <llm>@<binding> a profile names, or rc 1.
 rc_llm_target() {
     local rec

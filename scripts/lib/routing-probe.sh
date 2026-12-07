@@ -270,6 +270,23 @@ rb_probe_cleanup() {
     RB_TRANSCRIPT=""
 }
 
+# rb_probe_stamps_remove <harness> <probe-dir>: a probe of an llm profile
+# runs its launcher, which stamps the probe's throwaway session under the
+# user's CCT home. Remove those stamps, and only those: the ones whose
+# project is this probe's own directory (#400 S10; the owner's ruling of
+# 2026-12-06).
+rb_probe_stamps_remove() {
+    local dir phys f
+    dir=$(cct_home_path "llm-sessions/$1") || return 0
+    [[ -d "$dir" ]] || return 0
+    phys=$(cd "$2" 2>/dev/null && pwd -P) || return 0
+    while IFS= read -r f; do
+        [[ -f "$f" && ! -L "$f" ]] || continue
+        if [[ "$(jq -r '.project // empty' "$f" 2>/dev/null)" == "$phys" ]]; then rm -f "$f"; fi
+    done < <(grep -lF -- "$phys" "$dir"/*.json 2>/dev/null)
+    return 0
+}
+
 # rb_probe <profile-json> [generation]
 # Runs the canary and echoes "<outcome>\t<detail>\t<evidence-json>".
 # The third field is the provider's own RECOVERY TIMING, normalized
@@ -382,10 +399,16 @@ rb_probe() {
     # ── step 3: bounded invocation, credentials CHILD-ENV ONLY
     # A profile that names an LLM catalog target is probed through the
     # launcher's --llm, as it launches (#400 S10): nothing is wired here.
-    local llm_args=""
+    local llm_args="" llm_key="" llm_key_name=""
     if [[ -n "$llm_t" ]]; then
         llm_args=" --llm $(printf '%q' "$llm_t")"
         names=" nothing: it runs with --llm $llm_t"
+        # The launcher reads the target's credential itself; the child can
+        # still print it, so step 4 scrubs it, as the supervisor's launch
+        # does (rt_launch_env).
+        case "$cred" in
+            env:*) llm_key_name="${cred#env:}"; llm_key="${!llm_key_name:-}" ;;
+        esac
     else
         case "$ep" in
             url:*)    base_url="${ep#url:}"; names="$names ANTHROPIC_BASE_URL(base_url)" ;;
@@ -459,6 +482,8 @@ rb_probe() {
         turn_args=""
         rb_journal "probe_turn_limit_refused" "profile '$id': Claude Code refused --max-turns before it started, so the probe ran again without a turn limit: a backend that keeps asking for tools runs until the ${RB_TIMEOUT_SEC}s bound"
     done
+    # The launcher stamped the probe's session; nobody resumes it.
+    if [[ -n "$llm_t" ]]; then rb_probe_stamps_remove "$backend" "$wd"; fi
     # VERIFY the reservation survived the child. Rebinding the routing
     # paths is the defence; confirming the row is still there is
     # the proof — a probe whose accounting vanished is unverifiable,
@@ -480,6 +505,10 @@ rb_probe() {
     if [[ -n "$api_key" ]]; then
         cn_scrub "$stdout_file" "$api_key" ANTHROPIC_API_KEY
         cn_scrub "$stderr_file" "$api_key" ANTHROPIC_API_KEY
+    fi
+    if [[ -n "$llm_key" ]]; then
+        cn_scrub "$stdout_file" "$llm_key" "$llm_key_name"
+        cn_scrub "$stderr_file" "$llm_key" "$llm_key_name"
     fi
     { cat "$stdout_file" 2>/dev/null || true; cat "$stderr_file" 2>/dev/null || true; } > "$capture"
     RB_TRANSCRIPT="$capture"

@@ -10,6 +10,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/test-counts.env"
+# A caller's own Anthropic gateway variables (a gateway's ANTHROPIC_BASE_URL,
+# say) would reach the stub harnesses, which stand in for launchers that
+# clear them: the suite starts from none, as CI does.
+unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 SLIB="$REPO_DIR/scripts/lib/routing-state.sh"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cct-rfail.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
@@ -1626,6 +1630,50 @@ assert "explain: an untested target's profile is rejected, in selection's words"
     grep -qxF "  routed: rejected — its LLM catalog target ds-chat@ds-claude is unverified on claude-code: never tested; test it: cct llm test ds-chat@ds-claude --harness claude-code" <<< "$OUT"
 assert "explain: ...and a profile without a target reads as before" \
     grep -qxF "  alpha: eligible in tier1 at priority 10 (state: unknown — never treated as healthy)" <<< "$OUT"
+# The gate is read again before each selection (the owner's ruling of
+# 2026-12-06 on the review of #582): the run starts with a passing test on
+# record; alpha's attempt voids it, then hits its limit; the next selection
+# skips the routed profile, whose test no longer stands, and runs beta.
+cp -R "$S10H" "$TMP/s10-home-void"
+S10REG2="$TMP/s10-reg2.toml"
+supreg "$S10REG2" claude-code
+cat >> "$S10REG2" <<'S10EOF2'
+[[profiles]]
+id = "routed"
+llm = "ds-chat"
+binding = "ds-claude"
+capability_tier = "tier1"
+priority = 15
+quota_pool = "poolL"
+roles = ["build"]
+tool_profile = "full-cct"
+S10EOF2
+mkdir -p "$TMP/s10-void/mock" "$TMP/s10-void/wr/specs/demo-feat" "$TMP/s10-void/led"
+printf -- "- [x] done\n" > "$TMP/s10-void/wr/specs/demo-feat/tasks.md"
+cat > "$TMP/s10-void/mock-wrapper.sh" <<WEOF
+#!/usr/bin/env bash
+if [[ "\${CCT_ROUTING_PROFILE}" == "alpha" ]]; then rm -rf "$TMP/s10-home-void/llm-compat"; fi
+MOCK_DIR="\$MOCK_DIR" bash "$MOCK"
+WEOF
+chmod +x "$TMP/s10-void/mock-wrapper.sh"
+printf '%s\n' "$FXD/claude-weekly-limit.out|1" > "$TMP/s10-void/mock/alpha.spec"
+printf '%s\n' "-|0" > "$TMP/s10-void/mock/routed.spec"
+printf '%s\n' "-|0" > "$TMP/s10-void/mock/beta.spec"
+( set +e
+  cd "$REPO_DIR"
+  env MOCK_DIR="$TMP/s10-void/mock" CCT_HOME="$TMP/s10-home-void" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" \
+      CCT_T4_DS_KEY="t4-secret-value-77aa" \
+      CCT_SUPERVISOR_HARNESS_CMD="MOCK_DIR='$TMP/s10-void/mock' bash '$TMP/s10-void/mock-wrapper.sh'" \
+      CCT_SUPERVISOR_SLEEP=true CCT_SUPERVISOR_DIR="$TMP/s10-void/led" \
+      CCT_ROUTING_REGISTRY="$S10REG2" CCT_ROUTING_STATE="$TMP/s10-void/state.json" \
+      bash "$SUP" demo-feat --routing --worktree "$TMP/s10-void/wr" --profile unattended \
+      > "$TMP/s10-void/out.log" 2>&1 ) || true
+assert_eq "gate refresh: a test voided mid-run keeps its profile from the next selection; the next profile runs" "absent|1" \
+    "$([[ -e "$TMP/s10-void/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-void/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...and the journal says why, in selection's words" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is unverified on claude-code" "$TMP/s10-void/led/demo-feat/events.jsonl"
+assert_eq "gate refresh: every selection site reads the gate again (build, delegate, reconcile)" "3" \
+    "$(grep -cE '^[[:space:]]*rt_refresh_llm_gates$' "$SUP")"
 
 echo ""
 echo "========================================="

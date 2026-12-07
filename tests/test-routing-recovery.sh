@@ -11,6 +11,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/test-counts.env"
+# A caller's own Anthropic gateway variables (a gateway's ANTHROPIC_BASE_URL,
+# say) would reach the stub harnesses, which stand in for launchers that
+# clear them: the suite starts from none, as CI does.
+unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 SLIB="$REPO_DIR/scripts/lib/routing-state.sh"
 RLIB="$REPO_DIR/scripts/lib/routing-recovery.sh"
 SELECT_LIB="$REPO_DIR/scripts/lib/routing-select.sh"
@@ -431,6 +435,15 @@ PJ_LLM_CC='{"id":"lc","backend":"claude-code","model":"ds-chat","tool_profile":"
 mock '[[ -z "${ANTHROPIC_API_KEY:-}" && -z "${ANTHROPIC_BASE_URL:-}" ]] || { echo "the probe wired the profile itself"; exit 3; }; printf "{\"result\":\"%s\"}\n" "$EXPECTED"'
 assert_eq "llm profile (S10): a claude-code target is probed with nothing wired (its launcher reads the credential)" "probe_pass" \
     "$(P "$L1" "$PJ_LLM_CC" 62 "PROBE_KEY=probe-key-llm" | cut -f1)"
+# ...and the credential its launcher reads is scrubbed from what the child
+# prints, as the supervisor's launch scrubs it (the review of #582).
+mock 'echo "leaking $PROBE_KEY into stdout" >&2; printf "{\"result\":\"%s\"}\n" "$EXPECTED"'
+RES=$(PFULL "$L1" "$PJ_LLM_CC" 65 PROBE_KEY=llm-secret-probe-value-31)
+TRANS=$(cut -d'|' -f3 <<< "$RES")
+assert_eq "llm profile (S10): the credential its launcher reads is absent from the probe's transcript" "probe_pass|0" \
+    "$(cut -d'|' -f1 <<< "$RES")|$(grep -c 'llm-secret-probe-value-31' "$TRANS" 2>/dev/null | head -1)"
+assert "llm profile (S10): ...which shows the redaction marker, named by the credential's variable" \
+    grep -q 'REDACTED:PROBE_KEY' "$TRANS"
 # The probe's own command line, with no override: --llm leads, ahead of
 # claude-code's -p and pi-code's --mode json.
 mkdir -p "$PT/llm-cfg"
@@ -456,6 +469,28 @@ PJ_LLM_PI='{"id":"lp","backend":"pi","model":"ds-chat","tool_profile":"chat-only
 PLLM "$PJ_LLM_PI" 64 "$PT/argv-pi" > /dev/null
 assert "llm profile (S10): ...and pi-code with --llm <target> ahead of --mode json -p" \
     grep -qx -- '--llm ds-chat@ds-pi --mode json -p' "$PT/argv-pi"
+# The launcher stamps the probe's throwaway session, as it stamps any --llm
+# session, with the directory it runs in as the project: the probe removes
+# that stamp, and no other (the owner's ruling of 2026-12-06 on the review
+# of #582). The stub writes what the launcher writes, for those two fields.
+STH="$PT/stamp-home"; mkdir -p "$STH/llm-sessions/claude-code"
+printf '{"session_id":"keep-me","project":"/somewhere/else"}\n' > "$STH/llm-sessions/claude-code/keep-me.json"
+cat > "$PT/stamp-bin" <<'BEOF'
+#!/usr/bin/env bash
+d="$CCT_HOME/llm-sessions/claude-code"; mkdir -p "$d"
+printf '{"session_id":"probe-1","project":"%s"}\n' "$(pwd -P)" > "$d/probe-1.json"
+PROMPT=$(cat)
+EXPECTED=$(printf '%s\n' "$PROMPT" | grep -oE "CCT_PROBE_OK:[0-9a-f]{20}" | tail -1)
+printf '{"result":"%s"}\n' "$EXPECTED"
+BEOF
+chmod +x "$PT/stamp-bin"
+STOUT=$( ( set +e
+    unset CCT_ROUTING_PROBE_CMD
+    export CCT_ROUTING_PROBE_LEDGER="$L1" CCT_CLAUDE_BIN="$PT/stamp-bin" CCT_HOME="$STH" \
+        CLAUDE_CONFIG_DIR="$PT/llm-cfg" PROBE_KEY=probe-key-llm RB_TIMEOUT_SEC=30
+    source "$PLIB"; rb_probe "$PJ_LLM_CC" 66 2>/dev/null ) | cut -f1 )
+assert_eq "llm profile (S10): the probe removes the stamp its launcher left, and no other" "probe_pass|removed|kept" \
+    "$STOUT|$([[ -e "$STH/llm-sessions/claude-code/probe-1.json" ]] && echo left || echo removed)|$([[ -e "$STH/llm-sessions/claude-code/keep-me.json" ]] && echo kept || echo gone)"
 
 # ── evidence honesty
 mock 'echo "Error: 429 rate_limit_error"; exit 1'

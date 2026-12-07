@@ -14,6 +14,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/test-counts.env"
+# A caller's own Anthropic gateway variables (a gateway's ANTHROPIC_BASE_URL,
+# say) would reach the stub harnesses, which stand in for launchers that
+# clear them: the suite starts from none, as CI does.
+unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 CLIB="$REPO_DIR/scripts/lib/routing-config.sh"
 SELLIB="$REPO_DIR/scripts/lib/routing-select.sh"
 STLIB="$REPO_DIR/scripts/lib/routing-state.sh"

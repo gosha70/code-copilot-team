@@ -1523,6 +1523,7 @@ delegate_run() {
     # selection legality: the packet's frozen route class, the
     # bounded-build role (delegation is per-profile opt-in)
     selector_attempted=$(jq -n --argjson a "$RT_EPOCH_ATTEMPTED" --argjson b "$RT_LOCAL_EXCLUDED" '($a + $b) | unique')
+    rt_refresh_llm_gates
     sel=$(rt_select "$RT_EFFECTIVE" "$selector_attempted" bounded-build "$PKT_CLASS" "$PKT_MINCTX") || \
       rt_refuse "routing_unknown_failure" "selection failed to evaluate for the packet"
     if rt_recover_due_profiles "$sel"; then
@@ -1939,6 +1940,7 @@ reconcile_run() {
       terminate "failed" 5 "wall-clock cap (${MAX_WALL_SEC}s) exceeded during reconciliation"
     fi
     selector_attempted=$(jq -n --argjson a "$RT_EPOCH_ATTEMPTED" --argjson b "$RT_LOCAL_EXCLUDED" '($a + $b) | unique')
+    rt_refresh_llm_gates
     sel=$(rt_select "$RT_EFFECTIVE" "$selector_attempted" reconcile tier1_only "$PKT_MINCTX") || \
       rt_refuse "routing_unknown_failure" "reconciler selection failed to evaluate"
     if rt_recover_due_profiles "$sel"; then
@@ -2389,11 +2391,24 @@ rt_failback_boundary() {
   journal "routing_failback" "boundary switch from '$active' to probe-qualified preferred '$preferred' ($successes successes; both dwell checks passed)"
 }
 
+# Before each selection, the test state of each llm profile's target is
+# read again (#400 S10; the owner's ruling of 2026-12-06): a target whose
+# test was voided after the run started is skipped, as an untested one is,
+# and one tested since is eligible. A registry without llm profiles is
+# unchanged.
+rt_refresh_llm_gates() {
+  local eff
+  eff=$(rc_llm_gates_refresh "$RT_EFFECTIVE" "$WORKTREE") || return 0
+  [[ -n "$eff" ]] && RT_EFFECTIVE="$eff"
+  return 0
+}
+
 # ── the routed iteration: decision 5's frozen ordering ──
 routing_iteration() {
   local sel selector_attempted select_eff
   rt_failback_boundary
   selector_attempted=$(jq -n --argjson a "$RT_EPOCH_ATTEMPTED" --argjson b "$RT_LOCAL_EXCLUDED" '($a + $b) | unique')
+  rt_refresh_llm_gates
   select_eff="$RT_EFFECTIVE"
   if [[ -n "$RT_BOUNDARY_TARGET" ]]; then
     select_eff=$(jq -c --arg p "$RT_BOUNDARY_TARGET" '.candidates |= map(select(.[0] == $p))' <<< "$RT_EFFECTIVE")
