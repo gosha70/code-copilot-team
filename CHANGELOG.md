@@ -334,6 +334,19 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   sign-in forms. These are the first three of #540's 71 variables, each
   decided by a run of Claude Code 2.1.332 against a stub
   (`capture-claude-env.sh`). Part of #540.
+- **The account and identity settings stay on a `--llm` launch.**
+  `ANTHROPIC_CONFIG_DIR`, the workload identity federation settings
+  (`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
+  `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`,
+  `ANTHROPIC_SCOPE`) and `CLAUDE_CODE_FEDERATION_CACHE_DIR` were tested
+  against Claude Code 2.1.332. On an `api` launch none of them reached the
+  endpoint or a decoy, since the launch's credential wins. On a managed one
+  they are one of Claude Code's own sign-in forms and come before a stored
+  login: with the rule ID and organization ID inherited and no identity
+  token, the session asks for one. `ANTHROPIC_CONFIG_DIR` names the store
+  whose `active_config` picks a profile, as `ANTHROPIC_PROFILE` does. No
+  launch changes. Seven more of #540's 71 variables, from the same
+  capture. Part of #540.
 
 ### Fixed
 
