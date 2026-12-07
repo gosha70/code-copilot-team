@@ -24,14 +24,14 @@ FR-1:
     - kind: deterministic
       test: "node studio/scripts/nav-check.mjs FR-1"
 FR-2:
-  statement: "`studio/lib/nav.ts` exports `NAV_GROUPS`, an array of exactly three groups in the order `mission-control` / `Mission Control`, `development` / `Development`, `library` / `Library`. Mission Control holds, in order, `/` as `Overview` (with `also` equal to `[\"/labels\"]`), `/sessions` as `Sessions`, `/search` as `Search`, `/ask` as `Ask`, `/graph` as `Graph`. Development holds, in order, `/runs` as `Runs`, `/team` as `Team`, `/routing` as `Routing`, `/benchmark` as `Benchmark`, `/analysis` as `Analysis pipeline`. Library holds `/learn` as `Guides`. `SETTINGS_ITEM` is exported separately with href `/settings` and appears in no group."
-  statement_sha: "sha256:6030f53ea23f8817f96c9dfbb6eb359a712cab96861143f2e625b9f3d9b04d9f"
+  statement: "`studio/lib/nav.ts` exports `NAV_GROUPS`, an array of exactly three groups in the order `mission-control` / `Mission Control`, `development` / `Development`, `library` / `Library`. Mission Control holds, in order, `/` as `Overview` (with `also` equal to `[\"/labels\"]`), `/sessions` as `Sessions`, `/search` as `Search`, `/ask` as `Ask`, `/graph` as `Graph`. Development holds, in order, `/runs` as `Runs`, `/team` as `Team`, `/routing` as `Routing`, `/llms` as `LLMs`, `/benchmark` as `Benchmark`, `/analysis` as `Analysis pipeline`. Library holds `/learn` as `Guides`. `SETTINGS_ITEM` is exported separately with href `/settings` and appears in no group."
+  statement_sha: "sha256:12248b250ef719910851d57dad193b9284dae45497fffac12a91d01ff0925db7"
   verifiers:
     - kind: deterministic
       test: "node studio/scripts/nav-check.mjs FR-2"
 FR-3:
-  statement: "The set of hrefs across `NAV_GROUPS` and `SETTINGS_ITEM` is exactly the twelve routes the navigation could reach before the regroup — `/`, `/sessions`, `/search`, `/ask`, `/graph`, `/runs`, `/team`, `/routing`, `/benchmark`, `/analysis`, `/learn`, `/settings` — with no route added, removed or redirected. `studio/lib/nav.ts` exports `activeNav(pathname)`, which returns the owning group and item for each of those twelve routes, returns the `/sessions` item for `/sessions/<id>`, returns the `/` item for `/labels/<label>`, and returns null for a path no item owns."
-  statement_sha: "sha256:97f9f7d12c25d3db24738ead3302c91bc3451a0cb3aeabb2b225d524de542a86"
+  statement: "The set of hrefs across `NAV_GROUPS` and `SETTINGS_ITEM` is exactly thirteen routes: the twelve the navigation could reach before the regroup, and `/llms`, which #400's slice S9 added (#567) — `/`, `/sessions`, `/search`, `/ask`, `/graph`, `/runs`, `/team`, `/routing`, `/llms`, `/benchmark`, `/analysis`, `/learn`, `/settings` — with no other route added, removed or redirected. `studio/lib/nav.ts` exports `activeNav(pathname)`, which returns the owning group and item for each of those thirteen routes, returns the `/sessions` item for `/sessions/<id>`, returns the `/` item for `/labels/<label>`, and returns null for a path no item owns."
+  statement_sha: "sha256:de687d55999b092a72ad0c3418331ee9460340859aa847c2f590ca83e7264b0c"
   verifiers:
     - kind: deterministic
       test: "node studio/scripts/nav-check.mjs FR-3"
@@ -48,8 +48,8 @@ FR-5:
     - kind: deterministic
       test: "node studio/scripts/nav-check.mjs FR-5"
 FR-6:
-  statement: "No tracked file outside `specs/` and `doc_internal/` contains the string `Session Analytics Studio`, and the documentation that names the two renamed tabs refers to them by their new labels."
-  statement_sha: "sha256:442069d0b79e0b73d5e36e070e45a212aaf0699a7ecbbb75349c443f9599a0a3"
+  statement: "No tracked file outside `specs/` and `doc_internal/` contains the string `Session Analytics Studio`, and the documentation that names a renamed navigation label refers to it by its new label: `Overview` (was Dashboard), `Analysis pipeline` (was Analysis), and `Guides` (was Learn)."
+  statement_sha: "sha256:713bde8bceeadb9d5d954d70bce90ecfe5d70517e4328e73c269330e149942e5"
   verifiers:
     - kind: deterministic
       test: "node studio/scripts/nav-check.mjs FR-6"

@@ -49,6 +49,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/runs", label: "Runs" },
       { href: "/team", label: "Team" },
       { href: "/routing", label: "Routing" },
+      { href: "/llms", label: "LLMs" },
       { href: "/benchmark", label: "Benchmark" },
       { href: "/analysis", label: "Analysis pipeline" },
     ],

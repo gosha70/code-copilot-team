@@ -136,6 +136,7 @@ const GROUPS = [
       ["/runs", "Runs"],
       ["/team", "Team"],
       ["/routing", "Routing"],
+      ["/llms", "LLMs"],
       ["/benchmark", "Benchmark"],
       ["/analysis", "Analysis pipeline"],
     ],
@@ -143,7 +144,8 @@ const GROUPS = [
   { id: "library", label: "Library", items: [["/learn", "Guides"]] },
 ];
 // Every route the flat nav could reach before the regroup, plus
-// /settings. FR-3 is the promise that this set does not change.
+// /settings, and /llms, which #400's slice S9 added (#567). FR-3 is the
+// promise that this set does not change otherwise.
 const ROUTES = [
   "/",
   "/sessions",
@@ -153,6 +155,7 @@ const ROUTES = [
   "/runs",
   "/team",
   "/routing",
+  "/llms",
   "/benchmark",
   "/analysis",
   "/learn",
@@ -312,7 +315,7 @@ try {
       ...(nav.NAV_GROUPS ?? []).flatMap((grp) => (grp.items ?? []).map((it) => it.href)),
       nav.SETTINGS_ITEM?.href,
     ].filter(Boolean);
-    check("the nav covers exactly the twelve pre-existing routes, no more and no fewer",
+    check("the nav covers exactly the thirteen routes (the twelve pre-existing ones and /llms), no more and no fewer",
       JSON.stringify([...hrefs].sort()) === JSON.stringify([...ROUTES].sort()),
       `got ${JSON.stringify([...hrefs].sort())}`);
     check("activeNav is exported", typeof nav.activeNav === "function");
