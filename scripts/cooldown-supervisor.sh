@@ -2392,13 +2392,18 @@ rt_failback_boundary() {
 }
 
 # Before each selection, the test state of each llm profile's target is
-# read again (#400 S10; the owner's ruling of 2026-12-06): a target whose
-# test was voided after the run started is skipped, as an untested one is,
-# and one tested since is eligible. A registry without llm profiles is
-# unchanged.
+# read again (#400 S10; the owner's ruling of 2026-12-06), from the catalog
+# as it is then: a target whose test was voided after the run started (by
+# an edit of its model, say) is skipped, as an untested one is, and one
+# tested since is eligible. The catalog is parsed again in this shell, so
+# the launch identity journaled later is the one the launcher stamps; a
+# catalog that has become invalid refuses every llm profile. A registry
+# without llm profiles is unchanged.
 rt_refresh_llm_gates() {
   local eff
-  eff=$(rc_llm_gates_refresh "$RT_EFFECTIVE" "$WORKTREE") || return 0
+  [[ "$(jq -r '(.llm_targets // {}) | length' <<< "$RT_EFFECTIVE")" == "0" ]] && return 0
+  rc_llm_catalog_reload || true
+  eff=$(rc_llm_gates_refresh "$RT_EFFECTIVE" "$WORKTREE" "${RC_LLM_CATALOG_REFUSAL:-}") || return 0
   [[ -n "$eff" ]] && RT_EFFECTIVE="$eff"
   return 0
 }

@@ -299,20 +299,47 @@ _rc_llm_gate() {
     printf '%s%s%s' "${LCM_STATE:-unverified}" "$RC_US" "${LCM_REASON:-${LCM_ERR:-unknown}}"
 }
 
-# rc_llm_gates_refresh <effective-json> [project-dir]: the effective policy
-# with each llm profile's gate computed again, as rc_effective computes it,
-# for a selection made after the policy was composed: a run can outlast a
-# target's test, or see one pass (#400 S10; the owner's ruling of
-# 2026-12-06). The rest of the document is unchanged.
+# rc_llm_catalog_reload: the LLM catalog parsed again from its file, in
+# this shell, which the resolver reads: a run can outlast an edit of the
+# catalog (a model changed in Studio, say). RC_LLM_CATALOG_REFUSAL says why
+# the catalog cannot be used, and rc 1; empty, and rc 0, when it can.
+rc_llm_catalog_reload() {
+    local catalog
+    RC_LLM_CATALOG_REFUSAL=""
+    if ! declare -F lc_validate >/dev/null 2>&1; then
+        # shellcheck source=llm-catalog.sh
+        source "$_RC_LIB_DIR/llm-catalog.sh"
+    fi
+    catalog="$(lc_catalog_path)"
+    if [[ ! -e "$catalog" ]]; then
+        RC_LLM_CATALOG_REFUSAL="there is no LLM catalog at $catalog"
+    elif ! lc_validate "$catalog" >/dev/null 2>&1; then
+        RC_LLM_CATALOG_REFUSAL="the LLM catalog at $catalog is not valid (cct llm validate)"
+    fi
+    [[ -z "$RC_LLM_CATALOG_REFUSAL" ]]
+}
+
+# rc_llm_gates_refresh <effective-json> [project-dir] [catalog-refusal]:
+# the effective policy with each llm profile's gate computed again, as
+# rc_effective computes it, for a selection made after the policy was
+# composed: a run can outlast a target's test or an edit of the catalog, or
+# see a test pass (#400 S10; the owner's ruling of 2026-12-06). The caller
+# reads the catalog again first (rc_llm_catalog_reload) and passes its
+# refusal, which refuses every llm profile. The rest of the document is
+# unchanged.
 rc_llm_gates_refresh() {
-    local eff="$1" project="${2:-}" g="{}" id tgt backend gate
+    local eff="$1" project="${2:-}" refusal="${3:-}" g="{}" id tgt backend gate
     if [[ "$(jq -r '(.llm_targets // {}) | length' <<< "$eff")" == "0" ]]; then
         printf '%s\n' "$eff"
         return 0
     fi
     while IFS=$'\t' read -r id tgt backend; do
         [[ -z "$id" ]] && continue
-        gate=$(_rc_llm_gate "$backend" "$tgt" "$project")
+        if [[ -n "$refusal" ]]; then
+            gate="refused${RC_US}${refusal}"
+        else
+            gate=$(_rc_llm_gate "$backend" "$tgt" "$project")
+        fi
         g=$(jq -c --arg id "$id" --arg s "${gate%%"$RC_US"*}" --arg r "${gate#*"$RC_US"}" \
             '. + {($id): {state: $s, reason: $r}}' <<< "$g")
     done < <(jq -r '(.llm_targets // {}) as $t | .candidates[] | select($t[.[0]] != null) | [.[0], $t[.[0]], .[1]] | @tsv' <<< "$eff")
