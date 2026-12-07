@@ -1434,7 +1434,16 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   inherited profile deciding the session is what a profile is for (review
   of #563, 2026-12-01); `CLAUDE_CODE_API_BASE_URL` redirected nothing in
   either and is kept, its managed evidence covering the first connection
-  only.
+  only. *Batch 2 (account and identity):* `ANTHROPIC_CONFIG_DIR` is kept
+  on both for the same reason as `ANTHROPIC_PROFILE` (its `active_config`
+  picks the profile, which on a managed launch is the user's own login);
+  `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`,
+  `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`,
+  `ANTHROPIC_SCOPE` and `CLAUDE_CODE_FEDERATION_CACHE_DIR` reached nothing
+  on an api launch and are kept; on a managed one they are one of Claude
+  Code's own sign-in forms and come before a stored login (the rule ID and
+  organization ID together are enough), so they are kept as
+  `ANTHROPIC_PROFILE` is (review of #564).
 
 ## Constraints / What NOT to Build
 
