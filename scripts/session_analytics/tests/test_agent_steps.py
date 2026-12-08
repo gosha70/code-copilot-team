@@ -7,9 +7,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import io
 import itertools
 import json
+import re
 import sqlite3
 import unittest
 from pathlib import Path
@@ -35,6 +38,7 @@ from agentic_records.model import (
 from agentic_records.protocols import RecordRef
 
 from session_analytics import _register
+from session_analytics import cli
 from session_analytics import constants as C
 from session_analytics.ingest import redaction
 from session_analytics.ingest.pipeline import ingest
@@ -281,6 +285,37 @@ class TestStepStore(StepCase):
             [("execute_bash", "bash")])
 
 
+class TestAtomicIngest(StepCase):
+    DUPLICATE_SEQ = (
+        Step(0, StepType.PROMPT, ActorType.HUMAN, text="Changed prompt."),
+        Step(0, StepType.MESSAGE, ActorType.AGENT, text="Same seq again."),
+    )
+    TABLES = ("copilot_session", "copilot_turn", C.TBL_AGENT_RECORD, C.TBL_AGENT_STEP)
+
+    def _snapshot(self) -> dict[str, list[tuple]]:
+        return {t: self.query(f"SELECT * FROM {t} ORDER BY id") for t in self.TABLES}
+
+    def _ingest(self, source: type) -> None:
+        ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp, full=True)
+
+    def test_a_failing_record_leaves_nothing_of_the_session(self) -> None:
+        source = self.register(self.DUPLICATE_SEQ)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._ingest(source)
+        for table in self.TABLES:
+            self.assertEqual(self.query(f"SELECT COUNT(*) FROM {table}"), [(0,)], table)
+
+    def test_a_failing_reingest_keeps_the_first_version(self) -> None:
+        source = self.register(ALL_STEPS, **RECORD_FIELDS)
+        self.ingest_source(source)
+        first = self._snapshot()
+        source.steps = self.DUPLICATE_SEQ
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._ingest(source)
+        self.assertEqual(self._snapshot(), first)
+        self.assertEqual(len(first[C.TBL_AGENT_STEP]), len(ALL_STEPS))
+
+
 class TestStudioRule(StepCase):
     def test_only_turn_steps_become_turns_and_tool_rows(self) -> None:
         sid = self.ingest_steps(ALL_STEPS)
@@ -363,6 +398,29 @@ class TestSchemaVersion15(StepCase):
         finally:
             db.close()
 
+    def test_the_cli_refuses_a_version_14_store_with_the_remedy(self) -> None:
+        path = self.tmp / "v14-full.db"
+        db = Database.connect(f"sqlite:///{path}")
+        try:
+            dbmod.apply_ddl(db)
+            (create_sql,) = db.query_one(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'copilot_tool_result'")
+            not_null_sql = re.sub(r"(is_error\s+BOOLEAN)", r"\1 NOT NULL", create_sql, count=1)
+            self.assertNotEqual(not_null_sql, create_sql)
+            db.execute("DROP TABLE copilot_tool_result")
+            db.execute(not_null_sql)
+            db.execute("UPDATE schema_version SET version = 14")
+            db.commit()
+            self.assertTrue(dbmod._column_not_null(db, "copilot_tool_result", "is_error"))
+        finally:
+            db.close()
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(["threads", "--backfill", "--db", f"sqlite:///{path}"])
+        self.assertEqual(code, C.EXIT_RUNTIME)
+        self.assertIn("recreate the store", stderr.getvalue())
+        self.assertIn("copilot_tool_result.is_error", stderr.getvalue())
+
     def test_postgres_nullability_reads_information_schema(self) -> None:
         fake = mock.Mock(dialect=dbmod.DIALECT_POSTGRES)
         fake.query_one.return_value = ("NO",)
@@ -389,6 +447,16 @@ class TestUnreportedOutcome(StepCase):
             ("write", None, C.STATUS_COMPLETED, 0, None),
             ("execute_bash", 1, C.STATUS_ERROR, len("boom"), "boom"),
         ])
+
+    def test_an_empty_output_keeps_its_row_like_none(self) -> None:
+        steps = (
+            Step(0, StepType.MESSAGE, ActorType.AGENT, text="Working."),
+            Step(1, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="write", call_id="w",
+                 input={"path": "b.txt"}, parent_seq=0),
+            Step(2, StepType.TOOL_RESULT, ActorType.AGENT, call_id="w", output="", parent_seq=1),
+        )
+        sid = self.ingest_steps(steps)
+        self.assertEqual(self._results(sid), [("write", None, C.STATUS_COMPLETED, 0, None)])
 
     def test_only_a_reported_error_counts(self) -> None:
         sid = self.ingest_steps(OUTCOME_STEPS)
@@ -439,6 +507,13 @@ class TestToolResultFields(StepCase):
         first, second, third = (s for s in loaded.steps if s.type is StepType.TOOL_RESULT)
         self.assertEqual((first.exit_status, first.is_error, first.duration_ms), (0, False, 0))
         self.assertIsNotNone(first.exit_status)
+        self.assertIsInstance(first.exit_status, int)
+        self.assertIsNot(first.exit_status, False)
+        stored = self.query("SELECT exit_status FROM agent_step WHERE session_ref = ? AND seq = 2",
+                            (sid,))[0][0]
+        self.assertIsInstance(stored, int)
+        self.assertIsNot(stored, False)
+        self.assertEqual(stored, 0)
         self.assertEqual((second.exit_status, second.is_error), (1, True))
         self.assertEqual((third.exit_status, third.is_error, third.duration_ms),
                          (None, None, None))
@@ -495,6 +570,21 @@ class TestRedactedSteps(StepCase):
         self.assertNotIn(CANARY_FENCE, self._stored_text(sid))
         attrs = json.loads(self.query("SELECT attributes_json FROM agent_step")[0][0])
         self.assertEqual(attrs["n"], 3)
+
+
+    def test_non_scalar_attributes_are_redacted(self) -> None:
+        value = [f"```{CANARY_FENCE}```", {"nested": f"```{CANARY_INPUT}```"}]
+        for mode in (C.REDACT_CODE, C.REDACT_METADATA_ONLY):
+            with self.subTest(mode=mode):
+                steps = (Step(0, StepType.LIFECYCLE, ActorType.SCRIPT,
+                              attributes={"detail": value, "n": 3}),)
+                sid = self.ingest_steps(steps, mode, attributes={"note": value})
+                stored = self._stored_text(sid)
+                self.assertNotIn(CANARY_FENCE, stored)
+                self.assertNotIn(CANARY_INPUT, stored)
+                self.assertEqual(json.loads(self.query(
+                    "SELECT attributes_json FROM agent_step WHERE session_ref = ?",
+                    (sid,))[0][0])["n"], 3)
 
 
 class TestCapabilitiesAfterRedaction(StepCase):

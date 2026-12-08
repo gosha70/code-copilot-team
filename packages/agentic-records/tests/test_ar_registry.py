@@ -22,6 +22,7 @@ _CAPABILITY_FIELDS = [f.name for f in dataclasses.fields(Capabilities)]
 _PLUGIN_MODULE = "fake_ar_plugin"
 _PLUGIN_SOURCE_ID = "fake-src"
 _BROKEN_ID = "broken-src"
+_NOT_CALLABLE_ID = "zzz-bad"
 
 
 class _Source:
@@ -137,6 +138,8 @@ class TestListSources(RegistryCase):
 _PLUGIN_CODE = textwrap.dedent(f'''
     from agentic_records.model import CONTRACT_VERSION, Capabilities
 
+    NOT_CALLABLE = "not a factory"
+
     class FakeSource:
         source_id = "{_PLUGIN_SOURCE_ID}"
         contract_version = CONTRACT_VERSION
@@ -163,8 +166,8 @@ class TestEntryPoints(RegistryCase):
         (self.root / f"{_PLUGIN_MODULE}.py").write_text(_PLUGIN_CODE, encoding="utf-8")
         write_dist_info(self.root, _PLUGIN_MODULE, {
             reg.GROUP_SOURCES: [
-                f"{_PLUGIN_SOURCE_ID} = {_PLUGIN_MODULE}:FakeSource",
                 f"{_BROKEN_ID} = no_such_module_for_ar_tests:Missing",
+                f"{_PLUGIN_SOURCE_ID} = {_PLUGIN_MODULE}:FakeSource",
             ],
         })
         sys.path.insert(0, str(self.root))
@@ -197,6 +200,27 @@ class TestEntryPoints(RegistryCase):
         reg.register_source(_PLUGIN_SOURCE_ID, lambda: _Source(_PLUGIN_SOURCE_ID))
         with self.assertRaises(reg.DuplicateRegistrationError):
             reg.load_entry_points()
+
+    def test_a_duplicate_names_the_entry_point_and_its_distribution(self) -> None:
+        reg.register_source(_PLUGIN_SOURCE_ID, lambda: _Source(_PLUGIN_SOURCE_ID))
+        with self.assertRaises(reg.DuplicateRegistrationError) as caught:
+            reg.load_entry_points()
+        message = str(caught.exception)
+        self.assertIn(f"{_PLUGIN_MODULE}:FakeSource", message)
+        self.assertIn(f"distribution {_PLUGIN_MODULE}", message)
+
+    def test_a_non_callable_entry_point_is_recorded_not_raised(self) -> None:
+        write_dist_info(self.root, "bad_ar_plugin", {
+            reg.GROUP_SOURCES: [f"{_NOT_CALLABLE_ID} = {_PLUGIN_MODULE}:NOT_CALLABLE"],
+        })
+        importlib.invalidate_caches()
+        with self.assertLogs(reg.__name__, level="WARNING"):
+            registered = reg.load_entry_points()
+        self.assertEqual(registered[reg.KIND_SOURCE], [_PLUGIN_SOURCE_ID])
+        self.assertNotIn(_NOT_CALLABLE_ID, reg.list_source_ids())
+        errors = {e["name"]: e for e in reg.entry_point_errors()}
+        self.assertIn(_NOT_CALLABLE_ID, errors)
+        self.assertTrue(errors[_NOT_CALLABLE_ID]["error"].startswith("TypeError"))
 
     def test_reset_clears_entry_point_state(self) -> None:
         with self.assertLogs(reg.__name__, level="WARNING"):

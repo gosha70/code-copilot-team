@@ -148,7 +148,7 @@ class TestOfflineInstall(unittest.TestCase):
             tmp, env,
         )
 
-        out = self._run([str(python), "-I", "-c", _PROBE], tmp, env)
+        out = self._run([str(python), "-I", "-B", "-c", _PROBE], tmp, env)
         report = json.loads(out.strip().splitlines()[-1])
         self.assertEqual(report["contract_version"], "0.1.0")
         self.assertTrue(

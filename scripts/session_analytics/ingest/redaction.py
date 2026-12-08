@@ -83,8 +83,6 @@ def capabilities_after(capabilities: Any, mode: str) -> Any:
     ``code`` removes tool input and output; ``metadata-only`` also removes
     the prompt and thinking text. An unknown mode fails closed, as
     ``metadata-only`` (as ``stricter_mode`` does)."""
-    import dataclasses
-
     if mode == C.REDACT_NONE:
         return capabilities
     removed = dict.fromkeys(C.CAPABILITIES_REMOVED_UNDER_CODE, False)

@@ -201,7 +201,8 @@ def load_entry_points() -> dict[str, list[str]]:
     """Register every component declared in an ``ENTRY_POINT_GROUPS``
     group. Returns ``{kind: [ids registered by this call]}``.
 
-    A failure to load an entry point is logged at warning and recorded in
+    A failure to load an entry point, or a loaded value that is not
+    callable, is logged at warning and recorded in
     ``entry_point_errors()``; the others still register. A duplicate id
     raises ``DuplicateRegistrationError``.
     """
@@ -209,7 +210,11 @@ def load_entry_points() -> dict[str, list[str]]:
     for group, kind in ENTRY_POINT_GROUPS.items():
         for ep in entry_points(group=group):
             try:
-                factory = ep.load()
+                _register(kind, ep.name, ep.load())
+            except DuplicateRegistrationError as exc:
+                dist = ep.dist.name if ep.dist is not None else "unknown"
+                raise DuplicateRegistrationError(
+                    f"{exc} (from entry point {ep.value!r}, distribution {dist})") from exc
             except Exception as exc:  # noqa: BLE001 — a broken plugin must not stop the rest
                 _ENTRY_POINT_ERRORS.append({
                     "group": group, "name": ep.name, "value": ep.value,
@@ -218,7 +223,6 @@ def load_entry_points() -> dict[str, list[str]]:
                 _log.warning("entry point %s = %s in %s failed to load: %s",
                              ep.name, ep.value, group, exc)
                 continue
-            _register(kind, ep.name, factory)
             _ENTRY_POINT_IDS[kind].add(ep.name)
             registered[kind].append(ep.name)
     return registered

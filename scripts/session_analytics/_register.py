@@ -16,14 +16,27 @@
 from __future__ import annotations
 
 _REGISTERED = False
+_FAILURE: Exception | None = None
 
 
 def register_all() -> None:
-    """Idempotent. The CLI calls this once before parsing args."""
-    global _REGISTERED
+    """Idempotent. The CLI calls this once before parsing args. A call
+    after a failed one raises the same error again, never a duplicate
+    built-in."""
+    global _REGISTERED, _FAILURE
     if _REGISTERED:
         return
+    if _FAILURE is not None:
+        raise _FAILURE
+    try:
+        _register_everything()
+    except Exception as exc:
+        _FAILURE = exc
+        raise
+    _REGISTERED = True
 
+
+def _register_everything() -> None:
     from .adapters import claude_code as claude_code_adapter
     claude_code_adapter.register()
     from .adapters import aider as aider_adapter
@@ -43,12 +56,10 @@ def register_all() -> None:
     from agentic_records.registry import load_entry_points
     load_entry_points()
 
-    _REGISTERED = True
-
 
 def unregister_all_for_tests() -> None:
     """Reset for test isolation. The test harness calls this."""
-    global _REGISTERED
+    global _REGISTERED, _FAILURE
     # Resets this package's registry and the record contract's.
     from .registry import _reset_for_tests
     _reset_for_tests()
@@ -63,3 +74,4 @@ def unregister_all_for_tests() -> None:
     except ImportError:
         pass
     _REGISTERED = False
+    _FAILURE = None

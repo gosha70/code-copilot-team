@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import unittest
 from pathlib import Path
+from typing import Mapping, Sequence, Union
 
 from agentic_records import model as m
 from agentic_records import protocols as p
@@ -95,7 +97,62 @@ class _JudgeWithoutComplete:
         return None
 
 
+_POS = inspect.Parameter.POSITIONAL_OR_KEYWORD.name
+_KW = inspect.Parameter.KEYWORD_ONLY.name
+_NONE = inspect.Parameter.empty
+
+# Transcribed from the origin issue's "Protocols (`protocols.py`)" section.
+PROTOCOL_ATTRIBUTES = {
+    p.RecordSource: {"source_id": str, "contract_version": str, "capabilities": m.Capabilities},
+    p.Evaluator: {"evaluator_id": str, "version": str, "kind": str, "requires": frozenset[str]},
+    p.Projector: {"projector_id": str},
+    p.Sink: {"sink_id": str},
+    p.Judge: {"judge_id": str},
+}
+PROTOCOL_METHODS = {
+    p.RecordSource: {
+        "discover": [("self", _POS, _NONE), ("root", _POS, _NONE), ("since", _KW, None)],
+        "load": [("self", _POS, _NONE), ("ref", _POS, _NONE)],
+    },
+    p.Evaluator: {
+        "applies_to": [("self", _POS, _NONE), ("target", _POS, _NONE)],
+        "evaluate": [("self", _POS, _NONE), ("target", _POS, _NONE), ("ctx", _POS, _NONE)],
+    },
+    p.Projector: {"project": [("self", _POS, _NONE), ("items", _POS, _NONE)]},
+    p.Sink: {"write": [("self", _POS, _NONE), ("items", _POS, _NONE), ("provenance", _KW, _NONE)]},
+    p.Judge: {"complete": [("self", _POS, _NONE), ("prompt", _POS, _NONE), ("timeout", _KW, 120)]},
+}
+RECORD_REF_FIELDS = [
+    ("source_id", str, _NONE), ("native_id", str, _NONE),
+    ("source_files", tuple[Path, ...], _NONE), ("latest_mtime", float, _NONE),
+    ("metadata", Mapping[str, m.Value], "<factory dict>"),
+]
+
+
+def _signature(function) -> list:
+    return [(q.name, q.kind.name, q.default) for q in inspect.signature(function).parameters.values()]
+
+
 class TestProtocols(unittest.TestCase):
+    def test_declared_attributes_and_methods_match_the_origin(self) -> None:
+        for proto, attributes in PROTOCOL_ATTRIBUTES.items():
+            with self.subTest(protocol=proto.__name__):
+                self.assertEqual(dict(proto.__annotations__), attributes)
+                methods = {n: _signature(v) for n, v in vars(proto).items() if inspect.isfunction(v)
+                           and not n.startswith("_")}
+                self.assertEqual(methods, PROTOCOL_METHODS[proto])
+
+    def test_loaded_alias(self) -> None:
+        self.assertEqual(p.Loaded, Sequence[Union[m.AgentRecord, m.Run]])
+
+    def test_record_ref_fields_annotations_and_defaults(self) -> None:
+        actual = [
+            (f.name, f.type, "<factory dict>" if f.default_factory is dict
+             else (_NONE if f.default is dataclasses.MISSING else f.default))
+            for f in dataclasses.fields(p.RecordRef)
+        ]
+        self.assertEqual(actual, RECORD_REF_FIELDS)
+
     def test_record_ref_is_frozen_with_origin_fields(self) -> None:
         self.assertTrue(p.RecordRef.__dataclass_params__.frozen)
         fields = dataclasses.fields(p.RecordRef)

@@ -391,7 +391,8 @@ def group_turns(record: AgentRecord) -> list[TurnGroup]:
     turns and ``message`` steps assistant turns; a ``tool_call`` attaches to
     the current assistant turn or opens an assistant turn with empty text;
     a ``tool_result`` fills its call's result (the call its ``parent_seq``
-    names, else the latest unfilled call with its ``call_id``). Every other
+    names, else the earliest unfilled call with its ``call_id``); the first
+    result of a call wins and a later one is not paired. Every other
     step type is not a turn and is left out."""
     groups: list[dict[str, Any]] = []
     calls: dict[int, list[Any]] = {}
@@ -407,7 +408,7 @@ def group_turns(record: AgentRecord) -> list[TurnGroup]:
             groups[-1]["tools"].append(pair)
         elif step.type is StepType.TOOL_RESULT:
             pair = _call_for(step, calls)
-            if pair is not None:
+            if pair is not None and pair[1] is None:
                 pair[1] = step
     return [
         TurnGroup(seq=g["seq"], role=g["role"], step=g["step"],
@@ -421,7 +422,7 @@ def _call_for(result: Step, calls: dict[int, list[Any]]) -> Optional[list[Any]]:
         return calls[result.parent_seq]
     if result.call_id is None:
         return None
-    for pair in reversed(list(calls.values())):
+    for pair in calls.values():
         if pair[0].call_id == result.call_id and pair[1] is None:
             return pair
     return None

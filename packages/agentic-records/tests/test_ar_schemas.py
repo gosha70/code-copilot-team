@@ -55,6 +55,30 @@ def _allows_null(prop: dict) -> bool:
     return any(_allows_null(alt) for alt in prop.get("anyOf", []))
 
 
+def _is_enum_or_dataclass(hint) -> bool:
+    return isinstance(hint, type) and (issubclass(hint, enum.Enum) or dataclasses.is_dataclass(hint))
+
+
+class _ShapeCheck(unittest.TestCase):
+    def assert_shape(self, prop: dict, hint, where: str) -> None:
+        args = typing.get_args(hint)
+        if typing.get_origin(hint) is typing.Union and type(None) in args:
+            inner = [a for a in args if a is not type(None)]
+            if len(inner) == 1:
+                members = [alt for alt in prop.get("anyOf", [prop]) if alt.get("type") != "null"]
+                self.assertEqual(len(members), 1, where)
+                return self.assert_shape(members[0], inner[0], where)
+        if typing.get_origin(hint) is tuple and len(args) == 2 and args[1] is Ellipsis:
+            self.assertEqual(prop["type"], "array", where)
+            return self.assert_shape(prop["items"], args[0], where)
+        if _is_enum_or_dataclass(hint):
+            self.assertEqual(prop.get("$ref"), f"#/$defs/{hint.__name__}", where)
+            self.assertNotIn("enum", prop, where)
+        else:
+            self.assertNotIn("enum", prop, where)
+            self.assertNotIn("$ref", prop, where)
+
+
 class TestContractVersion(unittest.TestCase):
     def test_pyproject_version_matches(self) -> None:
         with (PKG_ROOT / "pyproject.toml").open("rb") as fh:
@@ -93,7 +117,7 @@ class TestContractVersion(unittest.TestCase):
         self.assertEqual(assigned_in, ["model.py"])
 
 
-class TestSchemaParity(unittest.TestCase):
+class TestSchemaParity(_ShapeCheck):
     def test_exactly_the_seven_files(self) -> None:
         self.assertEqual(set(_schemas()), set(SCHEMA_RECORDS))
 
@@ -118,6 +142,7 @@ class TestSchemaParity(unittest.TestCase):
             self.assertEqual(
                 _allows_null(schema["properties"][f.name]), optional, f"{where}.{f.name}"
             )
+            self.assert_shape(schema["properties"][f.name], hints[f.name], f"{where}.{f.name}")
 
     def test_top_level_matches_dataclass(self) -> None:
         for name, schema in _schemas().items():

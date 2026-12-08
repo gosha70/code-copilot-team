@@ -256,6 +256,7 @@ def ingest(
                         redaction_mode=session_redaction,
                         pricing=pricing,
                         unpriced=unpriced,
+                        commit=False,
                     )
                     # FU-1: persist RawSession.metadata (adapter-neutral) —
                     # the subsequent db.commit() persists it with the session.
@@ -306,6 +307,9 @@ def ingest(
                 len(stats.per_project_opt_out),
                 stats.per_project_opt_out,
             )
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
     return stats

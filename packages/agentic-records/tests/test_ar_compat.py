@@ -80,6 +80,30 @@ LEGACY_FIELDS = {
     ],
 }
 
+LEGACY_ANNOTATIONS = {
+    SessionRef: [
+        "str", "str", "tuple[Path, ...]", "float", "Mapping[str, Any]",
+    ],
+    RawToolCall: [
+        "Optional[str]", "str", "Mapping[str, Any]", "int", "Optional[bool]",
+        "Optional[str]", "Optional[str]",
+    ],
+    RawTurn: [
+        "int", "str", "str", "int", "Optional[str]", "Optional[str]", "bool",
+        "tuple[RawToolCall, ...]", "Optional[int]", "Optional[int]", "Optional[int]",
+        "Optional[int]", "Optional[str]", "Optional[str]", "Optional[str]",
+    ],
+    RawHarnessStamp: [
+        "Optional[str]", "Optional[str]", "Optional[str]", "Optional[str]",
+        "Optional[str]", "bool",
+    ],
+    RawSession: [
+        "str", "str", "tuple[RawTurn, ...]", "tuple[Path, ...]", "Optional[str]",
+        "Optional[str]", "Optional[str]", "Optional[str]", "Optional[str]",
+        "Optional[str]", "Mapping[str, Any]", "Optional[RawHarnessStamp]",
+    ],
+}
+
 
 def _default(f: dataclasses.Field):
     if f.default_factory is not dataclasses.MISSING:
@@ -143,6 +167,7 @@ class TestLegacyTypes(unittest.TestCase):
             with self.subTest(cls=cls.__name__):
                 actual = [(f.name, _default(f)) for f in dataclasses.fields(cls)]
                 self.assertEqual(actual, expected)
+                self.assertEqual([f.type for f in dataclasses.fields(cls)], LEGACY_ANNOTATIONS[cls])
 
     def test_frozen_and_documented(self) -> None:
         for cls in LEGACY_FIELDS:
@@ -165,7 +190,7 @@ class TestLegacyTypes(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         with tempfile.TemporaryDirectory() as td:
-            proc = subprocess.run([sys.executable, "-I", "-c", code, str(PKG_ROOT)],
+            proc = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(PKG_ROOT)],
                                   cwd=td, env=env, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
@@ -209,6 +234,35 @@ class TestRoundTripSynthetic(unittest.TestCase):
     def test_lossless(self) -> None:
         raw = _synthetic_session()
         self.assertEqual(to_raw_session(from_raw_session(raw, capabilities=_caps())), raw)
+
+    def test_first_result_wins_on_either_link(self) -> None:
+        by_parent = (
+            Step(0, StepType.MESSAGE, ActorType.AGENT, text="m"),
+            Step(1, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="t", call_id="a"),
+            Step(2, StepType.TOOL_RESULT, ActorType.AGENT, parent_seq=1, output="first", is_error=False),
+            Step(3, StepType.TOOL_RESULT, ActorType.AGENT, parent_seq=1, output="second", is_error=True),
+        )
+        by_call_id = tuple(dataclasses.replace(s, parent_seq=None, call_id="a")
+                           if s.type is StepType.TOOL_RESULT else s for s in by_parent)
+        for name, steps in (("parent_seq", by_parent), ("call_id", by_call_id)):
+            record = AgentRecord(source_id="native", native_id="n", kind=Kind.HEADLESS, kind_basis="b",
+                                 driver=Driver.UNKNOWN, capabilities=_caps(), steps=steps)
+            with self.subTest(link=name):
+                (call,) = to_raw_session(record).turns[0].tool_calls
+                self.assertEqual((call.result_text, call.result_is_error), ("first", False))
+
+    def test_results_pair_with_the_earliest_unfilled_call(self) -> None:
+        steps = (
+            Step(0, StepType.MESSAGE, ActorType.AGENT, text="m"),
+            Step(1, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="t", call_id="a"),
+            Step(2, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="t", call_id="a"),
+            Step(3, StepType.TOOL_RESULT, ActorType.AGENT, call_id="a", output="r-for-1"),
+            Step(4, StepType.TOOL_RESULT, ActorType.AGENT, call_id="a", output="r-for-2"),
+        )
+        record = AgentRecord(source_id="native", native_id="n", kind=Kind.HEADLESS, kind_basis="b",
+                             driver=Driver.UNKNOWN, capabilities=_caps(), steps=steps)
+        calls = to_raw_session(record).turns[0].tool_calls
+        self.assertEqual([c.result_text for c in calls], ["r-for-1", "r-for-2"])
 
     def test_empty_session_and_unstamped(self) -> None:
         raw = RawSession(copilot="c", native_session_id="n", turns=(), source_files=())

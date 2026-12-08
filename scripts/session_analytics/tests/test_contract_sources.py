@@ -123,7 +123,7 @@ def write_events(root: Path, name: str, lines: list[str]) -> Path:
 def write_dist_info(root: Path, dist: str, entries: dict[str, list[str]]) -> Path:
     """A minimal installed distribution: METADATA and entry_points.txt."""
     info = root / f"{dist}-0.1.dist-info"
-    info.mkdir(parents=True)
+    info.mkdir(parents=True, exist_ok=True)
     (info / "METADATA").write_text(
         f"Metadata-Version: 2.1\nName: {dist}\nVersion: 0.1\n", encoding="utf-8")
     lines: list[str] = []
@@ -321,8 +321,11 @@ class TestOutOfTreeSource(TempCase):
         self.assertNotIn(_PLUGIN_MODULE, Path(_register.__file__).read_text(encoding="utf-8"))
 
     def test_a_broken_entry_point_does_not_stop_the_others(self) -> None:
-        write_dist_info(self.site, "broken_sa_plugin", {
-            ar.GROUP_SOURCES: ["broken-native = no_such_module_for_sa_tests:Missing"],
+        write_dist_info(self.site, _PLUGIN_MODULE, {
+            ar.GROUP_SOURCES: [
+                "broken-native = no_such_module_for_sa_tests:Missing",
+                f"{_PLUGIN_SOURCE_ID} = {_PLUGIN_MODULE}:PluginSource",
+            ],
         })
         importlib.invalidate_caches()
         _register.unregister_all_for_tests()
@@ -331,6 +334,21 @@ class TestOutOfTreeSource(TempCase):
         self.assertIn(_PLUGIN_SOURCE_ID, list_adapter_ids())
         self.assertIn(C.COPILOT_CLAUDE_CODE, list_adapter_ids())
         self.assertEqual([e["name"] for e in ar.entry_point_errors()], ["broken-native"])
+
+    def test_a_failed_registration_fails_the_same_way_again(self) -> None:
+        write_dist_info(self.site, "clash_sa_plugin", {
+            ar.GROUP_SOURCES: [f"{C.COPILOT_CLAUDE_CODE} = {_PLUGIN_MODULE}:PluginSource"],
+        })
+        importlib.invalidate_caches()
+        _register.unregister_all_for_tests()
+        messages = []
+        for _ in range(2):
+            with self.assertRaises(ar.DuplicateRegistrationError) as caught:
+                _register.register_all()
+            messages.append(str(caught.exception))
+        self.assertEqual(messages[0], messages[1])
+        self.assertIn(f"{_PLUGIN_MODULE}:PluginSource", messages[0])
+        self.assertIn("distribution clash_sa_plugin", messages[0])
 
 
 if __name__ == "__main__":

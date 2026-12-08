@@ -82,11 +82,12 @@ def upsert_session(
     redaction_mode: str = C.REDACT_CODE,
     pricing: Optional[PricingConfig] = None,
     unpriced: Optional[UnpricedStats] = None,
+    commit: bool = True,
 ) -> int:
     """Idempotently persist ``raw`` and its children. Returns the session id.
 
-    Commits on success; the caller may also wrap multiple sessions in an
-    outer transaction by passing a shared ``db`` and committing once.
+    Commits on success unless ``commit`` is False, which leaves the commit
+    to the caller so that more rows can join the same transaction.
 
     ``pricing`` is the E5 price table (``None`` — the default — leaves every
     turn's ``cost_usd`` NULL, matching pre-E5 behavior). When given, a turn
@@ -118,7 +119,8 @@ def upsert_session(
     for turn in raw.turns:
         _insert_turn_tree(db, session_id, turn, redaction_mode, pricing, unpriced)
 
-    db.commit()
+    if commit:
+        db.commit()
     return session_id
 
 
@@ -507,12 +509,20 @@ def _json_or_none(value: Any) -> Optional[str]:
     return None if value is None else json.dumps(to_dict(value), sort_keys=True)
 
 
+def _redacted_attribute(value: Any, mode: str) -> Any:
+    if value is None or isinstance(value, (bool, int, float)) or mode == C.REDACT_NONE:
+        return value
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str)
+    return redaction.redact_text(text, mode)
+
+
 def _redacted_attributes(attributes: Mapping[str, Any], mode: str, *, keep_compat: bool) -> str:
-    """Attributes as JSON, every string value through ``redact_text``.
+    """Attributes as JSON, every string value through ``redact_text`` and
+    every other non-scalar value through it as its JSON text.
     ``compat.`` keys are left out of the record's own attributes: their
     content is already in copilot_session and its metadata."""
     out = {
-        str(key): redaction.redact_text(value, mode) if isinstance(value, str) else value
+        str(key): _redacted_attribute(value, mode)
         for key, value in attributes.items()
         if keep_compat or not str(key).startswith(compat.COMPAT_PREFIX)
     }
