@@ -150,8 +150,8 @@ FR-22:
     - kind: deterministic
       test: "python3.11 specs/agentic-records/verify/fr_check.py FR-22"
 FR-23:
-  statement: "Three evaluators ship in `agentic_records.builtin.evaluators`, each declaring `requires`: `headless.trajectory` (requires `tool_input`; metrics `repeated_commands`, `edit_churn` and `failures_observed`, the last measured `lower_bound` when any tool result reports no outcome), `headless.efficiency` (requires `timestamps`; idle waits over the threshold in `builtin/evaluator-defaults.json`, time per step type from stamped steps only, cost per step type per `cost_unit`, and `steps_without_time`), and `run.expectations` (requires nothing; per expectation `not_met` if any of its observations is, else `unknown` if any is `unknown` or `waived`, else `met`, and `unevaluated` with none; `rate` is met / (met + not_met), measured `no` when nothing was evaluated)."
-  statement_sha: "sha256:03b7ee29b3ca811db2699a0cb9408261825791a7e18c3c1fc772e70692b6368d"
+  statement: "Three evaluators ship in `agentic_records.builtin.evaluators`, each declaring `requires`: `headless.trajectory` (requires `tool_input`; metrics `repeated_commands`, `edit_churn` and `failures_observed`, the last measured `lower_bound` when any tool result reports no outcome), `headless.efficiency` (requires `timestamps`; idle waits over the threshold in `builtin/evaluator-defaults.json`, time per step type from stamped steps only, cost per step type per `cost_unit`, and `steps_without_time`), and `run.expectations` (requires nothing; per expectation `not_met` if any of its observations is, else `unknown` if any is `unknown`, else `waived` if any is `waived`, else `met`, and `unevaluated` with none; `rate` is met / (met + not_met), a waived expectation counting in neither, measured `no` when nothing was evaluated)."
+  statement_sha: "sha256:e4e801986ec0a0ef7e0ade04a39bd90fb7412d8c2a9f6f557e6ddba947278665"
   verifiers:
     - kind: deterministic
       test: "python3.11 specs/agentic-records/verify/fr_check.py FR-23"

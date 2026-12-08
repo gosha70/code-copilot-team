@@ -606,8 +606,11 @@ Added by this plan:
   evidence=ArtifactRef(kind="log", path=log_path) when present,
   attributes ordinal/verifier/waived/detail/evidence)`; per recorded
   session `AgentSlot(EntityRef("agent_record", "claude-code", sid),
-  role="phase-<n>" or None, seq=ordinal)`. `normalize_state` keeps
-  mapping waived to `unknown` so `list_runs` values do not change.
+  role="phase-<n>" or None, seq=ordinal)`. A result the ledger marks
+  waived is carried as `ExpectationState.WAIVED`, the state the contract
+  defines for it; every other result takes `normalize_state`'s value.
+  `list_runs` reads a stored `waived` back as `unknown` beside
+  `waived: true`, its 042aab1 value, so its output does not change (D37).
 - **D20 Exit status, start time and duration live in `agent_step`.**
   `copilot_tool_result` gains only the nullable `is_error`; adding
   columns would change no page and would need back-filling from steps.
@@ -962,6 +965,17 @@ Write node ids in `verification.yaml` with the full paths
   sources.
 - **Home guard.** A help string spelling the user's harness home in a new
   `.py` file fails `tests/test-shared-structure.sh`; tasks forbid it.
+
+- **D37 `waived` is kept as a state (amended 2026-12-08).** The first
+  version of FR-23 rolled a waived observation up as `unknown`, and D19
+  mapped a waived verifier to `unknown` at the source. Both lost a state
+  `ExpectationState` defines; an outside review of the pushed bundle
+  pointed it out while the run was on phase 1. Phases 6 and 8 were not
+  built yet. Now: the auto-build source emits `WAIVED` (D19);
+  `run.expectations` reports `waived` with the precedence `not_met`,
+  `unknown`, `waived`, `met`; `rate` stays met / (met + not_met). Session
+  Analytics' own Runs output is unchanged: `list_runs` still shows a
+  waived result as `unknown` with `waived: true`.
 
 ### Open decisions
 
