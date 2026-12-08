@@ -52,6 +52,11 @@ def _register_everything() -> None:
     from .sources.auto_build import AutoBuildLedgerSource
     register_source(C.SOURCE_AUTO_BUILD, AutoBuildLedgerSource)
 
+    # Benchmark attempts as Runs (#583), likewise: `session-analytics
+    # correlate` drives it with the runs root.
+    from .sources.benchmark import BenchmarkRunSource
+    register_source(C.SOURCE_BENCHMARK, BenchmarkRunSource)
+
     # Judges (M3): ollama (local-only default) + claude-code (cloud opt-in).
     from .judge import _register as judge_register
     judge_register.register_all_judges()

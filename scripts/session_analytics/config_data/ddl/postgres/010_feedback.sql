@@ -11,13 +11,20 @@
 -- with fresh ids (store._delete_children), and an id FK would make
 -- re-ingest of any session with feedback fail.
 --
+-- Any other record can be a target too (#583, FR-20): target_type,
+-- target_source_id and target_key are an EntityRef (a run, a step, an
+-- observation, an artifact or a subject). A row with a target never
+-- carries sequence numbers, and its session_ref is the step's session for
+-- a step and NULL otherwise; a row on an agent_record is an ordinary
+-- session row, with no target columns, so the Studio shows it.
+--
 -- Exactly one value column is set; the CHECK says which shapes are
 -- legal. Supersession is history, not editing: the replaced row stays,
 -- the new one names it, and a row is superseded at most once (UNIQUE);
 -- "current" is every row no other row names.
 CREATE TABLE IF NOT EXISTS feedback (
     id                {PK},
-    session_ref       BIGINT NOT NULL REFERENCES copilot_session(id),
+    session_ref       BIGINT REFERENCES copilot_session(id),
     sequence_num      INTEGER,
     tool_sequence_num INTEGER,
     name              VARCHAR(80) NOT NULL,
@@ -29,6 +36,10 @@ CREATE TABLE IF NOT EXISTS feedback (
     source_id         VARCHAR(120) NOT NULL,
     supersedes        BIGINT UNIQUE REFERENCES feedback(id),
     created_at        TEXT NOT NULL,
+    target_type       VARCHAR(20),
+    target_source_id  VARCHAR(120),
+    target_key        VARCHAR(400),
+    CHECK (session_ref IS NOT NULL OR target_type IS NOT NULL),
     CHECK (
         (value_bool IS NOT NULL AND value_num IS NULL AND value_text IS NULL) OR
         (value_bool IS NULL AND value_num IS NOT NULL AND value_text IS NULL) OR
@@ -38,3 +49,5 @@ CREATE TABLE IF NOT EXISTS feedback (
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_session ON feedback (session_ref);
+CREATE INDEX IF NOT EXISTS idx_feedback_target
+    ON feedback (target_type, target_source_id, target_key);

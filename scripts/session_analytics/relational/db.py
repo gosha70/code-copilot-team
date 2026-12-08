@@ -162,6 +162,9 @@ _DDL_FILES = (
 #      now a Run (run, run_expectation, observation, run_agent), read by
 #      the auto-build source and stored by `session-analytics
 #      expectations` (no migration; the tables are simply not created);
+#    - lets feedback target any record (FR-20): feedback.target_type,
+#      target_source_id and target_key, and session_ref nullable for a
+#      row whose target is not a session's;
 #    - makes copilot_tool_result.is_error NULLABLE: NULL is a tool result
 #      whose outcome was not reported (defect 2), never stored as FALSE.
 #    Nullability is a property create-if-absent cannot change, so a
@@ -350,6 +353,7 @@ _REQUIRED_COLUMNS = (
     ("copilot_session", "instructions_digest"),
     ("copilot_session", "providers_digest"),
     ("copilot_session", "harness_mixed"),
+    ("feedback", "target_type"),
 )
 
 # Columns the current schema declares nullable that an older store

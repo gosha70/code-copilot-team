@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, NamedTuple, Optional
 
@@ -98,7 +98,7 @@ def iter_run_records(
     """
     for path in sorted(Path(runs_root).resolve().rglob(C.RUN_RECORD_FILENAME)):
         try:
-            record = json.loads(path.read_text(encoding="utf-8"))
+            record = read_run_record(path)
         # ValueError covers both json.JSONDecodeError and UnicodeDecodeError
         # (a bad-encoding file is NOT an OSError — it must not abort the walk).
         except (OSError, ValueError) as exc:
@@ -106,12 +106,21 @@ def iter_run_records(
             if stats is not None:
                 stats.skipped_run_records += 1
             continue
-        yield RunRecord(
-            session_id=_session_id(record),
-            run_dir=str(path.parent),
-            backend_id=_backend_id(record),
-            score=load_score(path.parent / C.SCORE_FILENAME),
-        )
+        yield record
+
+
+def read_run_record(path: Path) -> RunRecord:
+    """Parse one ``run-record.json`` (and its sibling score.json) into a
+    ``RunRecord`` whose ``run_dir`` is the file's containing directory,
+    as given. ``OSError`` / ``ValueError`` when the file cannot be read or
+    is not JSON — ``iter_run_records`` turns both into a skip."""
+    record = json.loads(path.read_text(encoding="utf-8"))
+    return RunRecord(
+        session_id=_session_id(record),
+        run_dir=str(path.parent),
+        backend_id=_backend_id(record),
+        score=load_score(path.parent / C.SCORE_FILENAME),
+    )
 
 
 def load_score(path: Path) -> Optional[Score]:
@@ -277,9 +286,21 @@ class CorrelationStats:
     duplicate_session_id: int = 0
     scores_ingested: int = 0  # E9 outcomes (#92)
     scores_missing: int = 0   # score.json absent OR strict-rejected
+    runs_stored: int = 0      # benchmark Runs stored beside the outcomes (#583)
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def in_scope(record: RunRecord, backend_id: Optional[str]) -> bool:
+    """Whether ``record`` belongs to ``backend_id``: a record with no
+    backend id of its own stays in scope (lenient), one naming another
+    backend does not. The one place the backend-scope policy lives."""
+    return not (
+        backend_id is not None
+        and record.backend_id is not None
+        and record.backend_id != backend_id
+    )
 
 
 LinkFn = Callable[[str, str], bool]
@@ -334,19 +355,15 @@ def correlate_links(
         # THE scoping decision — computed once here, used for both the
         # out_of_scope counter and the sink's session linkage (a record with
         # NO backend_id stays in scope; lenient).
-        in_scope = not (
-            backend_id is not None
-            and record.backend_id is not None
-            and record.backend_id != backend_id
-        )
+        scoped = in_scope(record, backend_id)
         # Outcome sink first — backend-agnostic, independent of link scoping.
         if store_result_fn is not None:
             if record.score is not None:
-                store_result_fn(record, in_scope)
+                store_result_fn(record, scoped)
                 stats.scores_ingested += 1
             else:
                 stats.scores_missing += 1
-        if not in_scope:
+        if not scoped:
             stats.out_of_scope += 1
             continue
         if not record.session_id:
@@ -393,8 +410,10 @@ def run(
     ``progress`` is called with the live counters every PROGRESS_EVERY
     records and once at the end, so a long scan is seen moving.
     """
+    from .relational import runs as run_store
     from .relational.db import now_iso
     from .relational.store import link_benchmark_run, upsert_benchmark_result
+    from .sources.benchmark import run_from_record
 
     # An existing DIRECTORY — a plain file would rglob to nothing and
     # masquerade as an all-zero success.
@@ -406,16 +425,30 @@ def run(
     def link_fn(session_id: str, run_dir: str) -> bool:
         return link_benchmark_run(db, C.COPILOT_CLAUDE_CODE, session_id, run_dir)
 
-    def store_result_fn(record: RunRecord, in_scope: bool) -> None:
+    def store_result_fn(record: RunRecord, scoped: bool) -> None:
         # Outcomes are stored for EVERY backend (analytical record);
-        # session_ref only resolves for in-scope records. `in_scope`
+        # session_ref only resolves for in-scope records. `scoped`
         # comes FROM the core (single source of the scoping policy).
         upsert_benchmark_result(
             db, record.run_dir, record.score,
-            copilot=C.COPILOT_CLAUDE_CODE if in_scope else None,
-            session_id=record.session_id if in_scope else None,
+            copilot=C.COPILOT_CLAUDE_CODE if scoped else None,
+            session_id=record.session_id if scoped else None,
             ingested_at=stamp,
         )
+        # The same score as a Run, in the same transaction (plan D17). It
+        # names the session only when the store holds it — the one fact
+        # benchmark_result keeps of the session is session_ref, so a
+        # session the store never ingested (an opted-out project's) is
+        # not newly recorded here.
+        run = run_from_record(record)
+        row = db.query_one(
+            f"SELECT session_ref FROM {C.TBL_BENCHMARK_RESULT} WHERE run_dir = ?",
+            (record.run_dir,),
+        )
+        if row is None or row[0] is None:
+            run = replace(run, agents=())
+        run_store.upsert_run(db, run)
+        stats.runs_stored += 1
 
     def ticking(records: Iterable[RunRecord]) -> Iterator[RunRecord]:
         # The counters for a record land after it is yielded and

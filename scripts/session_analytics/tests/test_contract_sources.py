@@ -58,6 +58,7 @@ from session_analytics.tests.support import (
 )
 from session_analytics.tests.test_adapter_pi import _rec, _write_project
 from session_analytics.tests.test_auto_build_source import write_ledger
+from session_analytics.tests.test_benchmark_source import write_two_attempts
 
 _CAPABILITY_FIELDS = [f.name for f in dataclasses.fields(Capabilities)]
 _BUILTIN_CLASSES = {
@@ -262,7 +263,9 @@ class TestBuiltinSourcesConform(TempCase):
         # The auto-build source yields runs, not sessions: a temp ledger.
         ledger_root = self.tmp / "ledgers"
         write_ledger(ledger_root)
-        self.run_roots = {C.SOURCE_AUTO_BUILD: ledger_root}
+        # The benchmark source too: a temp runs root.
+        self.run_roots = {C.SOURCE_AUTO_BUILD: ledger_root,
+                          C.SOURCE_BENCHMARK: write_two_attempts(self.tmp / "runs")}
 
     def test_every_builtin_source_conforms(self) -> None:
         _register.register_all()

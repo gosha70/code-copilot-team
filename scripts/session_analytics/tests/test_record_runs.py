@@ -485,6 +485,17 @@ class TestVerdictObservation(ABT._Ledgers):
         self.assertIsNone(AB.clear_verdict(self.db, self.cfg, ABT.LANDED_KEY, now=ABT.NOW)["verdict"])
         self.assertEqual(self._verdicts(), [])
 
+    def test_clearing_the_verdict_of_a_ledger_whose_attempt_id_has_a_colon_is_a_no_op(self) -> None:
+        colon_key = "12:34"
+        ABT._write_ledger(self.root, C.AUTO_BUILD_LIVE_DIR, "colon-feature",
+                          ABT._state(colon_key))
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_REJECTED, None, now=ABT.NOW)
+        run = AB.clear_verdict(self.db, self.cfg, colon_key, now=ABT.NOW)
+        self.assertEqual(run["key"], colon_key)
+        self.assertIsNone(run["verdict"])
+        (kept,) = self._verdicts()          # the other run's verdict is untouched
+        self.assertEqual(kept.attributes[C.OBS_ATTR_ATTEMPT_ID], ABT.LANDED_KEY)
+
     def test_verdicts_of_two_runs_do_not_touch_each_other(self) -> None:
         AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_REJECTED, None, now=ABT.NOW)
         AB.set_verdict(self.db, self.cfg, ABT.TERMINATED_KEY, C.VERDICT_MERGED_UNMODIFIED, None, now=ABT.NOW)

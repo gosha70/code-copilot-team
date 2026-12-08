@@ -450,6 +450,18 @@ LABEL_BOOL_NAMES = (
     "rework_detected",
 )
 LABEL_SOURCE_HUMAN = "human"
+#: The metric names of a heuristic label read as an Evaluation: the nine
+#: booleans (LABEL_BOOL_NAMES), then these two.
+LABEL_METRIC_SENTIMENT = "sentiment"
+LABEL_METRIC_QUALITY = "interaction_quality"
+#: Stand-in for a judge id or prompt version a stored row does not name.
+JUDGE_UNKNOWN = "unknown"
+JUDGE_EVALUATOR_PREFIX = "judge:"
+#: `inputs_seen` keys of a session analysis read as an Evaluation.
+JUDGE_INPUT_TRANSCRIPT_SOURCE = "transcript_source"
+JUDGE_INPUT_TRANSCRIPT_CHARS = "transcript_chars"
+JUDGE_INPUT_TRUNCATED = "truncated"
+JUDGE_INPUT_MODE = "mode"
 
 # ── Expectations (#371 A5) ─────────────────────────────────────────────
 # What an unattended auto-build run was required to achieve, and how it
@@ -480,6 +492,25 @@ AB_OBS_ATTR_VERIFIER = "verifier"
 AB_OBS_ATTR_WAIVED = "waived"
 AB_OBS_ATTR_DETAIL = "detail"
 AB_OBS_ATTR_EVIDENCE = "evidence"
+# A benchmark attempt as a Run (#583, FR-19, plan Phase 7). The run record and
+# its score.json are mapped onto the run tables by sources/benchmark.py; the
+# `benchmark_result` row stays the projection the dashboard, predict and the
+# export read.
+RUN_WORKFLOW_BENCHMARK = "benchmark"
+RUN_JOB_TYPE_BENCHMARK = "benchmark"
+SUBJECT_BENCHMARK_TASK = "benchmark_task"
+#: Observation names of a benchmark Run: one per score fact present.
+OBS_CHECK_TESTS = "check.tests"
+OBS_CHECK_LINT = "check.lint"
+OBS_CHECK_TYPECHECK = "check.typecheck"
+OBS_BENCHMARK_ELAPSED = "benchmark.elapsed_seconds"
+OBS_CHANGE_FILES_CHANGED = "change.files_changed"
+OBS_CHANGE_LINES_ADDED = "change.lines_added"
+OBS_CHANGE_LINES_REMOVED = "change.lines_removed"
+#: Attributes of a benchmark Run.
+BM_ATTR_RUN_ID = "run_id"
+BM_ATTR_ATTEMPT = "attempt"
+
 #: The artifact kind of a verifier's log.
 ARTIFACT_KIND_LOG = "log"
 #: The `RecordRef.metadata` key carrying the ledger's subdirectory.

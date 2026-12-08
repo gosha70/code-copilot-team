@@ -672,7 +672,14 @@ def clear_verdict(db: Database, cfg: AutoBuildConfig, key: str, *, now: Optional
     run = _find_run(db, cfg, key, now)
     if run is None:
         raise LookupError(f"no auto-build run {key!r} under the ledger root")
-    runs_store.delete_observations(db, _verdict_target(run, key), C.OBS_CHANGE_VERDICT)
+    try:
+        target = _verdict_target(run, key)
+    except ValueError:
+        # An attempt id with the key separator has no run key, so no
+        # verdict can have been stored for it: clearing is a no-op.
+        pass
+    else:
+        runs_store.delete_observations(db, target, C.OBS_CHANGE_VERDICT)
     db.commit()
     run["verdict"] = None
     return run

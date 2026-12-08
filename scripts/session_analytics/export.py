@@ -210,6 +210,7 @@ _FEEDBACK_SQL = f"""
            value_bool, value_num, value_text, rationale, source_type,
            source_id, supersedes, created_at
     FROM {C.TBL_FEEDBACK}
+    WHERE target_type IS NULL
     ORDER BY id
 """
 _FEEDBACK_BOOL_IDX = (FEEDBACK_COLUMNS.index("value_bool"),)

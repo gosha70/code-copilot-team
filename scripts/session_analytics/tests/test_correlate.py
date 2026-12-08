@@ -60,6 +60,7 @@ class TestCorrelateCore(unittest.TestCase):
                 "scanned", "skipped_run_records", "out_of_scope",
                 "with_session_id", "null_session_id", "linked", "unmatched",
                 "duplicate_session_id", "scores_ingested", "scores_missing",
+                "runs_stored",
             },
         )
 
