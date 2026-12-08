@@ -7,3 +7,6 @@ Review: PASS (see specs/agentic-records/collaboration/build-review-phase-2.md).
 
 ### Phase 3 complete — US3: registry with entry points, Capabilities, lineage gate — defect 1 (phase 3, FR-8 builtins, FR-9..FR-12) (2026-12-08T04:20:52Z)
 Review: PASS (see specs/agentic-records/collaboration/build-review-phase-3.md).
+
+### Phase 4 complete — US4: step-based store tables, unreported tool outcomes — defect 2, redaction (phase 4, FR-13..FR-15) (2026-12-08T04:45:13Z)
+Review: PASS (see specs/agentic-records/collaboration/build-review-phase-4.md).
