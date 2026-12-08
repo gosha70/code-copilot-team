@@ -1,0 +1,116 @@
+{
+  "_comment": [
+    "Event-log activity vocabulary (DATA, not code; rule 6). 'steps' maps each",
+    "StepType value to an activity; tool_call and tool_result map a canonical",
+    "tool id (vocab/tool-names.json) to an activity, with a '*' fallback.",
+    "'observations' maps an observation name or a '<prefix>.*' pattern to an",
+    "activity, with a '*' fallback; the longest match wins. 'processes' maps a",
+    "process key (ProcessDefinition.activity_set) to its case object type and",
+    "the activities it keeps. Activity names are verb phrases, never raw tool names."
+  ],
+  "version": "0.1.0",
+  "steps": {
+    "prompt": "Submit prompt",
+    "message": "Send message",
+    "thought": "Think",
+    "tool_call": {
+      "bash": "Run command",
+      "file_read": "Read file",
+      "file_write": "Write file",
+      "file_edit": "Edit file",
+      "file_search": "Search files",
+      "web_fetch": "Fetch web page",
+      "web_search": "Search web",
+      "subagent": "Start subagent",
+      "notebook_edit": "Edit notebook",
+      "todo_write": "Update todo list",
+      "plan_exit": "Exit plan mode",
+      "*": "Call tool"
+    },
+    "tool_result": {
+      "bash": "Get command result",
+      "file_read": "Get file contents",
+      "file_write": "Get write result",
+      "file_edit": "Get edit result",
+      "file_search": "Get search results",
+      "web_fetch": "Get web page",
+      "web_search": "Get web search results",
+      "subagent": "Get subagent result",
+      "notebook_edit": "Get notebook edit result",
+      "todo_write": "Get todo list result",
+      "plan_exit": "Get plan exit result",
+      "*": "Get tool result"
+    },
+    "delegation": "Delegate task",
+    "permission": "Request permission",
+    "human_input": "Provide input",
+    "usage": "Report usage",
+    "lifecycle": "Change agent state",
+    "error": "Report error"
+  },
+  "observations": {
+    "change.verdict": "Record verdict",
+    "change.merged": "Merge change",
+    "check.*": "Run check",
+    "verifier.*": "Run verifier",
+    "benchmark.*": "Score benchmark",
+    "finding.*": "Record finding",
+    "*": "Record observation"
+  },
+  "processes": {
+    "agent": {
+      "case_object_type": "agent_record",
+      "activities": [
+        "Submit prompt",
+        "Send message",
+        "Think",
+        "Run command",
+        "Read file",
+        "Write file",
+        "Edit file",
+        "Search files",
+        "Fetch web page",
+        "Search web",
+        "Start subagent",
+        "Edit notebook",
+        "Update todo list",
+        "Exit plan mode",
+        "Call tool",
+        "Get command result",
+        "Get file contents",
+        "Get write result",
+        "Get edit result",
+        "Get search results",
+        "Get web page",
+        "Get web search results",
+        "Get subagent result",
+        "Get notebook edit result",
+        "Get todo list result",
+        "Get plan exit result",
+        "Get tool result",
+        "Delegate task",
+        "Request permission",
+        "Provide input",
+        "Report usage",
+        "Change agent state",
+        "Report error"
+      ]
+    },
+    "run": {
+      "case_object_type": "run",
+      "activities": [
+        "Submit prompt",
+        "Send message",
+        "Delegate task",
+        "Change agent state",
+        "Record verdict",
+        "Merge change",
+        "Run check",
+        "Run verifier",
+        "Score benchmark",
+        "Record finding",
+        "Record observation"
+      ]
+    }
+  }
+}

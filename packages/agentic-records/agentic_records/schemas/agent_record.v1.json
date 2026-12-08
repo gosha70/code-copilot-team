@@ -1,0 +1,636 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-records:schemas:agent_record.v1.json",
+  "title": "AgentRecord",
+  "description": "agentic-records AgentRecord record, contract 0.1.0.",
+  "x-contract-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "source_id": {
+      "type": "string"
+    },
+    "native_id": {
+      "type": "string"
+    },
+    "kind": {
+      "$ref": "#/$defs/Kind"
+    },
+    "kind_basis": {
+      "type": "string"
+    },
+    "driver": {
+      "$ref": "#/$defs/Driver"
+    },
+    "capabilities": {
+      "$ref": "#/$defs/Capabilities"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Step"
+      }
+    },
+    "role": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "agent": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "effort": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "engine": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "harness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HarnessStamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "project": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "started_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "ended_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "status": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "stop_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "run_key": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Usage"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ArtifactRef"
+      },
+      "default": []
+    },
+    "lineage": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LineageRef"
+      },
+      "default": []
+    },
+    "source_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "boolean",
+          "integer",
+          "number",
+          "string",
+          "null"
+        ]
+      },
+      "default": {}
+    }
+  },
+  "required": [
+    "source_id",
+    "native_id",
+    "kind",
+    "kind_basis",
+    "driver",
+    "capabilities",
+    "steps"
+  ],
+  "$defs": {
+    "ActorType": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "model_call",
+        "pipeline",
+        "script",
+        "unknown"
+      ]
+    },
+    "ArtifactRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "media_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "Capabilities": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "human_turns": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "prompt": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_input": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_output": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_exit_status": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_duration": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "thinking": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tokens": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cost": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "timestamps": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "turn_identity": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "delegation": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "human_turns",
+        "prompt",
+        "tool_input",
+        "tool_output",
+        "tool_exit_status",
+        "tool_duration",
+        "thinking",
+        "tokens",
+        "cost",
+        "timestamps",
+        "turn_identity",
+        "delegation"
+      ]
+    },
+    "Driver": {
+      "type": "string",
+      "enum": [
+        "human",
+        "automation",
+        "agent",
+        "unknown"
+      ]
+    },
+    "EntityRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "source_id",
+        "key"
+      ]
+    },
+    "HarnessStamp": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "harness_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "instructions_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "config_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cli": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cli_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "mixed": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": []
+    },
+    "Kind": {
+      "type": "string",
+      "enum": [
+        "interactive",
+        "headless",
+        "subagent",
+        "unknown"
+      ]
+    },
+    "LineageRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "relation": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/EntityRef"
+        },
+        "basis": {
+          "type": "string"
+        },
+        "confidence": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "relation",
+        "target",
+        "basis",
+        "confidence"
+      ]
+    },
+    "Step": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "seq": {
+          "type": "integer"
+        },
+        "type": {
+          "$ref": "#/$defs/StepType"
+        },
+        "actor": {
+          "$ref": "#/$defs/ActorType"
+        },
+        "ts": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "ts_basis": {
+          "$ref": "#/$defs/TimeBasis",
+          "default": "order_only"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "tool_name_raw": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "call_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "input": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "default": null
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "exit_status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "is_error": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "duration_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "parent_seq": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Usage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ]
+          },
+          "default": {}
+        }
+      },
+      "required": [
+        "seq",
+        "type",
+        "actor"
+      ]
+    },
+    "StepType": {
+      "type": "string",
+      "enum": [
+        "prompt",
+        "message",
+        "thought",
+        "tool_call",
+        "tool_result",
+        "delegation",
+        "permission",
+        "human_input",
+        "usage",
+        "lifecycle",
+        "error"
+      ]
+    },
+    "TimeBasis": {
+      "type": "string",
+      "enum": [
+        "observed",
+        "runner",
+        "bracketed",
+        "order_only"
+      ]
+    },
+    "Usage": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "tokens_input": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "tokens_output": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "cache_read_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "cache_write_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "cost": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "cost_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": []
+    }
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-records:schemas:log_event.v1.json",
+  "title": "LogEvent",
+  "description": "agentic-records LogEvent record, contract 0.1.0.",
+  "x-contract-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "event_id": {
+      "type": "string"
+    },
+    "activity": {
+      "type": "string"
+    },
+    "ts": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ts_basis": {
+      "$ref": "#/$defs/TimeBasis"
+    },
+    "actor_type": {
+      "$ref": "#/$defs/ActorType"
+    },
+    "objects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/EventObject"
+      }
+    },
+    "lifecycle": {
+      "type": "string",
+      "default": "complete"
+    },
+    "actor_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "boolean",
+          "integer",
+          "number",
+          "string",
+          "null"
+        ]
+      },
+      "default": {}
+    }
+  },
+  "required": [
+    "event_id",
+    "activity",
+    "ts",
+    "ts_basis",
+    "actor_type",
+    "objects"
+  ],
+  "$defs": {
+    "ActorType": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "model_call",
+        "pipeline",
+        "script",
+        "unknown"
+      ]
+    },
+    "EventObject": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "qualifier": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "key"
+      ]
+    },
+    "TimeBasis": {
+      "type": "string",
+      "enum": [
+        "observed",
+        "runner",
+        "bracketed",
+        "order_only"
+      ]
+    }
+  }
+}

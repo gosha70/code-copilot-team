@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-records:schemas:feedback.v1.json",
+  "title": "Feedback",
+  "description": "agentic-records Feedback record, contract 0.1.0.",
+  "x-contract-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "target": {
+      "$ref": "#/$defs/EntityRef"
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": [
+        "boolean",
+        "integer",
+        "number",
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "type": "string"
+    },
+    "source_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "rationale": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "supersedes": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "target",
+    "name",
+    "value",
+    "source"
+  ],
+  "$defs": {
+    "EntityRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "source_id",
+        "key"
+      ]
+    }
+  }
+}

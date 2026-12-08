@@ -1127,6 +1127,6 @@ def load_config(
 
 
 def load_map(filename: str) -> dict[str, Any]:
-    """Load one of the sibling config map files (tool-name-map.json, …)."""
+    """Load one of the sibling config map files (file-language-map.json, …)."""
     text = resources.files(_CONFIG_PACKAGE).joinpath(filename).read_text(encoding="utf-8")
     return _load_json_text(text)

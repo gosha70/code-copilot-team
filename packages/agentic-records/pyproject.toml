@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-records"
+version = "0.1.0"
+description = "A versioned record contract for agent harnesses: runs, steps, expectations, observations, evaluations and event logs."
+requires-python = ">=3.11"
+dependencies = []
+license = {text = "MIT"}
+
+[tool.setuptools.packages.find]
+include = ["agentic_records*"]
+
+[tool.setuptools.package-data]
+agentic_records = ["schemas/*.json", "vocab/*.json"]

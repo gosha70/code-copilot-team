@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-records:schemas:process_definition.v1.json",
+  "title": "ProcessDefinition",
+  "description": "agentic-records ProcessDefinition record, contract 0.1.0.",
+  "x-contract-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "process_key": {
+      "type": "string"
+    },
+    "case_object_type": {
+      "type": "string"
+    },
+    "activity_set": {
+      "type": "string"
+    },
+    "include_ts_basis": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/TimeBasis"
+      },
+      "default": [
+        "observed",
+        "runner"
+      ]
+    },
+    "case_attributes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    }
+  },
+  "required": [
+    "process_key",
+    "case_object_type",
+    "activity_set"
+  ],
+  "$defs": {
+    "TimeBasis": {
+      "type": "string",
+      "enum": [
+        "observed",
+        "runner",
+        "bracketed",
+        "order_only"
+      ]
+    }
+  }
+}

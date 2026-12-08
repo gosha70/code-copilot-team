@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-records:schemas:observation.v1.json",
+  "title": "Observation",
+  "description": "agentic-records Observation record, contract 0.1.0.",
+  "x-contract-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "target": {
+      "$ref": "#/$defs/EntityRef"
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": [
+        "boolean",
+        "integer",
+        "number",
+        "string",
+        "null"
+      ]
+    },
+    "authority": {
+      "$ref": "#/$defs/Authority"
+    },
+    "observed_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "final": {
+      "type": "boolean",
+      "default": false
+    },
+    "expectation_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "state": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExpectationState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "evidence": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "boolean",
+          "integer",
+          "number",
+          "string",
+          "null"
+        ]
+      },
+      "default": {}
+    }
+  },
+  "required": [
+    "target",
+    "name",
+    "value",
+    "authority"
+  ],
+  "$defs": {
+    "ArtifactRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "media_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "Authority": {
+      "type": "string",
+      "enum": [
+        "pipeline",
+        "agent",
+        "human",
+        "judge",
+        "code"
+      ]
+    },
+    "EntityRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "source_id",
+        "key"
+      ]
+    },
+    "ExpectationState": {
+      "type": "string",
+      "enum": [
+        "met",
+        "not_met",
+        "unknown",
+        "waived",
+        "unevaluated"
+      ]
+    }
+  }
+}

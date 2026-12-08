@@ -1588,7 +1588,7 @@ opened. No rebuild and no re-ingest.
 ## Tests
 
 ```bash
-PYTHONPATH=scripts:. python3 -m unittest discover -s scripts/session_analytics/tests
+PYTHONPATH=scripts:packages/agentic-records:. python3 -m unittest discover -s scripts/session_analytics/tests
 ```
 
 Runs on SQLite with zero third-party dependencies. The CI smoke gate

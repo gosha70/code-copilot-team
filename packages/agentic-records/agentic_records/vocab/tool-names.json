@@ -2,7 +2,9 @@
   "_comment": [
     "Tool-name normalization map (DATA, not code). Maps each copilot's raw",
     "tool name to a canonical cross-copilot id. Keys matched case-insensitively;",
-    "an unmapped name falls through to its lowercased form. Extend here."
+    "an unmapped name falls through to its lowercased form. Extend here.",
+    "Lives at agentic_records/vocab/tool-names.json; read through",
+    "agentic_records.vocab.canonical_tool_name()."
   ],
   "map": {
     "bash": "bash",
