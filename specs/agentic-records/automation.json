@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "profile": "unattended",
+  "branch": {
+    "name": "feature/583-agentic-records",
+    "base": "master",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 20,
+    "max_phases": 10
+  },
+  "build": {
+    "max_turns": 200,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "env PYTHONPATH=scripts:packages/agentic-records:. python3.11 -m pytest -p no:dash -p no:cacheprovider -q scripts/session_analytics/tests $([ -d packages/agentic-records/tests ] && echo packages/agentic-records/tests) --deselect scripts/session_analytics/tests/test_export.py::TestParquetRoundTrip",
+    "timeout_sec": 1800
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 4,
+    "loop_timeout_sec": 7200,
+    "diff_max_lines": 6000
+  },
+  "caps": {
+    "wall_clock_sec": 50400,
+    "cost_usd": 200
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": [583],
+    "title": "feat(agentic-records): an installable record contract for any agent harness [auto-build]"
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}

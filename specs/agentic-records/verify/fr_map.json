@@ -1,0 +1,234 @@
+{
+  "_comment": "Requirement -> the tests that prove it. Source: the 'Requirement -> verifier -> phase' table in plan.md. Read by fr_check.py; build sessions must not edit this directory.",
+  "runner": {
+    "min_python": [
+      3,
+      11
+    ],
+    "pythonpath": [
+      "scripts",
+      "packages/agentic-records",
+      "."
+    ],
+    "env": {
+      "PYTHONDONTWRITEBYTECODE": "1"
+    },
+    "pytest_args": [
+      "-p",
+      "no:dash",
+      "-p",
+      "no:cacheprovider",
+      "-q"
+    ],
+    "tail_lines": 25
+  },
+  "builtin": {
+    "origin_model_parity": {
+      "origin": "specs/agentic-records/origin/2026-12-07-issue-583.md",
+      "heading": "### Records (`model.py`, draft 0.1)",
+      "module": "packages/agentic-records/agentic_records/model.py",
+      "assignments": [
+        "CONTRACT_VERSION",
+        "Value"
+      ],
+      "deviations": [
+        {
+          "class": "LogEvent",
+          "field": "ts",
+          "annotation": "Optional[str]"
+        }
+      ]
+    }
+  },
+  "requirements": {
+    "FR-1": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_install.py::TestOfflineInstall",
+        "packages/agentic-records/tests/test_ar_install.py::TestStdlibOnly",
+        "packages/agentic-records/tests/test_ar_install.py::TestPyproject"
+      ]
+    },
+    "FR-2": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_schemas.py::TestContractVersion"
+      ]
+    },
+    "FR-3": {
+      "builtin": [
+        "origin_model_parity"
+      ],
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_model.py::TestModelMatchesOrigin",
+        "packages/agentic-records/tests/test_ar_model.py::TestSerialization",
+        "packages/agentic-records/tests/test_ar_model.py::TestNoneIsNotZero"
+      ]
+    },
+    "FR-4": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_schemas.py::TestSchemaParity",
+        "packages/agentic-records/tests/test_ar_schemas.py::TestSchemaSamples"
+      ]
+    },
+    "FR-5": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_protocols.py::TestProtocols",
+        "scripts/session_analytics/tests/test_contract_protocols.py::TestJudgesSatisfyContract"
+      ]
+    },
+    "FR-6": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_vocab.py::TestToolNames",
+        "packages/agentic-records/tests/test_ar_vocab.py::TestActivitiesData",
+        "scripts/session_analytics/tests/test_contract_vocab.py::TestNormalizeReadsVocab"
+      ]
+    },
+    "FR-7": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_compat.py::TestLegacyTypes",
+        "packages/agentic-records/tests/test_ar_compat.py::TestHarnessMapping",
+        "packages/agentic-records/tests/test_ar_compat.py::TestRoundTripSynthetic",
+        "scripts/session_analytics/tests/test_contract_compat.py::TestAdapterRoundTrip"
+      ]
+    },
+    "FR-8": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_testing.py::TestConformanceKit",
+        "scripts/session_analytics/tests/test_contract_sources.py::TestBuiltinSourcesConform"
+      ]
+    },
+    "FR-9": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_registry.py::TestRegistry",
+        "packages/agentic-records/tests/test_ar_registry.py::TestListSources",
+        "scripts/session_analytics/tests/test_contract_sources.py::TestRegistryDelegation",
+        "scripts/session_analytics/tests/test_contract_sources.py::TestListCommand"
+      ]
+    },
+    "FR-10": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_registry.py::TestEntryPoints",
+        "scripts/session_analytics/tests/test_contract_sources.py::TestOutOfTreeSource"
+      ]
+    },
+    "FR-11": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_contract_sources.py::TestCapabilitiesDeclared",
+        "scripts/session_analytics/tests/test_contract_sources.py::TestNoExposesTurnIdentity",
+        "scripts/session_analytics/tests/test_lineage_gate.py::TestLineageSupport"
+      ]
+    },
+    "FR-12": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_lineage_gate.py::TestLineageGate",
+        "scripts/session_analytics/tests/test_lineage_gate.py::TestNonObjectLines"
+      ]
+    },
+    "FR-13": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_agent_steps.py::TestStepStore",
+        "scripts/session_analytics/tests/test_agent_steps.py::TestStudioRule",
+        "scripts/session_analytics/tests/test_agent_steps.py::TestSchemaVersion15"
+      ]
+    },
+    "FR-14": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_agent_steps.py::TestUnreportedOutcome",
+        "scripts/session_analytics/tests/test_agent_steps.py::TestToolResultFields"
+      ]
+    },
+    "FR-15": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_agent_steps.py::TestRedactedSteps",
+        "scripts/session_analytics/tests/test_agent_steps.py::TestCapabilitiesAfterRedaction"
+      ]
+    },
+    "FR-16": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_record_runs.py::TestRunStore",
+        "scripts/session_analytics/tests/test_record_runs.py::TestObservationAfterRun",
+        "scripts/session_analytics/tests/test_record_runs.py::TestPipelineStoresRuns"
+      ]
+    },
+    "FR-17": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_record_runs.py::TestVerdictObservation",
+        "scripts/session_analytics/tests/test_auto_build_runs.py"
+      ]
+    },
+    "FR-18": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_auto_build_source.py::TestAutoBuildLedgerSource",
+        "scripts/session_analytics/tests/test_auto_build_source.py::TestLegacyExpectationTablesGone",
+        "scripts/session_analytics/tests/test_expectations.py"
+      ]
+    },
+    "FR-19": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_benchmark_source.py::TestBenchmarkRunSource",
+        "scripts/session_analytics/tests/test_benchmark_source.py::TestCorrelateStoresRuns",
+        "scripts/session_analytics/tests/test_correlate.py"
+      ]
+    },
+    "FR-20": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_contract_feedback.py::TestEntityFeedback",
+        "scripts/session_analytics/tests/test_contract_feedback.py::TestLegacyFeedbackUnchanged",
+        "scripts/session_analytics/tests/test_feedback.py"
+      ]
+    },
+    "FR-21": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_contract_evaluations.py::TestJudgeAsEvaluation"
+      ]
+    },
+    "FR-22": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_evaluators.py::TestRunEvaluatorRules"
+      ]
+    },
+    "FR-23": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_evaluators.py::TestHeadlessTrajectory",
+        "packages/agentic-records/tests/test_ar_evaluators.py::TestHeadlessEfficiency",
+        "packages/agentic-records/tests/test_ar_evaluators.py::TestRunExpectations"
+      ]
+    },
+    "FR-24": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_contract_evaluations.py::TestEvaluationStore",
+        "scripts/session_analytics/tests/test_contract_evaluations.py::TestEvaluateCommand"
+      ]
+    },
+    "FR-25": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_projector.py::TestDefaultProjector",
+        "packages/agentic-records/tests/test_ar_projector.py::TestProcessSelection"
+      ]
+    },
+    "FR-26": {
+      "nodes": [
+        "packages/agentic-records/tests/test_ar_projector.py::TestOcelSink",
+        "scripts/session_analytics/tests/test_eventlog.py::TestEventlogCommand",
+        "scripts/session_analytics/tests/test_eventlog.py::TestEventlogPrivacyFloor"
+      ]
+    },
+    "FR-27": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_adapter_kiro_stream_json.py::TestKiroFixtureIsTheCapture",
+        "scripts/session_analytics/tests/test_adapter_kiro_stream_json.py::TestKiroRecord",
+        "scripts/session_analytics/tests/test_adapter_kiro_stream_json.py::TestKiroCapabilities",
+        "scripts/session_analytics/tests/test_adapter_kiro_stream_json.py::TestKiroRobustness"
+      ]
+    },
+    "FR-28": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_adapter_kiro_stream_json.py::TestKiroIngest"
+      ]
+    },
+    "FR-29": {
+      "nodes": [
+        "scripts/session_analytics/tests/test_contract_docs.py::TestContractDocs"
+      ]
+    }
+  }
+}
