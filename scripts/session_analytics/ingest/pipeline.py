@@ -1,8 +1,12 @@
-# session_analytics.ingest.pipeline — orchestrates adapter → store.
+# session_analytics.ingest.pipeline — orchestrates source → store.
 #
 # discover() (cheap) → incremental gate → load() (full parse) → idempotent
 # upsert → record ingest_state. Copilot-agnostic: it iterates whatever
-# adapters are registered and selected.
+# record sources (#583; a legacy adapter is wrapped as one) are registered
+# and selected. Each ``AgentRecord`` a source yields is turned back into
+# the legacy ``RawSession`` the store writes (``compat.to_raw_session``);
+# lineage detection runs only for a record that declares
+# ``capabilities.turn_identity`` True (rule 5).
 #
 # Per-project privacy (session-analytics-privacy-granularity): ``projects``/
 # ``project_id_rules`` (from config.py) resolve a per-session redaction
@@ -18,17 +22,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
+from agentic_records import compat
+from agentic_records.model import AgentRecord
+
 from .. import constants as C
 from .. import identity as IDENT
 from .. import threads
 from ..activity import ensure_activity
 from ..config import AnalyticsConfig, PricingConfig, ProjectIdRule, ProjectOverride
 from ..cost import UnpricedStats
-from ..registry import get_adapter, list_adapter_ids
+from ..registry import get_adapter, get_source, list_adapter_ids
 from ..relational import store
 from ..heartbeat import ingest_heartbeats
 from ..relational.db import Database, apply_ddl
 from . import incremental
+from ..contracts import SessionRef
 from .project_key import ProjectKeyResolver
 from .selection import DISCOVER_LIST_CAP, IngestSelection, describe
 
@@ -48,6 +56,7 @@ class IngestStats:
     per_project_opt_out: dict = field(default_factory=dict)  # project key -> count
     heartbeats_ingested: int = 0  # Slice B1 (#187): local_heartbeat upserts
     sessions_not_selected: int = 0  # discovered but outside the selection
+    records_skipped: int = 0  # yielded items that are not AgentRecords (#583)
 
     def as_dict(self) -> dict:
         return {
@@ -62,6 +71,7 @@ class IngestStats:
             "per_project_opt_out": self.per_project_opt_out,
             "heartbeats_ingested": self.heartbeats_ingested,
             "sessions_not_selected": self.sessions_not_selected,
+            "records_skipped": self.records_skipped,
         }
 
 
@@ -143,6 +153,7 @@ def ingest(
     unpriced = UnpricedStats()
     projects = projects or {}
     resolver = ProjectKeyResolver(project_id_rules or ())
+    skipped_types: set[str] = set()
 
     db = Database.connect(dsn)
     try:
@@ -160,7 +171,7 @@ def ingest(
         store.upsert_developer(db, developer_id)
         db.commit()
         for copilot in selected:
-            adapter = get_adapter(copilot)
+            source = get_source(copilot)
             # Slice B1 (#187): sweep heartbeats for pi projects — BEFORE the
             # session loop, so an in-flight project with no ingestable
             # session (the defining B1 case) still lands in local_heartbeat.
@@ -171,6 +182,7 @@ def ingest(
             # injectable so tests stay hermetic when the process cwd itself
             # is a Pi project (review F4); production callers leave it None.
             if copilot == C.COPILOT_PI:
+                adapter = get_adapter(copilot)
                 if hasattr(adapter, "resolve_root"):
                     stats.heartbeats_ingested += ingest_heartbeats(
                         db,
@@ -185,7 +197,7 @@ def ingest(
                         "pi adapter lacks resolve_root — heartbeat sweep skipped"
                     )
             c_ingested = c_skipped = 0
-            found = adapter.discover(root)
+            found = _discover(source, root)
             refs = selection.apply(found)
             stats.sessions_not_selected += len(found) - len(refs)
             for ref in refs:
@@ -193,80 +205,73 @@ def ingest(
                     c_skipped += 1
                     stats.sessions_skipped += 1
                     continue
-                raw = adapter.load(ref)
+                stored: list[tuple[AgentRecord, int]] = []
+                opted_out = False
+                for item in source.load(compat.to_record_ref(ref)):
+                    if not isinstance(item, AgentRecord):
+                        # Runs get a home in a later slice; until then they
+                        # are counted, never silently dropped.
+                        stats.records_skipped += 1
+                        skipped_types.add(type(item).__name__)
+                        continue
+                    raw = compat.to_raw_session(item)
 
-                # The project's entries under both of its keys, the stricter
-                # setting holding (#477).
-                override = resolver.override(projects, raw.project_path)
+                    # The project's entries under both of its keys, the
+                    # stricter setting holding (#477).
+                    override = resolver.override(projects, raw.project_path)
 
-                # Hard privacy boundary (FR-4): opt-out is checked BEFORE
-                # redaction precedence and is never overridable, including by
-                # an explicit cli_redaction_override — write NOTHING for this
-                # session, not even the incremental bookkeeping row.
-                if override is not None and override.ingest == C.INGEST_OFF:
-                    stats.sessions_opted_out += 1
-                    # Counted under the key the opt-out is filed under.
-                    opted_out_key = next(
-                        key for key in resolver.entry_keys(projects, raw.project_path)
-                        if projects[key].ingest == C.INGEST_OFF
+                    # Hard privacy boundary (FR-4): opt-out is checked BEFORE
+                    # redaction precedence and is never overridable, including
+                    # by an explicit cli_redaction_override — write NOTHING
+                    # for this session, not even the incremental bookkeeping
+                    # row.
+                    if override is not None and override.ingest == C.INGEST_OFF:
+                        opted_out = True
+                        stats.sessions_opted_out += 1
+                        # Counted under the key the opt-out is filed under.
+                        opted_out_key = next(
+                            key for key in resolver.entry_keys(projects, raw.project_path)
+                            if projects[key].ingest == C.INGEST_OFF
+                        )
+                        stats.per_project_opt_out[opted_out_key] = (
+                            stats.per_project_opt_out.get(opted_out_key, 0) + 1
+                        )
+                        continue
+
+                    session_redaction = (
+                        cli_redaction_override
+                        if cli_redaction_override is not None
+                        else (
+                            override.redaction_mode
+                            if (override is not None and override.redaction_mode is not None)
+                            else redaction_mode
+                        )
                     )
-                    stats.per_project_opt_out[opted_out_key] = (
-                        stats.per_project_opt_out.get(opted_out_key, 0) + 1
-                    )
-                    continue
 
-                session_redaction = (
-                    cli_redaction_override
-                    if cli_redaction_override is not None
-                    else (
-                        override.redaction_mode
-                        if (override is not None and override.redaction_mode is not None)
-                        else redaction_mode
-                    )
-                )
-
-                session_pk = store.upsert_session(
-                    db,
-                    raw,
-                    developer_id=developer_id,
-                    redaction_mode=session_redaction,
-                    pricing=pricing,
-                    unpriced=unpriced,
-                )
-                # FU-1: persist RawSession.metadata (adapter-neutral) — the
-                # subsequent db.commit() persists it with the session.
-                store.upsert_session_metadata(db, session_pk, raw.metadata)
-                incremental.record_ingested(db, ref)
-                db.commit()
-                # A6: lineage for the session just written. Detection is
-                # per session and probes the turn-uuid index, so a
-                # session that collides with nothing costs one indexed
-                # lookup. Never fatal: a thread is an observation about
-                # ingested data, and failing to draw one must not lose
-                # the ingest that produced it.
-                try:
-                    threads.detect_for_session(
+                    session_pk = store.upsert_session(
                         db,
-                        copilot=copilot,
-                        native_session_id=ref.native_session_id,
-                        session_ref=session_pk,
-                        source_files=ref.source_files,
+                        raw,
+                        developer_id=developer_id,
+                        redaction_mode=session_redaction,
+                        pricing=pricing,
+                        unpriced=unpriced,
                     )
-                except Exception:  # noqa: BLE001 — see above
-                    _log.warning(
-                        "thread detection failed for %s/%s; the session is "
-                        "ingested and lineage can be rebuilt with "
-                        "`session-analytics threads --backfill`",
-                        copilot, ref.native_session_id, exc_info=True,
+                    # FU-1: persist RawSession.metadata (adapter-neutral) —
+                    # the subsequent db.commit() persists it with the session.
+                    store.upsert_session_metadata(db, session_pk, raw.metadata)
+                    stored.append((item, session_pk))
+                    c_ingested += 1
+                    stats.sessions_ingested += 1
+                    stats.turns += len(raw.turns)
+                    stats.tool_calls += sum(len(t.tool_calls) for t in raw.turns)
+                    stats.errors += sum(
+                        1 for t in raw.turns for tc in t.tool_calls if tc.result_is_error
                     )
-                    db.rollback()
-                c_ingested += 1
-                stats.sessions_ingested += 1
-                stats.turns += len(raw.turns)
-                stats.tool_calls += sum(len(t.tool_calls) for t in raw.turns)
-                stats.errors += sum(
-                    1 for t in raw.turns for tc in t.tool_calls if tc.result_is_error
-                )
+                if not opted_out:
+                    incremental.record_ingested(db, ref)
+                db.commit()
+                for record, session_pk in stored:
+                    _detect_lineage(db, record, session_pk, ref)
             stats.per_copilot[copilot] = {
                 "ingested": c_ingested,
                 "skipped": c_skipped,
@@ -275,6 +280,12 @@ def ingest(
                 "ingest %s: %d ingested, %d skipped", copilot, c_ingested, c_skipped
             )
         ensure_activity(db, idle_cutoff_seconds)
+        if stats.records_skipped:
+            _log.warning(
+                "ingest: %d yielded item(s) that are not agent records were "
+                "skipped (not stored yet): %s",
+                stats.records_skipped, sorted(skipped_types),
+            )
         stats.unpriced_models = dict(unpriced.counts)
         if unpriced.counts:
             _log.warning(
@@ -294,6 +305,40 @@ def ingest(
     finally:
         db.close()
     return stats
+
+
+def _discover(source, root: Optional[Path]) -> list[SessionRef]:
+    """The source's refs as the legacy refs selection, the incremental
+    gate and ``describe`` work on."""
+    return [compat.to_session_ref(ref) for ref in source.discover(root)]
+
+
+def _detect_lineage(db: Database, record: AgentRecord, session_pk: int, ref: SessionRef) -> None:
+    """A6: lineage for a session just written — only for a record whose
+    source declares a stable per-turn identity (rule 5, defect 1 of #583:
+    another source's files are not Claude Code transcripts). Detection
+    is per session and probes the turn-uuid index, so a session that
+    collides with nothing costs one indexed lookup. Never fatal: a thread
+    is an observation about ingested data, and failing to draw one must
+    not lose the ingest that produced it."""
+    if record.capabilities.turn_identity is not True:
+        return
+    try:
+        threads.detect_for_session(
+            db,
+            copilot=record.source_id,
+            native_session_id=record.native_id,
+            session_ref=session_pk,
+            source_files=ref.source_files,
+        )
+    except Exception:  # noqa: BLE001 — see above
+        _log.warning(
+            "thread detection failed for %s/%s; the session is "
+            "ingested and lineage can be rebuilt with "
+            "`session-analytics threads --backfill`",
+            record.source_id, record.native_id, exc_info=True,
+        )
+        db.rollback()
 
 
 def discover_sessions(
@@ -326,8 +371,8 @@ def discover_sessions(
             )
         }
         for copilot in selected:
-            adapter = get_adapter(copilot)
-            for ref in selection.apply(adapter.discover(root)):
+            source = get_source(copilot)
+            for ref in selection.apply(_discover(source, root)):
                 row = describe(ref)
                 row["loaded"] = not incremental.should_ingest(db, ref, full=False)
                 row["store_id"] = (

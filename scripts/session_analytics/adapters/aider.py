@@ -22,6 +22,8 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from agentic_records.model import Capabilities
+
 from .. import constants as C
 from ..config import load_config
 from ..contracts import RawSession, RawTurn, SessionRef
@@ -45,13 +47,29 @@ _USER_PREFIX = "#### "
 
 class AiderAdapter:
     copilot_id = COPILOT_ID
-    #: #371 A6 — whether this source exposes a STABLE PER-TURN IDENTITY
-    #: that survives a resume. Claude Code replays the ancestor's
-    #: records and preserves their `uuid`, which is what makes lineage
-    #: provable rather than inferred; Aider carries no such
-    #: identifier, so a thread is not merely absent for it, it is
-    #: unknowable. The two must never render alike.
-    exposes_turn_identity = False
+    #: What this adapter emits (#583). ``turn_identity`` (#371 A6): Claude
+    #: Code replays the ancestor's records and preserves their `uuid`,
+    #: which is what makes lineage provable rather than inferred; Aider
+    #: carries no such identifier, so a thread is not merely absent for
+    #: it, it is unknowable. The two must never render alike. The
+    #: markdown history emits user and assistant text only (no tool
+    #: calls, thinking or delegation); whether it carries tokens, cost
+    #: or timestamps is not established by this parser, so those are
+    #: ``None``.
+    capabilities = Capabilities(
+        human_turns=True,
+        prompt=True,
+        tool_input=False,
+        tool_output=False,
+        tool_exit_status=False,
+        tool_duration=False,
+        thinking=False,
+        tokens=None,
+        cost=None,
+        timestamps=None,
+        turn_identity=False,
+        delegation=False,
+    )
 
     def __init__(self, default_root: Optional[Path] = None) -> None:
         self._default_root = default_root

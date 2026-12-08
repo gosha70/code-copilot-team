@@ -1,0 +1,238 @@
+"""agentic_records.registry — sources, evaluators, projectors and sinks by id.
+
+Each registry maps an id to a zero-argument factory; ``get_*`` calls it.
+Built-ins register explicitly (a consumer keeps them grep-able in one
+place); a component shipped in another distribution registers through an
+entry point in one of the ``ENTRY_POINT_GROUPS``, whose name is the id and
+whose loaded object is the factory. A duplicate id raises
+``DuplicateRegistrationError``, whichever way it arrived. An entry point
+that fails to load is logged at warning, kept in ``entry_point_errors()``
+and does not stop the others.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+from importlib.metadata import entry_points
+from typing import Any, Callable, Optional
+
+from .model import Capabilities
+
+_log = logging.getLogger(__name__)
+
+Factory = Callable[[], Any]
+
+KIND_SOURCE = "source"
+KIND_EVALUATOR = "evaluator"
+KIND_PROJECTOR = "projector"
+KIND_SINK = "sink"
+
+GROUP_SOURCES = "agentic_records.sources"
+GROUP_EVALUATORS = "agentic_records.evaluators"
+GROUP_PROJECTORS = "agentic_records.projectors"
+GROUP_SINKS = "agentic_records.sinks"
+
+#: Entry-point group → the kind of component it registers.
+ENTRY_POINT_GROUPS = {
+    GROUP_SOURCES: KIND_SOURCE,
+    GROUP_EVALUATORS: KIND_EVALUATOR,
+    GROUP_PROJECTORS: KIND_PROJECTOR,
+    GROUP_SINKS: KIND_SINK,
+}
+
+_CAPABILITY_FIELDS = tuple(f.name for f in dataclasses.fields(Capabilities))
+
+
+class DuplicateRegistrationError(RuntimeError):
+    """An id is registered a second time in the same registry."""
+
+
+class UnknownComponentError(LookupError):
+    """No component is registered under the id."""
+
+
+class UnknownSourceError(UnknownComponentError):
+    pass
+
+
+class UnknownEvaluatorError(UnknownComponentError):
+    pass
+
+
+class UnknownProjectorError(UnknownComponentError):
+    pass
+
+
+class UnknownSinkError(UnknownComponentError):
+    pass
+
+
+_UNKNOWN_ERRORS = {
+    KIND_SOURCE: UnknownSourceError,
+    KIND_EVALUATOR: UnknownEvaluatorError,
+    KIND_PROJECTOR: UnknownProjectorError,
+    KIND_SINK: UnknownSinkError,
+}
+
+_REGISTRIES: dict[str, dict[str, Factory]] = {kind: {} for kind in _UNKNOWN_ERRORS}
+_ENTRY_POINT_IDS: dict[str, set[str]] = {kind: set() for kind in _UNKNOWN_ERRORS}
+_ENTRY_POINT_ERRORS: list[dict[str, str]] = []
+
+
+# ── generic ────────────────────────────────────────────────────────────
+
+
+def _register(kind: str, component_id: str, factory: Factory) -> None:
+    registry = _REGISTRIES[kind]
+    if component_id in registry:
+        raise DuplicateRegistrationError(f"{kind} already registered: {component_id!r}")
+    if not callable(factory):
+        raise TypeError(f"{kind} {component_id!r}: factory {factory!r} is not callable")
+    registry[component_id] = factory
+
+
+def _get(kind: str, component_id: str) -> Any:
+    try:
+        factory = _REGISTRIES[kind][component_id]
+    except KeyError:
+        known = ", ".join(_list(kind)) or "(none)"
+        raise _UNKNOWN_ERRORS[kind](
+            f"unknown {kind}: {component_id!r}; registered: {known}"
+        ) from None
+    return factory()
+
+
+def _list(kind: str) -> list[str]:
+    return sorted(_REGISTRIES[kind])
+
+
+# ── per kind ───────────────────────────────────────────────────────────
+
+
+def register_source(source_id: str, factory: Factory) -> None:
+    _register(KIND_SOURCE, source_id, factory)
+
+
+def register_evaluator(evaluator_id: str, factory: Factory) -> None:
+    _register(KIND_EVALUATOR, evaluator_id, factory)
+
+
+def register_projector(projector_id: str, factory: Factory) -> None:
+    _register(KIND_PROJECTOR, projector_id, factory)
+
+
+def register_sink(sink_id: str, factory: Factory) -> None:
+    _register(KIND_SINK, sink_id, factory)
+
+
+def get_source(source_id: str) -> Any:
+    """A new instance of the source; ``ValueError`` when the instance's
+    ``source_id`` is not the id it was registered under."""
+    source = _get(KIND_SOURCE, source_id)
+    declared = getattr(source, "source_id", None)
+    if declared != source_id:
+        raise ValueError(
+            f"source registered as {source_id!r} declares source_id {declared!r}"
+        )
+    return source
+
+
+def get_evaluator(evaluator_id: str) -> Any:
+    return _get(KIND_EVALUATOR, evaluator_id)
+
+
+def get_projector(projector_id: str) -> Any:
+    return _get(KIND_PROJECTOR, projector_id)
+
+
+def get_sink(sink_id: str) -> Any:
+    return _get(KIND_SINK, sink_id)
+
+
+def list_source_ids() -> list[str]:
+    return _list(KIND_SOURCE)
+
+
+def list_evaluator_ids() -> list[str]:
+    return _list(KIND_EVALUATOR)
+
+
+def list_projector_ids() -> list[str]:
+    return _list(KIND_PROJECTOR)
+
+
+def list_sink_ids() -> list[str]:
+    return _list(KIND_SINK)
+
+
+def capabilities_dict(caps: Capabilities) -> dict[str, Optional[bool]]:
+    """All twelve capability fields, ``None`` kept as ``None``."""
+    return {name: getattr(caps, name) for name in _CAPABILITY_FIELDS}
+
+
+def list_sources() -> list[dict[str, Any]]:
+    """Each registered source's ``source_id``, ``contract_version`` and
+    ``capabilities`` (all twelve fields), sorted by id, so a UI can say
+    what each source can and cannot show."""
+    out: list[dict[str, Any]] = []
+    for source_id in list_source_ids():
+        source = get_source(source_id)
+        caps = getattr(source, "capabilities", None)
+        if not isinstance(caps, Capabilities):
+            raise TypeError(f"source {source_id!r} declares no Capabilities")
+        out.append({
+            "source_id": source_id,
+            "contract_version": source.contract_version,
+            "capabilities": capabilities_dict(caps),
+        })
+    return out
+
+
+def entry_point_ids(kind: str) -> list[str]:
+    """The ids of ``kind`` that arrived through an entry point."""
+    return sorted(_ENTRY_POINT_IDS[kind])
+
+
+# ── entry points ───────────────────────────────────────────────────────
+
+
+def load_entry_points() -> dict[str, list[str]]:
+    """Register every component declared in an ``ENTRY_POINT_GROUPS``
+    group. Returns ``{kind: [ids registered by this call]}``.
+
+    A failure to load an entry point is logged at warning and recorded in
+    ``entry_point_errors()``; the others still register. A duplicate id
+    raises ``DuplicateRegistrationError``.
+    """
+    registered: dict[str, list[str]] = {kind: [] for kind in _UNKNOWN_ERRORS}
+    for group, kind in ENTRY_POINT_GROUPS.items():
+        for ep in entry_points(group=group):
+            try:
+                factory = ep.load()
+            except Exception as exc:  # noqa: BLE001 — a broken plugin must not stop the rest
+                _ENTRY_POINT_ERRORS.append({
+                    "group": group, "name": ep.name, "value": ep.value,
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                _log.warning("entry point %s = %s in %s failed to load: %s",
+                             ep.name, ep.value, group, exc)
+                continue
+            _register(kind, ep.name, factory)
+            _ENTRY_POINT_IDS[kind].add(ep.name)
+            registered[kind].append(ep.name)
+    return registered
+
+
+def entry_point_errors() -> list[dict[str, str]]:
+    """Every entry point that failed to load: ``group``, ``name``,
+    ``value`` and ``error``."""
+    return [dict(e) for e in _ENTRY_POINT_ERRORS]
+
+
+def _reset_for_tests() -> None:
+    """Clear every registry and the entry-point record. Test use only."""
+    for kind in _REGISTRIES:
+        _REGISTRIES[kind].clear()
+        _ENTRY_POINT_IDS[kind].clear()
+    _ENTRY_POINT_ERRORS.clear()

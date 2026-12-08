@@ -33,6 +33,7 @@ from agentic_records.compat import (
     RawTurn,
     SessionRef,
 )
+from agentic_records.model import Capabilities
 
 __all__ = [
     "HarnessStamp",
@@ -58,13 +59,16 @@ class SessionAdapter(Protocol):
 
     copilot_id: str
 
-    #: #371 A6 — whether this source exposes a STABLE PER-TURN IDENTITY
-    #: that survives a resume, which is what makes lineage provable
-    #: rather than inferred. Declared on the PROTOCOL so a new adapter
-    #: must state it: a default would silently answer "unsupported" for
-    #: a source nobody had considered, and an unknowable rendered as a
-    #: negative finding is the exact error FR-14 forbids.
-    exposes_turn_identity: bool
+    #: What this source CAN provide (#583, the record contract's
+    #: ``Capabilities``). ``turn_identity`` (#371 A6) says whether it
+    #: exposes a STABLE PER-TURN IDENTITY that survives a resume, which
+    #: is what makes lineage provable rather than inferred. Declared on
+    #: the PROTOCOL, with no default, so a new adapter must state it: a
+    #: default would silently answer "unsupported" for a source nobody
+    #: had considered, and an unknowable rendered as a negative finding
+    #: is the exact error FR-14 forbids. A fact the adapter cannot
+    #: establish is ``None``, never ``False``.
+    capabilities: Capabilities
 
     def discover(self, root: Optional[Path]) -> list[SessionRef]:
         """Cheaply enumerate sessions under ``root`` (or the configured

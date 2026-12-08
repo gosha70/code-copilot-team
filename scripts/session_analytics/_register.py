@@ -1,7 +1,10 @@
-# session_analytics._register — explicit adapter + judge registration.
+# session_analytics._register — explicit source + judge registration.
 #
-# One call per adapter — no auto-discovery, so the active set is grep-able
-# from a single file. Mirrors benchmark_runner._register.
+# Built-ins are registered here, one call each, so the built-in set is
+# grep-able from a single file. Mirrors benchmark_runner._register.
+# A source shipped outside this repository registers through an
+# ``agentic_records.sources`` entry point (#583), loaded at the end of
+# ``register_all()`` — nobody edits this file to add one.
 #
 # The pipeline's primary target is Claude Code (the analyzer this tool
 # implements). Aider is the secondary multi-copilot example. Kiro is NOT an
@@ -36,12 +39,17 @@ def register_all() -> None:
     from .embedding import _register as embedding_register
     embedding_register.register_all_embeddings()
 
+    # Out-of-tree sources, evaluators, projectors and sinks (#583).
+    from agentic_records.registry import load_entry_points
+    load_entry_points()
+
     _REGISTERED = True
 
 
 def unregister_all_for_tests() -> None:
     """Reset for test isolation. The test harness calls this."""
     global _REGISTERED
+    # Resets this package's registry and the record contract's.
     from .registry import _reset_for_tests
     _reset_for_tests()
     try:

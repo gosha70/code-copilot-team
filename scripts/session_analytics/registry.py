@@ -1,45 +1,73 @@
-# session_analytics.registry — ingestion-adapter discovery.
+# session_analytics.registry — ingestion sources by copilot id.
 #
-# Resolution is by copilot id (``claude-code``, ``aider``).
-# Duplicate registration is a programmer error and raises RuntimeError.
-# Mirrors benchmark_runner.registry.
+# Delegates to the record contract's registry (agentic_records.registry,
+# #583): a legacy adapter registers as a source wrapped in
+# ``LegacyAdapterSource``; a native ``RecordSource`` (an entry point, or
+# ``register_source``) registers as itself. ``get_adapter`` gives legacy
+# callers a session adapter for either. Resolution is by copilot id
+# (``claude-code``, ``aider``). Duplicate registration is a programmer
+# error and raises (``DuplicateRegistrationError``, a RuntimeError).
 
 from __future__ import annotations
 
-from typing import Callable, Dict
+from typing import Any, Callable
 
+from agentic_records import registry as _ar
+from agentic_records.compat import LegacyAdapterSource, SourceSessionAdapter
+from agentic_records.registry import UnknownSourceError, register_source
+
+from . import constants as C
 from .contracts import SessionAdapter
+
+__all__ = [
+    "UnknownAdapterError",
+    "get_adapter",
+    "get_source",
+    "list_adapter_ids",
+    "register_adapter",
+    "register_source",
+]
 
 _AdapterFactory = Callable[[], SessionAdapter]
 
-_ADAPTERS: Dict[str, _AdapterFactory] = {}
+
+class UnknownAdapterError(UnknownSourceError):
+    pass
 
 
 def register_adapter(copilot_id: str, factory: _AdapterFactory) -> None:
-    if copilot_id in _ADAPTERS:
-        raise RuntimeError(f"adapter already registered: {copilot_id!r}")
-    _ADAPTERS[copilot_id] = factory
+    """Register a legacy session adapter as a ``RecordSource``."""
+    register_source(copilot_id, lambda: LegacyAdapterSource(factory()))
 
 
 def list_adapter_ids() -> list[str]:
-    return sorted(_ADAPTERS)
+    """The ids ``ingest`` drives: every registered source except the ones
+    a dedicated command drives with its own roots."""
+    return [
+        source_id for source_id in _ar.list_source_ids()
+        if source_id not in C.DEDICATED_RUN_SOURCES
+    ]
 
 
-def get_adapter(copilot_id: str) -> SessionAdapter:
+def get_source(copilot_id: str) -> Any:
     try:
-        factory = _ADAPTERS[copilot_id]
-    except KeyError:
-        known = ", ".join(list_adapter_ids()) or "(none)"
+        return _ar.get_source(copilot_id)
+    except UnknownSourceError:
+        known = ", ".join(_ar.list_source_ids()) or "(none)"
         raise UnknownAdapterError(
             f"unknown copilot adapter: {copilot_id!r}; registered: {known}"
         ) from None
-    return factory()
 
 
-class UnknownAdapterError(LookupError):
-    pass
+def get_adapter(copilot_id: str) -> SessionAdapter:
+    """The legacy adapter of a wrapped one; any other source as a
+    ``SourceSessionAdapter``."""
+    source = get_source(copilot_id)
+    if isinstance(source, LegacyAdapterSource):
+        return source.adapter
+    return SourceSessionAdapter(source)
 
 
 def _reset_for_tests() -> None:
     """Clear the registry. Test-suite use only."""
-    _ADAPTERS.clear()
+    _ar._reset_for_tests()

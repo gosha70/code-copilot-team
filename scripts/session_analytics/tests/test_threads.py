@@ -2332,12 +2332,13 @@ class TestLineageSupport(StoreCase):
 
     def test_every_registered_adapter_declares_the_capability(self) -> None:
         """A new adapter must state it rather than inherit a default."""
-        from session_analytics.registry import get_adapter, list_adapter_ids
+        from agentic_records.model import Capabilities
+        from session_analytics.registry import get_source, list_adapter_ids
         for copilot in list_adapter_ids():
-            adapter = get_adapter(copilot)
-            self.assertTrue(hasattr(adapter, "exposes_turn_identity"),
-                            f"{copilot} does not declare exposes_turn_identity")
-            self.assertIsInstance(adapter.exposes_turn_identity, bool)
+            source = get_source(copilot)
+            self.assertIsInstance(source.capabilities, Capabilities,
+                                  f"{copilot} does not declare Capabilities")
+            self.assertIn(source.capabilities.turn_identity, (True, False, None))
 
     def test_a_PARTIALLY_registered_registry_still_answers_correctly(self) -> None:
         """The non-empty registry is not a complete one.
@@ -2350,9 +2351,11 @@ class TestLineageSupport(StoreCase):
 
         _register.unregister_all_for_tests()
 
+        from agentic_records.model import Capabilities
+
         class Custom:
             copilot_id = "custom-one"
-            exposes_turn_identity = False
+            capabilities = Capabilities(*([None] * 10), turn_identity=False, delegation=None)
 
         register_adapter("custom-one", Custom)
         try:
@@ -2367,7 +2370,8 @@ class TestLineageSupport(StoreCase):
 
     def test_an_adapter_omitting_the_capability_RAISES(self) -> None:
         """The protocol declares it, so omission is a defect — not a
-        silent 'unsupported' for a source nobody considered."""
+        silent 'unsupported' for a source nobody considered. The source
+        wrapping it refuses to be built without Capabilities."""
         from session_analytics import _register
         from session_analytics.registry import register_adapter
 
@@ -2376,7 +2380,7 @@ class TestLineageSupport(StoreCase):
 
         register_adapter("silent-one", Silent)
         try:
-            with self.assertRaises(AttributeError):
+            with self.assertRaises(TypeError):
                 lineage_support("silent-one")
         finally:
             _register.unregister_all_for_tests()
@@ -2388,7 +2392,7 @@ class TestLineageSupport(StoreCase):
 
     def test_the_protocol_declares_the_capability(self) -> None:
         from session_analytics.contracts import SessionAdapter
-        self.assertIn("exposes_turn_identity",
+        self.assertIn("capabilities",
                       getattr(SessionAdapter, "__annotations__", {}))
 
 

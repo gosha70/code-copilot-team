@@ -15,6 +15,12 @@ COPILOT_CLAUDE_CODE = "claude-code"
 COPILOT_AIDER = "aider"
 COPILOT_PI = "pi"
 
+# Registered record sources that yield only runs and are driven by their
+# own command (with their own roots) rather than by `ingest` (#583, D22).
+# Every other registered source — entry-point ones included — is listed
+# by `list_adapter_ids()` and ingested.
+DEDICATED_RUN_SOURCES: tuple[str, ...] = ()
+
 # Pi (T11.1) sources CCT's OWN emitted analytics under a project's .cct/, NOT
 # Pi's native session transcript (format unverified). Defined once here.
 PI_ANALYTICS_REL = ".cct/worker-analytics.jsonl"  # T7.4 interim neutral source

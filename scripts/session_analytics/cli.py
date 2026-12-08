@@ -468,9 +468,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
+    from agentic_records.registry import list_sources
+
     from .judge.registry import list_judge_ids
 
-    print(json.dumps({"adapters": list_adapter_ids(), "judges": list_judge_ids()}, indent=2))
+    print(json.dumps({
+        "adapters": list_adapter_ids(),
+        "judges": list_judge_ids(),
+        "sources": list_sources(),
+    }, indent=2))
     return C.EXIT_OK
 
 
