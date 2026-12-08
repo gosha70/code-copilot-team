@@ -373,8 +373,7 @@ jobs:
 
       - name: Run the agentic-records unittest suite
         run: |
-          PYTHONPATH=packages/agentic-records python3 -m unittest discover \
-            -s packages/agentic-records/tests -v
+          PYTHONPATH=packages/agentic-records python3 -m unittest discover -s packages/agentic-records/tests -v
 
   studio:
     runs-on: ubuntu-latest

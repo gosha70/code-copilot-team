@@ -1,0 +1,133 @@
+# agentic-records
+
+A versioned record contract for agent harnesses: **agent records** (one agent
+execution, as an ordered list of steps), **runs** (a unit of work over one or
+more records), expectations, observations, feedback, evaluations and event-log
+events, with the protocols a source, evaluator, projector, sink and judge
+implement. Records and rules only: no storage, no third-party dependency
+(standard library, Python 3.11 or later).
+
+It is the contract Session Analytics (`scripts/session_analytics/`) reads and
+writes, published on its own so another harness can produce records Session
+Analytics understands, or consume them, without importing Session Analytics.
+The design is issue #583.
+
+## Contract version
+
+`CONTRACT_VERSION` is **0.1.0** (`agentic_records.CONTRACT_VERSION`). It
+follows semantic versioning and is also the `version` of the packaged JSON
+Schemas and vocabularies and of the package itself.
+
+- **0.x is unstable.** Nothing is promised across a 0.x minor version beyond
+  what the conformance kit checks for that version.
+- A minor version adds optional fields only; a major version is breaking.
+- A source's `contract_version` is compatible with this package when the major
+  version matches and, while the major version is 0, the minor matches too.
+
+## The eight rules
+
+1. **None means "not provided"; `0` and `False` mean provided.** Never coerce one into the other.
+2. **Every source declares `Capabilities`.** An evaluator whose `requires` is not met returns `not_measurable`, never a number.
+3. **A timestamp is never fabricated.** A step without one is `order_only`, and a projector leaves it out of duration figures.
+4. **Native outcomes, statuses and stop reasons are stored verbatim.** Normalising them belongs to evaluators.
+5. **Lineage comes from native identifiers.** Anything else is marked `heuristic`; detection runs only for records whose `turn_identity` capability is `True`.
+6. **Raw tool names are kept.** Canonical tool names and activity names come from the data files in `agentic_records/vocab/`, not from code.
+7. **Redaction belongs to the consumer, before its first write.** A consumer recomputes `Capabilities` after redaction; under the `code` mode `tool_input` and `tool_output` become `False`.
+8. **`kind` says how the agent was started; `driver` says who supplied the input.** Human-interaction metrics require `driver == human`; nothing else is inferred from `kind`.
+
+### The limit of rule 8 in Session Analytics
+
+`protocols.run_evaluator()` enforces rule 8 (and rule 2) for every contract
+`Evaluator`. Session Analytics' existing judge KPIs (`judge/kpis.py`) are not
+contract evaluators and are **not** gated on `driver`: a Claude Code session,
+whose driver is `unknown`, still gets them. Rule 8 therefore holds for
+contract evaluators only until those KPIs are moved onto the contract.
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `agentic_records/model.py` | The records, enums, `to_dict` / `from_dict`, `ref_of`, `step_key`. |
+| `agentic_records/protocols.py` | `RecordSource`, `Evaluator`, `Projector`, `Sink`, `Judge`, and `run_evaluator`. |
+| `agentic_records/registry.py` | Registering components, and loading them from entry points. |
+| `agentic_records/compat.py` | Conversion between the legacy session shapes and records. |
+| `agentic_records/testing.py` | The conformance kit and sample records. |
+| `agentic_records/vocab/` | `tool-names.json` and `activities.json`, data files with a version. |
+| `agentic_records/schemas/` | JSON Schemas (`*.v1.json`) of the record types. |
+| `agentic_records/builtin/` | The default evaluators, the `default` projector and the OCEL 2.0 JSON sink. |
+| `tests/` | The package's own tests (`tests/test_ar_*.py`). |
+
+## Install, offline
+
+Build a wheel with an interpreter that has `setuptools` and `wheel` (they are
+build tools, not dependencies of the package), then install the wheel without
+an index. Run from the repository root; the build happens in a copy so the
+checkout receives no build output:
+
+```bash
+WORK="$(mktemp -d)"
+cp -R packages/agentic-records "$WORK/src"
+python3.11 -m pip wheel --no-index --no-deps --no-build-isolation -w "$WORK/wheels" "$WORK/src"
+python3.11 -m venv "$WORK/venv"
+"$WORK/venv/bin/python" -m pip install --no-index --no-deps "$WORK"/wheels/agentic_records-0.1.0-py3-none-any.whl
+"$WORK/venv/bin/python" -c "import agentic_records; print(agentic_records.CONTRACT_VERSION)"
+```
+
+The last line prints `0.1.0`. This is what the package's install test does
+(`tests/test_ar_install.py`). Inside this repository nothing needs installing:
+Session Analytics puts `packages/agentic-records` on its import path when the
+package is not installed.
+
+## Registering a source from another package
+
+A harness ships its own source in its own distribution and declares it as an
+entry point; nobody edits Session Analytics. The groups are
+`agentic_records.sources`, `agentic_records.evaluators`,
+`agentic_records.projectors` and `agentic_records.sinks`, and the entry point's
+name is the component's id:
+
+```ini
+[agentic_records.sources]
+my-harness = my_harness.records:MyHarnessSource
+```
+
+The value is a class or factory taking no arguments. `register_source(id,
+factory)` and the other `register_*` functions register in code; a duplicate id
+raises.
+
+**Entry points load third-party code.** `load_entry_points()` imports whatever
+the installed distributions declare, into the process that calls it. In
+Session Analytics that is the CLI, the API server and the MCP server. Install
+only plugins you trust; a plugin that fails to load is logged and listed by
+`entry_point_errors()`, it does not stop the others.
+
+## Conformance kit
+
+```python
+from pathlib import Path
+from agentic_records.testing import assert_source_conforms
+
+summary = assert_source_conforms(MyHarnessSource(), Path("path/to/fixtures"))
+```
+
+`assert_source_conforms(source, root)` discovers and loads everything the
+source yields under `root` and checks it against the contract: the protocol
+members, a compatible `contract_version`, declared capabilities (each `True`,
+`False` or `None`, and no record claiming more than its source), strictly
+increasing step numbers, a timestamp exactly when `ts_basis` is not
+`order_only`, every tool result paired with a call, scalar attributes, and a
+`to_dict` / `from_dict` round trip. A violation is an `AssertionError` that
+names the rule; the call returns a summary of what it found
+(`refs`, `agent_records`, `runs`, `steps`). `sample_records()` returns one
+instance of every record type for your own tests.
+
+## Tests
+
+From the repository root:
+
+```bash
+PYTHONPATH=packages/agentic-records python3.11 -B -m unittest discover -s packages/agentic-records/tests
+```
+
+The install test needs `setuptools` and `wheel` importable in that interpreter
+and fails, naming the missing module, when they are not.

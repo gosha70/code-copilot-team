@@ -14,12 +14,15 @@ from agentic_records import vocab
 VOCAB_DIR = Path(__file__).resolve().parents[1] / "agentic_records" / "vocab"
 
 # The "map" of scripts/session_analytics/config_data/tool-name-map.json at
-# 042aab1, before it moved to agentic_records/vocab/tool-names.json.
+# 042aab1, before it moved to agentic_records/vocab/tool-names.json, plus
+# the one addition the spec allows: "execute", the ACP kind of a shell tool
+# call (the kiro-stream-json source, FR-27).
 TOOL_NAMES_AT_042AAB1 = {
     "bash": "bash",
     "execute_bash": "bash",
     "shell": "bash",
     "run_command": "bash",
+    "execute": "bash",
     "read": "file_read",
     "fsread": "file_read",
     "read_file": "file_read",

@@ -8,7 +8,7 @@ from session_analytics._register import register_all
 from session_analytics.judge import ollama_judge, openai_judge, session_judge
 from session_analytics.judge.registry import get_judge, list_judge_ids
 
-from .support import RegistryResetTestCase, packaged_config
+from session_analytics.tests.support import RegistryResetTestCase, packaged_config
 
 _MODEL = "contract-test-model"
 

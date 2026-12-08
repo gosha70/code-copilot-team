@@ -1,0 +1,555 @@
+# The kiro-stream-json source (FR-27, FR-28), derived from ONE recorded
+# capture of `kiro-cli 3.8.1` (specs/agentic-records/origin/captures/). The
+# fixture is a byte-identical copy of that capture and every expected value
+# below was read from its lines. The robustness cases build SYNTHETIC inputs
+# (marked as such): their shapes are not from a recorded capture.
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, Optional
+
+from agentic_records.model import ActorType, Driver, Kind, StepType, TimeBasis
+from agentic_records.testing import assert_source_conforms
+
+from session_analytics import _register
+from session_analytics import constants as C
+from session_analytics.adapters import kiro_stream_json as kiro
+from session_analytics.config import ENV_HARNESS_STAMPS
+from session_analytics.ingest.pipeline import ingest
+from session_analytics.registry import get_source
+from session_analytics.relational.db import Database
+from session_analytics.tests.support import FIXTURES, RegistryResetTestCase, packaged_config
+
+FIXTURE_ROOT = FIXTURES / "kiro_stream_json"
+FIXTURE = FIXTURE_ROOT / "run-1" / "events.jsonl"
+CAPTURE = (
+    Path(__file__).resolve().parents[3]
+    / "specs" / "agentic-records" / "origin" / "captures" / "kiro-cli-3.8.1-stream-json.jsonl"
+)
+
+NATIVE_ID = "sess_20912b52-5abe-4dd2-bfe0-53c17255a87c"
+OTHER_ID = "sess_00000000-0000-4000-8000-000000000000"
+FIXTURE_LINES = 101
+STEP_COUNT = 41
+TURN_START = "2026-12-08T02:29:09.378Z"
+TURN_END = "2026-12-08T02:29:17.165Z"
+
+# One letter per step of the fixture, in order; the letters name the types.
+STEP_LETTERS = {
+    "L": StepType.LIFECYCLE, "C": StepType.TOOL_CALL, "R": StepType.TOOL_RESULT,
+    "P": StepType.PERMISSION, "M": StepType.MESSAGE, "U": StepType.USAGE,
+}
+STEP_ORDER = "LLLCRCPLLPRCPLLPRCPLLPRCPLLPRCPLLPRMLULLL"
+
+EXPECTED_CAPABILITIES = {
+    "human_turns": None, "prompt": None, "tool_input": True, "tool_output": True,
+    "tool_exit_status": True, "tool_duration": None, "thinking": None, "tokens": None,
+    "cost": True, "timestamps": True, "turn_identity": None, "delegation": None,
+}
+
+
+def _fixture_lines() -> list[str]:
+    return FIXTURE.read_text(encoding="utf-8").splitlines()
+
+
+def _final_text() -> str:
+    """``runFinished.finalText``, read from the fixture's own last line."""
+    last = json.loads(_fixture_lines()[-1])
+    assert last["type"] == "runFinished"
+    return last["data"]["finalText"]
+
+
+def _load(root: Path) -> list[Any]:
+    source = kiro.KiroStreamJsonSource()
+    return [item for ref in source.discover(root) for item in source.load(ref)]
+
+
+class KiroTempCase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def write(self, name: str, lines: list[str]) -> Path:
+        path = self.tmp / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
+
+
+class TestKiroFixtureIsTheCapture(unittest.TestCase):
+    def test_the_fixture_is_a_byte_identical_copy_of_the_capture(self) -> None:
+        self.assertEqual(
+            hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
+            hashlib.sha256(CAPTURE.read_bytes()).hexdigest(),
+        )
+        self.assertEqual(FIXTURE.read_bytes(), CAPTURE.read_bytes())
+
+    def test_the_capture_has_the_recorded_shape(self) -> None:
+        lines = _fixture_lines()
+        self.assertEqual(len(lines), FIXTURE_LINES)
+        for line in lines:
+            self.assertIsInstance(json.loads(line), dict)
+
+    def test_no_absolute_path_of_a_test_machine_in_the_fixture(self) -> None:
+        text = FIXTURE.read_text(encoding="utf-8")
+        for fragment in ("/Users/", "/home/", "/private/", "/Volumes/"):
+            self.assertNotIn(fragment, text)
+
+
+class TestKiroRecord(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        records = _load(FIXTURE_ROOT)
+        assert len(records) == 1
+        cls.record = records[0]
+        cls.steps = cls.record.steps
+
+    def of_type(self, step_type: StepType) -> list[Any]:
+        return [s for s in self.steps if s.type is step_type]
+
+    def test_one_record_with_the_pinned_identity(self) -> None:
+        r = self.record
+        self.assertEqual(r.source_id, "kiro-stream-json")
+        self.assertEqual(r.native_id, NATIVE_ID)
+        self.assertEqual(r.engine, "v3")
+        self.assertEqual(r.status, "success")
+        self.assertEqual(r.stop_reason, "end_turn")
+        self.assertIsNone(r.model)
+        self.assertEqual(r.project, "/workspace")
+        self.assertEqual(r.source_files, (str(FIXTURE),))
+
+    def test_kind_and_driver(self) -> None:
+        self.assertIs(self.record.kind, Kind.HEADLESS)
+        self.assertEqual(
+            self.record.kind_basis,
+            "stream-json output implies --no-interactive (kiro-cli 3.8.1, chat --help)",
+        )
+        self.assertIs(self.record.driver, Driver.UNKNOWN)
+
+    def test_the_steps_in_file_order(self) -> None:
+        self.assertEqual(len(self.steps), STEP_COUNT)
+        self.assertEqual([s.seq for s in self.steps], list(range(STEP_COUNT)))
+        self.assertEqual(
+            [s.type for s in self.steps], [STEP_LETTERS[c] for c in STEP_ORDER])
+
+    def test_six_calls_and_six_results_with_the_exit_statuses(self) -> None:
+        calls = self.of_type(StepType.TOOL_CALL)
+        results = self.of_type(StepType.TOOL_RESULT)
+        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(results), 6)
+        self.assertEqual([c.tool_name_raw for c in calls],
+                         ["read", "execute", "execute", "edit", "execute", "execute"])
+        self.assertEqual([r.exit_status for r in results], [None, 0, 0, None, 0, 1])
+        self.assertEqual([r.is_error for r in results], [None, False, False, None, False, True])
+        for result in results:
+            if result.exit_status is not None:
+                # exit status 0 stays the int 0, is_error False stays False
+                self.assertIs(type(result.exit_status), int)
+                self.assertIs(type(result.is_error), bool)
+            else:
+                self.assertIsNone(result.is_error)
+        self.assertEqual([r.attributes["status"] for r in results],
+                         ["completed"] * 5 + ["failed"])
+
+    def test_results_pair_with_their_calls(self) -> None:
+        by_seq = {s.seq: s for s in self.steps}
+        for result in self.of_type(StepType.TOOL_RESULT):
+            call = by_seq[result.parent_seq]
+            self.assertIs(call.type, StepType.TOOL_CALL)
+            self.assertEqual(call.call_id, result.call_id)
+        self.assertEqual(
+            self.of_type(StepType.TOOL_CALL)[1].input,
+            {"command": 'grep -n "needle" /workspace/notes.txt',
+             "description": "Search notes.txt for the word needle",
+             "run_in_background": False},
+        )
+        self.assertEqual(self.of_type(StepType.TOOL_RESULT)[1].output, "2:beta needle\n")
+        self.assertEqual(self.of_type(StepType.TOOL_RESULT)[3].output,
+                         "Created the /workspace/out.txt file.")
+        self.assertEqual([c.attributes["title"] for c in self.of_type(StepType.TOOL_CALL)][:2],
+                         ["Read File", "Search notes.txt for the word needle"])
+
+    def test_ten_permission_steps(self) -> None:
+        permissions = self.of_type(StepType.PERMISSION)
+        self.assertEqual(len(permissions), 10)
+        self.assertEqual([p.actor for p in permissions], [ActorType.AGENT, ActorType.UNKNOWN] * 5)
+        self.assertEqual(permissions[0].text, 'grep -n "needle" /workspace/notes.txt')
+        self.assertEqual(permissions[1].attributes["outcome"], "selected")
+        self.assertEqual(permissions[1].attributes["selected_option"], "accept")
+
+    def test_one_message_equal_to_the_final_text(self) -> None:
+        messages = self.of_type(StepType.MESSAGE)
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0].text, _final_text())
+        self.assertEqual(
+            messages[0].text,
+            'All six steps completed: `notes.txt` read, "needle" found on line 2, '
+            '`*.txt` listed, `out.txt` written, `echo hello` printed "hello", and '
+            '`ls no-such-file` returned exit code 1 with the expected error.')
+        self.assertIs(messages[0].actor, ActorType.AGENT)
+
+    def test_exactly_two_stamped_steps(self) -> None:
+        stamped = [s for s in self.steps if s.ts is not None]
+        self.assertEqual([(s.seq, s.ts) for s in stamped], [(2, TURN_START), (38, TURN_END)])
+        for step in stamped:
+            self.assertIs(step.type, StepType.LIFECYCLE)
+            self.assertIs(step.ts_basis, TimeBasis.OBSERVED)
+        for step in self.steps:
+            if step.ts is None:
+                self.assertIs(step.ts_basis, TimeBasis.ORDER_ONLY)
+        for step in self.of_type(StepType.TOOL_CALL) + self.of_type(StepType.TOOL_RESULT):
+            self.assertIsNone(step.ts)
+        self.assertEqual(self.record.started_at, TURN_START)
+        self.assertEqual(self.record.ended_at, TURN_END)
+
+    def test_cost_is_in_credits_and_not_converted(self) -> None:
+        usage = self.record.usage
+        self.assertEqual(usage.cost, 0.1641288135986733)
+        self.assertEqual(usage.cost_unit, "credits")
+        step = self.of_type(StepType.USAGE)[0]
+        self.assertEqual(step.usage.cost, 0.1641288135986733)
+        self.assertEqual(step.usage.cost_unit, "credits")
+        self.assertIsNone(usage.tokens_input)
+
+    def test_attributes(self) -> None:
+        attrs = self.record.attributes
+        self.assertEqual(attrs["kiro.mode"], "vibe")
+        self.assertEqual(attrs["kiro.model_option"], "auto")
+        self.assertEqual(attrs["kiro.sandbox_status"], "disabled")
+        self.assertEqual(attrs["kiro.title"], "Execute Sequential Tool Commands")
+        self.assertEqual(attrs["kiro.skipped_lines"], 0)
+        self.assertEqual(attrs["kiro.unrecognized_events"], 0)
+        self.assertEqual(attrs["kiro.unpaired_updates"], 0)
+
+    def test_lifecycle_steps_say_which_event_they_are(self) -> None:
+        events = [s.attributes["event"] for s in self.of_type(StepType.LIFECYCLE)]
+        self.assertEqual(events[0], "runStarted")
+        self.assertEqual(events[-1], "runFinished")
+        self.assertEqual(events.count("turn_start"), 1)
+        self.assertEqual(events.count("turn_end"), 1)
+        self.assertEqual(events.count("turn_completion"), 1)
+        self.assertEqual(events.count("focus_update"), 12)
+        completion = next(s for s in self.of_type(StepType.LIFECYCLE)
+                          if s.attributes["event"] == "turn_completion")
+        self.assertEqual(completion.duration_ms, 7787)
+        self.assertEqual(
+            completion.attributes["used_tools"],
+            "read_file,execute_bash,execute_bash,fs_write,execute_bash,execute_bash")
+
+    def test_the_fixture_conforms_to_the_contract(self) -> None:
+        summary = assert_source_conforms(kiro.KiroStreamJsonSource(), FIXTURE_ROOT)
+        self.assertEqual((summary["refs"], summary["agent_records"], summary["steps"]),
+                         (1, 1, STEP_COUNT))
+
+
+class TestKiroCapabilities(unittest.TestCase):
+    def test_exactly_twelve_values(self) -> None:
+        source = kiro.KiroStreamJsonSource()
+        self.assertEqual(dataclasses.asdict(source.capabilities), EXPECTED_CAPABILITIES)
+        self.assertEqual(len(EXPECTED_CAPABILITIES), 12)
+
+    def test_unknown_facts_are_none_never_false(self) -> None:
+        caps = kiro.KiroStreamJsonSource.capabilities
+        for name in ("human_turns", "prompt", "tool_duration", "thinking", "tokens",
+                     "turn_identity", "delegation"):
+            self.assertIsNone(getattr(caps, name), name)
+        for name in ("tool_input", "tool_output", "tool_exit_status", "cost", "timestamps"):
+            self.assertIs(getattr(caps, name), True, name)
+
+    def test_the_record_declares_what_the_source_declares(self) -> None:
+        record = _load(FIXTURE_ROOT)[0]
+        self.assertEqual(record.capabilities, kiro.KiroStreamJsonSource.capabilities)
+        self.assertEqual(kiro.KiroStreamJsonSource.contract_version, "0.1.0")
+        self.assertEqual(kiro.KiroStreamJsonSource.source_id, C.SOURCE_KIRO_STREAM_JSON)
+
+
+class TestKiroRobustness(KiroTempCase):
+    """SYNTHETIC inputs: none of these shapes is from a recorded capture;
+    they are the capture's lines plus lines a real stream could hold."""
+
+    def _copy(self, extra: list[str], name: str = "run.jsonl", keep: Optional[int] = None) -> Path:
+        lines = _fixture_lines()
+        return self.write(name, (lines if keep is None else lines[:keep]) + extra)
+
+    def _record(self) -> Any:
+        records = _load(self.tmp)
+        self.assertEqual(len(records), 1)
+        return records[0]
+
+    def test_bad_lines_are_skipped_and_counted_never_raised(self) -> None:
+        self._copy(['"a JSON string"', "[1, 2]", '{"type": "sessionUpdate", "data": {',
+                    json.dumps({"type": "futureEvent", "data": {}})])
+        with self.assertNoLogs(level="WARNING"):
+            record = self._record()
+        self.assertEqual(record.attributes["kiro.skipped_lines"], 3)
+        self.assertEqual(record.attributes["kiro.unrecognized_events"], 1)
+        self.assertEqual(len(record.steps), STEP_COUNT)
+        self.assertEqual(record.status, "success")
+
+    def test_a_truncated_file_has_no_status_and_no_invented_end(self) -> None:
+        # Cut in the middle of the first tool call's result line (line 17).
+        lines = _fixture_lines()
+        self.write("cut.jsonl", lines[:16] + [lines[16][:40]])
+        record = self._record()
+        self.assertIsNone(record.status)
+        self.assertIsNone(record.stop_reason)
+        self.assertIsNone(record.usage)
+        self.assertEqual(record.attributes["kiro.skipped_lines"], 1)
+        self.assertEqual([s.type for s in record.steps if s.type is StepType.TOOL_CALL],
+                         [StepType.TOOL_CALL])
+        self.assertEqual([s for s in record.steps if s.type is StepType.TOOL_RESULT], [])
+        self.assertEqual(record.ended_at, TURN_START)
+
+    def test_an_update_for_an_unknown_call_id_is_counted_not_paired(self) -> None:
+        orphan = {"type": "sessionUpdate", "data": {"sessionId": NATIVE_ID, "update": {
+            "sessionUpdate": "tool_call_update", "toolCallId": "no-such-call",
+            "status": "completed", "rawOutput": {"output": "x", "exitCode": 0}}}}
+        self._copy([json.dumps(orphan), json.dumps(orphan)])
+        record = self._record()
+        self.assertEqual(record.attributes["kiro.unpaired_updates"], 2)
+        self.assertEqual(len([s for s in record.steps if s.type is StepType.TOOL_RESULT]), 6)
+
+    def test_a_second_result_for_one_call_is_not_paired(self) -> None:
+        lines = _fixture_lines()
+        again = lines[27]  # the first execute call's completed update
+        self.assertEqual(json.loads(again)["data"]["update"]["status"], "completed")
+        self._copy([again])
+        record = self._record()
+        self.assertEqual(record.attributes["kiro.unpaired_updates"], 1)
+        self.assertEqual(len([s for s in record.steps if s.type is StepType.TOOL_RESULT]), 6)
+
+    def test_two_sessions_in_one_file_are_two_records(self) -> None:
+        def event(update: dict[str, Any]) -> str:
+            return json.dumps({"type": "sessionUpdate",
+                               "data": {"sessionId": OTHER_ID, "update": update}})
+        self._copy([
+            json.dumps({"type": "sandboxStatus", "data": {"sessionId": OTHER_ID, "status": "disabled"}}),
+            event({"sessionUpdate": "tool_call", "toolCallId": "b-1", "kind": "execute",
+                   "rawInput": {"command": "true"}}),
+            event({"sessionUpdate": "tool_call_update", "toolCallId": "b-1", "status": "completed",
+                   "rawOutput": {"output": "", "exitCode": 0}}),
+        ])
+        source = kiro.KiroStreamJsonSource()
+        refs = source.discover(self.tmp)
+        self.assertEqual([r.native_id for r in refs], [NATIVE_ID, OTHER_ID])
+        first, second = (source.load(r)[0] for r in refs)
+        self.assertEqual(len(first.steps), STEP_COUNT)
+        self.assertEqual([s.type for s in second.steps], [StepType.TOOL_CALL, StepType.TOOL_RESULT])
+        self.assertEqual(second.steps[1].exit_status, 0)
+        self.assertIs(second.steps[1].is_error, False)
+        self.assertIsNone(second.status)
+
+    def test_a_result_with_an_odd_exit_code_does_not_invent_one(self) -> None:
+        def call(call_id: str) -> str:
+            return json.dumps({"type": "sessionUpdate", "data": {"sessionId": NATIVE_ID, "update": {
+                "sessionUpdate": "tool_call", "toolCallId": call_id, "kind": "execute"}}})
+
+        def done(call_id: str, status: str, raw: Any) -> str:
+            return json.dumps({"type": "sessionUpdate", "data": {"sessionId": NATIVE_ID, "update": {
+                "sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                "status": status, "rawOutput": raw}}})
+        self.write("odd.jsonl", [
+            json.dumps({"type": "runStarted", "data": {}}),
+            json.dumps({"type": "sandboxStatus", "data": {"sessionId": NATIVE_ID}}),
+            call("a"), done("a", "failed", {"message": "boom"}),
+            call("b"), done("b", "completed", {"exitCode": "1"}),
+            call("c"), done("c", "completed", {"exitCode": True}),
+            call("d"), done("d", "completed", "plain text"),
+        ])
+        results = [s for s in self._record().steps if s.type is StepType.TOOL_RESULT]
+        self.assertEqual([r.exit_status for r in results], [None] * 4)
+        self.assertEqual([r.is_error for r in results], [True, None, None, None])
+        self.assertEqual(results[0].output, "boom")
+
+    def test_a_turn_boundary_without_a_timestamp_stays_unstamped(self) -> None:
+        boundary = {"type": "sessionUpdate", "data": {"sessionId": NATIVE_ID, "update": {
+            "sessionUpdate": "session_info_update", "_meta": {"kiro": {"kind": "turn_start"}}}}}
+        self.write("nostamp.jsonl", [
+            json.dumps({"type": "runStarted", "data": {}}), json.dumps(boundary)])
+        steps = self._record().steps
+        self.assertEqual([s.ts for s in steps], [None, None])
+        self.assertEqual([s.ts_basis for s in steps], [TimeBasis.ORDER_ONLY] * 2)
+        self.assertIsNone(self._record().started_at)
+
+    def test_an_empty_file_and_files_that_are_not_streams_yield_nothing(self) -> None:
+        self.write("empty.jsonl", [])
+        (self.tmp / "blank.jsonl").write_text("\n\n", encoding="utf-8")
+        self.write("other.jsonl", [json.dumps({"type": "sandboxStatus", "data": {"sessionId": "x"}})])
+        self.write("notes.txt", [json.dumps({"type": "runStarted", "data": {}})])
+        self.write("no-session.jsonl", [json.dumps({"type": "runStarted", "data": {}})])
+        self.assertEqual(kiro.KiroStreamJsonSource().discover(self.tmp), [])
+
+    def test_a_missing_root_yields_nothing(self) -> None:
+        self.assertEqual(kiro.KiroStreamJsonSource().discover(self.tmp / "absent"), [])
+
+    def test_a_file_that_cannot_be_read_is_skipped(self) -> None:
+        good = self._copy([], name="good.jsonl")
+        bad = self._copy([], name="bad.jsonl")
+        bad.chmod(0)
+        self.addCleanup(bad.chmod, 0o600)
+        if os.access(bad, os.R_OK):
+            self.skipTest("permissions are not enforced for this user")
+        refs = kiro.KiroStreamJsonSource().discover(self.tmp)
+        self.assertEqual([r.source_files for r in refs], [(good,)])
+
+    def test_a_file_unreadable_at_load_is_counted(self) -> None:
+        path = self._copy([])
+        source = kiro.KiroStreamJsonSource()
+        ref = source.discover(self.tmp)[0]
+        path.unlink()
+        record = source.load(ref)[0]
+        self.assertEqual(record.attributes["kiro.unreadable_files"], 1)
+        self.assertEqual(record.steps, ())
+
+    def test_files_of_one_session_load_in_path_order(self) -> None:
+        lines = _fixture_lines()
+        # The second file starts with the stream's own first line, as a file
+        # of a resumed run would, so both are stream files of one session.
+        self.write("b.jsonl", [lines[0]] + lines[20:])
+        self.write("a.jsonl", lines[:20])
+        source = kiro.KiroStreamJsonSource()
+        refs = source.discover(self.tmp)
+        self.assertEqual(len(refs), 1)
+        self.assertEqual([p.name for p in refs[0].source_files], ["a.jsonl", "b.jsonl"])
+        record = source.load(refs[0])[0]
+        self.assertEqual(len(record.steps), STEP_COUNT + 1)
+        self.assertEqual([s.seq for s in record.steps], list(range(STEP_COUNT + 1)))
+
+    def test_since_is_inclusive_and_uses_pinned_mtimes(self) -> None:
+        path = self._copy([])
+        os.utime(path, (1_700_000_000, 1_700_000_000))  # 2023-11-14T22:13:20Z
+        source = kiro.KiroStreamJsonSource()
+        self.assertEqual(len(source.discover(self.tmp, since="2023-11-14T22:13:20Z")), 1)
+        self.assertEqual(source.discover(self.tmp, since="2023-11-14T22:13:21Z"), [])
+        self.assertEqual(source.discover(self.tmp, since="2023-01-01T00:00:00Z")[0].latest_mtime,
+                         1_700_000_000.0)
+
+
+class TestKiroRootConfiguration(KiroTempCase):
+    def test_no_configured_root_means_nothing_is_read(self) -> None:
+        with packaged_config():
+            self.assertEqual(kiro.KiroStreamJsonSource().discover(None), [])
+
+    def test_the_configured_root_is_the_only_place_it_reads(self) -> None:
+        env = {"CCT_SA_SOURCE_KIRO_STREAM_JSON": str(FIXTURE_ROOT)}
+        with packaged_config(env):
+            refs = kiro.KiroStreamJsonSource().discover(None)
+        self.assertEqual([r.native_id for r in refs], [NATIVE_ID])
+
+
+class TestKiroIngest(RegistryResetTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dsn = f"sqlite:///{Path(tmp.name) / 'sa.db'}"
+        context = packaged_config({ENV_HARNESS_STAMPS: str(Path(tmp.name) / "no-stamps.jsonl")})
+        context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        _register.register_all()
+
+    def _ingest(self, **kwargs: Any) -> None:
+        with self.assertNoLogs(level="WARNING"):
+            ingest(copilots=[C.SOURCE_KIRO_STREAM_JSON], root=FIXTURE_ROOT, dsn=self.dsn, **kwargs)
+
+    def _rows(self, sql: str) -> list[tuple]:
+        db = Database.connect(self.dsn)
+        try:
+            return [tuple(r) for r in db.query(sql)]
+        finally:
+            db.close()
+
+    def _one(self, sql: str) -> Any:
+        return self._rows(sql)[0][0]
+
+    def test_the_source_is_registered_as_a_native_source(self) -> None:
+        self.assertIsInstance(get_source(C.SOURCE_KIRO_STREAM_JSON), kiro.KiroStreamJsonSource)
+
+    def test_ingesting_the_fixture_writes_the_pinned_rows(self) -> None:
+        self._ingest()
+        self.assertEqual(self._rows("SELECT copilot, session_id, turn_count, tool_call_count, "
+                                    "error_count FROM copilot_session"),
+                         [("kiro-stream-json", NATIVE_ID, 2, 6, 1)])
+        self.assertEqual(self._one("SELECT COUNT(*) FROM copilot_turn"), 2)
+        self.assertEqual(self._one("SELECT COUNT(*) FROM copilot_tool_call"), 6)
+        self.assertEqual(self._one("SELECT COUNT(*) FROM copilot_tool_result"), 6)
+        self.assertEqual(
+            self._one("SELECT COUNT(*) FROM copilot_tool_result WHERE is_error IS NULL"), 2)
+        self.assertEqual(
+            self._one("SELECT COUNT(*) FROM copilot_tool_result WHERE is_error IS NOT NULL "
+                      "AND NOT is_error"), 3)
+        self.assertEqual(self._one("SELECT COUNT(*) FROM agent_step"), STEP_COUNT)
+        self.assertEqual(self._one("SELECT COUNT(*) FROM thread_member"), 0)
+
+    def test_the_two_turns_follow_the_studio_rule(self) -> None:
+        self._ingest()
+        self.assertEqual(
+            self._rows("SELECT sequence_num, role, content_length, has_tool_use "
+                       "FROM copilot_turn ORDER BY sequence_num")[0][:3],
+            (0, "assistant", 0))
+        self.assertEqual(
+            self._rows("SELECT role FROM copilot_turn ORDER BY sequence_num"),
+            [("assistant",), ("assistant",)])
+
+    def test_the_agent_record_row_keeps_the_source_words(self) -> None:
+        self._ingest()
+        kind, basis, driver, engine, status, stop = self._rows(
+            "SELECT kind, kind_basis, driver, engine, status, stop_reason FROM agent_record")[0]
+        self.assertEqual((kind, driver, engine, status, stop),
+                         ("headless", "unknown", "v3", "success", "end_turn"))
+        self.assertEqual(basis, kiro.KIND_BASIS)
+
+    def test_exit_statuses_are_stored_in_order_with_null_where_unreported(self) -> None:
+        self._ingest()
+        self.assertEqual(
+            self._rows("SELECT exit_status, is_error FROM agent_step "
+                       "WHERE step_type = 'tool_result' ORDER BY seq"),
+            [(None, None), (0, 0), (0, 0), (None, None), (0, 0), (1, 1)])
+
+    def test_under_code_redaction_tool_input_and_output_are_redacted_before_the_write(self) -> None:
+        self._ingest()
+        stored = json.loads(self._one("SELECT capabilities_json FROM agent_record"))
+        self.assertIs(stored["tool_input"], False)
+        self.assertIs(stored["tool_output"], False)
+        self.assertIs(stored["tool_exit_status"], True)
+        self.assertIsNone(stored["prompt"])
+        rows = self._rows("SELECT input, output FROM agent_step WHERE step_type IN "
+                          "('tool_call', 'tool_result')")
+        text = " ".join(str(v) for row in rows for v in row if v is not None)
+        for secret in ("needle", "out.txt", "no-such-file", "echo hello"):
+            self.assertNotIn(secret, text)
+        previews = " ".join(r[0] for r in self._rows(
+            "SELECT input_preview FROM copilot_tool_call"))
+        self.assertNotIn("needle", previews)
+
+    def test_with_redaction_off_the_capabilities_keep_tool_content(self) -> None:
+        self._ingest(redaction_mode=C.REDACT_NONE)
+        stored = json.loads(self._one("SELECT capabilities_json FROM agent_record"))
+        self.assertIs(stored["tool_input"], True)
+        self.assertIs(stored["tool_output"], True)
+        outputs = [r[0] for r in self._rows(
+            "SELECT output FROM agent_step WHERE step_type = 'tool_result' ORDER BY seq")]
+        self.assertEqual(outputs[1], "2:beta needle\n")
+
+    def test_a_second_ingest_is_idempotent(self) -> None:
+        self._ingest()
+        self._ingest(full=True)
+        self.assertEqual(self._one("SELECT COUNT(*) FROM copilot_session"), 1)
+        self.assertEqual(self._one("SELECT COUNT(*) FROM agent_step"), STEP_COUNT)
+
+    def test_ingest_with_no_root_reads_nothing_from_the_default_source(self) -> None:
+        with self.assertNoLogs(level="WARNING"):
+            stats = ingest(copilots=[C.SOURCE_KIRO_STREAM_JSON], dsn=self.dsn)
+        self.assertEqual(stats.sessions_ingested, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

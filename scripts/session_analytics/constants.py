@@ -9,8 +9,8 @@ from __future__ import annotations
 
 # ── Copilot identifiers ────────────────────────────────────────────────
 # Claude Code is the primary analyzer target; Aider is the secondary
-# multi-copilot example. Kiro is intentionally NOT here — Kiro ingestion is
-# owned by the upstream kiro-analyzer this tool mirrors architecturally.
+# multi-copilot example. A generic Kiro stream-json source is registered as
+# SOURCE_KIRO_STREAM_JSON below; harness-specific Kiro sources are not here.
 COPILOT_CLAUDE_CODE = "claude-code"
 COPILOT_AIDER = "aider"
 COPILOT_PI = "pi"
@@ -22,6 +22,9 @@ COPILOT_PI = "pi"
 # id whose source is not registered (yet) excludes nothing.
 SOURCE_AUTO_BUILD = "auto-build"
 SOURCE_BENCHMARK = "benchmark"
+#: The generic stream-json source (``kiro-cli chat --output-format
+#: stream-json`` event files); ingested like a copilot, under a configured root.
+SOURCE_KIRO_STREAM_JSON = "kiro-stream-json"
 #: Each of them and the command that stores its runs, with that command's
 #: own rules: `ingest` refuses to be pointed at one by name.
 DEDICATED_RUN_COMMANDS: dict[str, str] = {

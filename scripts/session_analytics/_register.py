@@ -7,9 +7,10 @@
 # ``register_all()`` — nobody edits this file to add one.
 #
 # The pipeline's primary target is Claude Code (the analyzer this tool
-# implements). Aider is the secondary multi-copilot example. Kiro is NOT an
-# adapter here — Kiro ingestion is already handled by the upstream
-# kiro-analyzer this tool mirrors architecturally.
+# implements). Aider is the secondary multi-copilot example. A generic
+# stream-json source for Kiro ships here (kiro-stream-json, read from a
+# configured root); harness-specific Kiro sources stay in their consumer and
+# register through an ``agentic_records.sources`` entry point.
 # Judges (M3): ``ollama`` (local-only default) and ``claude-code`` (reuses
 # the benchmark headless invocation).
 
@@ -43,6 +44,8 @@ def _register_everything() -> None:
     aider_adapter.register()
     from .adapters import pi as pi_adapter
     pi_adapter.register()
+    from .adapters import kiro_stream_json as kiro_adapter
+    kiro_adapter.register()
 
     # The auto-build ledgers as Runs (#583). `ingest` skips this source
     # (DEDICATED_RUN_SOURCES): `session-analytics expectations` drives it

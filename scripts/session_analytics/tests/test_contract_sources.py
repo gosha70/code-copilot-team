@@ -259,6 +259,8 @@ class TestBuiltinSourcesConform(TempCase):
             C.COPILOT_CLAUDE_CODE: CLAUDE_CODE_ROOT,
             C.COPILOT_AIDER: FIXTURES / "aider",
             C.COPILOT_PI: pi_root,
+            # The recorded capture (FR-27), a native source.
+            C.SOURCE_KIRO_STREAM_JSON: FIXTURES / "kiro_stream_json",
         }
         # The auto-build source yields runs, not sessions: a temp ledger.
         ledger_root = self.tmp / "ledgers"

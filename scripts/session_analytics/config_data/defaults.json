@@ -138,7 +138,8 @@
   },
   "sources": {
     "aider": null,
-    "claude-code": "~/.claude/projects"
+    "claude-code": "~/.claude/projects",
+    "kiro-stream-json": null
   },
   "team": {
     "active_window_seconds": 300,

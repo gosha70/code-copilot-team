@@ -215,6 +215,7 @@ from that directory instead (see [cct-home.md](cct-home.md)).
 | `similarity.top_k` | `5` | `CCT_SA_SIMILARITY_TOP_K` |
 | `sources.aider` | *(empty)* |  |
 | `sources.claude-code` | `"~/.claude/projects"` |  |
+| `sources.kiro-stream-json` | *(empty)* |  |
 | `team.active_window_seconds` | `300` |  |
 | `team.budgets.team_daily_usd` | *(empty)* | `CCT_SA_BUDGET_TEAM_DAILY_USD` |
 | `team.budgets.team_monthly_usd` | *(empty)* | `CCT_SA_BUDGET_TEAM_MONTHLY_USD` |

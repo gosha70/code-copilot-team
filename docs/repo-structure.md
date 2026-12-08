@@ -31,6 +31,8 @@ code-copilot-team/
 │   ├── windsurf/                        .windsurf/rules/rules.md, setup.sh
 │   ├── aider/                           CONVENTIONS.md, setup.sh
 │   └── pi/                              bin/pi-code, runtime/, resources/, docs/, setup.sh
+├── packages/
+│   └── agentic-records/                 Versioned record contract (#583): records, protocols, vocabularies, schemas, conformance kit; its own tests; stdlib only
 ├── scripts/
 │   ├── cct                              The `cct` CLI: start, init, templates, sync, build, permissions, playwright, features, list, routing, doctor, config, home, llm, harness
 │   ├── generate.sh                      Builds adapter configs from shared/
