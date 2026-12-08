@@ -1,0 +1,538 @@
+# Session Analytics stores every step of a record (#583, FR-13..FR-15):
+# agent_record and agent_step rows written at ingest, the Studio rule
+# deciding what becomes a turn, a tool result whose outcome was not
+# reported kept with is_error NULL (defect 2), schema 15 refusing an older
+# store, and redaction applied to steps before the write with capabilities
+# recomputed after it (rule 7). Every store is a temp SQLite file.
+
+from __future__ import annotations
+
+import dataclasses
+import itertools
+import json
+import sqlite3
+import unittest
+from pathlib import Path
+from typing import Any, Optional
+from unittest import mock
+
+from agentic_records.model import (
+    CONTRACT_VERSION,
+    ActorType,
+    AgentRecord,
+    ArtifactRef,
+    Capabilities,
+    Driver,
+    EntityRef,
+    HarnessStamp,
+    Kind,
+    LineageRef,
+    Step,
+    StepType,
+    TimeBasis,
+    Usage,
+)
+from agentic_records.protocols import RecordRef
+
+from session_analytics import _register
+from session_analytics import constants as C
+from session_analytics.ingest import redaction
+from session_analytics.ingest.pipeline import ingest
+from session_analytics.mcp import tools
+from session_analytics.registry import register_source
+from session_analytics.relational import db as dbmod
+from session_analytics.relational.db import Database
+from session_analytics.relational.records import iter_session_refs, load_agent_record
+from session_analytics.tests.test_contract_sources import (
+    NATIVE_SUFFIX,
+    TempCase,
+    write_events,
+)
+
+_CAPABILITY_FIELDS = [f.name for f in dataclasses.fields(Capabilities)]
+ALL_TRUE = Capabilities(**dict.fromkeys(_CAPABILITY_FIELDS, True))
+KIND_BASIS = "a test source states it was run headless"
+TS_0 = "2026-12-07T10:00:00Z"
+TS_1 = "2026-12-07T10:00:03Z"
+
+# Text that only a step type the Studio rule leaves out carries.
+HIDDEN_TEXT = {
+    StepType.THOUGHT: "hidden-thought-text",
+    StepType.PERMISSION: "hidden-permission-text",
+    StepType.DELEGATION: "hidden-delegation-text",
+    StepType.LIFECYCLE: "hidden-lifecycle-text",
+    StepType.ERROR: "hidden-error-text",
+}
+HIDDEN_COST_UNIT = "hidden-cost-unit"
+
+# One step of every StepType.
+ALL_STEPS = (
+    Step(0, StepType.PROMPT, ActorType.HUMAN, ts=TS_0, ts_basis=TimeBasis.OBSERVED,
+         text="List the files."),
+    Step(1, StepType.THOUGHT, ActorType.MODEL_CALL, text=HIDDEN_TEXT[StepType.THOUGHT]),
+    Step(2, StepType.MESSAGE, ActorType.AGENT, text="Running ls."),
+    Step(3, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="execute_bash", call_id="c1",
+         input={"command": "ls"}, parent_seq=2),
+    Step(4, StepType.PERMISSION, ActorType.HUMAN, call_id="c1",
+         text=HIDDEN_TEXT[StepType.PERMISSION]),
+    Step(5, StepType.TOOL_RESULT, ActorType.AGENT, ts=TS_1, ts_basis=TimeBasis.RUNNER,
+         call_id="c1", output="a.txt", exit_status=0, is_error=False, duration_ms=12,
+         parent_seq=3),
+    Step(6, StepType.DELEGATION, ActorType.AGENT, text=HIDDEN_TEXT[StepType.DELEGATION]),
+    Step(7, StepType.HUMAN_INPUT, ActorType.HUMAN, text="Thanks."),
+    Step(8, StepType.USAGE, ActorType.SCRIPT,
+         usage=Usage(cost=0.5, cost_unit=HIDDEN_COST_UNIT)),
+    Step(9, StepType.LIFECYCLE, ActorType.SCRIPT, text=HIDDEN_TEXT[StepType.LIFECYCLE],
+         attributes={"event": "turn_end"}),
+    Step(10, StepType.ERROR, ActorType.AGENT, text=HIDDEN_TEXT[StepType.ERROR]),
+)
+
+RECORD_FIELDS = dict(
+    role="producer",
+    agent="kiro_default",
+    effort="high",
+    engine="v3",
+    status="Success!",
+    stop_reason="end_turn",
+    run_key="feature:1",
+    usage=Usage(cost=0.1641288135986733, cost_unit="credits"),
+    harness=HarnessStamp(harness_id="other-harness", version="9.9"),
+    artifacts=(ArtifactRef("events", path="/runs/1/events.jsonl"),),
+    lineage=(LineageRef("resumed_from", EntityRef("agent_record", "x", "y"), "test", "exact"),),
+    attributes={"note": "kept", "count": 2, "compat.legacy": "not stored"},
+)
+
+# Defect 2: a completed read with output and no exit status, a completed
+# write with no output, and a failed call.
+OUTCOME_STEPS = (
+    Step(0, StepType.PROMPT, ActorType.HUMAN, text="Edit the file."),
+    Step(1, StepType.MESSAGE, ActorType.AGENT, text="Working."),
+    Step(2, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="read", call_id="r",
+         input={"path": "a.txt"}, parent_seq=1),
+    Step(3, StepType.TOOL_RESULT, ActorType.AGENT, call_id="r", output="contents",
+         parent_seq=2),
+    Step(4, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="write", call_id="w",
+         input={"path": "b.txt", "content": "x"}, parent_seq=1),
+    Step(5, StepType.TOOL_RESULT, ActorType.AGENT, call_id="w", parent_seq=4),
+    Step(6, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="execute_bash", call_id="e",
+         input={"command": "false"}, parent_seq=1),
+    Step(7, StepType.TOOL_RESULT, ActorType.AGENT, call_id="e", output="boom",
+         exit_status=1, is_error=True, parent_seq=6),
+)
+
+_ids = itertools.count()
+
+
+class StepSource:
+    """A native RecordSource yielding one fixed record per ``*.events``
+    file; each test registers a subclass with its own steps."""
+
+    source_id = "steps-test"
+    contract_version = CONTRACT_VERSION
+    capabilities: Capabilities = ALL_TRUE
+    steps: tuple[Step, ...] = ()
+    fields: dict[str, Any] = {}
+
+    def discover(self, root: Optional[Path], *, since: Optional[str] = None) -> list[RecordRef]:
+        if root is None:
+            return []
+        return [
+            RecordRef(source_id=self.source_id, native_id=path.stem, source_files=(path,),
+                      latest_mtime=path.stat().st_mtime)
+            for path in sorted(Path(root).glob(f"*{NATIVE_SUFFIX}"))
+        ]
+
+    def load(self, ref: RecordRef) -> list[Any]:
+        return [self.record(ref.native_id, str(ref.source_files[0]))]
+
+    def record(self, native_id: str, path: str) -> AgentRecord:
+        return AgentRecord(
+            source_id=self.source_id,
+            native_id=native_id,
+            kind=Kind.HEADLESS,
+            kind_basis=KIND_BASIS,
+            driver=Driver.AUTOMATION,
+            capabilities=self.capabilities,
+            steps=self.steps,
+            project=str(Path(path).parent),
+            source_files=(path,),
+            **self.fields,
+        )
+
+
+class StepCase(TempCase):
+    def setUp(self) -> None:
+        super().setUp()
+        _register.register_all()
+        write_events(self.tmp, "s1", ["{}"])
+
+    def register(self, steps: tuple[Step, ...], *, caps: Capabilities = ALL_TRUE,
+                 **fields: Any) -> type:
+        source = type("Source", (StepSource,), {
+            "source_id": f"steps-test-{next(_ids)}",
+            "steps": steps,
+            "capabilities": caps,
+            "fields": fields,
+        })
+        register_source(source.source_id, source)
+        return source
+
+    def ingest_source(self, source: type, mode: str = C.REDACT_NONE) -> int:
+        stats = ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp,
+                       redaction_mode=mode, full=True)
+        self.assertEqual(stats.sessions_ingested, 1)
+        return int(self.query("SELECT id FROM copilot_session WHERE copilot = ?",
+                              (source.source_id,))[0][0])
+
+    def ingest_steps(self, steps: tuple[Step, ...], mode: str = C.REDACT_NONE,
+                     **kwargs: Any) -> int:
+        return self.ingest_source(self.register(steps, **kwargs), mode)
+
+    def query(self, sql: str, params: tuple = ()) -> list[tuple]:
+        db = Database.connect(self.dsn)
+        try:
+            return [tuple(r) for r in db.query(sql, params)]
+        finally:
+            db.close()
+
+    def with_db(self, fn: Any) -> Any:
+        db = Database.connect(self.dsn)
+        try:
+            return fn(db)
+        finally:
+            db.close()
+
+
+class TestStepStore(StepCase):
+    def test_one_row_per_step_of_every_type(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS)
+        rows = self.query(
+            "SELECT seq, step_type, actor, ts, ts_basis, parent_seq FROM agent_step "
+            "WHERE session_ref = ? ORDER BY seq", (sid,))
+        self.assertEqual(rows, [
+            (s.seq, s.type.value, s.actor.value, s.ts, s.ts_basis.value, s.parent_seq)
+            for s in ALL_STEPS
+        ])
+        self.assertEqual({r[1] for r in rows}, {t.value for t in StepType})
+
+    def test_record_row_keeps_the_source_words(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS, **RECORD_FIELDS)
+        rows = self.query(
+            "SELECT kind, kind_basis, driver, role, agent, effort, engine, status, "
+            "stop_reason, run_key, usage_json, harness_json, artifacts_json, lineage_json, "
+            "attributes_json FROM agent_record WHERE session_ref = ?", (sid,))
+        self.assertEqual(len(rows), 1)
+        (kind, basis, driver, role, agent, effort, engine, status, stop, run_key,
+         usage, harness, artifacts, lineage, attributes) = rows[0]
+        self.assertEqual((kind, basis, driver), ("headless", KIND_BASIS, "automation"))
+        self.assertEqual((role, agent, effort, engine, status, stop, run_key),
+                         ("producer", "kiro_default", "high", "v3", "Success!", "end_turn",
+                          "feature:1"))
+        self.assertEqual(json.loads(usage)["cost_unit"], "credits")
+        self.assertEqual(json.loads(harness)["harness_id"], "other-harness")
+        self.assertEqual(json.loads(artifacts)[0]["path"], "/runs/1/events.jsonl")
+        self.assertEqual(json.loads(lineage)[0]["relation"], "resumed_from")
+        self.assertEqual(json.loads(attributes), {"note": "kept", "count": 2},
+                         "compat. attributes are not stored")
+
+    def test_reingest_is_idempotent(self) -> None:
+        source = self.register(ALL_STEPS, **RECORD_FIELDS)
+        sid = self.ingest_source(source)
+        before = (self.query("SELECT * FROM agent_step ORDER BY seq"),
+                  self.query("SELECT * FROM agent_record"))
+        self.assertEqual(self.ingest_source(source), sid)
+        after = (self.query("SELECT * FROM agent_step ORDER BY seq"),
+                 self.query("SELECT * FROM agent_record"))
+        self.assertEqual(len(before[0]), len(ALL_STEPS))
+        self.assertEqual(len(after[1]), 1)
+        strip_ids = lambda rows: [r[1:] for r in rows]  # noqa: E731 — the surrogate id moves
+        self.assertEqual(strip_ids(after[0]), strip_ids(before[0]))
+        self.assertEqual(after[1], before[1])
+
+    def test_load_agent_record_reads_the_stored_record(self) -> None:
+        source = self.register(ALL_STEPS, **RECORD_FIELDS)
+        sid = self.ingest_source(source)
+        loaded = self.with_db(lambda db: load_agent_record(db, sid))
+        expected = source().record("s1", str(self.tmp / f"s1{NATIVE_SUFFIX}"))
+        self.assertEqual(loaded.steps, expected.steps, "under none every step reads back")
+        for name in ("source_id", "native_id", "kind", "kind_basis", "driver", "capabilities",
+                     "role", "agent", "effort", "engine", "status", "stop_reason", "run_key",
+                     "usage", "harness", "artifacts", "lineage", "project"):
+            self.assertEqual(getattr(loaded, name), getattr(expected, name), name)
+        self.assertEqual(dict(loaded.attributes), {"note": "kept", "count": 2})
+        self.assertEqual(self.with_db(lambda db: list(iter_session_refs(db))), [sid])
+
+    def test_input_is_not_parsed_back_under_a_redacting_mode(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS, C.REDACT_CODE)
+        loaded = self.with_db(lambda db: load_agent_record(db, sid))
+        self.assertTrue(all(step.input is None for step in loaded.steps))
+        self.assertEqual(loaded.steps[5].exit_status, 0)
+
+    def test_unknown_session_is_a_lookup_error(self) -> None:
+        self.ingest_steps(ALL_STEPS)
+        with self.assertRaises(LookupError):
+            self.with_db(lambda db: load_agent_record(db, 999))
+
+    def test_canonical_tool_name(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS)
+        self.assertEqual(
+            self.query("SELECT tool_name_raw, tool_name FROM agent_step "
+                       "WHERE session_ref = ? AND tool_name_raw IS NOT NULL", (sid,)),
+            [("execute_bash", "bash")])
+
+
+class TestStudioRule(StepCase):
+    def test_only_turn_steps_become_turns_and_tool_rows(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS)
+        self.assertEqual(
+            self.query("SELECT sequence_num, role, content_preview FROM copilot_turn "
+                       "WHERE session_id = ? ORDER BY sequence_num", (sid,)),
+            [(0, "user", "List the files."), (1, "assistant", "Running ls."),
+             (2, "user", "Thanks.")])
+        self.assertEqual(self.query("SELECT tool_name_raw FROM copilot_tool_call"),
+                         [("execute_bash",)])
+        self.assertEqual(self.query("SELECT status, is_error FROM copilot_tool_result"),
+                         [(C.STATUS_SUCCESS, 0)])
+        self.assertEqual(self.query("SELECT COUNT(*) FROM copilot_error"), [(0,)])
+
+    def test_counts_ignore_other_step_types(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS)
+        self.assertEqual(
+            self.query("SELECT turn_count, tool_call_count, error_count FROM copilot_session "
+                       "WHERE id = ?", (sid,)),
+            [(3, 1, 0)], "the error step is not a tool error")
+
+    def test_turn_seq_follows_the_studio_rule(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS)
+        self.assertEqual(
+            dict(self.query("SELECT seq, turn_seq FROM agent_step WHERE session_ref = ?",
+                            (sid,))),
+            {0: 0, 1: None, 2: 1, 3: 1, 4: None, 5: 1, 6: None, 7: 2, 8: None, 9: None,
+             10: None})
+
+    def test_session_detail_shows_no_hidden_step(self) -> None:
+        sid = self.ingest_steps(ALL_STEPS)
+        detail = self.with_db(lambda db: tools.get_session_details(db, sid))
+        self.assertNotIn("error", detail)
+        payload = json.dumps(detail)
+        for text in (*HIDDEN_TEXT.values(), HIDDEN_COST_UNIT):
+            self.assertNotIn(text, payload)
+        self.assertEqual([t["role"] for t in detail["turns"]], ["user", "assistant", "user"])
+
+
+class TestSchemaVersion15(StepCase):
+    def _store_with_not_null_is_error(self) -> str:
+        path = self.tmp / "v14.db"
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            "CREATE TABLE schema_version (version INTEGER, applied_at TEXT);"
+            "INSERT INTO schema_version VALUES (14, 'x');"
+            "CREATE TABLE copilot_tool_result (id INTEGER PRIMARY KEY, tool_call_id INTEGER,"
+            " status TEXT, is_error BOOLEAN NOT NULL DEFAULT FALSE, output_length INTEGER,"
+            " error_message TEXT, completed_at TEXT);"
+        )
+        conn.commit()
+        conn.close()
+        return f"sqlite:///{path}"
+
+    def test_version_is_15_and_the_tables_exist(self) -> None:
+        self.assertEqual(dbmod._SCHEMA_VERSION, 15)
+        self.assertIn("ddl/postgres/015_agent_record.sql", dbmod._DDL_FILES)
+        db = Database.connect(self.dsn)
+        try:
+            dbmod.apply_ddl(db)
+            for table in (C.TBL_AGENT_RECORD, C.TBL_AGENT_STEP):
+                self.assertTrue(dbmod._has_table(db, table), table)
+            self.assertFalse(dbmod._column_not_null(db, "copilot_tool_result", "is_error"))
+            self.assertEqual(db.query("SELECT MAX(version) FROM schema_version"), [(15,)])
+        finally:
+            db.close()
+
+    def test_a_store_with_not_null_is_error_is_refused(self) -> None:
+        db = Database.connect(self._store_with_not_null_is_error())
+        try:
+            with self.assertRaises(dbmod.SchemaMismatch) as ctx:
+                dbmod.apply_ddl(db)
+            message = str(ctx.exception)
+            self.assertIn("schema version 14", message)
+            self.assertIn("copilot_tool_result.is_error", message)
+            self.assertIn("recreate the store", message)
+            self.assertIn("session-analytics ingest --full", message)
+            self.assertEqual(db.query("SELECT version FROM schema_version"), [(14,)],
+                             "nothing is recorded")
+        finally:
+            db.close()
+
+    def test_postgres_nullability_reads_information_schema(self) -> None:
+        fake = mock.Mock(dialect=dbmod.DIALECT_POSTGRES)
+        fake.query_one.return_value = ("NO",)
+        self.assertTrue(dbmod._column_not_null(fake, "copilot_tool_result", "is_error"))
+        self.assertIn("information_schema.columns", fake.query_one.call_args.args[0])
+        fake.query_one.return_value = ("YES",)
+        self.assertFalse(dbmod._column_not_null(fake, "copilot_tool_result", "is_error"))
+        fake.query_one.return_value = None
+        self.assertFalse(dbmod._column_not_null(fake, "copilot_tool_result", "is_error"))
+
+
+class TestUnreportedOutcome(StepCase):
+    def _results(self, sid: int) -> list[tuple]:
+        return self.query(
+            "SELECT tc.tool_name_raw, r.is_error, r.status, r.output_length, r.error_message "
+            "FROM copilot_tool_result r JOIN copilot_tool_call tc ON tc.id = r.tool_call_id "
+            "JOIN copilot_turn t ON t.id = tc.turn_id WHERE t.session_id = ? "
+            "ORDER BY tc.sequence_num", (sid,))
+
+    def test_unreported_outcomes_keep_their_rows(self) -> None:
+        sid = self.ingest_steps(OUTCOME_STEPS)
+        self.assertEqual(self._results(sid), [
+            ("read", None, C.STATUS_COMPLETED, len("contents"), None),
+            ("write", None, C.STATUS_COMPLETED, 0, None),
+            ("execute_bash", 1, C.STATUS_ERROR, len("boom"), "boom"),
+        ])
+
+    def test_only_a_reported_error_counts(self) -> None:
+        sid = self.ingest_steps(OUTCOME_STEPS)
+        self.assertEqual(self.query("SELECT error_count FROM copilot_session WHERE id = ?",
+                                    (sid,)), [(1,)])
+        self.assertEqual(self.query("SELECT tool_name FROM copilot_error WHERE session_id = ?",
+                                    (sid,)), [("bash",)])
+
+    def test_served_as_completed_with_null_is_error(self) -> None:
+        sid = self.ingest_steps(OUTCOME_STEPS)
+        detail = self.with_db(lambda db: tools.get_session_details(db, sid))
+        calls = [c for t in detail["turns"] for c in t["tool_calls"]]
+        self.assertEqual(
+            [(c["tool_name_raw"], c["has_result"], c["is_error"], c["status"]) for c in calls],
+            [("read", True, None, C.STATUS_COMPLETED), ("write", True, None, C.STATUS_COMPLETED),
+             ("execute_bash", True, True, C.STATUS_ERROR)])
+
+
+class TestToolResultFields(StepCase):
+    STEPS = (
+        Step(0, StepType.MESSAGE, ActorType.AGENT, text="Running."),
+        Step(1, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="execute_bash", call_id="a",
+             input={"command": "true"}, parent_seq=0),
+        Step(2, StepType.TOOL_RESULT, ActorType.AGENT, ts=TS_0, ts_basis=TimeBasis.OBSERVED,
+             call_id="a", output="", exit_status=0, is_error=False, duration_ms=0, parent_seq=1),
+        Step(3, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="execute_bash", call_id="b",
+             input={"command": "false"}, parent_seq=0),
+        Step(4, StepType.TOOL_RESULT, ActorType.AGENT, ts=TS_1, ts_basis=TimeBasis.RUNNER,
+             call_id="b", output="no", exit_status=1, is_error=True, duration_ms=250,
+             parent_seq=3),
+        Step(5, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="read", call_id="c",
+             input={"path": "x"}, parent_seq=0),
+        Step(6, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c", output="x", parent_seq=5),
+    )
+
+    def test_exit_status_duration_and_ts_are_stored(self) -> None:
+        sid = self.ingest_steps(self.STEPS)
+        self.assertEqual(
+            self.query("SELECT seq, exit_status, is_error, duration_ms, ts, ts_basis "
+                       "FROM agent_step WHERE session_ref = ? AND step_type = 'tool_result' "
+                       "ORDER BY seq", (sid,)),
+            [(2, 0, 0, 0, TS_0, "observed"), (4, 1, 1, 250, TS_1, "runner"),
+             (6, None, None, None, None, "order_only")])
+
+    def test_zero_reads_back_as_zero(self) -> None:
+        sid = self.ingest_steps(self.STEPS)
+        loaded = self.with_db(lambda db: load_agent_record(db, sid))
+        first, second, third = (s for s in loaded.steps if s.type is StepType.TOOL_RESULT)
+        self.assertEqual((first.exit_status, first.is_error, first.duration_ms), (0, False, 0))
+        self.assertIsNotNone(first.exit_status)
+        self.assertEqual((second.exit_status, second.is_error), (1, True))
+        self.assertEqual((third.exit_status, third.is_error, third.duration_ms),
+                         (None, None, None))
+
+
+CANARY_FENCE = "CANARY-FENCE-6d1c"
+CANARY_INPUT = "CANARY-INPUT-91fe"
+CANARY_OUTPUT = "CANARY-OUTPUT-a07b"
+CANARY_PERMISSION = "CANARY-PERMISSION-3e55"
+CANARIES = (CANARY_FENCE, CANARY_INPUT, CANARY_OUTPUT, CANARY_PERMISSION)
+
+CANARY_STEPS = (
+    Step(0, StepType.PROMPT, ActorType.HUMAN, text="Show me."),
+    Step(1, StepType.MESSAGE, ActorType.AGENT,
+         text=f"Here it is:\n```python\nprint('{CANARY_FENCE}')\n```\nDone."),
+    Step(2, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="execute_bash", call_id="c",
+         input={"command": f"echo {CANARY_INPUT}"}, parent_seq=1),
+    Step(3, StepType.PERMISSION, ActorType.HUMAN, call_id="c",
+         text=f"Allow `echo {CANARY_PERMISSION}`?"),
+    Step(4, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c", output=f"{CANARY_OUTPUT}\n",
+         exit_status=0, is_error=False, parent_seq=2),
+)
+
+
+class TestRedactedSteps(StepCase):
+    def _stored_text(self, sid: int) -> str:
+        rows = self.query("SELECT * FROM agent_step WHERE session_ref = ?", (sid,))
+        rows += self.query("SELECT * FROM agent_record WHERE session_ref = ?", (sid,))
+        return "\n".join(str(value) for row in rows for value in row)
+
+    def test_control_under_none_every_canary_is_stored(self) -> None:
+        stored = self._stored_text(self.ingest_steps(CANARY_STEPS, C.REDACT_NONE))
+        for canary in CANARIES:
+            self.assertIn(canary, stored)
+
+    def test_under_code_no_canary_is_stored(self) -> None:
+        sid = self.ingest_steps(CANARY_STEPS, C.REDACT_CODE)
+        stored = self._stored_text(sid)
+        for canary in CANARIES:
+            self.assertNotIn(canary, stored)
+        self.assertIn("Here it is:", stored, "prose outside the fence is kept under code")
+
+    def test_under_metadata_only_no_canary_is_stored(self) -> None:
+        stored = self._stored_text(self.ingest_steps(CANARY_STEPS, C.REDACT_METADATA_ONLY))
+        for canary in CANARIES:
+            self.assertNotIn(canary, stored)
+        self.assertNotIn("Here it is:", stored)
+
+    def test_string_attributes_are_redacted(self) -> None:
+        steps = (Step(0, StepType.LIFECYCLE, ActorType.SCRIPT,
+                      attributes={"detail": f"```{CANARY_FENCE}```", "n": 3}),)
+        sid = self.ingest_steps(steps, C.REDACT_CODE,
+                                attributes={"note": f"```{CANARY_FENCE}```"})
+        self.assertNotIn(CANARY_FENCE, self._stored_text(sid))
+        attrs = json.loads(self.query("SELECT attributes_json FROM agent_step")[0][0])
+        self.assertEqual(attrs["n"], 3)
+
+
+class TestCapabilitiesAfterRedaction(StepCase):
+    SOURCE_CAPS = dataclasses.replace(ALL_TRUE, tool_duration=None, tokens=False)
+
+    def _stored(self, mode: str) -> Capabilities:
+        sid = self.ingest_steps(ALL_STEPS, mode, caps=self.SOURCE_CAPS)
+        caps = self.query("SELECT capabilities_json FROM agent_record WHERE session_ref = ?",
+                          (sid,))[0][0]
+        return Capabilities(**json.loads(caps))
+
+    def test_none_keeps_the_source_values(self) -> None:
+        self.assertEqual(self._stored(C.REDACT_NONE), self.SOURCE_CAPS)
+
+    def test_code_removes_tool_input_and_output(self) -> None:
+        self.assertEqual(self._stored(C.REDACT_CODE),
+                         dataclasses.replace(self.SOURCE_CAPS, tool_input=False,
+                                             tool_output=False))
+
+    def test_metadata_only_also_removes_prompt_and_thinking(self) -> None:
+        self.assertEqual(self._stored(C.REDACT_METADATA_ONLY),
+                         dataclasses.replace(self.SOURCE_CAPS, tool_input=False,
+                                             tool_output=False, prompt=False, thinking=False))
+
+    def test_capabilities_after_unit(self) -> None:
+        caps = self.SOURCE_CAPS
+        self.assertIs(redaction.capabilities_after(caps, C.REDACT_NONE), caps)
+        code = redaction.capabilities_after(caps, C.REDACT_CODE)
+        self.assertEqual((code.tool_input, code.tool_output, code.prompt, code.thinking),
+                         (False, False, True, True))
+        meta = redaction.capabilities_after(caps, C.REDACT_METADATA_ONLY)
+        self.assertEqual((meta.tool_input, meta.tool_output, meta.prompt, meta.thinking),
+                         (False, False, False, False))
+        self.assertEqual(redaction.capabilities_after(caps, "no-such-mode"), meta,
+                         "an unknown mode fails closed, as metadata-only")
+        self.assertEqual((meta.tool_duration, meta.tokens, meta.cost), (None, False, True),
+                         "fields redaction does not touch are the source's")
+
+
+if __name__ == "__main__":
+    unittest.main()

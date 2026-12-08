@@ -660,7 +660,7 @@ class TestAnalysisRecordedMode(RegistryResetTestCase):
 class TestSchema14(RegistryResetTestCase):
     def test_a_schema_13_store_gains_the_table_in_place(self) -> None:
         """A new table is the whole migration: no refusal, no recreation;
-        the store keeps its rows, is stamped 14, and an analysis stored
+        the store keeps its rows, is stamped current, and an analysis stored
         before it reads back with no recorded mode."""
         path = Path(tempfile.mkdtemp(prefix="cct-sa-v13-")) / "v13.db"
         store = Database.connect(f"sqlite:///{path}")
@@ -684,8 +684,8 @@ class TestSchema14(RegistryResetTestCase):
             )
             store.commit()
             dbmod.apply_ddl(store)
-            self.assertEqual(dbmod._SCHEMA_VERSION, 14)
-            self.assertEqual(store.query("SELECT MAX(version) FROM schema_version"), [(14,)])
+            self.assertEqual(store.query("SELECT MAX(version) FROM schema_version"),
+                             [(dbmod._SCHEMA_VERSION,)])
             self.assertEqual(store.query("SELECT COUNT(*) FROM copilot_session WHERE session_id = 'kept'"), [(1,)])
             self.assertIsNone(sa.get_analysis(store, sid, C.ANALYSIS_KIND_TUNING)["redaction_mode"])
         finally:

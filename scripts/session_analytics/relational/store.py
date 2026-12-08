@@ -17,6 +17,9 @@ import json
 import logging
 from typing import Any, Iterable, Mapping, Optional
 
+from agentic_records import compat, vocab
+from agentic_records.model import AgentRecord, Step, StepType, to_dict
+
 from .. import constants as C
 from ..config import PricingConfig
 from ..contracts import RawSession, RawTurn
@@ -34,6 +37,13 @@ _ACCESS_BY_TOOL = {
     "file_search": C.ACCESS_READ,
     "file_write": C.ACCESS_WRITE,
     "file_edit": C.ACCESS_WRITE,
+}
+
+# A tool result's reported outcome → copilot_tool_result.status.
+_RESULT_STATUS = {
+    True: C.STATUS_ERROR,
+    False: C.STATUS_SUCCESS,
+    None: C.STATUS_COMPLETED,
 }
 
 
@@ -294,6 +304,7 @@ def _delete_children(db: Database, session_id: int) -> None:
     # it. file_access + error reference tool_call, so they go before it.
     turn_subq = "SELECT id FROM copilot_turn WHERE session_id = ?"
     tcall_subq = f"SELECT id FROM copilot_tool_call WHERE turn_id IN ({turn_subq})"
+    db.execute(f"DELETE FROM {C.TBL_AGENT_STEP} WHERE session_ref = ?", (session_id,))
     db.execute(
         f"DELETE FROM heuristic_label WHERE turn_id IN ({turn_subq})", (session_id,)
     )
@@ -379,7 +390,9 @@ def _insert_turn_tree(
         )
 
         if tc.result_is_error is not None or tc.result_text is not None:
-            status = C.STATUS_ERROR if tc.result_is_error else C.STATUS_SUCCESS
+            # None is an outcome that was not reported (#583 defect 2): the
+            # row is kept with is_error NULL, never invented as a success.
+            status = _RESULT_STATUS[tc.result_is_error]
             db.execute(
                 """
                 INSERT INTO copilot_tool_result
@@ -390,7 +403,7 @@ def _insert_turn_tree(
                 (
                     tool_call_id,
                     status,
-                    bool(tc.result_is_error),
+                    tc.result_is_error,
                     len(tc.result_text or "") if tc.result_text is not None else None,
                     # Tool output is redacted before storage (privacy AC) — raw
                     # output can carry secrets/file contents. True length is
@@ -445,6 +458,172 @@ def _insert_turn_tree(
                     False,
                 ),
             )
+
+
+# ── record contract: agent_record + agent_step (#583) ──────────────────
+
+# Steps whose text is a turn's visible text (redact_text); any other step
+# text (permission questions, errors) is redacted as tool output (plan D24).
+_TURN_TEXT_STEP_TYPES = frozenset(
+    {StepType.PROMPT, StepType.HUMAN_INPUT, StepType.MESSAGE, StepType.THOUGHT}
+)
+
+UPSERT_AGENT_RECORD_SQL = f"""
+    INSERT INTO {C.TBL_AGENT_RECORD}
+        (session_ref, kind, kind_basis, driver, role, agent, effort, engine,
+         status, stop_reason, run_key, capabilities_json, usage_json,
+         harness_json, artifacts_json, lineage_json, attributes_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (session_ref) DO UPDATE SET
+        kind=excluded.kind,
+        kind_basis=excluded.kind_basis,
+        driver=excluded.driver,
+        role=excluded.role,
+        agent=excluded.agent,
+        effort=excluded.effort,
+        engine=excluded.engine,
+        status=excluded.status,
+        stop_reason=excluded.stop_reason,
+        run_key=excluded.run_key,
+        capabilities_json=excluded.capabilities_json,
+        usage_json=excluded.usage_json,
+        harness_json=excluded.harness_json,
+        artifacts_json=excluded.artifacts_json,
+        lineage_json=excluded.lineage_json,
+        attributes_json=excluded.attributes_json
+"""
+
+INSERT_AGENT_STEP_SQL = f"""
+    INSERT INTO {C.TBL_AGENT_STEP}
+        (session_ref, seq, step_type, actor, ts, ts_basis, text,
+         tool_name_raw, tool_name, call_id, input, output, exit_status,
+         is_error, duration_ms, parent_seq, turn_seq, usage_json,
+         attributes_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def _json_or_none(value: Any) -> Optional[str]:
+    return None if value is None else json.dumps(to_dict(value), sort_keys=True)
+
+
+def _redacted_attributes(attributes: Mapping[str, Any], mode: str, *, keep_compat: bool) -> str:
+    """Attributes as JSON, every string value through ``redact_text``.
+    ``compat.`` keys are left out of the record's own attributes: their
+    content is already in copilot_session and its metadata."""
+    out = {
+        str(key): redaction.redact_text(value, mode) if isinstance(value, str) else value
+        for key, value in attributes.items()
+        if keep_compat or not str(key).startswith(compat.COMPAT_PREFIX)
+    }
+    return json.dumps(out, sort_keys=True)
+
+
+def _step_input(step: Step, mode: str) -> Optional[str]:
+    if step.input is None:
+        return None
+    if mode == C.REDACT_NONE:
+        # The whole input, as JSON, so a reader can parse it back.
+        return json.dumps(step.input, sort_keys=True, ensure_ascii=False, default=str)
+    return redaction.redact_tool_input(step.input, mode)
+
+
+def _step_text(step: Step, mode: str) -> Optional[str]:
+    if step.text is None:
+        return None
+    if step.type in _TURN_TEXT_STEP_TYPES:
+        return redaction.redact_text(step.text, mode)
+    return redaction.redact_result(step.text, mode)
+
+
+def turn_seqs(record: AgentRecord) -> dict[int, int]:
+    """Step seq → the ``copilot_turn.sequence_num`` it was written under,
+    for every step the Studio rule puts in a turn. A legacy record's turn
+    steps carry their own ``compat.sequence_num``; a native record's turns
+    are numbered in ``compat.group_turns`` order, as ``to_raw_session``
+    numbers them."""
+    out: dict[int, int] = {}
+    if compat.ATTR_METADATA_JSON in record.attributes:
+        for step in record.steps:
+            if compat.ATTR_ROLE in step.attributes:
+                out[step.seq] = int(step.attributes[compat.ATTR_SEQUENCE_NUM])
+            elif step.type in (StepType.TOOL_CALL, StepType.TOOL_RESULT):
+                if step.parent_seq in out:
+                    out[step.seq] = out[step.parent_seq]
+        return out
+    for index, group in enumerate(compat.group_turns(record)):
+        if group.step is not None:
+            out[group.step.seq] = index
+        for call, result in group.tools:
+            out[call.seq] = index
+            if result is not None:
+                out[result.seq] = index
+    return out
+
+
+def upsert_agent_record(
+    db: Database, session_pk: int, record: AgentRecord, redaction_mode: str
+) -> None:
+    """Persist ``record`` as its ``agent_record`` row and one ``agent_step``
+    row per step, for the session row ``session_pk``.
+
+    Rule 7: everything is redacted under ``redaction_mode`` before it is
+    written (plan D24) and the stored capabilities are recomputed after
+    redaction (``redaction.capabilities_after``). ``kind_basis``,
+    ``status`` and ``stop_reason`` are the source's own words (rule 4).
+    Idempotent: the record row is upserted, the step rows deleted and
+    re-inserted. Does not commit (caller-owned transaction).
+    """
+    capabilities = redaction.capabilities_after(record.capabilities, redaction_mode)
+    db.execute(
+        UPSERT_AGENT_RECORD_SQL,
+        (
+            session_pk,
+            record.kind.value,
+            record.kind_basis,
+            record.driver.value,
+            record.role,
+            record.agent,
+            record.effort,
+            record.engine,
+            record.status,
+            record.stop_reason,
+            record.run_key,
+            json.dumps(to_dict(capabilities), sort_keys=True),
+            _json_or_none(record.usage),
+            _json_or_none(record.harness),
+            json.dumps([to_dict(a) for a in record.artifacts], sort_keys=True),
+            json.dumps([to_dict(link) for link in record.lineage], sort_keys=True),
+            _redacted_attributes(record.attributes, redaction_mode, keep_compat=False),
+        ),
+    )
+    db.execute(f"DELETE FROM {C.TBL_AGENT_STEP} WHERE session_ref = ?", (session_pk,))
+    turns = turn_seqs(record)
+    for step in record.steps:
+        db.execute(
+            INSERT_AGENT_STEP_SQL,
+            (
+                session_pk,
+                step.seq,
+                step.type.value,
+                step.actor.value,
+                step.ts,
+                step.ts_basis.value,
+                _step_text(step, redaction_mode),
+                step.tool_name_raw,
+                vocab.canonical_tool_name(step.tool_name_raw) if step.tool_name_raw else None,
+                step.call_id,
+                _step_input(step, redaction_mode),
+                redaction.redact_result(step.output, redaction_mode),
+                step.exit_status,
+                step.is_error,
+                step.duration_ms,
+                step.parent_seq,
+                turns.get(step.seq),
+                _json_or_none(step.usage),
+                _redacted_attributes(step.attributes, redaction_mode, keep_compat=True),
+            ),
+        )
 
 
 # ── helpers ────────────────────────────────────────────────────────────

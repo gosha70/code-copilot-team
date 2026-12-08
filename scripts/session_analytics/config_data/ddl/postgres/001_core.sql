@@ -90,7 +90,9 @@ CREATE TABLE IF NOT EXISTS copilot_tool_result (
     id            {PK},
     tool_call_id  BIGINT NOT NULL REFERENCES copilot_tool_call(id),
     status        VARCHAR(20),
-    is_error      BOOLEAN NOT NULL DEFAULT FALSE,
+    -- schema 15 (#583): nullable. NULL = the outcome was not reported
+    -- (a tool that completed with no exit status); never stored as FALSE.
+    is_error      BOOLEAN,
     output_length INTEGER,
     error_message TEXT,
     completed_at  TEXT                    -- schema 8 (#371 A1): the result record's timestamp

@@ -321,6 +321,23 @@ class TestRoundTripSynthetic(unittest.TestCase):
         self.assertEqual(raw.metadata, {"kiro.title": "t", "count": 2})
         self.assertIsNone(raw.phase)
 
+    def test_native_result_without_output_keeps_its_row(self) -> None:
+        """Plan D21: a reported result with no output and no outcome gives
+        ``result_text=""`` (so the store writes the row); a call with no
+        result step at all stays ``None``."""
+        steps = (
+            Step(0, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="write", call_id="w"),
+            Step(1, StepType.TOOL_RESULT, ActorType.AGENT, call_id="w", parent_seq=0),
+            Step(2, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="read", call_id="r"),
+        )
+        record = AgentRecord(
+            source_id="native", native_id="n2", kind=Kind.HEADLESS, kind_basis="b",
+            driver=Driver.UNKNOWN, capabilities=_caps(), steps=steps,
+        )
+        written, unanswered = to_raw_session(record).turns[0].tool_calls
+        self.assertEqual((written.result_text, written.result_is_error), ("", None))
+        self.assertEqual((unanswered.result_text, unanswered.result_is_error), (None, None))
+
 
 class _FakeAdapter:
     copilot_id = "fake"

@@ -40,6 +40,18 @@ ACCESS_DELETE = "delete"
 STATUS_SUCCESS = "success"
 STATUS_ERROR = "error"
 STATUS_TIMEOUT = "timeout"
+#: A tool that completed without reporting its outcome (is_error NULL,
+#: #583 defect 2): neither success nor error is invented.
+STATUS_COMPLETED = "completed"
+
+# ── Record contract tables (#583, schema 15) ───────────────────────────
+TBL_AGENT_RECORD = "agent_record"
+TBL_AGENT_STEP = "agent_step"
+#: Capabilities fields a redacting mode makes False on the stored record
+#: (redaction.capabilities_after, plan D24): ``code`` removes these ...
+CAPABILITIES_REMOVED_UNDER_CODE = ("tool_input", "tool_output")
+#: ... and ``metadata-only`` (or an unknown mode) these as well.
+CAPABILITIES_REMOVED_UNDER_METADATA_ONLY = ("prompt", "thinking")
 
 # ── Redaction modes ────────────────────────────────────────────────────
 # ``none``          — store content verbatim.

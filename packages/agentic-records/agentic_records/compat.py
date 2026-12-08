@@ -474,14 +474,23 @@ def _tokens(usage: Optional[Usage]) -> dict[str, Optional[int]]:
     }
 
 
-def _raw_call(call: Step, result: Optional[Step], sequence_num: int) -> RawToolCall:
+def _raw_call(
+    call: Step, result: Optional[Step], sequence_num: int, *, reported_output: bool = False
+) -> RawToolCall:
+    """``reported_output``: a result step with no output gives ``""``, not
+    ``None``, so the store writes its result row even when its outcome was
+    not reported either (plan D21). A legacy result always carries text or
+    an outcome, so the compat path leaves ``None`` as it is."""
+    text = result.output if result is not None else None
+    if reported_output and result is not None and text is None:
+        text = ""
     return RawToolCall(
         tool_use_id=call.call_id,
         name_raw=call.tool_name_raw or "",
         input_obj=call.input if call.input is not None else {},
         sequence_num=sequence_num,
         result_is_error=result.is_error if result is not None else None,
-        result_text=result.output if result is not None else None,
+        result_text=text,
         result_timestamp=result.ts if result is not None else None,
     )
 
@@ -547,7 +556,7 @@ def _native_turns(record: AgentRecord) -> list[RawTurn]:
             text=text,
             content_length=len(text),
             tool_calls=tuple(
-                _raw_call(call, result, position)
+                _raw_call(call, result, position, reported_output=True)
                 for position, (call, result) in enumerate(group.tools)
             ),
             # RawTurn's contract: an assistant turn falls back to the

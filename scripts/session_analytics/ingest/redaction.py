@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import re
@@ -74,6 +75,22 @@ def redact_tool_input(input_obj: Mapping[str, Any], mode: str) -> str:
         keys = ",".join(sorted(str(k) for k in input_obj.keys()))
         return f"keys:[{keys}] ({len(raw)} chars sha256:{_digest(raw)})"
     return f"[redacted {len(raw)} chars sha256:{_digest(raw)}]"
+
+
+def capabilities_after(capabilities: Any, mode: str) -> Any:
+    """A source's ``Capabilities`` as they hold for what is STORED under
+    ``mode`` (rule 7: recomputed after redaction). ``none`` keeps them;
+    ``code`` removes tool input and output; ``metadata-only`` also removes
+    the prompt and thinking text. An unknown mode fails closed, as
+    ``metadata-only`` (as ``stricter_mode`` does)."""
+    import dataclasses
+
+    if mode == C.REDACT_NONE:
+        return capabilities
+    removed = dict.fromkeys(C.CAPABILITIES_REMOVED_UNDER_CODE, False)
+    if mode != C.REDACT_CODE:
+        removed.update(dict.fromkeys(C.CAPABILITIES_REMOVED_UNDER_METADATA_ONLY, False))
+    return dataclasses.replace(capabilities, **removed)
 
 
 def content_is_redacted(mode: str) -> bool:

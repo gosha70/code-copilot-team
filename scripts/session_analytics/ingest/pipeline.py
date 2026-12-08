@@ -4,7 +4,8 @@
 # upsert → record ingest_state. Copilot-agnostic: it iterates whatever
 # record sources (#583; a legacy adapter is wrapped as one) are registered
 # and selected. Each ``AgentRecord`` a source yields is turned back into
-# the legacy ``RawSession`` the store writes (``compat.to_raw_session``);
+# the legacy ``RawSession`` the store writes (``compat.to_raw_session``),
+# and the record itself is stored as agent_record + agent_step rows;
 # lineage detection runs only for a record that declares
 # ``capabilities.turn_identity`` True (rule 5).
 #
@@ -259,6 +260,9 @@ def ingest(
                     # FU-1: persist RawSession.metadata (adapter-neutral) —
                     # the subsequent db.commit() persists it with the session.
                     store.upsert_session_metadata(db, session_pk, raw.metadata)
+                    # #583: every step, redacted under the same mode, in the
+                    # same transaction (committed with the metadata below).
+                    store.upsert_agent_record(db, session_pk, item, session_redaction)
                     stored.append((item, session_pk))
                     c_ingested += 1
                     stats.sessions_ingested += 1
