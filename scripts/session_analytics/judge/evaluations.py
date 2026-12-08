@@ -46,7 +46,8 @@ def _label_metrics(row: tuple) -> tuple[Metric, ...]:
 def judge_evaluations(db: Database, session_ref: int) -> list[Evaluation]:
     """One ``Evaluation`` per stored ``heuristic_label`` row of the
     session's turns (targeting the turn's ``step``; the session's
-    ``agent_record`` when no step is stored for the turn), in turn order,
+    ``agent_record`` when no step stands for the turn, saying so in
+    ``inputs_seen``), in turn order,
     then one per stored ``session_analysis`` row (targeting the
     ``agent_record``). ``status`` is ``failed`` unless the row's parse
     succeeded. Empty for a session that is not stored."""
@@ -75,6 +76,7 @@ def judge_evaluations(db: Database, session_ref: int) -> list[Evaluation]:
             target=record if seq is None else EntityRef(ENTITY_STEP, copilot, step_key(native_id, seq)),
             status=_status(parse_status),
             metrics=_label_metrics(tuple(head)),
+            inputs_seen={} if seq is not None else {C.JUDGE_INPUT_TURN_SEQ: int(turn_seq)},
             rubric_id=rubric,
             judge_model=model,
             created_at=created_at,

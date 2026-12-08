@@ -462,6 +462,9 @@ JUDGE_INPUT_TRANSCRIPT_SOURCE = "transcript_source"
 JUDGE_INPUT_TRANSCRIPT_CHARS = "transcript_chars"
 JUDGE_INPUT_TRUNCATED = "truncated"
 JUDGE_INPUT_MODE = "mode"
+#: `inputs_seen` key of a label whose turn has no step to target: the turn's
+#: sequence number, the label then targeting the agent_record.
+JUDGE_INPUT_TURN_SEQ = "turn_seq"
 
 # ── Expectations (#371 A5) ─────────────────────────────────────────────
 # What an unattended auto-build run was required to achieve, and how it

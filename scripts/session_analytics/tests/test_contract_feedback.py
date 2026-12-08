@@ -176,6 +176,23 @@ class TestEntityFeedback(_Store):
         with self.assertRaises(fb.InvalidFeedbackError):
             fb.add_feedback_record(self.db, self.feedback(self.run, "rating", 3, supersedes="999"))
 
+    def test_an_observation_target_must_name_the_source_of_what_it_observes(self) -> None:
+        for source in ("someone-else", C.SOURCE_BENCHMARK):
+            with self.assertRaises(fb.InvalidFeedbackError):
+                fb.add_feedback_record(self.db, self.feedback(
+                    EntityRef(ENTITY_OBSERVATION, source, str(self.obs_id))))
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_FEEDBACK}")[0], 0)
+        fb.add_feedback_record(self.db, self.feedback(self.observation))
+
+    def test_superseding_across_the_two_kinds_of_row_says_which_row_it_is(self) -> None:
+        run_row = fb.add_feedback_record(self.db, self.feedback(self.step, "rating", 2))
+        session_row = fb.add_feedback(self.db, self.sid, "rating", 1, HUMAN, "gosha")
+        with self.assertRaisesRegex(fb.InvalidFeedbackError, "session, turn or tool-call row"):
+            fb.add_feedback_record(self.db, self.feedback(
+                self.step, "rating", 3, supersedes=str(session_row["id"])))
+        with self.assertRaisesRegex(fb.InvalidFeedbackError, "step target"):
+            fb.add_feedback(self.db, self.sid, "rating", 3, HUMAN, "gosha", supersedes=run_row["id"])
+
     def test_an_agent_record_target_is_a_session_row_the_studio_lists(self) -> None:
         sent = self.feedback(self.record, "rating", 4, rationale="good")
         row = fb.add_feedback_record(self.db, sent)
@@ -282,6 +299,19 @@ class TestLegacyFeedbackUnchanged(_Store):
         self.assertEqual([f.value for f in fb.list_feedback_for(self.db, self.record)], [4])
         with self.assertRaises(ValueError):
             fb.to_contract(turn)
+
+    def test_a_turn_opened_by_a_tool_call_is_not_the_same_target_as_its_first_tool(self) -> None:
+        # Turn 3 of the fixture, with its message step gone: it opens with a tool_call.
+        self.db.execute(f"DELETE FROM {C.TBL_AGENT_STEP} WHERE seq = 5")
+        self.db.commit()
+        turn = fb.add_feedback(self.db, self.sid, "note", "turn note", HUMAN, "gosha", sequence_num=3)
+        tool = fb.add_feedback(self.db, self.sid, "note", "tool note", HUMAN, "gosha",
+                               sequence_num=3, tool_sequence_num=0)
+        with self.assertRaises(fb.UnknownTargetError):
+            fb.to_contract(turn, self.db)
+        step = EntityRef(ENTITY_STEP, C.COPILOT_CLAUDE_CODE, f"{NATIVE}#6")
+        self.assertEqual(fb.to_contract(tool, self.db).target, step)
+        self.assertEqual([f.value for f in fb.list_feedback_for(self.db, step)], ["tool note"])
 
     def test_a_turn_with_no_stored_step_is_refused_not_guessed(self) -> None:
         row = fb.add_feedback(self.db, self.sid, "note", "x", HUMAN, "gosha", sequence_num=5)

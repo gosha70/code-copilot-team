@@ -182,6 +182,9 @@ class TestBenchmarkRunSource(_RunsRoot):
             _obs(full_dir, "change.lines_added", 10),
             _obs(full_dir, "change.lines_removed", 0),
         ])
+        values = [o.value for o in runs[full_dir].observations]
+        self.assertEqual([type(v) for v in values],
+                         [bool, bool, bool, float, int, int, int])
         self.assertEqual(runs[bare_dir].observations, ())
         self.assertEqual(dict(runs[full_dir].attributes), {"run_id": "run-000", "attempt": 1})
         self.assertEqual(dict(runs[bare_dir].attributes), {"run_id": None, "attempt": None})
@@ -193,7 +196,7 @@ class TestBenchmarkRunSource(_RunsRoot):
             ("check.tests", False), ("check.lint", False),
             ("benchmark.elapsed_seconds", 0.0), ("change.files_changed", 0),
         ])
-        self.assertIsInstance(run.observations[2].value, float)
+        self.assertEqual([type(o.value) for o in run.observations], [bool, bool, float, int])
 
     def test_a_record_of_another_backend_names_no_slot(self) -> None:
         run = run_from_record(cor.read_run_record(Path(self.dir(FOREIGN)) / C.RUN_RECORD_FILENAME))
@@ -302,6 +305,8 @@ class TestCorrelateStoresRuns(_RunsRoot, RegistryResetTestCase):
         self.assertEqual(full, run_from_record(
             cor.read_run_record(Path(self.dir(FULL)) / C.RUN_RECORD_FILENAME)))
         self.assertEqual((full.outcome, full.agents[0].record.key), ("pass", SESSION_IN_STORE))
+        self.assertEqual([type(o.value) for o in full.observations],
+                         [bool, bool, bool, float, int, int, int])
 
     def test_a_session_the_store_does_not_hold_is_not_newly_recorded(self) -> None:
         cor.run(self.db, self.root)

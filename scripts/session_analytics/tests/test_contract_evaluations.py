@@ -21,7 +21,7 @@ from agentic_records.model import (
 from session_analytics import constants as C
 from session_analytics.adapters import claude_code
 from session_analytics.ingest.pipeline import ingest
-from session_analytics.judge.contracts import PARSE_OK, PARSE_OUTER_UNPARSEABLE
+from session_analytics.judge.contracts import PARSE_BACKEND_ERROR, PARSE_OK, PARSE_OUTER_UNPARSEABLE
 from session_analytics.judge.evaluations import judge_evaluations
 from session_analytics.relational.db import Database
 from session_analytics.tests.support import CLAUDE_CODE_ROOT, RegistryResetTestCase
@@ -116,10 +116,37 @@ class TestJudgeAsEvaluation(RegistryResetTestCase):
         self.assertEqual(judge_evaluations(self.db, self.sid), [])
         self.assertEqual(judge_evaluations(self.db, self.sid + 100), [])
 
-    def test_a_label_whose_turn_has_no_stored_step_targets_the_agent_record(self) -> None:
+    def test_a_label_whose_turn_has_no_step_targets_the_agent_record_and_says_which_turn(self) -> None:
+        ok, failed, _ = judge_evaluations(self.db, self.sid)
+        self.assertEqual((dict(ok.inputs_seen), dict(failed.inputs_seen)), ({}, {}))
         self.db.execute(f"DELETE FROM {C.TBL_AGENT_STEP}")
         self.db.commit()
-        self.assertEqual({e.target for e in judge_evaluations(self.db, self.sid)}, {RECORD})
+        evaluations = judge_evaluations(self.db, self.sid)
+        self.assertEqual({e.target for e in evaluations}, {RECORD})
+        self.assertEqual([dict(e.inputs_seen).get("turn_seq") for e in evaluations], [1, 3, None])
+
+    def test_a_turn_opened_by_a_tool_call_has_no_step_standing_for_it(self) -> None:
+        # Turn 1's message step is gone: only its tool_call and tool_result remain.
+        self.db.execute(f"DELETE FROM {C.TBL_AGENT_STEP} WHERE seq = 1")
+        self.db.commit()
+        first, second, _ = judge_evaluations(self.db, self.sid)
+        self.assertEqual(first.target, RECORD)
+        self.assertEqual(dict(first.inputs_seen), {"turn_seq": 1})
+        self.assertEqual(second.target, EntityRef(ENTITY_STEP, C.COPILOT_CLAUDE_CODE, f"{NATIVE}#5"))
+
+    def test_a_failed_session_analysis_is_a_failed_evaluation(self) -> None:
+        self.db.execute(
+            f"INSERT INTO {C.TBL_SESSION_ANALYSIS} (session_ref, kind, judge_id, judge_model, "
+            "prompt_version, transcript_source, transcript_chars, truncated, parse_status, "
+            "result_json, error_text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (self.sid, "coaching", OLLAMA, MODEL, "v3", "archive", 900, True,
+             PARSE_BACKEND_ERROR, None, "timed out", CREATED))
+        self.db.commit()
+        failed = judge_evaluations(self.db, self.sid)[3]
+        self.assertEqual((failed.status, failed.rubric_id, failed.target), ("failed", "coaching:v3", RECORD))
+        self.assertEqual(dict(failed.inputs_seen),
+                         {"transcript_source": "archive", "transcript_chars": 900, "truncated": True})
+        self.assertEqual(self._counts(), (2, 2))
 
     def test_an_unnamed_judge_and_prompt_version_read_as_unknown(self) -> None:
         self.db.execute(f"UPDATE {C.TBL_SESSION_ANALYSIS} SET judge_id = NULL, prompt_version = NULL, "

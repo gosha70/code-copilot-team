@@ -213,7 +213,11 @@ def _check_supersedes(
         raise InvalidFeedbackError(f"no feedback {supersedes} in session {session_id}")
     if old[4] is not None:
         raise InvalidFeedbackError(f"feedback {supersedes} is already superseded by {old[4]}")
-    if old[5] is not None or (old[1], old[2]) != (sequence_num, tool_sequence_num):
+    if old[5] is not None:
+        raise InvalidFeedbackError(
+            f"feedback {supersedes} is on a {old[5]} target, not a session, turn or tool call"
+        )
+    if (old[1], old[2]) != (sequence_num, tool_sequence_num):
         raise InvalidFeedbackError(f"feedback {supersedes} is on a different target")
     if old[3] != name:
         raise InvalidFeedbackError(f"feedback {supersedes} is named {old[3]!r}, not {name!r}")
@@ -411,7 +415,10 @@ def _split_step_key(key: str) -> tuple[str, int]:
 def _check_entity_target(db: Database, target: EntityRef) -> Optional[int]:
     """Refuse a target that is malformed or, where it can be checked,
     absent; return the ``session_ref`` the row takes (a step's session,
-    else None). ``artifact`` and ``subject`` are accepted as named."""
+    else None). ``artifact`` and ``subject`` are accepted as named. An
+    ``observation`` is addressed by its row id, and its ``source_id`` is
+    the source of what it observes (the observation's ``target_source_id``,
+    which for an observation a run carries is that run's source)."""
     for what, text, limit in (("source_id", target.source_id, _TARGET_SOURCE_MAX),
                               ("key", target.key, _TARGET_KEY_MAX)):
         if not isinstance(text, str) or not text.strip():
@@ -435,9 +442,14 @@ def _check_entity_target(db: Database, target: EntityRef) -> Optional[int]:
     elif target.type == ENTITY_OBSERVATION:
         found = None
         if target.key.isdigit():
-            found = db.query_one(f"SELECT 1 FROM {C.TBL_OBSERVATION} WHERE id = ?", (int(target.key),))
+            found = db.query_one(
+                f"SELECT target_source_id FROM {C.TBL_OBSERVATION} WHERE id = ?", (int(target.key),))
         if found is None:
             raise UnknownTargetError(f"no observation {target.key!r}")
+        if found[0] != target.source_id:
+            raise InvalidFeedbackError(
+                f"observation {target.key} belongs to {found[0]!r}, not {target.source_id!r}"
+            )
     elif target.type not in (ENTITY_ARTIFACT, ENTITY_SUBJECT):
         raise InvalidFeedbackError(
             f"unknown feedback target type {target.type!r}; one of: "
@@ -492,8 +504,15 @@ def add_feedback_record(db: Database, feedback: Feedback) -> dict[str, Any]:
             f"{_ROW_FROM} WHERE f.id = ?",
             (supersedes,),
         )
-        if old is None or old[:3] != (target.type, target.source_id, target.key):
-            raise InvalidFeedbackError(f"feedback {supersedes} is not on this target")
+        if old is None:
+            raise InvalidFeedbackError(f"no feedback {supersedes}")
+        if old[0] is None:
+            raise InvalidFeedbackError(
+                f"feedback {supersedes} is a session, turn or tool-call row, "
+                f"not on the {target.type} target"
+            )
+        if old[:3] != (target.type, target.source_id, target.key):
+            raise InvalidFeedbackError(f"feedback {supersedes} is on a different target")
         if old[4] is not None:
             raise InvalidFeedbackError(f"feedback {supersedes} is already superseded by {old[4]}")
         if old[3] != name:
@@ -528,15 +547,17 @@ def _step_position(db: Database, session: int, seq: int) -> Optional[tuple[int, 
 
 
 def turn_step(db: Database, session: int, turn_seq: int) -> Optional[int]:
-    """The step that stands for turn ``turn_seq``: its first text step,
-    else its first step."""
+    """The step that stands for turn ``turn_seq``: its first prompt,
+    human_input or message step. ``None`` when the turn has none (a
+    tool_call can open an assistant turn): no other step stands for it,
+    or the turn and its first tool call would be one target."""
     steps = [(int(r[0]), r[1]) for r in db.query(
         f"SELECT seq, step_type FROM {C.TBL_AGENT_STEP} WHERE session_ref = ? AND turn_seq = ? "
         "ORDER BY seq", (session, turn_seq))]
     for seq, step_type in steps:
         if step_type in _TEXT_STEP_TYPES:
             return seq
-    return steps[0][0] if steps else None
+    return None
 
 
 def _position_step(db: Database, session: int, seq: int, tool_seq: Optional[int]) -> Optional[int]:
