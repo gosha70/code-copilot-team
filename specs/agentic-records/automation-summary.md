@@ -4,3 +4,6 @@ Review: PASS (see specs/agentic-records/collaboration/build-review-phase-1.md).
 
 ### Phase 2 complete — US2: the transition layer and the conformance kit (phase 2, FR-7, FR-8; FR-4 samples) (2026-12-08T04:00:49Z)
 Review: PASS (see specs/agentic-records/collaboration/build-review-phase-2.md).
+
+### Phase 3 complete — US3: registry with entry points, Capabilities, lineage gate — defect 1 (phase 3, FR-8 builtins, FR-9..FR-12) (2026-12-08T04:20:52Z)
+Review: PASS (see specs/agentic-records/collaboration/build-review-phase-3.md).
