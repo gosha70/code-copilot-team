@@ -613,7 +613,7 @@ The declaration already exists: a run is admitted only after
 `specs/<feature>/spec.md` maps to an executable verifier, and the driver
 freezes each requirement's `statement_sha` into the ledger. A5 stores
 that pair so it **outlives the ledger directory**, which is archived and
-pruned — the same reason `auto_build_verdict` exists.
+pruned — the same reason the verdict observation outlives it.
 
 ```bash
 # Read every ledger under a .cct root (live and archive) into the store.
@@ -1421,11 +1421,14 @@ since the driver writes state at status transitions and a long build
 phase goes quiet; `policy_decisions` are the journal events in
 `POLICY_EVENTS`.
 
-The one stored fact is the human verdict on the run's PR:
-`auto_build_verdict` (`009_auto_build_verdict.sql`, `run_key` UNIQUE,
-`verdict` in `merged_unmodified | merged_with_fixes | rejected`,
-`note`, `set_at`). Setting one requires the key to exist among the
-ledgers (404 otherwise); the row outlives the ledger and is counted as
+The one stored fact is the human verdict on the run's PR: a
+`change.verdict` observation (`observation` table, `016_run.sql`) with
+authority `human`, targeting the run `auto-build` / `<feature_id>:<attempt_id>`,
+whose value is `merged_unmodified | merged_with_fixes | rejected` and
+whose attributes carry `attempt_id`, `feature_id` and the `note`; its
+`observed_at` is the `set_at`. One current verdict per run. Setting one
+requires the key to exist among the ledgers (404 otherwise); the
+observation outlives the ledger and is counted as
 `verdicts_without_ledger` once the directory is gone. The Studio's
 Runs tab polls while any run has not `concluded` (`lib/runsView.ts`).
 

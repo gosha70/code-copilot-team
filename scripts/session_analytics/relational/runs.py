@@ -1,0 +1,347 @@
+# session_analytics.relational.runs — stored runs and observations (#583).
+#
+# upsert_run stores a Run (the run row, its agents, subjects, expectations
+# and the observations it carries) and load_run reads it back equal.
+# add_observation records an Observation made later, on a stored run or on
+# any other EntityRef; observations_for / delete_observations address them
+# by target. The two kinds of observation row — carried by a run and added
+# afterwards — are told apart by ``ordinal`` alone (see 016_run.sql): the
+# functions here never let one stand in for the other.
+#
+# Nothing here commits: the transaction belongs to the caller.
+
+from __future__ import annotations
+
+import json
+import math
+from typing import Any, Iterable, Optional, Union
+
+from agentic_records.model import (
+    ENTITY_RUN,
+    AgentSlot,
+    ArtifactRef,
+    Authority,
+    EntityRef,
+    Expectation,
+    ExpectationState,
+    HarnessStamp,
+    Observation,
+    Run,
+    Subject,
+    Usage,
+    Value,
+    from_dict,
+    to_dict,
+)
+
+from .. import constants as C
+from .db import Database, now_iso
+
+RunRef = Union[int, tuple[str, str], EntityRef]
+
+_OBSERVATION_COLUMNS = (
+    "target_type, target_source_id, target_key, name, value_type, value_bool, "
+    "value_num, value_text, authority, observed_at, final, expectation_id, "
+    "state, evidence_json, attributes_json"
+)
+
+
+def _dumps(value: Any) -> Optional[str]:
+    return None if value is None else json.dumps(to_dict(value), sort_keys=True)
+
+
+def _dumps_plain(value: Any) -> str:
+    """A tuple of records or a mapping of values as JSON text."""
+    plain = [to_dict(v) for v in value] if isinstance(value, (list, tuple)) else dict(value)
+    return json.dumps(plain, sort_keys=True)
+
+
+def _record_of(cls: type, text: Optional[str]) -> Any:
+    return None if text is None else from_dict(cls, json.loads(text))
+
+
+# ── observation values ─────────────────────────────────────────────────
+
+
+def _split_value(value: Value) -> tuple[str, Any, Any, Any]:
+    """``(value_type, value_bool, value_num, value_text)`` of ``value``:
+    exactly one of the three holds it, none for ``None`` (rule 1)."""
+    if value is None:
+        return C.OBS_VALUE_NULL, None, None, None
+    if isinstance(value, bool):
+        return C.OBS_VALUE_BOOL, value, None, None
+    if isinstance(value, int):
+        if abs(value) <= C.OBS_INT_EXACT_IN_DOUBLE_MAX:
+            return C.OBS_VALUE_INT, None, float(value), None
+        return C.OBS_VALUE_INT, None, None, str(value)
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return C.OBS_VALUE_FLOAT, None, value, None
+        return C.OBS_VALUE_FLOAT, None, None, repr(value)
+    if isinstance(value, str):
+        return C.OBS_VALUE_STR, None, None, value
+    raise TypeError(f"an observation value is bool, int, float, str or None, got {type(value).__name__}")
+
+
+def _join_value(value_type: str, value_bool: Any, value_num: Any, value_text: Any) -> Value:
+    if value_type == C.OBS_VALUE_NULL:
+        return None
+    if value_type == C.OBS_VALUE_BOOL:
+        return bool(value_bool)
+    if value_type == C.OBS_VALUE_STR:
+        return value_text
+    if value_type == C.OBS_VALUE_INT:
+        return int(value_text) if value_num is None else int(value_num)
+    if value_type == C.OBS_VALUE_FLOAT:
+        return float(value_text) if value_num is None else float(value_num)
+    raise ValueError(f"unknown observation value_type {value_type!r}")
+
+
+# ── writing ────────────────────────────────────────────────────────────
+
+
+def _observation_params(obs: Observation) -> tuple:
+    value_type, value_bool, value_num, value_text = _split_value(obs.value)
+    return (
+        obs.target.type, obs.target.source_id, obs.target.key, obs.name,
+        value_type, value_bool, value_num, value_text,
+        obs.authority.value, obs.observed_at, bool(obs.final), obs.expectation_id,
+        None if obs.state is None else obs.state.value,
+        _dumps(obs.evidence), _dumps_plain(obs.attributes),
+    )
+
+
+def _require_unique(what: str, keys: Iterable[Any]) -> None:
+    seen: set[Any] = set()
+    for key in keys:
+        if key in seen:
+            raise ValueError(f"a run names {what} {key!r} twice")
+        seen.add(key)
+
+
+def _run_id(db: Database, source_id: str, run_key: str) -> Optional[int]:
+    row = db.query_one(
+        f"SELECT id FROM {C.TBL_RUN} WHERE source_id = ? AND run_key = ?", (source_id, run_key)
+    )
+    return None if row is None else int(row[0])
+
+
+def upsert_run(db: Database, run: Run) -> int:
+    """Store ``run`` and return its row id. Idempotent on ``(source_id,
+    run_key)``: the run row is updated and its agents, subjects,
+    expectations and carried observations are replaced wholesale, so the
+    stored facts always equal what the source yielded. Observations added
+    afterwards (``add_observation``) are kept. Does not commit.
+
+    ``ValueError`` when the run names an agent ``seq``, a subject or an
+    expectation id twice."""
+    _require_unique("agent seq", (slot.seq for slot in run.agents))
+    _require_unique("subject", ((s.type, s.key) for s in run.subjects))
+    _require_unique("expectation id", (e.id for e in run.expectations))
+    fields = (
+        run.workflow, run.job_type, run.trigger, _dumps(run.harness), run.started_at,
+        run.ended_at, run.outcome, _dumps(run.usage), _dumps_plain(run.artifacts),
+        _dumps_plain(run.attributes), now_iso(),
+    )
+    run_id = _run_id(db, run.source_id, run.run_key)
+    if run_id is None:
+        run_id = db.insert_returning_id(
+            f"INSERT INTO {C.TBL_RUN} (source_id, run_key, workflow, job_type, trigger, "
+            "harness_json, started_at, ended_at, outcome, usage_json, artifacts_json, "
+            "attributes_json, ingested_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "RETURNING id",
+            (run.source_id, run.run_key) + fields,
+        )
+        # Observations added before the run was stored now have a run.
+        db.execute(
+            f"UPDATE {C.TBL_OBSERVATION} SET run_ref = ? WHERE run_ref IS NULL "
+            "AND ordinal IS NULL AND target_type = ? AND target_source_id = ? AND target_key = ?",
+            (run_id, ENTITY_RUN, run.source_id, run.run_key),
+        )
+    else:
+        db.execute(
+            f"UPDATE {C.TBL_RUN} SET workflow = ?, job_type = ?, trigger = ?, harness_json = ?, "
+            "started_at = ?, ended_at = ?, outcome = ?, usage_json = ?, artifacts_json = ?, "
+            "attributes_json = ?, ingested_at = ? WHERE id = ?",
+            fields + (run_id,),
+        )
+        for table in (C.TBL_RUN_AGENT, C.TBL_RUN_SUBJECT, C.TBL_RUN_EXPECTATION):
+            db.execute(f"DELETE FROM {table} WHERE run_ref = ?", (run_id,))
+        db.execute(
+            f"DELETE FROM {C.TBL_OBSERVATION} WHERE run_ref = ? AND ordinal IS NOT NULL",
+            (run_id,),
+        )
+    for slot in run.agents:
+        db.execute(
+            f"INSERT INTO {C.TBL_RUN_AGENT} (run_ref, seq, role, record_type, "
+            "record_source_id, record_key) VALUES (?, ?, ?, ?, ?, ?)",
+            (run_id, slot.seq, slot.role, slot.record.type, slot.record.source_id,
+             slot.record.key),
+        )
+    for subject in run.subjects:
+        db.execute(
+            f"INSERT INTO {C.TBL_RUN_SUBJECT} (run_ref, type, key, url) VALUES (?, ?, ?, ?)",
+            (run_id, subject.type, subject.key, subject.url),
+        )
+    for exp in run.expectations:
+        db.execute(
+            f"INSERT INTO {C.TBL_RUN_EXPECTATION} (run_ref, expectation_id, source, "
+            "statement_digest, statement, authority) VALUES (?, ?, ?, ?, ?, ?)",
+            (run_id, exp.id, exp.source, exp.statement_digest, exp.statement,
+             exp.authority.value),
+        )
+    for ordinal, obs in enumerate(run.observations):
+        db.execute(
+            f"INSERT INTO {C.TBL_OBSERVATION} (run_ref, ordinal, {_OBSERVATION_COLUMNS}) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (run_id, ordinal) + _observation_params(obs),
+        )
+    return run_id
+
+
+def add_observation(db: Database, observation: Observation) -> int:
+    """Record an observation made after its run, on any ``EntityRef``
+    target, and return its row id. ``run_ref`` is the target run's row
+    when the target is a stored run; the row carries no ordinal, so it is
+    never confused with an observation a run carried. Does not commit."""
+    target = observation.target
+    run_id = (
+        _run_id(db, target.source_id, target.key) if target.type == ENTITY_RUN else None
+    )
+    return db.insert_returning_id(
+        f"INSERT INTO {C.TBL_OBSERVATION} (run_ref, ordinal, {_OBSERVATION_COLUMNS}) "
+        "VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        (run_id,) + _observation_params(observation),
+    )
+
+
+def delete_observations(db: Database, target: EntityRef, name: str) -> int:
+    """Delete the observations ``name`` added after the fact to ``target``
+    (``add_observation``) and return how many. One a run carried is part of
+    that run's stored form and is only replaced by ``upsert_run``. Does
+    not commit."""
+    cur = db.execute(
+        f"DELETE FROM {C.TBL_OBSERVATION} WHERE ordinal IS NULL AND target_type = ? "
+        "AND target_source_id = ? AND target_key = ? AND name = ?",
+        (target.type, target.source_id, target.key, name),
+    )
+    return int(cur.rowcount)
+
+
+# ── reading ────────────────────────────────────────────────────────────
+
+
+def _observation_of(row: tuple) -> Observation:
+    (target_type, target_source_id, target_key, name, value_type, value_bool, value_num,
+     value_text, authority, observed_at, final, expectation_id, state, evidence_json,
+     attributes_json) = row
+    return Observation(
+        target=EntityRef(target_type, target_source_id, target_key),
+        name=name,
+        value=_join_value(value_type, value_bool, value_num, value_text),
+        authority=Authority(authority),
+        observed_at=observed_at,
+        final=bool(final),
+        expectation_id=expectation_id,
+        state=None if state is None else ExpectationState(state),
+        evidence=_record_of(ArtifactRef, evidence_json),
+        attributes=json.loads(attributes_json),
+    )
+
+
+def observations_for(db: Database, target: EntityRef, name: Optional[str] = None) -> list[Observation]:
+    """Every stored observation of ``target`` (carried by a run or added
+    afterwards), in the order stored; only those called ``name`` when
+    given."""
+    sql = (
+        f"SELECT {_OBSERVATION_COLUMNS} FROM {C.TBL_OBSERVATION} "
+        "WHERE target_type = ? AND target_source_id = ? AND target_key = ?"
+    )
+    params: list[Any] = [target.type, target.source_id, target.key]
+    if name is not None:
+        sql += " AND name = ?"
+        params.append(name)
+    return [_observation_of(row) for row in db.query(sql + " ORDER BY id", params)]
+
+
+def observations_named(db: Database, target_type: str, source_id: str, name: str) -> list[Observation]:
+    """Every observation called ``name`` on a target of ``target_type``
+    from ``source_id``, whatever its key, in the order stored."""
+    return [
+        _observation_of(row) for row in db.query(
+            f"SELECT {_OBSERVATION_COLUMNS} FROM {C.TBL_OBSERVATION} "
+            "WHERE target_type = ? AND target_source_id = ? AND name = ? ORDER BY id",
+            (target_type, source_id, name),
+        )
+    ]
+
+
+def _resolve(db: Database, ref_or_key: RunRef) -> Optional[int]:
+    if isinstance(ref_or_key, int):
+        row = db.query_one(f"SELECT id FROM {C.TBL_RUN} WHERE id = ?", (ref_or_key,))
+        return None if row is None else int(row[0])
+    if isinstance(ref_or_key, EntityRef):
+        if ref_or_key.type != ENTITY_RUN:
+            raise ValueError(f"load_run needs a run reference, got a {ref_or_key.type}")
+        return _run_id(db, ref_or_key.source_id, ref_or_key.key)
+    source_id, run_key = ref_or_key
+    return _run_id(db, source_id, run_key)
+
+
+def load_run(db: Database, ref_or_key: RunRef) -> Run:
+    """The stored run: by row id, by ``(source_id, run_key)`` or by its
+    ``EntityRef``. Equal to the ``Run`` that was stored; its observations
+    are the ones it carried, in order — never one added afterwards.
+    ``LookupError`` when there is no such run."""
+    run_id = _resolve(db, ref_or_key)
+    if run_id is None:
+        raise LookupError(f"no run stored for {ref_or_key!r}")
+    (source_id, run_key, workflow, job_type, trigger, harness_json, started_at, ended_at,
+     outcome, usage_json, artifacts_json, attributes_json) = db.query_one(
+        "SELECT source_id, run_key, workflow, job_type, trigger, harness_json, started_at, "
+        f"ended_at, outcome, usage_json, artifacts_json, attributes_json FROM {C.TBL_RUN} "
+        "WHERE id = ?",
+        (run_id,),
+    )
+    agents = tuple(
+        AgentSlot(record=EntityRef(rtype, rsource, rkey), role=role, seq=int(seq))
+        for seq, role, rtype, rsource, rkey in db.query(
+            "SELECT seq, role, record_type, record_source_id, record_key "
+            f"FROM {C.TBL_RUN_AGENT} WHERE run_ref = ? ORDER BY id", (run_id,))
+    )
+    subjects = tuple(
+        Subject(type=stype, key=skey, url=url)
+        for stype, skey, url in db.query(
+            f"SELECT type, key, url FROM {C.TBL_RUN_SUBJECT} WHERE run_ref = ? ORDER BY id",
+            (run_id,))
+    )
+    expectations = tuple(
+        Expectation(id=eid, source=source, statement_digest=digest, statement=statement,
+                    authority=Authority(authority))
+        for eid, source, digest, statement, authority in db.query(
+            "SELECT expectation_id, source, statement_digest, statement, authority "
+            f"FROM {C.TBL_RUN_EXPECTATION} WHERE run_ref = ? ORDER BY id", (run_id,))
+    )
+    observations = tuple(
+        _observation_of(row) for row in db.query(
+            f"SELECT {_OBSERVATION_COLUMNS} FROM {C.TBL_OBSERVATION} "
+            "WHERE run_ref = ? AND ordinal IS NOT NULL ORDER BY ordinal", (run_id,))
+    )
+    return Run(
+        source_id=source_id,
+        run_key=run_key,
+        workflow=workflow,
+        agents=agents,
+        job_type=job_type,
+        trigger=trigger,
+        subjects=subjects,
+        harness=_record_of(HarnessStamp, harness_json),
+        started_at=started_at,
+        ended_at=ended_at,
+        outcome=outcome,
+        expectations=expectations,
+        observations=observations,
+        usage=_record_of(Usage, usage_json),
+        artifacts=tuple(from_dict(ArtifactRef, a) for a in json.loads(artifacts_json)),
+        attributes=json.loads(attributes_json),
+    )

@@ -92,13 +92,13 @@ _DDL_FILES = (
     "ddl/postgres/006_session_analysis.sql",
     "ddl/postgres/007_human_label.sql",
     "ddl/postgres/008_session_flag.sql",
-    "ddl/postgres/009_auto_build_verdict.sql",
     "ddl/postgres/010_feedback.sql",
     "ddl/postgres/011_expectation.sql",
     "ddl/postgres/012_thread.sql",
     "ddl/postgres/013_session_activity.sql",
     "ddl/postgres/014_session_analysis_mode.sql",
     "ddl/postgres/015_agent_record.sql",
+    "ddl/postgres/016_run.sql",
 )
 # 3: + local_heartbeat (Slice B1, #187)
 # 4: + trace search index (E10 Slice B, #65). NOTE that apply_ddl creates
@@ -153,6 +153,11 @@ _DDL_FILES = (
 #    - adds agent_record and agent_step (every step a source yields,
 #      redacted before the write; the Studio rule decides what becomes a
 #      turn, so no page or count changes);
+#    - adds run, run_agent, run_subject, run_expectation and observation
+#      (a home for Runs and Observations independent of any producer), and
+#      removes auto_build_verdict: a human verdict is now a change.verdict
+#      observation on the run (no migration; the table is simply not
+#      created);
 #    - makes copilot_tool_result.is_error NULLABLE: NULL is a tool result
 #      whose outcome was not reported (defect 2), never stored as FALSE.
 #    Nullability is a property create-if-absent cannot change, so a

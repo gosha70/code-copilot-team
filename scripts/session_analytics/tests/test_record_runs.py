@@ -1,0 +1,466 @@
+# Session Analytics stores runs and observations (#583, FR-16, FR-17): the
+# run, run_agent, run_subject, run_expectation and observation tables, a
+# stored run read back equal to the Run that was stored, an observation
+# added after its run on any EntityRef, the ingest pipeline storing the
+# Runs a source yields, and the auto-build verdict as a change.verdict
+# observation. Every store is a temp SQLite file.
+
+from __future__ import annotations
+
+import dataclasses
+import math
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from agentic_records.model import (
+    ENTITY_AGENT_RECORD,
+    ENTITY_ARTIFACT,
+    ENTITY_RUN,
+    AgentSlot,
+    ArtifactRef,
+    Authority,
+    EntityRef,
+    Expectation,
+    ExpectationState,
+    Observation,
+    Run,
+    Subject,
+    ref_of,
+)
+from agentic_records.protocols import RecordRef
+from agentic_records.testing import sample_run
+
+from session_analytics import constants as C
+from session_analytics.api import auto_build as AB
+from session_analytics.ingest.pipeline import ingest
+from session_analytics.registry import register_source
+from session_analytics.relational import runs as runs_store
+from session_analytics.relational.db import Database, apply_ddl
+from session_analytics.sources.auto_build import auto_build_run_key
+from session_analytics.tests import test_agent_steps as AS
+from session_analytics.tests import test_auto_build_runs as ABT
+from session_analytics.tests.test_contract_sources import TempCase, write_events
+
+BIG = 2 ** 60 + 1
+VALUES = (True, False, 0, 7, -7, BIG, -BIG, 2 ** 53, 2 ** 53 + 1, 0.0, 1.5, -2.25, "", "0", "x", None)
+TABLES = (C.TBL_RUN, C.TBL_RUN_AGENT, C.TBL_RUN_SUBJECT, C.TBL_RUN_EXPECTATION,
+          C.TBL_OBSERVATION)
+
+
+class DbCase(TempCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.db = Database.connect(self.dsn)
+        apply_ddl(self.db)
+        self.addCleanup(self.db.close)
+
+    def count(self, table: str) -> int:
+        return int(self.db.query_one(f"SELECT COUNT(*) FROM {table}")[0])
+
+
+def _same_typed(test: Any, expected: Any, actual: Any) -> None:
+    test.assertIs(type(actual), type(expected))
+    test.assertEqual(actual, expected)
+
+
+class TestRunStore(DbCase):
+    def test_a_stored_run_reads_back_equal(self) -> None:
+        run = sample_run()
+        run_id = runs_store.upsert_run(self.db, run)
+        self.assertEqual(runs_store.load_run(self.db, run_id), run)
+
+    def test_a_run_is_read_by_row_by_key_or_by_ref(self) -> None:
+        run = sample_run()
+        run_id = runs_store.upsert_run(self.db, run)
+        for how in (run_id, (run.source_id, run.run_key), ref_of(run)):
+            with self.subTest(how=how):
+                self.assertEqual(runs_store.load_run(self.db, how), run)
+        with self.assertRaises(LookupError):
+            runs_store.load_run(self.db, ("sample", "no-such-run"))
+        with self.assertRaises(LookupError):
+            runs_store.load_run(self.db, run_id + 1000)
+
+    def test_agents_subjects_expectations_and_observations_of_every_value_type(self) -> None:
+        target = EntityRef(ENTITY_RUN, "src", "k1")
+        other = EntityRef(ENTITY_ARTIFACT, "src", "report.md")
+        run = Run(
+            source_id="src", run_key="k1", workflow="wf",
+            agents=(AgentSlot(EntityRef(ENTITY_AGENT_RECORD, "a", "r1"), "producer", 3),
+                    AgentSlot(EntityRef(ENTITY_AGENT_RECORD, "a", "r0"), None, 1)),
+            subjects=(Subject("ticket", "T-1", "https://example.invalid/1"), Subject("change", "9")),
+            expectations=(Expectation("FR-1", "spec", "sha256:" + "a" * 64, None, Authority.HUMAN),
+                          Expectation("AC-1", "ticket", None, "text", Authority.PIPELINE)),
+            observations=tuple(
+                Observation(target if i % 2 else other, f"n{i}", v, Authority.CODE,
+                            observed_at=f"2026-12-07T10:00:{i:02d}Z", final=bool(i % 3),
+                            expectation_id="FR-1" if i % 4 == 0 else None,
+                            state=ExpectationState.MET if i % 5 == 0 else None,
+                            evidence=ArtifactRef(kind="log", path="p", bytes=i) if i % 6 == 0 else None,
+                            attributes={"i": i, "flag": False, "none": None, "f": 0.5, "s": ""})
+                for i, v in enumerate(VALUES)),
+            attributes={"zero": 0, "empty": "", "none": None, "false": False},
+        )
+        run_id = runs_store.upsert_run(self.db, run)
+        loaded = runs_store.load_run(self.db, run_id)
+        self.assertEqual(loaded, run)
+        self.assertEqual([s.seq for s in loaded.agents], [3, 1])  # the run's order, not sorted
+        for stored, original in zip(loaded.observations, run.observations):
+            with self.subTest(name=original.name):
+                _same_typed(self, original.value, stored.value)
+        for key in ("zero", "empty", "none", "false"):
+            _same_typed(self, run.attributes[key], loaded.attributes[key])
+
+    def test_a_value_is_in_exactly_one_column_and_none_is_in_none(self) -> None:
+        run = Run("src", "k", "wf", (), observations=tuple(
+            Observation(EntityRef(ENTITY_RUN, "src", "k"), f"n{i}", v, Authority.CODE)
+            for i, v in enumerate(VALUES)))
+        runs_store.upsert_run(self.db, run)
+        rows = self.db.query(
+            "SELECT value_type, value_bool, value_num, value_text "
+            f"FROM {C.TBL_OBSERVATION} ORDER BY id")
+        for (value_type, vb, vn, vt), value in zip(rows, VALUES):
+            with self.subTest(value=value):
+                held = [c for c in (vb, vn, vt) if c is not None]
+                self.assertEqual(len(held), 0 if value is None else 1)
+                self.assertEqual(value_type, {
+                    bool: C.OBS_VALUE_BOOL, int: C.OBS_VALUE_INT, float: C.OBS_VALUE_FLOAT,
+                    str: C.OBS_VALUE_STR, type(None): C.OBS_VALUE_NULL}[type(value)])
+        large = [r for r in rows if r[0] == C.OBS_VALUE_INT and r[3] is not None]
+        self.assertEqual(sorted(int(r[3]) for r in large), sorted([BIG, -BIG, 2 ** 53 + 1]))
+
+    def test_a_non_finite_float_keeps_its_type(self) -> None:
+        run = Run("src", "k", "wf", (), observations=(
+            Observation(ref_of(Run("src", "k", "wf", ())), "inf", math.inf, Authority.CODE),
+            Observation(ref_of(Run("src", "k", "wf", ())), "nan", math.nan, Authority.CODE)))
+        runs_store.upsert_run(self.db, run)
+        inf, nan = runs_store.load_run(self.db, ("src", "k")).observations
+        _same_typed(self, math.inf, inf.value)
+        self.assertIsInstance(nan.value, float)
+        self.assertTrue(math.isnan(nan.value))
+
+    def test_upserting_twice_leaves_one_row_each(self) -> None:
+        run = sample_run()
+        first = runs_store.upsert_run(self.db, run)
+        counts = {t: self.count(t) for t in TABLES}
+        self.assertEqual(counts[C.TBL_RUN], 1)
+        self.assertEqual(counts[C.TBL_RUN_AGENT], len(run.agents))
+        self.assertEqual(counts[C.TBL_RUN_SUBJECT], len(run.subjects))
+        self.assertEqual(counts[C.TBL_RUN_EXPECTATION], len(run.expectations))
+        self.assertEqual(counts[C.TBL_OBSERVATION], len(run.observations))
+        self.assertEqual(runs_store.upsert_run(self.db, run), first)
+        self.assertEqual({t: self.count(t) for t in TABLES}, counts)
+        self.assertEqual(runs_store.load_run(self.db, first), run)
+
+    def test_a_second_upsert_replaces_what_the_first_stored(self) -> None:
+        run = sample_run()
+        run_id = runs_store.upsert_run(self.db, run)
+        changed = dataclasses.replace(
+            run, agents=run.agents[:1], subjects=(), expectations=run.expectations[1:],
+            observations=run.observations[:1], outcome="landed", harness=None, usage=None)
+        self.assertEqual(runs_store.upsert_run(self.db, changed), run_id)
+        self.assertEqual(runs_store.load_run(self.db, run_id), changed)
+        self.assertEqual(self.count(C.TBL_RUN_AGENT), 1)
+        self.assertEqual(self.count(C.TBL_RUN_SUBJECT), 0)
+        self.assertEqual(self.count(C.TBL_OBSERVATION), 1)
+
+    def test_two_runs_do_not_share_rows(self) -> None:
+        run = sample_run()
+        other = dataclasses.replace(run, run_key="other", observations=run.observations[:1])
+        runs_store.upsert_run(self.db, run)
+        runs_store.upsert_run(self.db, other)
+        self.assertEqual(runs_store.load_run(self.db, (run.source_id, run.run_key)), run)
+        self.assertEqual(runs_store.load_run(self.db, (other.source_id, "other")), other)
+        self.assertEqual(self.count(C.TBL_RUN), 2)
+
+    def test_a_run_naming_a_seq_subject_or_expectation_twice_is_refused(self) -> None:
+        run = sample_run()
+        slot = run.agents[0]
+        bad = (
+            dataclasses.replace(run, agents=(slot, dataclasses.replace(slot, role="x"))),
+            dataclasses.replace(run, subjects=(run.subjects[0], run.subjects[0])),
+            dataclasses.replace(run, expectations=(run.expectations[0], run.expectations[0])),
+        )
+        for case in bad:
+            with self.subTest(case=case):
+                with self.assertRaises(ValueError):
+                    runs_store.upsert_run(self.db, case)
+        self.assertEqual(self.count(C.TBL_RUN), 0)
+
+    def test_the_store_itself_refuses_duplicates_and_shared_ordinals(self) -> None:
+        run_id = runs_store.upsert_run(self.db, sample_run())
+        statements = (
+            f"INSERT INTO {C.TBL_RUN_AGENT} (run_ref, seq, record_type, record_source_id, "
+            "record_key) VALUES (?, 0, 'agent_record', 's', 'k')",
+            f"INSERT INTO {C.TBL_RUN_SUBJECT} (run_ref, type, key) VALUES (?, 'ticket', 'T-1')",
+            f"INSERT INTO {C.TBL_OBSERVATION} (run_ref, ordinal, target_type, target_source_id, "
+            "target_key, name, value_type, authority, final) "
+            "VALUES (?, 0, 'run', 's', 'k', 'n', 'null', 'code', 0)",
+        )
+        for sql in statements:
+            with self.subTest(sql=sql[:40]):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    self.db.execute(sql, (run_id,))
+
+    def test_session_slots_name_records_that_were_never_ingested(self) -> None:
+        run = sample_run()
+        runs_store.upsert_run(self.db, run)
+        self.assertEqual(self.count("copilot_session"), 0)
+        self.assertEqual(runs_store.load_run(self.db, ref_of(run)).agents, run.agents)
+
+    def test_a_run_key_separator_in_the_feature_id_is_refused(self) -> None:
+        self.assertEqual(auto_build_run_key("feat", "a:b"), "feat:a:b")
+        for feature_id, attempt_id in (("a:b", "c"), ("", "c"), ("a", ""), (None, "c")):
+            with self.subTest(feature_id=feature_id, attempt_id=attempt_id):
+                with self.assertRaises(ValueError):
+                    auto_build_run_key(feature_id, attempt_id)
+
+
+class TestObservationAfterRun(DbCase):
+    def test_change_merged_on_a_stored_run_and_finding_on_an_artifact(self) -> None:
+        run = sample_run()
+        run_id = runs_store.upsert_run(self.db, run)
+        merged = Observation(ref_of(run), C.OBS_CHANGE_MERGED, True, Authority.HUMAN,
+                             observed_at="2026-12-08T09:00:00Z", final=True,
+                             attributes={"pr": 42})
+        artifact = EntityRef(ENTITY_ARTIFACT, "src", "report.md")
+        finding = Observation(artifact, "finding.accepted", "yes", Authority.HUMAN)
+        merged_id = runs_store.add_observation(self.db, merged)
+        finding_id = runs_store.add_observation(self.db, finding)
+        self.assertNotEqual(merged_id, finding_id)
+        self.assertEqual(runs_store.observations_for(self.db, ref_of(run), C.OBS_CHANGE_MERGED),
+                         [run.observations[1], merged])  # the one the run carried, then this
+        self.assertEqual(runs_store.observations_for(self.db, artifact), [finding])
+        self.assertEqual(self.count(C.TBL_RUN), 1)  # no run row for the artifact
+        self.assertEqual(
+            self.db.query_one(f"SELECT run_ref FROM {C.TBL_OBSERVATION} WHERE id = ?", (merged_id,))[0],
+            run_id)
+        self.assertIsNone(
+            self.db.query_one(f"SELECT run_ref FROM {C.TBL_OBSERVATION} WHERE id = ?", (finding_id,))[0])
+
+    def test_an_observation_about_a_run_is_not_one_the_run_carried(self) -> None:
+        run = sample_run()
+        runs_store.upsert_run(self.db, run)
+        later = Observation(ref_of(run), "check.later", 1, Authority.HUMAN)
+        runs_store.add_observation(self.db, later)
+        self.assertEqual(runs_store.load_run(self.db, ref_of(run)), run)
+        self.assertIn(later, runs_store.observations_for(self.db, ref_of(run)))
+        for carried in run.observations:
+            self.assertIn(carried, runs_store.observations_for(self.db, ref_of(run)))
+
+    def test_a_carried_observation_about_another_entity_stays_with_its_carrier(self) -> None:
+        elsewhere = EntityRef(ENTITY_ARTIFACT, "src", "diff.patch")
+        carried = Observation(elsewhere, "check.lint", True, Authority.PIPELINE)
+        run_a = Run("src", "a", "wf", (), observations=(carried,))
+        runs_store.upsert_run(self.db, run_a)
+        run_b = Run("src", "b", "wf", ())
+        runs_store.upsert_run(self.db, run_b)
+        self.assertEqual(runs_store.load_run(self.db, ("src", "a")), run_a)
+        self.assertEqual(runs_store.load_run(self.db, ("src", "b")), run_b)
+        self.assertEqual(runs_store.observations_for(self.db, elsewhere), [carried])
+        # Added about the artifact later: still not part of run a.
+        runs_store.add_observation(self.db, Observation(elsewhere, "check.lint", False, Authority.HUMAN))
+        self.assertEqual(runs_store.load_run(self.db, ("src", "a")), run_a)
+        self.assertEqual(len(runs_store.observations_for(self.db, elsewhere, "check.lint")), 2)
+
+    def test_re_storing_a_run_keeps_what_was_added_and_replaces_what_it_carried(self) -> None:
+        run = sample_run()
+        runs_store.upsert_run(self.db, run)
+        later = Observation(ref_of(run), C.OBS_CHANGE_MERGED, True, Authority.HUMAN)
+        runs_store.add_observation(self.db, later)
+        shorter = dataclasses.replace(run, observations=run.observations[:1])
+        runs_store.upsert_run(self.db, shorter)
+        self.assertEqual(runs_store.load_run(self.db, ref_of(run)), shorter)
+        self.assertEqual(runs_store.observations_for(self.db, ref_of(run), C.OBS_CHANGE_MERGED),
+                         [later])
+
+    def test_an_observation_added_before_its_run_is_stored_finds_the_run(self) -> None:
+        run = sample_run()
+        early = Observation(ref_of(run), C.OBS_CHANGE_MERGED, True, Authority.HUMAN)
+        obs_id = runs_store.add_observation(self.db, early)
+        self.assertIsNone(
+            self.db.query_one(f"SELECT run_ref FROM {C.TBL_OBSERVATION} WHERE id = ?", (obs_id,))[0])
+        run_id = runs_store.upsert_run(self.db, run)
+        self.assertEqual(
+            self.db.query_one(f"SELECT run_ref FROM {C.TBL_OBSERVATION} WHERE id = ?", (obs_id,))[0],
+            run_id)
+        self.assertEqual(runs_store.load_run(self.db, run_id), run)
+
+    def test_delete_removes_only_what_was_added_to_that_target(self) -> None:
+        run = sample_run()
+        runs_store.upsert_run(self.db, run)
+        target = ref_of(run)
+        carried_merged = [o for o in run.observations if o.name == C.OBS_CHANGE_MERGED]
+        self.assertEqual(len(carried_merged), 1)
+        runs_store.add_observation(self.db, Observation(target, C.OBS_CHANGE_MERGED, True, Authority.HUMAN))
+        runs_store.add_observation(self.db, Observation(target, "other", 1, Authority.HUMAN))
+        self.assertEqual(runs_store.delete_observations(self.db, target, C.OBS_CHANGE_MERGED), 1)
+        self.assertEqual(runs_store.observations_for(self.db, target, C.OBS_CHANGE_MERGED), carried_merged)
+        self.assertEqual(len(runs_store.observations_for(self.db, target, "other")), 1)
+        self.assertEqual(runs_store.load_run(self.db, target), run)
+        self.assertEqual(runs_store.delete_observations(self.db, target, "nothing"), 0)
+
+    def test_every_value_type_survives_add_observation(self) -> None:
+        target = EntityRef(ENTITY_ARTIFACT, "src", "x")
+        for i, value in enumerate(VALUES):
+            runs_store.add_observation(self.db, Observation(target, f"n{i}", value, Authority.CODE))
+        for i, value in enumerate(VALUES):
+            with self.subTest(value=value):
+                (stored,) = runs_store.observations_for(self.db, target, f"n{i}")
+                _same_typed(self, value, stored.value)
+
+
+class NativeRunSource(AS.StepSource):
+    """A native source whose one ref yields two records and the Run over them."""
+
+    source_id = "runs-test"
+    run_key = "run-1"
+
+    def load(self, ref: RecordRef) -> list[Any]:
+        first = self.record(f"{ref.native_id}-a", str(ref.source_files[0]))
+        second = self.record(f"{ref.native_id}-b", str(ref.source_files[0]))
+        run = Run(
+            source_id=self.source_id, run_key=self.run_key, workflow="wf",
+            agents=(AgentSlot(ref_of(first), "producer", 0), AgentSlot(ref_of(second), "critic", 1)),
+            subjects=(Subject("task", "t"),),
+            observations=(Observation(EntityRef(ENTITY_RUN, self.source_id, self.run_key),
+                                      "verifier.test", True, Authority.PIPELINE),),
+            outcome="landed",
+        )
+        return [first, run, second]
+
+
+class TestPipelineStoresRuns(DbCase):
+    def setUp(self) -> None:
+        super().setUp()
+        write_events(self.tmp, "s1", ["{}"])
+        self.source = type("Source", (NativeRunSource,), {"source_id": "runs-test-1"})
+        register_source(self.source.source_id, self.source)
+
+    def _ingest(self, full: bool = True) -> Any:
+        return ingest(dsn=self.dsn, copilots=[self.source.source_id], root=self.tmp, full=full)
+
+    def test_the_sessions_and_the_run_are_stored(self) -> None:
+        stats = self._ingest()
+        self.assertEqual(stats.sessions_ingested, 2)
+        self.assertEqual(stats.runs_ingested, 1)
+        self.assertEqual(stats.records_skipped, 0)
+        self.assertEqual(stats.as_dict()["runs_ingested"], 1)
+        sessions = {r[0] for r in self.db.query(
+            "SELECT session_id FROM copilot_session WHERE copilot = ?", (self.source.source_id,))}
+        self.assertEqual(sessions, {"s1-a", "s1-b"})
+        run = runs_store.load_run(self.db, (self.source.source_id, self.source.run_key))
+        self.assertEqual(run.outcome, "landed")
+        self.assertEqual([(s.record.key, s.role) for s in run.agents],
+                         [("s1-a", "producer"), ("s1-b", "critic")])
+        self.assertEqual([o.name for o in run.observations], ["verifier.test"])
+
+    def test_ingesting_again_stores_one_run(self) -> None:
+        self._ingest()
+        stats = self._ingest()
+        self.assertEqual(stats.runs_ingested, 1)
+        self.assertEqual(self.count(C.TBL_RUN), 1)
+        self.assertEqual(self.count(C.TBL_RUN_AGENT), 2)
+        self.assertEqual(self.count(C.TBL_OBSERVATION), 1)
+        self.assertEqual(self.count("copilot_session"), 2)
+
+    def test_an_unknown_item_is_still_counted_as_skipped(self) -> None:
+        class Odd(self.source):  # type: ignore[name-defined, misc]
+            source_id = "runs-test-odd"
+
+            def load(self, ref: RecordRef) -> list[Any]:
+                return [object()]
+
+        register_source(Odd.source_id, Odd)
+        stats = ingest(dsn=self.dsn, copilots=[Odd.source_id], root=self.tmp, full=True)
+        self.assertEqual((stats.records_skipped, stats.runs_ingested), (1, 0))
+
+
+class TestVerdictObservation(ABT._Ledgers):
+    def _verdicts(self) -> list[Observation]:
+        return runs_store.observations_named(
+            self.db, ENTITY_RUN, C.SOURCE_AUTO_BUILD, C.OBS_CHANGE_VERDICT)
+
+    def _target(self, key: str = ABT.LANDED_KEY) -> EntityRef:
+        return EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD,
+                         auto_build_run_key("team-developer-aliases", key))
+
+    def test_set_verdict_writes_one_human_change_verdict_observation(self) -> None:
+        run = AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_MERGED_WITH_FIXES,
+                             " needed fixes ", now=ABT.NOW)
+        (obs,) = self._verdicts()
+        self.assertEqual(obs.target, self._target())
+        self.assertEqual(obs.name, C.OBS_CHANGE_VERDICT)
+        self.assertEqual(obs.value, C.VERDICT_MERGED_WITH_FIXES)
+        self.assertIs(obs.authority, Authority.HUMAN)
+        self.assertEqual(obs.observed_at, run["verdict"]["set_at"])
+        self.assertEqual(obs.attributes, {
+            C.OBS_ATTR_NOTE: "needed fixes", C.OBS_ATTR_ATTEMPT_ID: ABT.LANDED_KEY,
+            C.OBS_ATTR_FEATURE_ID: "team-developer-aliases"})
+        self.assertEqual(runs_store.observations_for(self.db, self._target(), C.OBS_CHANGE_VERDICT), [obs])
+
+    def test_without_a_note_the_attribute_is_absent(self) -> None:
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_REJECTED, None, now=ABT.NOW)
+        (obs,) = self._verdicts()
+        self.assertNotIn(C.OBS_ATTR_NOTE, obs.attributes)
+
+    def test_a_second_verdict_replaces_the_first_and_clear_removes_it(self) -> None:
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_MERGED_WITH_FIXES, "a", now=ABT.NOW)
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_REJECTED, None, now=ABT.NOW)
+        (obs,) = self._verdicts()
+        self.assertEqual(obs.value, C.VERDICT_REJECTED)
+        self.assertEqual(self.db.query_one(
+            f"SELECT COUNT(*) FROM {C.TBL_OBSERVATION} WHERE name = ?", (C.OBS_CHANGE_VERDICT,))[0], 1)
+        self.assertIsNone(AB.clear_verdict(self.db, self.cfg, ABT.LANDED_KEY, now=ABT.NOW)["verdict"])
+        self.assertEqual(self._verdicts(), [])
+
+    def test_verdicts_of_two_runs_do_not_touch_each_other(self) -> None:
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_REJECTED, None, now=ABT.NOW)
+        AB.set_verdict(self.db, self.cfg, ABT.TERMINATED_KEY, C.VERDICT_MERGED_UNMODIFIED, None, now=ABT.NOW)
+        AB.clear_verdict(self.db, self.cfg, ABT.LANDED_KEY, now=ABT.NOW)
+        (obs,) = self._verdicts()
+        self.assertEqual(obs.attributes[C.OBS_ATTR_ATTEMPT_ID], ABT.TERMINATED_KEY)
+
+    def test_a_verdict_leaves_a_stored_run_and_its_carried_observations_alone(self) -> None:
+        target = self._target()
+        carried = Observation(target, C.OBS_CHANGE_VERDICT, "from-the-ledger", Authority.PIPELINE)
+        run = Run(C.SOURCE_AUTO_BUILD, target.key, "auto-build", (), observations=(carried,))
+        runs_store.upsert_run(self.db, run)
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_REJECTED, None, now=ABT.NOW)
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_MERGED_UNMODIFIED, None, now=ABT.NOW)
+        AB.clear_verdict(self.db, self.cfg, ABT.LANDED_KEY, now=ABT.NOW)
+        self.assertEqual(runs_store.load_run(self.db, ref_of(run)), run)
+        self.assertEqual(AB.list_runs(self.db, self.cfg, now=ABT.NOW)["summary"]["unlabelled"], 3)
+
+    def test_the_list_and_detail_payloads_keep_their_keys(self) -> None:
+        before = AB.list_runs(self.db, self.cfg, now=ABT.NOW)
+        AB.set_verdict(self.db, self.cfg, ABT.LANDED_KEY, C.VERDICT_MERGED_WITH_FIXES, "n", now=ABT.NOW)
+        after = AB.list_runs(self.db, self.cfg, now=ABT.NOW)
+        self.assertEqual(set(after), set(before))
+        self.assertEqual(set(after["summary"]), set(before["summary"]))
+        landed = {r["key"]: r for r in after["runs"]}[ABT.LANDED_KEY]
+        self.assertEqual(set(landed["verdict"]), {"verdict", "note", "set_at"})
+        self.assertEqual((landed["verdict"]["verdict"], landed["verdict"]["note"]),
+                         (C.VERDICT_MERGED_WITH_FIXES, "n"))
+        self.assertEqual(after["summary"]["by_verdict"][C.VERDICT_MERGED_WITH_FIXES], 1)
+        self.assertEqual(after["verdicts_without_ledger"], 0)
+        detail = AB.run_detail(self.db, self.cfg, ABT.LANDED_KEY, now=ABT.NOW)
+        self.assertEqual(set(detail["verdict"]), {"verdict", "note", "set_at"})
+        self.assertEqual(set(detail), set(landed) | {"events", "triage_report", "expectations"})
+
+    def test_the_auto_build_verdict_table_is_not_created(self) -> None:
+        names = {r[0] for r in self.db.query("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertNotIn("auto_build_verdict", names)
+        self.assertIn(C.TBL_OBSERVATION, names)
+        ddl_dir = Path(AB.__file__).resolve().parent.parent / "config_data" / "ddl" / "postgres"
+        self.assertEqual([p.name for p in ddl_dir.glob("*auto_build_verdict*")], [])
+        self.assertTrue((ddl_dir / "016_run.sql").exists())
+
+    def test_a_ledger_without_a_feature_id_takes_no_verdict_and_clears_as_a_no_op(self) -> None:
+        key = "55555-666666666"
+        ABT._write_ledger(self.root, C.AUTO_BUILD_LIVE_DIR, "no-feature",
+                          ABT._state(key, feature_id=None))
+        with self.assertRaises(ValueError):
+            AB.set_verdict(self.db, self.cfg, key, C.VERDICT_REJECTED, None, now=ABT.NOW)
+        self.assertEqual(self._verdicts(), [])
+        self.assertIsNone(AB.clear_verdict(self.db, self.cfg, key, now=ABT.NOW)["verdict"])

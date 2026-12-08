@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from agentic_records import compat
-from agentic_records.model import AgentRecord
+from agentic_records.model import AgentRecord, Run
 
 from .. import constants as C
 from .. import identity as IDENT
@@ -33,6 +33,7 @@ from ..activity import ensure_activity
 from ..config import AnalyticsConfig, PricingConfig, ProjectIdRule, ProjectOverride
 from ..cost import UnpricedStats
 from ..registry import get_adapter, get_source, list_adapter_ids
+from ..relational import runs as runs_store
 from ..relational import store
 from ..heartbeat import ingest_heartbeats
 from ..relational.db import Database, apply_ddl
@@ -57,7 +58,8 @@ class IngestStats:
     per_project_opt_out: dict = field(default_factory=dict)  # project key -> count
     heartbeats_ingested: int = 0  # Slice B1 (#187): local_heartbeat upserts
     sessions_not_selected: int = 0  # discovered but outside the selection
-    records_skipped: int = 0  # yielded items that are not AgentRecords (#583)
+    runs_ingested: int = 0  # Runs stored in the run tables (#583)
+    records_skipped: int = 0  # yielded items of an unknown type (#583)
 
     def as_dict(self) -> dict:
         return {
@@ -72,6 +74,7 @@ class IngestStats:
             "per_project_opt_out": self.per_project_opt_out,
             "heartbeats_ingested": self.heartbeats_ingested,
             "sessions_not_selected": self.sessions_not_selected,
+            "runs_ingested": self.runs_ingested,
             "records_skipped": self.records_skipped,
         }
 
@@ -209,9 +212,13 @@ def ingest(
                 stored: list[tuple[AgentRecord, int]] = []
                 opted_out = False
                 for item in source.load(compat.to_record_ref(ref)):
+                    if isinstance(item, Run):
+                        # Committed with the ref, with the sessions it names.
+                        runs_store.upsert_run(db, item)
+                        stats.runs_ingested += 1
+                        continue
                     if not isinstance(item, AgentRecord):
-                        # Runs get a home in a later slice; until then they
-                        # are counted, never silently dropped.
+                        # Counted, never silently dropped.
                         stats.records_skipped += 1
                         skipped_types.add(type(item).__name__)
                         continue
@@ -288,7 +295,7 @@ def ingest(
         if stats.records_skipped:
             _log.warning(
                 "ingest: %d yielded item(s) that are not agent records were "
-                "skipped (not stored yet): %s",
+                "skipped (not stored): %s",
                 stats.records_skipped, sorted(skipped_types),
             )
         stats.unpriced_models = dict(unpriced.counts)

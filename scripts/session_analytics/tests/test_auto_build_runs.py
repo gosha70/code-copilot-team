@@ -289,10 +289,10 @@ class TestListAndVerdicts(_Ledgers):
         run = AB.set_verdict(self.db, self.cfg, LANDED_KEY, C.VERDICT_REJECTED, None, now=NOW)
         self.assertEqual(run["verdict"]["verdict"], "rejected")
         self.assertIsNone(run["verdict"]["note"])
-        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_AUTO_BUILD_VERDICT}")[0], 1)
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_OBSERVATION} WHERE name = '{C.OBS_CHANGE_VERDICT}'")[0], 1)
         run = AB.clear_verdict(self.db, self.cfg, LANDED_KEY, now=NOW)
         self.assertIsNone(run["verdict"])
-        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_AUTO_BUILD_VERDICT}")[0], 0)
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_OBSERVATION} WHERE name = '{C.OBS_CHANGE_VERDICT}'")[0], 0)
 
     def test_fr4_unknown_key_and_unknown_verdict_refuse(self) -> None:
         with self.assertRaises(LookupError):
@@ -314,7 +314,7 @@ class TestListAndVerdicts(_Ledgers):
         payload = AB.list_runs(self.db, self.cfg, now=NOW)
         self.assertEqual(payload["verdicts_without_ledger"], 1)
         self.assertEqual(payload["summary"]["total"], 2)
-        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_AUTO_BUILD_VERDICT}")[0], 1)
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_OBSERVATION} WHERE name = '{C.OBS_CHANGE_VERDICT}'")[0], 1)
 
     def test_fr5_detail_carries_events_and_triage(self) -> None:
         run = AB.run_detail(self.db, self.cfg, TERMINATED_KEY, now=NOW)

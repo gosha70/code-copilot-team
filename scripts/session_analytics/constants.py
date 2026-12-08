@@ -18,7 +18,8 @@ COPILOT_PI = "pi"
 # Registered record sources that yield only runs and are driven by their
 # own command (with their own roots) rather than by `ingest` (#583, D22).
 # Every other registered source — entry-point ones included — is listed
-# by `list_adapter_ids()` and ingested.
+# by `list_adapter_ids()` and ingested. The ids are matched by name, so an
+# id whose source is not registered (yet) excludes nothing.
 SOURCE_AUTO_BUILD = "auto-build"
 SOURCE_BENCHMARK = "benchmark"
 DEDICATED_RUN_SOURCES: tuple[str, ...] = (SOURCE_AUTO_BUILD, SOURCE_BENCHMARK)
@@ -57,6 +58,19 @@ TBL_OBSERVATION = "observation"
 #: Observation names SA itself writes (FR-16, FR-17).
 OBS_CHANGE_VERDICT = "change.verdict"
 OBS_CHANGE_MERGED = "change.merged"
+#: Attribute keys of a ``change.verdict`` observation.
+OBS_ATTR_ATTEMPT_ID = "attempt_id"
+OBS_ATTR_FEATURE_ID = "feature_id"
+OBS_ATTR_NOTE = "note"
+#: ``observation.value_type`` values: how a stored value reads back (rule 1).
+OBS_VALUE_BOOL = "bool"
+OBS_VALUE_INT = "int"
+OBS_VALUE_FLOAT = "float"
+OBS_VALUE_STR = "str"
+OBS_VALUE_NULL = "null"
+#: The largest magnitude of an int a DOUBLE PRECISION column holds exactly;
+#: a larger int is stored in ``value_text`` with ``value_type`` ``int``.
+OBS_INT_EXACT_IN_DOUBLE_MAX = 2 ** 53
 #: Capabilities fields a redacting mode makes False on the stored record
 #: (redaction.capabilities_after, plan D24): ``code`` removes these ...
 CAPABILITIES_REMOVED_UNDER_CODE = ("tool_input", "tool_output")
@@ -302,7 +316,6 @@ VERDICT_MERGED_WITH_FIXES = "merged_with_fixes"
 VERDICT_REJECTED = "rejected"
 VERDICTS = (VERDICT_MERGED_UNMODIFIED, VERDICT_MERGED_WITH_FIXES, VERDICT_REJECTED)
 VERDICT_NOTE_MAX_CHARS = 2000
-TBL_AUTO_BUILD_VERDICT = "auto_build_verdict"
 CFG_SIMILARITY_THRESHOLD = "threshold"
 CFG_SIMILARITY_TOP_K = "top_k"
 
