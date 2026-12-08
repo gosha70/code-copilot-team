@@ -60,6 +60,7 @@ TYPE_STRING = "string"
 
 _OBJECT_ID_SEP = ":"
 _UTC_SUFFIX = "Z"
+_TIME_SEPARATORS = frozenset("T ")
 _JSON_INDENT = 2
 
 
@@ -69,6 +70,8 @@ def _iso_utc(ts: Optional[str]) -> Optional[tuple[datetime.datetime, str]]:
     which is what the contract says a step's ``ts`` is."""
     if not isinstance(ts, str) or not ts:
         return None
+    if _TIME_SEPARATORS.isdisjoint(ts):
+        return None                  # a date alone: no time of day to write
     try:
         parsed = datetime.datetime.fromisoformat(ts)
     except ValueError:
@@ -88,18 +91,27 @@ def _kind(value: Any) -> Optional[str]:
         return TYPE_FLOAT if math.isfinite(value) else None
     if isinstance(value, str):
         return TYPE_STRING
-    if value is None:
-        return None
-    raise ValueError(f"an event attribute must be a scalar, got {type(value).__name__}")
+    return None
 
 
 def _object_id(object_type: str, key: str) -> str:
     return f"{object_type}{_OBJECT_ID_SEP}{key}"
 
 
+def _scalar(value: Any) -> Any:
+    """``value`` when it is a scalar, else its deterministic JSON text (a
+    producer defect must not lose the document)."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    try:
+        return json.dumps(value, sort_keys=True, default=str)
+    except TypeError:                # keys that cannot be ordered
+        return json.dumps(value, default=str)
+
+
 def _event_values(event: LogEvent) -> dict[str, Value]:
     values: dict[str, Value] = {
-        k: v for k, v in event.attributes.items()
+        k: _scalar(v) for k, v in event.attributes.items()
         if k not in (ATTR_ACTOR_TYPE, ATTR_ACTOR_ID, ATTR_LIFECYCLE, ATTR_TS_BASIS)
     }
     values[ATTR_ACTOR_TYPE] = event.actor_type.value
@@ -121,6 +133,8 @@ def _declared_type(kinds: set[str]) -> str:
 def _written(value: Value, declared: str) -> Value:
     if declared == TYPE_STRING and not isinstance(value, str):
         return json.dumps(value)
+    if declared == TYPE_FLOAT and not isinstance(value, bool):
+        return float(value)
     return value
 
 

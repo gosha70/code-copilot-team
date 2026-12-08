@@ -186,6 +186,50 @@ class TestDefaultProjector(unittest.TestCase):
         with self.assertRaises(TypeError):
             _events("not a record")
 
+    def test_every_step_type_is_one_event_with_its_activity(self) -> None:
+        steps = tuple(
+            m.Step(seq, step_type, m.ActorType.AGENT, ts=f"2026-12-08T10:00:{seq:02d}Z",
+                   ts_basis=m.TimeBasis.OBSERVED)
+            for seq, step_type in enumerate(m.StepType)
+        )
+        record = dataclasses.replace(_record(), steps=steps, run_key=None)
+        events = _events(record)
+        self.assertEqual(len(events), len(steps))
+        self.assertEqual(len(steps), 11)
+        self.assertEqual([e.activity for e in events], [
+            "Submit prompt", "Send message", "Think", "Call tool", "Get tool result",
+            "Delegate task", "Request permission", "Provide input", "Report usage",
+            "Change agent state", "Report error"])
+        self.assertEqual([e.event_id for e in events], [f"synthetic:rec-1#{i}" for i in range(11)])
+
+    def test_the_run_link_of_a_record_needs_an_identifier_or_a_run_with_no_agents(self) -> None:
+        def run(source_id, agents=()):
+            return m.Run(source_id, "K", "wf", agents=agents, subjects=(m.Subject("ticket", "T-2"),))
+
+        def rec(source_id="kiro"):
+            return dataclasses.replace(_record(), source_id=source_id, native_id="r1", run_key="K")
+
+        def slot(source_id, native_id):
+            return (m.AgentSlot(m.EntityRef(m.ENTITY_AGENT_RECORD, source_id, native_id), None, 0),)
+
+        def run_and_subjects(record, *runs):
+            objects = _events(record, *runs)[0].objects
+            return [(o.type, o.key) for o in objects if o.type != "agent_record"]
+
+        linked = [("run", "bench:K"), ("subject:ticket", "T-2")]
+        key_only = [("run", "kiro:K")]
+        # A sole run whose slots name another record is no link.
+        self.assertEqual(run_and_subjects(rec(), run("bench", slot("kiro", "r2"))), key_only)
+        # The slot holds the record: linked, whatever the source.
+        self.assertEqual(run_and_subjects(rec(), run("bench", slot("kiro", "r1"))), linked)
+        # The run of the record's own source.
+        self.assertEqual(run_and_subjects(rec("bench"), run("bench", slot("bench", "x"))),
+                         [("run", "bench:K"), ("subject:ticket", "T-2")])
+        # The sole run with that key and no agents.
+        self.assertEqual(run_and_subjects(rec(), run("bench")), linked)
+        # Two runs with the key, neither tied to the record.
+        self.assertEqual(run_and_subjects(rec(), run("bench"), run("other")), key_only)
+
     def test_the_same_input_gives_the_same_events(self) -> None:
         self.assertEqual(_events(_record(), _run()), self.events)
 
@@ -366,6 +410,9 @@ class TestOcelSink(unittest.TestCase):
         self.write([event(1, 1), event(2, 2.5)])
         doc = self.read()
         self.assertEqual({a["name"]: a["type"] for a in doc["eventTypes"][0]["attributes"]}["n"], "float")
+        numbers = [next(a["value"] for a in e["attributes"] if a["name"] == "n") for e in doc["events"]]
+        self.assertEqual(numbers, [1.0, 2.5])
+        self.assertEqual([type(n) for n in numbers], [float, float])
         self.write([event(1, 1), event(2, True), event(3, "x"), event(4, 0.5)])
         doc = self.read()
         self.assertEqual({a["name"]: a["type"] for a in doc["eventTypes"][0]["attributes"]}["n"], "string")
@@ -374,6 +421,25 @@ class TestOcelSink(unittest.TestCase):
         zeros = [next(a["value"] for a in e["attributes"] if a["name"] == "z") for e in doc["events"]]
         self.assertEqual(zeros, [0, 0, 0, 0])
         self.assertTrue(all(type(z) is int for z in zeros))
+
+    def test_a_date_without_a_time_of_day_is_no_usable_time(self) -> None:
+        dated = m.LogEvent("d", "Think", "2026-12-08", m.TimeBasis.OBSERVED, m.ActorType.AGENT, ())
+        timed = m.LogEvent("t", "Think", "2026-12-08 10:00:00", m.TimeBasis.OBSERVED, m.ActorType.AGENT, ())
+        summary = self.write([dated, timed])
+        self.assertEqual((summary["events_written"], summary["events_without_time"]), (1, 1))
+        self.assertEqual([(e["id"], e["time"]) for e in self.read()["events"]], [("t", "2026-12-08T10:00:00Z")])
+
+    def test_a_non_scalar_attribute_is_written_as_json_text_declared_string(self) -> None:
+        event = m.LogEvent("e", "Think", T0, m.TimeBasis.OBSERVED, m.ActorType.AGENT, (),
+                           attributes={"bag": {"b": [1, 2], "a": None}, "ok": 0})
+        self.write([event])
+        doc = self.read()
+        declared = {a["name"]: a["type"] for a in doc["eventTypes"][0]["attributes"]}
+        written = {a["name"]: a["value"] for a in doc["events"][0]["attributes"]}
+        self.assertEqual(declared["bag"], "string")
+        self.assertEqual(written["bag"], '{"a": null, "b": [1, 2]}')
+        self.assertEqual(declared["ok"], "integer")
+        self.assertIs(type(written["ok"]), int)
 
     def test_the_path_comes_from_the_sink_else_the_provenance_else_it_is_refused(self) -> None:
         sink = Ocel2JsonSink()

@@ -115,7 +115,7 @@ def _time(ts: Optional[str], basis: TimeBasis) -> tuple[Optional[str], TimeBasis
 def _resolve_run(record: AgentRecord, runs: Mapping[tuple[str, str], Run]) -> Optional[Run]:
     """The run among the items that ``record.run_key`` names: the one whose
     agent slots hold the record, else the one of the record's own source,
-    else the only run with that key."""
+    else the only run with that key, when that run names no agents."""
     if not record.run_key:
         return None
     named = [run for (_, key), run in runs.items() if key == record.run_key]
@@ -126,7 +126,9 @@ def _resolve_run(record: AgentRecord, runs: Mapping[tuple[str, str], Run]) -> Op
     for run in named:
         if run.source_id == record.source_id:
             return run
-    return named[0] if len(named) == 1 else None
+    # The sole run with the key counts only when it names no agent: one whose
+    # slots name other records argues against the link (rule 5).
+    return named[0] if len(named) == 1 and not named[0].agents else None
 
 
 def _step_attributes(step: Step, tool: str) -> dict[str, Value]:
