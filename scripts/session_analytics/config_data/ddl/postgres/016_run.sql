@@ -68,8 +68,10 @@ CREATE TABLE IF NOT EXISTS run_expectation (
 --     run_ref is the run that carried it (whatever its target). Replaced
 --     wholesale by upsert_run, read back by load_run, unique per run.
 --   added:   ordinal is NULL (add_observation), run_ref is the target run
---     when the target is a stored run, else NULL. Never touched by
---     upsert_run, never part of load_run.
+--     when the target is a stored run, else NULL. That holds at insert
+--     time only: upsert_run sets run_ref on the rows added before the run
+--     was stored, once it is. Never otherwise touched by upsert_run,
+--     never part of load_run.
 -- A reader of one run's carried observations therefore asks for run_ref
 -- AND ordinal IS NOT NULL; a reader of a target asks by target columns.
 --

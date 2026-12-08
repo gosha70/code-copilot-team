@@ -57,6 +57,7 @@ from session_analytics.tests.support import (
     packaged_config,
 )
 from session_analytics.tests.test_adapter_pi import _rec, _write_project
+from session_analytics.tests.test_auto_build_source import write_ledger
 
 _CAPABILITY_FIELDS = [f.name for f in dataclasses.fields(Capabilities)]
 _BUILTIN_CLASSES = {
@@ -258,17 +259,25 @@ class TestBuiltinSourcesConform(TempCase):
             C.COPILOT_AIDER: FIXTURES / "aider",
             C.COPILOT_PI: pi_root,
         }
+        # The auto-build source yields runs, not sessions: a temp ledger.
+        ledger_root = self.tmp / "ledgers"
+        write_ledger(ledger_root)
+        self.run_roots = {C.SOURCE_AUTO_BUILD: ledger_root}
 
     def test_every_builtin_source_conforms(self) -> None:
         _register.register_all()
         builtins = set(ar.list_source_ids()) - set(ar.entry_point_ids(ar.KIND_SOURCE))
-        self.assertEqual(set(self.roots), builtins,
+        self.assertEqual(set(self.roots) | set(self.run_roots), builtins,
                          "every built-in source needs a fixture here")
         for source_id, root in sorted(self.roots.items()):
             with self.subTest(source=source_id):
                 summary = assert_source_conforms(get_source(source_id), root)
                 self.assertGreaterEqual(summary["agent_records"], 1)
                 self.assertGreater(summary["steps"], 0)
+        for source_id, root in sorted(self.run_roots.items()):
+            with self.subTest(source=source_id):
+                summary = assert_source_conforms(get_source(source_id), root)
+                self.assertGreaterEqual(summary["runs"], 1)
 
 
 _PLUGIN_MODULE = "oot_sa_plugin"

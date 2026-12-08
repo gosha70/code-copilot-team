@@ -20,6 +20,7 @@ from session_analytics import constants as C
 from session_analytics import expectations as E
 from session_analytics.adapters import claude_code
 from session_analytics.ingest.pipeline import ingest
+from session_analytics.relational import runs as run_store
 from session_analytics.relational.db import Database, apply_ddl
 
 from session_analytics.tests.support import CLAUDE_CODE_ROOT, RegistryResetTestCase
@@ -55,6 +56,9 @@ REAL_REPO = REAL_LEDGER_ROOT.parent
 
 SHA_1 = "sha256:" + "1" * 64
 SHA_2 = "sha256:" + "2" * 64
+
+#: Carried observations (a run's own) have an ordinal; added ones do not.
+CARRIED = "ordinal IS NOT NULL"
 
 
 def _spec_repo(feature: str, statements: dict[str, str]) -> tuple[Path, str]:
@@ -274,21 +278,22 @@ class TestIngestPass(LedgerFixture):
         self.assertEqual((stats.runs_seen, stats.runs_stored, stats.runs_skipped), (6, 6, 0))
         self.assertEqual(stats.expectations_stored, 12)     # 6 runs × 2 FRs
         self.assertEqual(stats.results_stored, 2)           # only the gated run
-        self.assertEqual(self.db.query_one(
-            f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION_RUN} WHERE evaluated_at IS NOT NULL")[0], 1)
+        self.assertEqual(
+            sum(1 for r in E.list_runs(self.db, limit=None) if r["evaluated_at"] is not None), 1)
         # 10 of 12 expectations are UNEVALUATED: no recoverable
         # consolidated result, which is not "no verifier ran".
         unevaluated = self.db.query_one(
-            f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION} e WHERE NOT EXISTS "
-            f"(SELECT 1 FROM {C.TBL_EXPECTATION_RESULT} r WHERE r.expectation_ref = e.id)")[0]
+            f"SELECT COUNT(*) FROM {C.TBL_RUN_EXPECTATION} e WHERE NOT EXISTS "
+            f"(SELECT 1 FROM {C.TBL_OBSERVATION} o WHERE o.run_ref = e.run_ref "
+            f"AND o.expectation_id = e.expectation_id AND o.{CARRIED})")[0]
         self.assertEqual(unevaluated, 10)
 
     def test_a_failed_run_has_no_evaluated_at(self) -> None:
         # verifier_gate is journalled only after an all-green gate.
         self.write_run("auto-build", "f", feature="f", attempt="a", gate=False)
         E.ingest_runs(self.db, self.root, project_dir=REPO)
-        self.assertIsNone(self.db.query_one(
-            f"SELECT evaluated_at FROM {C.TBL_EXPECTATION_RUN}")[0])
+        stored = run_store.load_run(self.db, (C.SOURCE_AUTO_BUILD, "f:a"))
+        self.assertIsNone(stored.attributes[C.AB_ATTR_EVALUATED_AT])
 
     def test_idempotence(self) -> None:
         self.write_run("auto-build", "f", feature="f", attempt="a")
@@ -298,8 +303,8 @@ class TestIngestPass(LedgerFixture):
         self.assertEqual((second.expectations_stored, second.results_stored,
                           second.sessions_recorded), (0, 0, 0))
         self.assertEqual(second.runs_stored, 1)
-        for table, expected in ((C.TBL_EXPECTATION_RUN, 1), (C.TBL_EXPECTATION, 2),
-                                (C.TBL_EXPECTATION_RESULT, 2), (C.TBL_EXPECTATION_SESSION, 1)):
+        for table, expected in ((C.TBL_RUN, 1), (C.TBL_RUN_EXPECTATION, 2),
+                                (C.TBL_OBSERVATION, 2), (C.TBL_RUN_AGENT, 1)):
             self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {table}")[0], expected, table)
 
     def test_an_attempt_collision_is_refused_not_merged(self) -> None:
@@ -308,7 +313,7 @@ class TestIngestPass(LedgerFixture):
         them apart, and the first run's results must survive."""
         self.write_run("auto-build", "f", feature="f", attempt="same")
         E.ingest_runs(self.db, self.root, project_dir=REPO)
-        before = self.db.query("SELECT id, run_fingerprint FROM " + C.TBL_EXPECTATION_RUN)
+        before = self.db.query(f"SELECT * FROM {C.TBL_RUN} ORDER BY id")
         # A different run: same feature, same attempt id, same contract,
         # different init event.
         self.write_run("auto-build-archive", "f-again", feature="f", attempt="same",
@@ -316,10 +321,10 @@ class TestIngestPass(LedgerFixture):
         stats = E.ingest_runs(self.db, self.root, project_dir=REPO)
         self.assertEqual(stats.runs_skipped, 1)
         self.assertTrue(any("different run_fingerprint" in s.reason for s in stats.skipped))
-        self.assertEqual(self.db.query("SELECT id, run_fingerprint FROM " + C.TBL_EXPECTATION_RUN),
+        self.assertEqual(self.db.query(f"SELECT * FROM {C.TBL_RUN} ORDER BY id"),
                          before, "the stored run must be untouched")
         self.assertEqual(self.db.query_one(
-            f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION_RESULT}")[0], 2)
+            f"SELECT COUNT(*) FROM {C.TBL_OBSERVATION}")[0], 2)
 
     def test_a_ledger_without_an_identity_is_skipped_with_a_reason(self) -> None:
         for name, payload in (
@@ -350,10 +355,11 @@ class TestIngestPass(LedgerFixture):
         stats = E.ingest_runs(self.db, self.root, project_dir=REPO)
         self.assertEqual((stats.sessions_recorded, stats.sessions_unresolved,
                           stats.sessions_resolved), (1, 1, 0))
-        row = self.db.query_one(
-            f"SELECT session_id, session_ref FROM {C.TBL_EXPECTATION_SESSION}")
+        row = self.db.query_one(f"SELECT record_key FROM {C.TBL_RUN_AGENT}")
         self.assertEqual(row[0], "not-yet-ingested")
-        self.assertIsNone(row[1], "an unmatched identity is recorded, not dropped")
+        (slot,) = E.list_runs(self.db)[0]["sessions"]
+        self.assertEqual(slot["session_id"], "not-yet-ingested")
+        self.assertIsNone(slot["session_ref"], "an unmatched identity is recorded, not dropped")
         # The transcript arrives later.
         session_ref = self.db.insert_returning_id(
             "INSERT INTO copilot_session (copilot, session_id, project_path, developer_id, "
@@ -363,28 +369,29 @@ class TestIngestPass(LedgerFixture):
         self.db.commit()
         second = E.ingest_runs(self.db, self.root, project_dir=REPO)
         self.assertEqual(second.sessions_resolved, 1)
+        (slot,) = E.list_runs(self.db)[0]["sessions"]
+        self.assertEqual(slot["session_ref"], session_ref)
         self.assertEqual(self.db.query_one(
-            f"SELECT session_ref FROM {C.TBL_EXPECTATION_SESSION}")[0], session_ref)
-        self.assertEqual(self.db.query_one(
-            f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION_SESSION}")[0], 1, "resolved, not duplicated")
+            f"SELECT COUNT(*) FROM {C.TBL_RUN_AGENT}")[0], 1, "resolved, not duplicated")
 
     def test_a_session_already_in_the_store_resolves_on_the_first_pass(self) -> None:
         self.write_run("auto-build", "f", feature="f", attempt="a")
         stats = E.ingest_runs(self.db, self.root, project_dir=REPO)
         self.assertEqual((stats.sessions_resolved, stats.sessions_unresolved), (1, 0))
-        self.assertIsNotNone(self.db.query_one(
-            f"SELECT session_ref FROM {C.TBL_EXPECTATION_SESSION}")[0])
+        (slot,) = E.list_runs(self.db)[0]["sessions"]
+        self.assertIsNotNone(slot["session_ref"])
 
     def test_statements_are_unavailable_when_the_base_commit_is_unreachable(self) -> None:
         self.write_run("auto-build", "f", feature="f", attempt="a", base="0" * 40)
         stats = E.ingest_runs(self.db, self.root, project_dir=REPO)
         self.assertEqual(stats.statements_recovered, 0)
         self.assertEqual(stats.statements_unavailable, 2)
-        rows = self.db.query(
-            f"SELECT statement, statement_source FROM {C.TBL_EXPECTATION}")
-        for statement, source in rows:
+        rows = self.db.query(f"SELECT statement FROM {C.TBL_RUN_EXPECTATION}")
+        self.assertEqual(len(rows), 2)
+        for (statement,) in rows:
             self.assertIsNone(statement, "current text must never be substituted")
-            self.assertEqual(source, C.STATEMENT_SOURCE_UNAVAILABLE)
+        for expectation in E.list_runs(self.db)[0]["expectations"]:
+            self.assertEqual(expectation["statement_source"], C.STATEMENT_SOURCE_UNAVAILABLE)
 
 
 @unittest.skipUnless(
@@ -408,26 +415,21 @@ class TestAgainstTheRealLedgers(RegistryResetTestCase):
             # commit has since been garbage-collected is legitimate.
             #
             # A statement is present exactly when it was hash-verified.
-            for statement, source in db.query(
-                f"SELECT statement, statement_source FROM {C.TBL_EXPECTATION}"
-            ):
-                self.assertIn(source, C.STATEMENT_SOURCES)
+            stored = E.list_runs(db, limit=None)
+            for run in stored:
+                for expectation in run["expectations"]:
+                    self.assertIn(expectation["statement_source"], C.STATEMENT_SOURCES)
+                    self.assertEqual(
+                        expectation["statement"] is not None,
+                        expectation["statement_source"] == C.STATEMENT_SOURCE_RECOVERED,
+                        "text and provenance must agree",
+                    )
+                # Every stored run carries a fingerprint, and a run with
+                # results is exactly a run that reached the landing gate.
+                self.assertTrue(run["run_fingerprint"])
+                has_results = any(e["results"] for e in run["expectations"])
                 self.assertEqual(
-                    statement is not None, source == C.STATEMENT_SOURCE_RECOVERED,
-                    "text and provenance must agree",
-                )
-            # Every stored run carries a fingerprint, and a run with
-            # results is exactly a run that reached the landing gate.
-            for fingerprint, evaluated_at, run_ref in db.query(
-                f"SELECT run_fingerprint, evaluated_at, id FROM {C.TBL_EXPECTATION_RUN}"
-            ):
-                self.assertTrue(fingerprint)
-                has_results = db.query_one(
-                    f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION} e "
-                    f"JOIN {C.TBL_EXPECTATION_RESULT} r ON r.expectation_ref = e.id "
-                    "WHERE e.run_ref = ?", (run_ref,))[0]
-                self.assertEqual(
-                    bool(has_results), evaluated_at is not None,
+                    has_results, run["evaluated_at"] is not None,
                     "verifier_gate is journalled only after an all-green gate",
                 )
             # And a skip, if any, always carries its reason.
@@ -526,7 +528,7 @@ class TestHarnessAttribution(LedgerFixture):
         row = self._row(self._aggregate(), "2.1.1")
         self.assertEqual(row["runs_with_expectations"], 3)
         self.assertEqual(
-            self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION_SESSION}")[0], 3,
+            self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_RUN_AGENT}")[0], 3,
             "three association rows exist",
         )
         self.assertEqual(row["sessions_with_expectations"], 1, "but only one distinct session")
@@ -541,10 +543,15 @@ class TestHarnessAttribution(LedgerFixture):
                        init_ts="2026-04-04T00:00:00Z")
         E.ingest_runs(self.db, self.root, project_dir=REPO)
         # Turn one stored result into an `unknown` the way a bound does.
+        first_id, attributes_json = self.db.query_one(
+            f"SELECT id, attributes_json FROM {C.TBL_OBSERVATION} "
+            f"WHERE {CARRIED} ORDER BY id LIMIT 1")
+        attributes = json.loads(attributes_json)
+        attributes[C.AB_OBS_ATTR_DETAIL] = "hit its 900s bound"
         self.db.execute(
-            f"UPDATE {C.TBL_EXPECTATION_RESULT} SET state = ?, green = 0, "
-            "detail = 'hit its 900s bound' WHERE id = (SELECT MIN(id) FROM "
-            f"{C.TBL_EXPECTATION_RESULT})", (C.EXPECTATION_UNKNOWN,))
+            f"UPDATE {C.TBL_OBSERVATION} SET state = ?, value_type = ?, value_bool = 0, "
+            "attributes_json = ? WHERE id = ?",
+            (C.EXPECTATION_UNKNOWN, C.OBS_VALUE_BOOL, json.dumps(attributes), first_id))
         self.db.commit()
         row = self._row(self._aggregate(), "2.1.1")
         self.assertEqual(row["runs_with_expectations"], 2)
@@ -629,17 +636,17 @@ class TestResultFreshness(LedgerFixture):
         self._write_results(ledger, 3)
         E.ingest_runs(self.db, self.root, project_dir=REPO)
         self.assertEqual(self.db.query_one(
-            f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION_RESULT}")[0], 3)
+            f"SELECT COUNT(*) FROM {C.TBL_OBSERVATION}")[0], 3)
 
         self._write_results(ledger, 1)
         E.ingest_runs(self.db, self.root, project_dir=REPO)
         states = [r[0] for r in self.db.query(
-            f"SELECT state FROM {C.TBL_EXPECTATION_RESULT} ORDER BY verifier_ordinal")]
+            f"SELECT state FROM {C.TBL_OBSERVATION} WHERE {CARRIED} ORDER BY ordinal")]
         self.assertEqual(states, [C.EXPECTATION_MET], "the surplus rows must be gone")
         self.assertEqual(E.roll_up(states), C.EXPECTATION_MET,
                          "a stale not_met would report a met requirement as failed")
-        self.assertEqual(self.db.query_one(
-            f"SELECT verifier_count FROM {C.TBL_EXPECTATION}")[0], len(states),
+        self.assertEqual(
+            E.list_runs(self.db)[0]["expectations"][0]["verifier_count"], len(states),
             "verifier_count must agree with the rows that exist")
 
 
@@ -660,8 +667,8 @@ class TestStatementDurability(LedgerFixture):
         return repo
 
     def _stored(self):
-        return self.db.query_one(
-            f"SELECT statement, statement_source FROM {C.TBL_EXPECTATION}")
+        (expectation,) = E.list_runs(self.db)[0]["expectations"]
+        return expectation["statement"], expectation["statement_source"]
 
     def test_a_later_unavailable_recovery_never_erases_a_recovered_statement(self) -> None:
         """The LEDGER is unchanged — only recovery fails. That is what a
@@ -710,8 +717,7 @@ class TestRescanCost(LedgerFixture):
 
         first = E.ingest_runs(self.db, self.root, project_dir=repo)
         self.assertEqual(first.statements_recovered, 1)
-        stored = self.db.query_one(
-            f"SELECT statement, statement_source FROM {C.TBL_EXPECTATION}")
+        stored = self.db.query_one(f"SELECT statement FROM {C.TBL_RUN_EXPECTATION}")
 
         calls = []
         real = E.recover_statements
@@ -721,8 +727,8 @@ class TestRescanCost(LedgerFixture):
         finally:
             E.recover_statements = real
         self.assertEqual(calls, [], "a fully recovered run must not re-shell out")
-        self.assertEqual(self.db.query_one(
-            f"SELECT statement, statement_source FROM {C.TBL_EXPECTATION}"), stored)
+        self.assertEqual(
+            self.db.query_one(f"SELECT statement FROM {C.TBL_RUN_EXPECTATION}"), stored)
         self.assertEqual(second.statements_recovered, 1, "still counted as held")
         self.assertEqual(second.statements_unavailable, 0)
 

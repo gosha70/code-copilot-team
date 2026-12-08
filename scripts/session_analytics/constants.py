@@ -449,10 +449,37 @@ LABEL_SOURCE_HUMAN = "human"
 # What an unattended auto-build run was required to achieve, and how it
 # came out. Every name here crosses the ledger reader, the store and the
 # API, so it lives in one place.
-TBL_EXPECTATION_RUN = "expectation_run"
-TBL_EXPECTATION = "expectation"
-TBL_EXPECTATION_RESULT = "expectation_result"
-TBL_EXPECTATION_SESSION = "expectation_session"
+#
+# Stored as Runs (#583, FR-18): `run` / `run_expectation` / `observation` /
+# `run_agent` hold what the four `expectation_*` tables held, and the names
+# below are how the auto-build source maps a ledger onto them (plan D19).
+RUN_WORKFLOW_AUTO_BUILD = "auto-build"
+SUBJECT_TASK = "task"
+EXPECTATION_SOURCE_SPEC = "spec"
+#: A verifier result is an observation named `verifier.<kind>`.
+OBS_VERIFIER_PREFIX = "verifier."
+#: Attributes of an auto-build Run.
+AB_ATTR_FEATURE_ID = "feature_id"
+AB_ATTR_ATTEMPT_ID = "attempt_id"
+AB_ATTR_STATUS = "status"
+AB_ATTR_RUN_FINGERPRINT = "run_fingerprint"
+AB_ATTR_CONTRACT_FINGERPRINT = "contract_fingerprint"
+AB_ATTR_BRANCH_BASE_REF = "branch_base_ref"
+AB_ATTR_LEDGER_PATH = "ledger_path"
+AB_ATTR_LEDGER_ROOT = "ledger_root"
+AB_ATTR_EVALUATED_AT = "evaluated_at"
+#: Attributes of a verifier-result observation.
+AB_OBS_ATTR_ORDINAL = "ordinal"
+AB_OBS_ATTR_VERIFIER = "verifier"
+AB_OBS_ATTR_WAIVED = "waived"
+AB_OBS_ATTR_DETAIL = "detail"
+AB_OBS_ATTR_EVIDENCE = "evidence"
+#: The artifact kind of a verifier's log.
+ARTIFACT_KIND_LOG = "log"
+#: The `RecordRef.metadata` key carrying the ledger's subdirectory.
+REF_META_LEDGER_ROOT = "ledger_root"
+#: Longest log path kept from a ledger.
+EXPECTATION_LOG_PATH_MAX_CHARS = 1000
 
 #: The three-state normalization of a verifier outcome. `unknown` is
 #: "the outcome establishes neither answer" — a waived entry, a bound

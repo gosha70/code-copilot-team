@@ -44,6 +44,14 @@ def _register_everything() -> None:
     from .adapters import pi as pi_adapter
     pi_adapter.register()
 
+    # The auto-build ledgers as Runs (#583). `ingest` skips this source
+    # (DEDICATED_RUN_SOURCES): `session-analytics expectations` drives it
+    # with the ledger root.
+    from . import constants as C
+    from .registry import register_source
+    from .sources.auto_build import AutoBuildLedgerSource
+    register_source(C.SOURCE_AUTO_BUILD, AutoBuildLedgerSource)
+
     # Judges (M3): ollama (local-only default) + claude-code (cloud opt-in).
     from .judge import _register as judge_register
     judge_register.register_all_judges()

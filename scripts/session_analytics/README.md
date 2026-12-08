@@ -660,12 +660,22 @@ and with an unchanged spec they share a contract digest too. A
 contract digest tells them apart; a key match with a different
 fingerprint is **reported and skipped**, never upserted over.
 
-**Sessions associate separately**, in `expectation_session`, keyed by
-the identity the ledger recorded (`run_ref, copilot, session_id`) with a
-**nullable** `session_ref`. A session the store does not hold yet is
-recorded with NULL and resolved by a later pass, so a transcript
-ingested after the first scan is not lost — and coverage can tell
-"recorded but not ingested" from "no session recorded".
+**Sessions associate through the run's agent slots** (`run_agent`), one
+per session id the ledger recorded, keyed by the identity the ledger
+gave (`copilot`, `session_id`) and with the phase in the slot's role
+(`phase-<n>`). `session_ref` is not stored: it is resolved against the
+stored sessions each time the run is read, so a transcript ingested
+after the first scan is not lost — and coverage can tell "recorded but
+not ingested" from "no session recorded".
+
+**Stored as runs (#583).** `session-analytics expectations` reads the
+ledgers through the auto-build `RecordSource` and stores each as a `Run`
+(`run_key` `<feature_id>:<attempt_id>`): the requirements are the run's
+expectations, each verifier result an observation named
+`verifier.<kind>`, and the ledger's status, fingerprints and gate time
+its attributes. A waived result is carried as the `waived` state and
+`expectations.list_runs()` still reports it as `unknown` beside
+`waived: true`.
 
 **Read surfaces — one durable, one enrichment:**
 
@@ -677,10 +687,11 @@ ingested after the first scan is not lost — and coverage can tell
   post-pruning fallback: that route finds a run by scanning ledger
   directories, so it is unreachable once the directory is gone.
 
-**Schema 11 adds four tables and refuses nothing.** All of them land in
-place through the create-if-absent DDL, so an existing store keeps
-working and needs no recreate — which matters, because a recreate
-permanently drops any session whose transcript has since been pruned.
+**Schema 11 added four tables, and schema 15 replaces them.** The
+`expectation_run`, `expectation`, `expectation_result` and
+`expectation_session` tables are no longer created; a store that has
+them keeps them unread, and `session-analytics expectations` stores the
+runs again in the run tables.
 
 **Coverage is small and accrues forward.** As measured on 2026-09-25,
 only 3 of 85 spec bundles carried a `verification.yaml`, and only a run

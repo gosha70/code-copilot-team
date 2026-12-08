@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import logging
@@ -37,8 +38,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from agentic_records.model import AgentSlot, Expectation, ExpectationState, Observation, Run
+
 from . import constants as C
-from .relational.db import now_iso
+from .relational import runs
 
 _log = logging.getLogger(__name__)
 
@@ -111,7 +114,7 @@ def contract_fingerprint(contract: dict[str, Any]) -> str:
     pairs: what this run was required to satisfy."""
     pairs = [
         f"{v.get('fr')}\t{v.get('statement_sha')}"
-        for v in _verifier_set(contract)
+        for v in verifier_set(contract)
     ]
     return _digest("\n".join(sorted(pairs)))
 
@@ -148,7 +151,7 @@ def run_fingerprint(run: "LedgerRun") -> Optional[str]:
     return _digest("\u0000".join(parts))
 
 
-def _verifier_set(contract: dict[str, Any]) -> list[dict[str, Any]]:
+def verifier_set(contract: dict[str, Any]) -> list[dict[str, Any]]:
     entries = ((contract.get("verifiers") or {}).get("set"))
     return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
@@ -167,10 +170,10 @@ def read_ledger(ledger: Path, ledger_root: str) -> tuple[Optional[LedgerRun], Op
         return None, SkipReason(str(ledger), "no attempt_id")
 
     contract = ((state.get("preflight") or {}).get("contract")) or {}
-    if not _verifier_set(contract):
+    if not verifier_set(contract):
         frozen = _read_json(ledger / C.LEDGER_FROZEN_CONTRACT_FILE)
         contract = frozen if isinstance(frozen, dict) else {}
-    if not _verifier_set(contract):
+    if not verifier_set(contract):
         # A refused admission never created a ledger, so this is a run
         # that was never admitted against a contract: nothing to store.
         return None, SkipReason(str(ledger), "no frozen contract")
@@ -439,7 +442,7 @@ def results_for(run: LedgerRun, fr: str) -> list[ResultRow]:
                 ),
                 detail=_cap(detail, C.EXPECTATION_DETAIL_MAX_CHARS),
                 evidence=_cap(raw.get("evidence"), C.EXPECTATION_EVIDENCE_MAX_CHARS),
-                log_path=_cap(raw.get("log"), 1000),
+                log_path=_cap(raw.get("log"), C.EXPECTATION_LOG_PATH_MAX_CHARS),
             )
         )
     return rows
@@ -478,252 +481,156 @@ class IngestStats:
 
 
 def ingest_runs(db, ledger_root: Path, *, project_dir: Optional[Path] = None) -> IngestStats:
-    """Store every storable run under ``ledger_root``'s two subdirs.
+    """Store every storable run under ``ledger_root``'s two subdirs, read
+    through the auto-build ledger source (#583) into the run tables.
 
-    Idempotent on the natural keys. Three things it refuses to do:
-    store a run whose identity it cannot establish (no `attempt_id`, no
-    frozen contract, no `init` event); overwrite a stored run whose
-    `run_fingerprint` differs from the one on disk (an `attempt_id`
-    collision — reported, never merged); and invent a session link for
-    a transcript the store does not hold (the row is written with a
-    NULL `session_ref`, which a later pass resolves).
+    Idempotent on the run key. Three things it refuses to do: store a run
+    whose identity it cannot establish (no `attempt_id`, no frozen
+    contract, no `init` event — the source raises ``LedgerSkipped``);
+    overwrite a stored run whose `run_fingerprint` differs from the one on
+    disk (an `attempt_id` collision — reported, never merged); and invent a
+    session link for a transcript the store does not hold (the slot is
+    stored regardless, and `list_runs` resolves it against the sessions
+    stored by then).
     """
+    from .sources.auto_build import AutoBuildLedgerSource, LedgerSkipped
+
     stats = IngestStats()
     project = project_dir or ledger_root.parent
-    for sub in C.AUTO_BUILD_SUBDIRS:
-        base = ledger_root / sub
-        if not base.is_dir():
+    source = AutoBuildLedgerSource()
+    for ref in source.discover(ledger_root):
+        stats.runs_seen += 1
+        try:
+            (run,) = source.load(ref)
+        except LedgerSkipped as skipped:
+            stats.runs_skipped += 1
+            stats.skipped.append(SkipReason(skipped.path, skipped.reason))
             continue
-        for ledger in sorted(p for p in base.iterdir() if p.is_dir()):
-            stats.runs_seen += 1
-            run, skip = read_ledger(ledger, sub)
-            if run is None:
-                stats.runs_skipped += 1
-                stats.skipped.append(skip)
-                continue
-            fingerprint = run_fingerprint(run)
-            if fingerprint is None:
-                stats.runs_skipped += 1
-                stats.skipped.append(
-                    SkipReason(str(ledger), f"no readable {C.LEDGER_EVENT_INIT} event")
-                )
-                continue
-            if not _store_run(db, run, fingerprint, project, stats):
-                stats.runs_skipped += 1
-                continue
-            stats.runs_stored += 1
+        if not _store_run(db, run, project, stats):
+            stats.runs_skipped += 1
+            continue
+        stats.runs_stored += 1
     db.commit()
     return stats
 
 
-def _store_run(db, run: LedgerRun, fingerprint: str, project: Path, stats: IngestStats) -> bool:
+def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
+    ledger_path = str(run.attributes[C.AB_ATTR_LEDGER_PATH])
     existing = db.query_one(
-        f"SELECT id, run_fingerprint FROM {C.TBL_EXPECTATION_RUN} "
-        "WHERE feature_id = ? AND attempt_id = ?",
-        (run.feature_id, run.attempt_id),
+        f"SELECT id, attributes_json, ingested_at FROM {C.TBL_RUN} "
+        "WHERE source_id = ? AND run_key = ?",
+        (run.source_id, run.run_key),
     )
-    if existing is not None and existing[1] != fingerprint:
-        # Two different runs answering to one attempt_id. Storing the
-        # second over the first would destroy its results silently.
-        stats.skipped.append(
-            SkipReason(
-                str(run.ledger_path),
-                f"attempt_id {run.attempt_id!r} already stored for {run.feature_id!r} "
-                "with a different run_fingerprint; refusing to overwrite",
+    stored_expectations: dict[str, Optional[str]] = {}
+    stored_results: dict[str, int] = {}
+    stored_sessions: set[str] = set()
+    first_ingested_at: Optional[str] = None
+    if existing is not None:
+        run_id, first_ingested_at = int(existing[0]), existing[2]
+        stored_fingerprint = json.loads(existing[1]).get(C.AB_ATTR_RUN_FINGERPRINT)
+        if stored_fingerprint != run.attributes[C.AB_ATTR_RUN_FINGERPRINT]:
+            # Two different runs answering to one attempt_id. Storing the
+            # second over the first would destroy its results silently.
+            stats.skipped.append(
+                SkipReason(
+                    ledger_path,
+                    f"attempt_id {run.attributes[C.AB_ATTR_ATTEMPT_ID]!r} already stored for "
+                    f"{run.attributes[C.AB_ATTR_FEATURE_ID]!r} with a different "
+                    "run_fingerprint; refusing to overwrite",
+                )
             )
-        )
-        return False
-
-    now = now_iso()
-    contract_fp = contract_fingerprint(run.contract)
-    if existing is None:
-        run_ref = db.insert_returning_id(
-            f"""
-            INSERT INTO {C.TBL_EXPECTATION_RUN}
-                (feature_id, attempt_id, run_fingerprint, contract_fingerprint,
-                 branch_base_ref, ledger_path, ledger_root, status, outcome,
-                 evaluated_at, ingested_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            RETURNING id
-            """,
-            (run.feature_id, run.attempt_id, fingerprint, contract_fp,
-             run.branch_base_ref, str(run.ledger_path), run.ledger_root,
-             run.status, run.outcome, run.evaluated_at, now),
-        )
-    else:
-        run_ref = int(existing[0])
-        # The ledger is the source of truth for a run that is still
-        # moving: status, outcome and the gate time may have advanced.
-        db.execute(
-            f"UPDATE {C.TBL_EXPECTATION_RUN} SET status = ?, outcome = ?, "
-            "evaluated_at = ?, ledger_path = ?, ledger_root = ? WHERE id = ?",
-            (run.status, run.outcome, run.evaluated_at, str(run.ledger_path),
-             run.ledger_root, run_ref),
-        )
+            return False
+        stored_expectations = dict(db.query(
+            f"SELECT expectation_id, statement FROM {C.TBL_RUN_EXPECTATION} WHERE run_ref = ?",
+            (run_id,),
+        ))
+        stored_results = {
+            eid: int(n) for eid, n in db.query(
+                f"SELECT expectation_id, COUNT(*) FROM {C.TBL_OBSERVATION} "
+                "WHERE run_ref = ? AND ordinal IS NOT NULL GROUP BY expectation_id", (run_id,)
+            )
+        }
+        stored_sessions = {
+            rkey for (rkey,) in db.query(
+                f"SELECT record_key FROM {C.TBL_RUN_AGENT} WHERE run_ref = ?", (run_id,)
+            )
+        }
 
     # Recovery shells out to `git show` plus the parser, so a rescan of
     # a large archive would pay that per run every pass. A run whose
     # statements are ALL already recovered can never gain from another
     # attempt — they are never demoted — so it is skipped.
-    if _all_statements_recovered(db, run_ref, len(_verifier_set(run.contract))):
-        statements: dict[str, str] = {}
-        already_recovered = True
-    else:
-        statements = recover_statements(project, run.feature_id, run.branch_base_ref)
-        already_recovered = False
-    for verifier in _verifier_set(run.contract):
-        fr = verifier.get("fr")
-        frozen_sha = verifier.get("statement_sha")
-        if not isinstance(fr, str) or not isinstance(frozen_sha, str):
-            continue
-        text, source = accept_statement(fr, statements.get(fr), frozen_sha)
+    expected = len(run.expectations)
+    already_recovered = expected > 0 and sum(
+        1 for text in stored_expectations.values() if text is not None
+    ) == expected
+    statements: dict[str, str] = {}
+    if not already_recovered:
+        statements = recover_statements(
+            project, run.attributes[C.AB_ATTR_FEATURE_ID],
+            run.attributes[C.AB_ATTR_BRANCH_BASE_REF],
+        )
+    filled: list[Expectation] = []
+    for expectation in run.expectations:
+        text, source = accept_statement(
+            expectation.id, statements.get(expectation.id), expectation.statement_digest
+        )
         if already_recovered:
             # Nothing was re-read; the stored text stands and is counted
-            # as held, which the preserve branch below would do anyway.
-            source = C.STATEMENT_SOURCE_UNAVAILABLE
+            # as held, which the preserve branch below does anyway.
+            text, source = None, C.STATEMENT_SOURCE_UNAVAILABLE
         if source == C.STATEMENT_SOURCE_RECOVERED:
             stats.statements_recovered += 1
         else:
             stats.statements_unavailable += 1
-        row = db.query_one(
-            f"SELECT id, statement, statement_source FROM {C.TBL_EXPECTATION} "
-            "WHERE run_ref = ? AND fr = ?", (run_ref, fr)
+        held = stored_expectations.get(expectation.id)
+        # A RECOVERED statement is never demoted to unavailable. The
+        # base commit can be garbage-collected, the pass can be run
+        # with the wrong --project-dir, or the parser can go missing;
+        # any of those makes a later recovery fail, and overwriting
+        # with NULL would erase the durable record this store exists
+        # to keep. Only unavailable -> recovered, or one verified
+        # recovery replaced by another.
+        if source == C.STATEMENT_SOURCE_UNAVAILABLE and held is not None:
+            text = held
+            stats.statements_unavailable -= 1
+            stats.statements_recovered += 1
+        filled.append(dataclasses.replace(expectation, statement=text))
+    run = dataclasses.replace(run, expectations=tuple(filled))
+
+    new_results: dict[str, int] = {}
+    for obs in run.observations:
+        new_results[obs.expectation_id] = new_results.get(obs.expectation_id, 0) + 1
+    stats.expectations_stored += sum(1 for e in run.expectations if e.id not in stored_expectations)
+    # Results are keyed by position: only those beyond what was stored
+    # are new.
+    stats.results_stored += sum(
+        max(0, count - stored_results.get(eid, 0)) for eid, count in new_results.items()
+    )
+
+    run_id = runs.upsert_run(db, run)
+    if first_ingested_at is not None:
+        # The first ingest time stands: it orders a run that was never
+        # evaluated, and a rescan must not move it.
+        db.execute(
+            f"UPDATE {C.TBL_RUN} SET ingested_at = ? WHERE id = ?", (first_ingested_at, run_id)
         )
-        rows = results_for(run, fr)
-        if row is None:
-            exp_ref = db.insert_returning_id(
-                f"""
-                INSERT INTO {C.TBL_EXPECTATION}
-                    (run_ref, fr, statement_sha, statement, statement_source, verifier_count)
-                VALUES (?, ?, ?, ?, ?, ?) RETURNING id
-                """,
-                (run_ref, fr, frozen_sha, text, source, len(rows)),
-            )
-            stats.expectations_stored += 1
-        else:
-            exp_ref = int(row[0])
-            # A RECOVERED statement is never demoted to unavailable. The
-            # base commit can be garbage-collected, the pass can be run
-            # with the wrong --project-dir, or the parser can go missing;
-            # any of those makes a later recovery fail, and overwriting
-            # with NULL would erase the durable record this table exists
-            # to keep. Only unavailable → recovered, or one verified
-            # recovery replaced by another.
-            if source == C.STATEMENT_SOURCE_UNAVAILABLE and \
-                    row[2] == C.STATEMENT_SOURCE_RECOVERED:
-                text, source = row[1], C.STATEMENT_SOURCE_RECOVERED
-                stats.statements_unavailable -= 1
-                stats.statements_recovered += 1
-            db.execute(
-                f"UPDATE {C.TBL_EXPECTATION} SET statement = ?, statement_source = ?, "
-                "verifier_count = ? WHERE id = ?",
-                (text, source, len(rows), exp_ref),
-            )
-        stats.results_stored += _store_results(db, exp_ref, rows, now)
-    stats.sessions_recorded += _store_sessions(db, run_ref, run, now, stats)
+    for slot in run.agents:
+        resolved = _session_ref(db, slot) is not None
+        stats.sessions_resolved += resolved
+        stats.sessions_unresolved += not resolved
+        stats.sessions_recorded += slot.record.key not in stored_sessions
     return True
 
 
-def _all_statements_recovered(db, run_ref: int, expected: int) -> bool:
-    """True when this run already holds a recovered statement for every
-    requirement its contract names — the common case on a rescan."""
-    if expected <= 0:
-        return False
-    stored = db.query_one(
-        f"SELECT COUNT(*) FROM {C.TBL_EXPECTATION} WHERE run_ref = ? AND statement_source = ?",
-        (run_ref, C.STATEMENT_SOURCE_RECOVERED),
+def _session_ref(db, slot: AgentSlot) -> Optional[int]:
+    """The stored session a slot's record is, or None when the store does
+    not hold that transcript (yet)."""
+    match = db.query_one(
+        "SELECT id FROM copilot_session WHERE copilot = ? AND session_id = ?",
+        (slot.record.source_id, slot.record.key),
     )
-    return bool(stored) and int(stored[0]) == expected
-
-
-def _store_results(db, exp_ref: int, rows: list[ResultRow], now: str) -> int:
-    """Upsert this expectation's verifier outcomes, and REMOVE any row
-    beyond the current count.
-
-    Results are keyed by position, so a later pass that sees fewer
-    verifiers would otherwise leave the surplus behind — and `roll_up`
-    reads every stored row, so one stale `not_met` turns a requirement
-    that is now met into a failure. Deleting the tail keeps the stored
-    outcomes equal to the ledger's, which is the only thing they are
-    allowed to be.
-    """
-    db.execute(
-        f"DELETE FROM {C.TBL_EXPECTATION_RESULT} "
-        "WHERE expectation_ref = ? AND verifier_ordinal >= ?",
-        (exp_ref, len(rows)),
-    )
-    stored = 0
-    for ordinal, row in enumerate(rows):
-        present = db.query_one(
-            f"SELECT id FROM {C.TBL_EXPECTATION_RESULT} "
-            "WHERE expectation_ref = ? AND verifier_ordinal = ?",
-            (exp_ref, ordinal),
-        )
-        values = (row.kind, row.verifier, row.green, row.waived, row.state,
-                  row.detail, row.evidence, row.log_path)
-        if present is None:
-            db.execute(
-                f"""
-                INSERT INTO {C.TBL_EXPECTATION_RESULT}
-                    (expectation_ref, verifier_ordinal, kind, verifier, green, waived,
-                     state, detail, evidence, log_path, ingested_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (exp_ref, ordinal) + values + (now,),
-            )
-            stored += 1
-        else:
-            db.execute(
-                f"UPDATE {C.TBL_EXPECTATION_RESULT} SET kind = ?, verifier = ?, green = ?, "
-                "waived = ?, state = ?, detail = ?, evidence = ?, log_path = ? WHERE id = ?",
-                values + (int(present[0]),),
-            )
-    return stored
-
-
-def _store_sessions(db, run_ref: int, run: LedgerRun, now: str, stats: IngestStats) -> int:
-    """One row per session id the ledger recorded, keyed by the
-    DISCOVERED identity. `session_ref` is resolved when the store holds
-    that transcript and left NULL when it does not — a later pass
-    resolves it, and coverage can tell "recorded but not ingested" from
-    "no session recorded"."""
-    recorded = 0
-    for session_id, phase_num in run.sessions:
-        match = db.query_one(
-            "SELECT id FROM copilot_session WHERE copilot = ? AND session_id = ?",
-            (C.COPILOT_CLAUDE_CODE, session_id),
-        )
-        session_ref = int(match[0]) if match else None
-        if session_ref is None:
-            stats.sessions_unresolved += 1
-        else:
-            stats.sessions_resolved += 1
-        present = db.query_one(
-            f"SELECT id, session_ref FROM {C.TBL_EXPECTATION_SESSION} "
-            "WHERE run_ref = ? AND copilot = ? AND session_id = ?",
-            (run_ref, C.COPILOT_CLAUDE_CODE, session_id),
-        )
-        if present is None:
-            db.execute(
-                f"""
-                INSERT INTO {C.TBL_EXPECTATION_SESSION}
-                    (run_ref, copilot, session_id, session_ref, phase_num, ingested_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (run_ref, C.COPILOT_CLAUDE_CODE, session_id, session_ref, phase_num, now),
-            )
-            recorded += 1
-        elif present[1] is None and session_ref is not None:
-            # The transcript was ingested after the first scan: resolve
-            # it now rather than leaving the association half-made.
-            db.execute(
-                f"UPDATE {C.TBL_EXPECTATION_SESSION} SET session_ref = ? WHERE id = ?",
-                (session_ref, int(present[0])),
-            )
-    return recorded
-
-
-
+    return None if match is None else int(match[0])
 
 
 # ── reading ────────────────────────────────────────────────────────────
@@ -740,69 +647,96 @@ def list_runs(
     separately and are in neither side of `rate`, which is exactly
     `met / evaluated` and None when nothing was evaluated (never 0.0).
 
-    ``limit=None`` returns EVERY stored run, with no SQL ``LIMIT``. An
-    aggregate defined over all runs must ask for all of them: a cap
-    there would drop later runs out of the row totals AND out of the
-    exclusion counters, so the omission would not even show up as
-    missing coverage. The HTTP and MCP surfaces keep an explicit,
-    bounded limit — they page for a reader, not for a total.
+    ``limit=None`` returns EVERY stored run, with no cap. An aggregate
+    defined over all runs must ask for all of them: a cap there would
+    drop later runs out of the row totals AND out of the exclusion
+    counters, so the omission would not even show up as missing
+    coverage. The HTTP and MCP surfaces keep an explicit, bounded limit
+    — they page for a reader, not for a total.
+
+    Most recently evaluated first (a run that was never evaluated by
+    when it was ingested), the newest stored first among equals. The
+    order is applied here because `evaluated_at` is an attribute of the
+    stored run, not a column.
     """
-    where, params = [], []
-    if feature_id:
-        where.append("feature_id = ?")
-        params.append(feature_id)
-    if attempt_id:
-        where.append("attempt_id = ?")
-        params.append(attempt_id)
-    clause = (" WHERE " + " AND ".join(where)) if where else ""
-    limit_sql = ""
+    candidates = []
+    for run_id, attributes_json, ingested_at in db.query(
+        f"SELECT id, attributes_json, ingested_at FROM {C.TBL_RUN} WHERE source_id = ?",
+        (C.SOURCE_AUTO_BUILD,),
+    ):
+        attributes = json.loads(attributes_json)
+        if feature_id and attributes.get(C.AB_ATTR_FEATURE_ID) != feature_id:
+            continue
+        if attempt_id and attributes.get(C.AB_ATTR_ATTEMPT_ID) != attempt_id:
+            continue
+        candidates.append((
+            attributes.get(C.AB_ATTR_EVALUATED_AT) or ingested_at or "", int(run_id),
+            ingested_at,
+        ))
+    candidates.sort(reverse=True)
     if limit is not None:
-        limit_sql = " LIMIT ?"
-        params.append(int(limit))
-    rows = db.query(
-        f"SELECT id, feature_id, attempt_id, run_fingerprint, contract_fingerprint, "
-        f"branch_base_ref, ledger_path, ledger_root, status, outcome, evaluated_at, "
-        f"ingested_at FROM {C.TBL_EXPECTATION_RUN}{clause} "
-        f"ORDER BY COALESCE(evaluated_at, ingested_at) DESC, id DESC{limit_sql}",
-        tuple(params),
-    )
+        candidates = candidates[: int(limit)]
     out: list[dict[str, Any]] = []
-    for r in rows:
-        run_ref = int(r[0])
-        expectations = _expectations_for_run(db, run_ref)
+    for _, run_id, ingested_at in candidates:
+        run = runs.load_run(db, run_id)
+        expectations = _expectations_for_run(run)
         out.append({
-            "feature_id": r[1], "attempt_id": r[2],
-            "run_fingerprint": r[3], "contract_fingerprint": r[4],
-            "branch_base_ref": r[5], "ledger_path": r[6], "ledger_root": r[7],
-            "status": r[8], "outcome": r[9],
-            "evaluated_at": r[10], "ingested_at": r[11],
+            "feature_id": run.attributes[C.AB_ATTR_FEATURE_ID],
+            "attempt_id": run.attributes[C.AB_ATTR_ATTEMPT_ID],
+            "run_fingerprint": run.attributes[C.AB_ATTR_RUN_FINGERPRINT],
+            "contract_fingerprint": run.attributes[C.AB_ATTR_CONTRACT_FINGERPRINT],
+            "branch_base_ref": run.attributes[C.AB_ATTR_BRANCH_BASE_REF],
+            "ledger_path": run.attributes[C.AB_ATTR_LEDGER_PATH],
+            "ledger_root": run.attributes[C.AB_ATTR_LEDGER_ROOT],
+            "status": run.attributes[C.AB_ATTR_STATUS],
+            "outcome": run.outcome,
+            "evaluated_at": run.attributes[C.AB_ATTR_EVALUATED_AT],
+            "ingested_at": ingested_at,
             "expectations": expectations,
-            "sessions": _sessions_for_run(db, run_ref),
+            "sessions": _sessions_for_run(db, run),
             **summarize(expectations),
         })
     return out
 
 
-def _expectations_for_run(db, run_ref: int) -> list[dict[str, Any]]:
+def _result_of(obs: Observation) -> dict[str, Any]:
+    """One verifier result as `list_runs` has always shown it. The
+    waived state reads back as `unknown` beside `waived: true` — what the
+    value was before runs carried it (plan D37)."""
+    state = obs.state.value
+    return {
+        "kind": obs.name[len(C.OBS_VERIFIER_PREFIX):],
+        "verifier": obs.attributes[C.AB_OBS_ATTR_VERIFIER],
+        "green": obs.value,
+        "waived": obs.attributes[C.AB_OBS_ATTR_WAIVED],
+        "state": C.EXPECTATION_UNKNOWN if obs.state is ExpectationState.WAIVED else state,
+        "detail": obs.attributes[C.AB_OBS_ATTR_DETAIL],
+        "evidence": obs.attributes[C.AB_OBS_ATTR_EVIDENCE],
+        "log_path": None if obs.evidence is None else obs.evidence.path,
+    }
+
+
+def _expectations_for_run(run: Run) -> list[dict[str, Any]]:
+    verifier_results: dict[str, list[Observation]] = {}
+    for obs in run.observations:
+        if obs.expectation_id is not None and obs.name.startswith(C.OBS_VERIFIER_PREFIX):
+            verifier_results.setdefault(obs.expectation_id, []).append(obs)
     out: list[dict[str, Any]] = []
-    for e in db.query(
-        f"SELECT id, fr, statement_sha, statement, statement_source, verifier_count "
-        f"FROM {C.TBL_EXPECTATION} WHERE run_ref = ? ORDER BY fr", (run_ref,)
-    ):
+    for expectation in sorted(run.expectations, key=lambda e: e.id):
         results = [
-            {"kind": r[0], "verifier": r[1],
-             "green": None if r[2] is None else bool(r[2]),
-             "waived": None if r[3] is None else bool(r[3]),
-             "state": r[4], "detail": r[5], "evidence": r[6], "log_path": r[7]}
-            for r in db.query(
-                f"SELECT kind, verifier, green, waived, state, detail, evidence, log_path "
-                f"FROM {C.TBL_EXPECTATION_RESULT} WHERE expectation_ref = ? "
-                "ORDER BY verifier_ordinal", (int(e[0]),)
+            _result_of(obs) for obs in sorted(
+                verifier_results.get(expectation.id, []),
+                key=lambda o: o.attributes[C.AB_OBS_ATTR_ORDINAL],
             )
         ]
         out.append({
-            "fr": e[1], "statement_sha": e[2], "statement": e[3],
-            "statement_source": e[4], "verifier_count": int(e[5] or 0),
+            "fr": expectation.id, "statement_sha": expectation.statement_digest,
+            "statement": expectation.statement,
+            "statement_source": (
+                C.STATEMENT_SOURCE_UNAVAILABLE if expectation.statement is None
+                else C.STATEMENT_SOURCE_RECOVERED
+            ),
+            "verifier_count": len(results),
             # None = UNEVALUATED: no recoverable consolidated result.
             "state": roll_up([r["state"] for r in results]),
             "results": results,
@@ -810,17 +744,20 @@ def _expectations_for_run(db, run_ref: int) -> list[dict[str, Any]]:
     return out
 
 
-def _sessions_for_run(db, run_ref: int) -> list[dict[str, Any]]:
-    return [
-        {"copilot": r[0], "session_id": r[1],
-         "session_ref": None if r[2] is None else int(r[2]),
-         "phase_num": None if r[3] is None else int(r[3])}
-        for r in db.query(
-            f"SELECT copilot, session_id, session_ref, phase_num "
-            f"FROM {C.TBL_EXPECTATION_SESSION} WHERE run_ref = ? ORDER BY phase_num, session_id",
-            (run_ref,),
-        )
-    ]
+def _sessions_for_run(db, run: Run) -> list[dict[str, Any]]:
+    sessions = []
+    for slot in run.agents:
+        role = slot.role or ""
+        phase = role[len(C.LEDGER_PHASE_DIR_PREFIX):] if role.startswith(C.LEDGER_PHASE_DIR_PREFIX) else None
+        sessions.append({
+            "copilot": slot.record.source_id, "session_id": slot.record.key,
+            "session_ref": _session_ref(db, slot),
+            "phase_num": None if phase is None else int(phase),
+        })
+    # Phase order, a session with no phase first (the order the store
+    # has always answered in on SQLite), then by session id.
+    sessions.sort(key=lambda s: (s["phase_num"] is not None, s["phase_num"] or 0, s["session_id"]))
+    return sessions
 
 
 def summarize(expectations: list[dict[str, Any]]) -> dict[str, Any]:

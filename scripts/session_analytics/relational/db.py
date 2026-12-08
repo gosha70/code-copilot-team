@@ -93,7 +93,6 @@ _DDL_FILES = (
     "ddl/postgres/007_human_label.sql",
     "ddl/postgres/008_session_flag.sql",
     "ddl/postgres/010_feedback.sql",
-    "ddl/postgres/011_expectation.sql",
     "ddl/postgres/012_thread.sql",
     "ddl/postgres/013_session_activity.sql",
     "ddl/postgres/014_session_analysis_mode.sql",
@@ -158,6 +157,11 @@ _DDL_FILES = (
 #      removes auto_build_verdict: a human verdict is now a change.verdict
 #      observation on the run (no migration; the table is simply not
 #      created);
+#    - removes expectation_run, expectation, expectation_result and
+#      expectation_session (schema 11, #371 A5): an auto-build ledger is
+#      now a Run (run, run_expectation, observation, run_agent), read by
+#      the auto-build source and stored by `session-analytics
+#      expectations` (no migration; the tables are simply not created);
 #    - makes copilot_tool_result.is_error NULLABLE: NULL is a tool result
 #      whose outcome was not reported (defect 2), never stored as FALSE.
 #    Nullability is a property create-if-absent cannot change, so a

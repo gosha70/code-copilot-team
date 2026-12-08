@@ -460,6 +460,21 @@ if __name__ == "__main__":  # pragma: no cover
 
 # ── Persistence: connection (2a) and relation candidates (2b) ──────────
 
+def _store_ledger_run(db, run_key: str, session_id: str, fingerprint: str) -> None:
+    """One stored auto-build run with one session slot (what `session-analytics
+    expectations` stores for a ledger)."""
+    from agentic_records.model import ENTITY_AGENT_RECORD, AgentSlot, EntityRef, Run
+    from session_analytics.relational import runs as run_store
+
+    run_store.upsert_run(db, Run(
+        source_id=C.SOURCE_AUTO_BUILD, run_key=run_key, workflow=C.RUN_WORKFLOW_AUTO_BUILD,
+        agents=(AgentSlot(
+            record=EntityRef(ENTITY_AGENT_RECORD, C.COPILOT_CLAUDE_CODE, session_id),
+            role=None, seq=0),),
+        attributes={C.AB_ATTR_RUN_FINGERPRINT: fingerprint},
+    ))
+
+
 import shutil as _shutil  # noqa: E402
 import tempfile as _tempfile  # noqa: E402
 
@@ -3190,6 +3205,14 @@ class TestA4A5Preservation(StoreCase):
         self.assertFalse(result["single_group"],
                          "the two versions stayed comparable, not collapsed")
 
+    def _session_bound_to(self, session_id: str):
+        """The stored session a run's agent slot resolves to."""
+        row = self.db.query_one(
+            "SELECT s.id FROM run_agent a JOIN copilot_session s "
+            "ON s.copilot = a.record_source_id AND s.session_id = a.record_key "
+            "WHERE a.record_key = ?", (session_id,))
+        return None if row is None else row[0]
+
     def test_an_expectation_binding_is_never_re_pointed(self) -> None:
         base = ids(100, "e")
         older = self._write("ev1", base)
@@ -3197,18 +3220,12 @@ class TestA4A5Preservation(StoreCase):
         s1 = self._stamped_session("e1", base, "2.0.0")
         s2 = self._stamped_session("e2", base + ids(40, "f"), "2.0.0")
 
-        run = int(self.db.insert_returning_id(
-            "INSERT INTO expectation_run (feature_id, attempt_id, "
-            "run_fingerprint, contract_fingerprint, ingested_at) "
-            "VALUES (?, ?, ?, ?, ?) RETURNING id",
-            ("feat", "1-2", "fp-run", "fp-contract", "2026-09-26T00:00:00Z")))
-        self.db.execute(
-            "INSERT INTO expectation_session (run_ref, copilot, session_id, "
-            "session_ref, ingested_at) VALUES (?, ?, ?, ?, ?)",
-            (run, C.COPILOT_CLAUDE_CODE, "e1", s1, "2026-09-26T00:00:00Z"))
+        _store_ledger_run(self.db, "feat:1-2", "e1", "fp-run")
         self.db.commit()
-        before = self.db.query("SELECT * FROM expectation_session ORDER BY id")
-        run_before = self.db.query("SELECT * FROM expectation_run ORDER BY id")
+        before = self.db.query("SELECT * FROM run_agent ORDER BY id")
+        run_before = self.db.query("SELECT * FROM run ORDER BY id")
+        bound_before = self._session_bound_to("e1")
+        self.assertEqual(bound_before, s1)
 
         detect_for_session(self.db, copilot=C.COPILOT_CLAUDE_CODE,
                            native_session_id="e1", session_ref=s1,
@@ -3227,28 +3244,23 @@ class TestA4A5Preservation(StoreCase):
         self.assertEqual(joined, threads_for_session(self.db, s2),
                          "they were threaded TOGETHER, so the binding was at risk")
         self.assertEqual(
-            self.db.query("SELECT * FROM expectation_session ORDER BY id"), before,
+            self.db.query("SELECT * FROM run_agent ORDER BY id"), before,
             "the expectation stays bound to the session it was bound to")
+        self.assertEqual(self._session_bound_to("e1"), bound_before,
+                         "and that session is still the one it resolves to")
         self.assertEqual(
-            self.db.query("SELECT * FROM expectation_run ORDER BY id"), run_before,
-            "run_fingerprint and every A5 identity key are untouched")
+            self.db.query("SELECT * FROM run ORDER BY id"), run_before,
+            "run_fingerprint and every run identity key are untouched")
 
     def test_a_thread_does_not_inherit_its_members_expectations(self) -> None:
         s1, s2 = self._thread_two_versions()
-        run = int(self.db.insert_returning_id(
-            "INSERT INTO expectation_run (feature_id, attempt_id, "
-            "run_fingerprint, contract_fingerprint, ingested_at) "
-            "VALUES (?, ?, ?, ?, ?) RETURNING id",
-            ("feat2", "3-4", "fp2", "fpc2", "2026-09-26T00:00:00Z")))
-        self.db.execute(
-            "INSERT INTO expectation_session (run_ref, copilot, session_id, "
-            "session_ref, ingested_at) VALUES (?, ?, ?, ?, ?)",
-            (run, C.COPILOT_CLAUDE_CODE, "v1-sess", s1, "2026-09-26T00:00:00Z"))
+        _store_ledger_run(self.db, "feat2:3-4", "v1-sess", "fp2")
         self.db.commit()
 
+        self.assertEqual(self._session_bound_to("v1-sess"), s1)
         bound = self.db.query_one(
-            "SELECT COUNT(*) FROM expectation_session WHERE session_ref = ?",
-            (s2,))[0]
+            "SELECT COUNT(*) FROM run_agent WHERE record_source_id = ? AND record_key = ?",
+            (C.COPILOT_CLAUDE_CODE, "v2-sess"))[0]
         self.assertEqual(bound, 0,
                          "the sibling gains nothing by sharing a thread")
         view = thread_view(self.db, s2)
@@ -3306,21 +3318,20 @@ class TestAdditiveUpgradeFromSchema11(unittest.TestCase):
             old.execute(
                 "INSERT INTO copilot_turn (session_id, sequence_num, role, uuid) "
                 "VALUES (?, ?, ?, ?)", (session, index, "user", f"legacy-{index}"))
-        run = int(old.insert_returning_id(
-            "INSERT INTO expectation_run (feature_id, attempt_id, "
-            "run_fingerprint, contract_fingerprint, ingested_at) "
-            "VALUES (?, ?, ?, ?, ?) RETURNING id",
-            ("legacy-feat", "9-9", "fp", "fpc", "2026-09-01T00:00:00Z")))
+        feedback = int(old.insert_returning_id(
+            "INSERT INTO feedback (session_ref, name, value_bool, source_type, "
+            "source_id, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+            (session, "legacy-note", True, "human", "me", "2026-09-01T00:00:00Z")))
         old.commit()
         before = {
             "sessions": old.query("SELECT * FROM copilot_session ORDER BY id"),
             "turns": old.query("SELECT * FROM copilot_turn ORDER BY id"),
-            "runs": old.query("SELECT * FROM expectation_run ORDER BY id"),
+            "feedback": old.query("SELECT * FROM feedback ORDER BY id"),
             "version": old.query_one("SELECT MAX(version) FROM schema_version")[0],
         }
         old.close()
         self.assertEqual(before["version"], 11, "the fixture really is schema 11")
-        self.assertEqual(run, 1)
+        self.assertEqual(feedback, 1)
         return dsn, before
 
     def test_the_four_tables_and_the_index_appear_in_place(self) -> None:
@@ -3361,8 +3372,8 @@ class TestAdditiveUpgradeFromSchema11(unittest.TestCase):
             db.query("SELECT * FROM copilot_turn ORDER BY id"),
             before["turns"], "no turn was rewritten")
         self.assertEqual(
-            db.query("SELECT * FROM expectation_run ORDER BY id"),
-            before["runs"], "A5's identity keys are untouched")
+            db.query("SELECT * FROM feedback ORDER BY id"),
+            before["feedback"], "an earlier slice's rows are untouched")
 
     def test_no_re_ingest_is_needed_and_a_second_apply_changes_nothing(self) -> None:
         dsn, _before = self._schema_11_store()
