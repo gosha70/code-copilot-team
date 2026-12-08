@@ -1,5 +1,6 @@
 # Tests for agentic_records/schemas: one contract version everywhere
-# (FR-2) and schema <-> dataclass parity (FR-4).
+# (FR-2), schema <-> dataclass parity (FR-4), and the sample records'
+# plain-data form validating against their schemas (FR-4).
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import agentic_records
 from agentic_records import model as m
+from agentic_records import testing as kit
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_DIR = PKG_ROOT / "agentic_records"
@@ -154,6 +156,111 @@ class TestSchemaParity(unittest.TestCase):
                     prefix = "#/$defs/"
                     self.assertTrue(ref.startswith(prefix))
                     self.assertIn(ref[len(prefix):], defs)
+
+
+# ── a standard-library checker for the keywords the schemas use ────────
+
+
+def _type_ok(name: str, value) -> bool:
+    if name == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if name == "boolean":
+        return isinstance(value, bool)
+    if name == "string":
+        return isinstance(value, str)
+    if name == "null":
+        return value is None
+    if name == "object":
+        return isinstance(value, dict)
+    if name == "array":
+        return isinstance(value, list)
+    raise AssertionError(f"schema uses an unknown type {name!r}")
+
+
+def _violations(node: dict, value, defs: dict, path: str) -> list[str]:
+    """Every way ``value`` breaks ``node``: ``$ref`` to ``$defs``, ``anyOf``,
+    ``type`` (one or a list), ``enum``, ``required``, ``properties``,
+    schema-valued ``additionalProperties`` and ``items``."""
+    found: list[str] = []
+    if "$ref" in node:
+        prefix = "#/$defs/"
+        ref = node["$ref"]
+        if not ref.startswith(prefix) or ref[len(prefix):] not in defs:
+            return [f"{path}: unresolvable $ref {ref}"]
+        found += _violations(defs[ref[len(prefix):]], value, defs, path)
+    if "anyOf" in node:
+        if not any(not _violations(alt, value, defs, path) for alt in node["anyOf"]):
+            found.append(f"{path}: matches no anyOf alternative")
+    if "type" in node:
+        types = node["type"] if isinstance(node["type"], list) else [node["type"]]
+        if not any(_type_ok(t, value) for t in types):
+            return found + [f"{path}: {type(value).__name__} is not {types}"]
+    if "enum" in node and value not in node["enum"]:
+        found.append(f"{path}: {value!r} not in enum {node['enum']}")
+    if isinstance(value, dict):
+        props = node.get("properties", {})
+        for key in node.get("required", []):
+            if key not in value:
+                found.append(f"{path}: missing required {key!r}")
+        extra = node.get("additionalProperties")
+        for key, item in value.items():
+            if key in props:
+                found += _violations(props[key], item, defs, f"{path}.{key}")
+            elif isinstance(extra, dict):
+                found += _violations(extra, item, defs, f"{path}.{key}")
+    if isinstance(value, list) and "items" in node:
+        for index, item in enumerate(value):
+            found += _violations(node["items"], item, defs, f"{path}[{index}]")
+    return found
+
+
+def _validate(schema: dict, value) -> list[str]:
+    return _violations(schema, value, schema.get("$defs", {}), schema["title"])
+
+
+class TestSchemaSamples(unittest.TestCase):
+    def setUp(self) -> None:
+        self.schemas = _schemas()
+        self.by_class = {cls: self.schemas[name] for name, cls in SCHEMA_RECORDS.items()}
+
+    def test_every_sample_validates(self) -> None:
+        samples = kit.sample_records()
+        self.assertEqual({type(x) for x in samples}, set(SCHEMA_RECORDS.values()))
+        for sample in samples:
+            with self.subTest(record=type(sample).__name__):
+                self.assertEqual(_validate(self.by_class[type(sample)], m.to_dict(sample)), [])
+
+    def test_samples_exercise_nulls_and_nesting(self) -> None:
+        data = m.to_dict(kit.sample_agent_record())
+        self.assertIsNone(data["steps"][2]["ts"])
+        self.assertEqual(data["steps"][6]["exit_status"], 0)
+        self.assertIsNone(data["attributes"]["none"])
+
+    def test_checker_rejects_what_it_should(self) -> None:
+        schema = self.by_class[m.AgentRecord]
+        good = m.to_dict(kit.sample_agent_record())
+        cases = {
+            "missing required": lambda d: d.pop("kind"),
+            "unknown enum": lambda d: d.update(driver="robot"),
+            "null where required": lambda d: d.update(native_id=None),
+            "bool for integer": lambda d: d["steps"][0].update(seq=True),
+            "string in array": lambda d: d.update(steps=["x"]),
+            "nested enum": lambda d: d["steps"][1].update(ts_basis="guessed"),
+            "nested ref object": lambda d: d.update(harness="cct"),
+            "attribute not scalar": lambda d: d["attributes"].update(bad=[1]),
+            "capability not bool": lambda d: d["capabilities"].update(tokens="yes"),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(case=name):
+                data = json.loads(json.dumps(good))
+                mutate(data)
+                self.assertNotEqual(_validate(schema, data), [])
+        run_schema = self.by_class[m.Run]
+        run = m.to_dict(kit.sample_run())
+        run["observations"][0]["state"] = "maybe"
+        self.assertNotEqual(_validate(run_schema, run), [])
 
 
 if __name__ == "__main__":
