@@ -151,7 +151,9 @@ success) and served as `is_error: null`.
 Every step is redacted under the session's mode before the first write
 (rule 7), and the capabilities stored for the record are recomputed after
 redaction: under `code`, `tool_input` and `tool_output` are stored `false`;
-under `metadata-only`, `prompt` and `thinking` as well.
+under `metadata-only`, `prompt` and `thinking` as well. Under
+`metadata-only` a step's native `status` string is also stored as a redaction
+marker, so native statuses cannot be read from steps in that mode.
 
 ### Evaluate
 
@@ -185,8 +187,11 @@ timestamps and still measures.
 Projects every stored record and run through the default projector and writes
 an OCEL 2.0 JSON document (`objectTypes`, `eventTypes`, `objects`, `events`).
 `--process` keeps one process of the activity vocabulary (`agent` or `run`).
-An event without a timestamp is left out of the file and counted in the
-summary (rule 3). Sessions of a project configured `ingest: off` are left
+An event without a timestamp is left out of the file (rule 3). Without
+`--process` the sink counts them: the summary's `events_without_time` and the
+`eventlog:` line report how many were left out. With `--process`, the process
+selection removes the events without a timestamp before the sink sees them, so
+the summary then reports 0 left out. Sessions of a project configured `ingest: off` are left
 out.
 
 **What the file carries:** event, object and record ids, activity names, times,

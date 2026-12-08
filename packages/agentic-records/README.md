@@ -15,8 +15,10 @@ The design is issue #583.
 ## Contract version
 
 `CONTRACT_VERSION` is **0.1.0** (`agentic_records.CONTRACT_VERSION`). It
-follows semantic versioning and is also the `version` of the packaged JSON
-Schemas and vocabularies and of the package itself.
+follows semantic versioning. The package's own version is the same, each
+packaged JSON Schema carries it as `x-contract-version`, and so does the
+`version` key of `vocab/activities.json`; `vocab/tool-names.json` has no version
+key.
 
 - **0.x is unstable.** Nothing is promised across a 0.x minor version beyond
   what the conformance kit checks for that version.
@@ -28,7 +30,7 @@ Schemas and vocabularies and of the package itself.
 
 1. **None means "not provided"; `0` and `False` mean provided.** Never coerce one into the other.
 2. **Every source declares `Capabilities`.** An evaluator whose `requires` is not met returns `not_measurable`, never a number.
-3. **A timestamp is never fabricated.** A step without one is `order_only`, and a projector leaves it out of duration figures.
+3. **A timestamp is never fabricated.** A step without one is `order_only`, and a projector leaves it out of duration figures and counts it.
 4. **Native outcomes, statuses and stop reasons are stored verbatim.** Normalising them belongs to evaluators.
 5. **Lineage comes from native identifiers.** Anything else is marked `heuristic`; detection runs only for records whose `turn_identity` capability is `True`.
 6. **Raw tool names are kept.** Canonical tool names and activity names come from the data files in `agentic_records/vocab/`, not from code.
@@ -52,7 +54,7 @@ contract evaluators only until those KPIs are moved onto the contract.
 | `agentic_records/registry.py` | Registering components, and loading them from entry points. |
 | `agentic_records/compat.py` | Conversion between the legacy session shapes and records. |
 | `agentic_records/testing.py` | The conformance kit and sample records. |
-| `agentic_records/vocab/` | `tool-names.json` and `activities.json`, data files with a version. |
+| `agentic_records/vocab/` | `tool-names.json` and `activities.json`, data files (only `activities.json` carries a `version`). |
 | `agentic_records/schemas/` | JSON Schemas (`*.v1.json`) of the record types. |
 | `agentic_records/builtin/` | The default evaluators, the `default` projector and the OCEL 2.0 JSON sink. |
 | `tests/` | The package's own tests (`tests/test_ar_*.py`). |

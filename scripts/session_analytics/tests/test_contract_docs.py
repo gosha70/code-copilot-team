@@ -22,8 +22,21 @@ WORKFLOW = REPO / ".github" / "workflows" / "session-analytics-smoke.yml"
 SECTION_HEADING = "## Record contract (agentic-records, #583)"
 ISSUE = "#583"
 RULE_COUNT = 8
-#: A closing verb before an issue number closes it on merge, in any form.
-CLOSING_VERB = re.compile(r"\b(close[sd]?|closing|fix(?:e[sd])?|resolve[sd]?)\b[^\n#]{0,40}#583", re.I)
+#: A closing verb directly before ANY issue number closes it on merge, in any form.
+CLOSING_VERB = re.compile(r"\b(?:close[sd]?|closing|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+/[\w.-]+)?#\d+", re.I)
+
+#: A distinctive phrase of each rule's substance, from the issue's "Rules the
+#: contract states (normative)", as the package README states it.
+RULE_SUBSTANCE = {
+    1: ("`0` and `False` mean provided", "Never coerce one into the other"),
+    2: ("returns `not_measurable`, never a number",),
+    3: ("`order_only`", "duration figures and counts it"),
+    4: ("stored verbatim", "belongs to evaluators"),
+    5: ("`turn_identity` capability is `True`", "marked `heuristic`"),
+    6: ("Raw tool names are kept", "data files", "not from code"),
+    7: ("before its first write", "`tool_input` and `tool_output` become `False`"),
+    8: ("`driver == human`", "nothing else is inferred from `kind`"),
+}
 
 
 def read(path: Path) -> str:
@@ -84,6 +97,10 @@ class TestContractDocs(unittest.TestCase):
         numbers = re.findall(r"^(\d+)\. \*\*", rules, re.M)
         self.assertEqual(numbers, [str(n) for n in range(1, RULE_COUNT + 1)])
         self.assertIn("0.x is unstable", text)
+        by_number = {int(m.group(1)): m.group(0) for m in re.finditer(r"^(\d+)\. .*$", rules, re.M)}
+        for number, phrases in RULE_SUBSTANCE.items():
+            for phrase in phrases:
+                self.assertIn(phrase, by_number[number], f"rule {number}: {phrase}")
 
     def test_the_package_readme_states_its_two_limits(self) -> None:
         text = flat(read(PACKAGE_README))
@@ -104,10 +121,22 @@ class TestContractDocs(unittest.TestCase):
         self.assertIn("rule 8", block)
         self.assertIn("kiro-stream-json", block)
 
-    def test_no_closing_verb_precedes_the_issue_number_in_the_docs(self) -> None:
-        for path in (SA_README, PACKAGE_README, CHANGELOG, REPO_STRUCTURE):
+    def test_no_closing_verb_directly_precedes_any_issue_number_in_the_docs(self) -> None:
+        for path in (SA_README, PACKAGE_README, REPO_STRUCTURE):
             with self.subTest(path=path.name):
                 self.assertIsNone(CLOSING_VERB.search(read(path)))
+        # The CHANGELOG also holds entries merged from elsewhere, which close
+        # their own issues; this feature's entries are the ones naming #583.
+        ours = [p for p in re.split(r"\n\s*\n", read(CHANGELOG)) if ISSUE in p]
+        self.assertGreaterEqual(len(ours), 2)
+        for paragraph in ours:
+            self.assertIsNone(CLOSING_VERB.search(paragraph), paragraph[:60])
+
+    def test_the_closing_verb_pattern_catches_what_it_should(self) -> None:
+        for bad in ("Closes #12", "fixed #3", "resolve: #7", "closing gosha70/x#9", "FIXES  #5"):
+            self.assertIsNotNone(CLOSING_VERB.search(bad), bad)
+        for fine in ("issue #583", "(#583)", "part of #400", "resolve a target (#479)"):
+            self.assertIsNone(CLOSING_VERB.search(fine), fine)
 
     def test_the_repository_map_lists_the_package(self) -> None:
         text = read(REPO_STRUCTURE)

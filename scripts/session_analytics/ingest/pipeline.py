@@ -37,7 +37,7 @@ from ..relational import runs as runs_store
 from ..relational import store
 from ..heartbeat import ingest_heartbeats
 from ..relational.db import Database, apply_ddl
-from . import incremental
+from . import incremental, redaction
 from ..contracts import SessionRef
 from .project_key import ProjectKeyResolver
 from .selection import DISCOVER_LIST_CAP, IngestSelection, describe
@@ -268,7 +268,9 @@ def ingest(
                     )
                     # FU-1: persist RawSession.metadata (adapter-neutral) —
                     # the subsequent db.commit() persists it with the session.
-                    store.upsert_session_metadata(db, session_pk, raw.metadata)
+                    store.upsert_session_metadata(
+                        db, session_pk, _metadata_for_store(item, raw.metadata, session_redaction)
+                    )
                     # #583: every step, redacted under the same mode, in the
                     # same transaction (committed with the metadata below).
                     store.upsert_agent_record(db, session_pk, item, session_redaction)
@@ -326,6 +328,19 @@ def ingest(
     finally:
         db.close()
     return stats
+
+
+def _metadata_for_store(record: AgentRecord, metadata: Mapping, mode: str) -> Mapping:
+    """``raw.metadata`` as it may be stored. A legacy adapter's metadata was
+    redacted by the adapter; a native source's record attributes are not, so
+    their string values pass through the session's redaction here, as the
+    record's own attributes do (rule 7)."""
+    if compat.ATTR_METADATA_JSON in record.attributes:
+        return metadata
+    return {
+        key: redaction.redact_text(value, mode) if isinstance(value, str) else value
+        for key, value in metadata.items()
+    }
 
 
 def _discover(source, root: Optional[Path]) -> list[SessionRef]:

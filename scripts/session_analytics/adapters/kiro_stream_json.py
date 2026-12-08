@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
@@ -131,10 +132,10 @@ ATTR_SKIPPED_LINES = "kiro.skipped_lines"
 ATTR_UNRECOGNIZED_EVENTS = "kiro.unrecognized_events"
 ATTR_UNPAIRED_UPDATES = "kiro.unpaired_updates"
 ATTR_UNREADABLE_FILES = "kiro.unreadable_files"
+ATTR_UNUSABLE_VALUES = "kiro.unusable_values"
 # Step attributes (`status` is the key the projector reads as native status).
 STEP_ATTR_EVENT = "event"
 STEP_ATTR_STATUS = "status"
-STEP_ATTR_TITLE = "title"
 STEP_ATTR_PAYLOAD_SCHEMA = "payload_schema"
 STEP_ATTR_PROTOCOL_VERSION = "acp_protocol_version"
 STEP_ATTR_TURN_ID = "turn_id"
@@ -170,12 +171,27 @@ CAPABILITIES = Capabilities(
 
 # ── reading ────────────────────────────────────────────────────────────
 
+#: The store holds integers as 64-bit; a number outside it, or one that is
+#: not finite, is not a usable value.
+INT_MAX = 2**63 - 1
+
+
 def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, int) and not isinstance(value, bool) and -INT_MAX <= value <= INT_MAX
 
 
 def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _finite(value: Any) -> Optional[float]:
+    """``value`` as a finite float, else ``None`` (an int too large for a
+    float, an infinity and NaN are not usable)."""
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _str(value: Any) -> Optional[str]:
@@ -209,22 +225,33 @@ def _attributed(
     objects: Iterable[Optional[dict[str, Any]]],
 ) -> list[tuple[Optional[str], Optional[dict[str, Any]]]]:
     """Each line with the session it belongs to: the session its own
-    ``data.sessionId`` names, else the session last named (the lines before
-    the first name belong to the first). ``None`` when the file names no
-    session at all."""
+    ``data.sessionId`` names; a ``runStarted`` line, which names none, and
+    the unnamed lines directly after it belong to the NEXT session named; any
+    other unnamed line to the session last named (the lines before the first
+    name belong to the first). ``None`` when the file names no session."""
     items = list(objects)
-    first = next(
-        (sid for obj in items if obj is not None
-         for sid in (_str(_dict(obj.get(KEY_DATA)).get(KEY_SESSION_ID)),) if sid),
-        None,
-    )
+    named = [
+        _str(_dict(obj.get(KEY_DATA)).get(KEY_SESSION_ID)) if obj is not None else None
+        for obj in items
+    ]
+    first = next((sid for sid in named if sid), None)
+    owner: list[Optional[str]] = [None] * len(items)
     current = first
-    out: list[tuple[Optional[str], Optional[dict[str, Any]]]] = []
-    for obj in items:
-        if obj is not None:
-            current = _str(_dict(obj.get(KEY_DATA)).get(KEY_SESSION_ID)) or current
-        out.append((current, obj))
-    return out
+    holding: list[int] = []
+    for index, (obj, sid) in enumerate(zip(items, named)):
+        if sid:
+            current = sid
+            owner[index] = sid
+            for held in holding:
+                owner[held] = sid
+            holding = []
+        elif holding or (obj is not None and obj.get(KEY_TYPE) == EVENT_RUN_STARTED):
+            holding.append(index)
+        else:
+            owner[index] = current
+    for held in holding:
+        owner[held] = current
+    return list(zip(owner, items))
 
 
 # ── building one record ────────────────────────────────────────────────
@@ -238,6 +265,7 @@ class _Builder:
         self.unrecognized = 0
         self.unpaired = 0
         self.unreadable = 0
+        self.unusable = 0
         self.engine: Optional[str] = None
         self.project: Optional[str] = None
         self.status: Optional[str] = None
@@ -284,8 +312,10 @@ class _Builder:
         if schema is not None:
             attributes[STEP_ATTR_PAYLOAD_SCHEMA] = schema
         version = data.get(KEY_PROTOCOL_VERSION)
-        if _is_number(version):
+        if _is_int(version):
             attributes[STEP_ATTR_PROTOCOL_VERSION] = version
+        elif version is not None:
+            self.unusable += 1
         engine = _str(data.get(KEY_ENGINE))
         if engine is not None and self.engine is None:
             self.engine = engine
@@ -308,11 +338,15 @@ class _Builder:
 
     def _metadata(self, data: Mapping[str, Any]) -> None:
         entries = data.get(KEY_METERING)
-        valid = [
-            (float(e[KEY_VALUE]), _str(e.get(KEY_UNIT_PLURAL)))
-            for e in (entries if isinstance(entries, list) else [])
-            if isinstance(e, dict) and _is_number(e.get(KEY_VALUE))
-        ]
+        valid = []
+        for entry in entries if isinstance(entries, list) else []:
+            if not isinstance(entry, dict) or not _is_number(entry.get(KEY_VALUE)):
+                continue
+            value = _finite(entry[KEY_VALUE])
+            if value is None:
+                self.unusable += 1
+                continue
+            valid.append((value, _str(entry.get(KEY_UNIT_PLURAL))))
         if not valid:
             return
         self.metering.extend(valid)
@@ -341,13 +375,16 @@ class _Builder:
             self.unrecognized += 1
             return
         raw_input = update.get(KEY_RAW_INPUT)
-        title = _str(update.get(KEY_TITLE))
+        # The title restates the command (in the capture it equals
+        # rawInput.description), so it is tool input: carried as the step's
+        # text, which the store redacts like a tool result, never as an
+        # attribute, which `code` keeps.
         self._calls[call_id] = self._add(
             StepType.TOOL_CALL, ActorType.AGENT,
             tool_name_raw=_str(update.get(KEY_KIND)),
             call_id=call_id,
+            text=_str(update.get(KEY_TITLE)),
             input=raw_input if isinstance(raw_input, dict) else None,
-            attributes={} if title is None else {STEP_ATTR_TITLE: title},
         )
 
     def _tool_call_update(self, update: Mapping[str, Any]) -> None:
@@ -365,6 +402,8 @@ class _Builder:
         raw_output = _dict(update.get(KEY_RAW_OUTPUT))
         code = raw_output.get(KEY_EXIT_CODE)
         exit_status = code if _is_int(code) else None
+        if exit_status is None and _is_number(code):
+            self.unusable += 1
         if exit_status is not None:
             is_error: Optional[bool] = exit_status != 0
         else:
@@ -455,6 +494,8 @@ class _Builder:
             META_TURN_COMPLETION, attributes=attributes,
             duration_ms=elapsed if _is_int(elapsed) else None,
         )
+        if _is_number(elapsed) and not _is_int(elapsed):
+            self.unusable += 1
 
     def _pending(self, kiro: Mapping[str, Any]) -> None:
         pending = _dict(kiro.get(KEY_PENDING))
@@ -498,6 +539,7 @@ class _Builder:
             ATTR_UNRECOGNIZED_EVENTS: self.unrecognized,
             ATTR_UNPAIRED_UPDATES: self.unpaired,
             ATTR_UNREADABLE_FILES: self.unreadable,
+            ATTR_UNUSABLE_VALUES: self.unusable,
         }
         return AgentRecord(
             source_id=SOURCE_ID,
@@ -526,7 +568,10 @@ def _usage(entries: list[tuple[float, Optional[str]]]) -> Usage:
     units = {unit for _, unit in entries}
     if len(units) != 1:
         return Usage()
-    return Usage(cost=sum(value for value, _ in entries), cost_unit=units.pop())
+    total = sum(value for value, _ in entries)
+    if not math.isfinite(total):
+        return Usage()
+    return Usage(cost=total, cost_unit=units.pop())
 
 
 def _tool_output(raw_output: Mapping[str, Any], update: Mapping[str, Any]) -> Optional[str]:

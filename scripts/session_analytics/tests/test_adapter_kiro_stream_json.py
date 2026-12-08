@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import io
 import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, Optional
 
@@ -21,6 +23,7 @@ from agentic_records.testing import assert_source_conforms
 from session_analytics import _register
 from session_analytics import constants as C
 from session_analytics.adapters import kiro_stream_json as kiro
+from session_analytics.cli import main
 from session_analytics.config import ENV_HARNESS_STAMPS
 from session_analytics.ingest.pipeline import ingest
 from session_analytics.registry import get_source
@@ -174,7 +177,7 @@ class TestKiroRecord(unittest.TestCase):
         self.assertEqual(self.of_type(StepType.TOOL_RESULT)[1].output, "2:beta needle\n")
         self.assertEqual(self.of_type(StepType.TOOL_RESULT)[3].output,
                          "Created the /workspace/out.txt file.")
-        self.assertEqual([c.attributes["title"] for c in self.of_type(StepType.TOOL_CALL)][:2],
+        self.assertEqual([c.text for c in self.of_type(StepType.TOOL_CALL)][:2],
                          ["Read File", "Search notes.txt for the word needle"])
 
     def test_ten_permission_steps(self) -> None:
@@ -228,6 +231,15 @@ class TestKiroRecord(unittest.TestCase):
         self.assertEqual(attrs["kiro.skipped_lines"], 0)
         self.assertEqual(attrs["kiro.unrecognized_events"], 0)
         self.assertEqual(attrs["kiro.unpaired_updates"], 0)
+        self.assertEqual(attrs["kiro.unusable_values"], 0)
+
+    def test_a_tool_title_is_step_text_never_an_attribute(self) -> None:
+        for call in self.of_type(StepType.TOOL_CALL):
+            self.assertNotIn("title", call.attributes)
+            self.assertIsInstance(call.text, str)
+        for step in self.steps:
+            if step.type is not StepType.TOOL_CALL:
+                self.assertNotIn("title", step.attributes)
 
     def test_lifecycle_steps_say_which_event_they_are(self) -> None:
         events = [s.attributes["event"] for s in self.of_type(StepType.LIFECYCLE)]
@@ -331,6 +343,7 @@ class TestKiroRobustness(KiroTempCase):
             return json.dumps({"type": "sessionUpdate",
                                "data": {"sessionId": OTHER_ID, "update": update}})
         self._copy([
+            json.dumps({"type": "runStarted", "data": {"engine": "v4"}}),
             json.dumps({"type": "sandboxStatus", "data": {"sessionId": OTHER_ID, "status": "disabled"}}),
             event({"sessionUpdate": "tool_call", "toolCallId": "b-1", "kind": "execute",
                    "rawInput": {"command": "true"}}),
@@ -342,9 +355,17 @@ class TestKiroRobustness(KiroTempCase):
         self.assertEqual([r.native_id for r in refs], [NATIVE_ID, OTHER_ID])
         first, second = (source.load(r)[0] for r in refs)
         self.assertEqual(len(first.steps), STEP_COUNT)
-        self.assertEqual([s.type for s in second.steps], [StepType.TOOL_CALL, StepType.TOOL_RESULT])
-        self.assertEqual(second.steps[1].exit_status, 0)
-        self.assertIs(second.steps[1].is_error, False)
+        self.assertEqual([s.attributes["event"] for s in first.steps if s.type is StepType.LIFECYCLE][-2:],
+                         ["focus_update", "runFinished"])
+        self.assertEqual([s.type for s in second.steps],
+                         [StepType.LIFECYCLE, StepType.TOOL_CALL, StepType.TOOL_RESULT])
+        self.assertEqual(second.steps[2].exit_status, 0)
+        self.assertIs(second.steps[2].is_error, False)
+        # Each run's own runStarted is its own: not left at the end of the other.
+        self.assertEqual((first.engine, second.engine), ("v3", "v4"))
+        self.assertEqual(first.steps[0].attributes["event"], "runStarted")
+        self.assertEqual(first.steps[-1].attributes["event"], "runFinished")
+        self.assertEqual(second.steps[0].attributes["event"], "runStarted")
         self.assertIsNone(second.status)
 
     def test_a_result_with_an_odd_exit_code_does_not_invent_one(self) -> None:
@@ -369,6 +390,41 @@ class TestKiroRobustness(KiroTempCase):
         self.assertEqual([r.is_error for r in results], [True, None, None, None])
         self.assertEqual(results[0].output, "boom")
 
+    def test_numbers_that_are_not_usable_are_none_and_counted(self) -> None:
+        """SYNTHETIC: an unbounded or non-finite number is not a value."""
+        def line(update: dict[str, Any]) -> str:
+            return json.dumps({"type": "sessionUpdate",
+                               "data": {"sessionId": NATIVE_ID, "update": update}})
+        huge = "1" + "0" * 400
+        self.write("big.jsonl", [
+            '{"type": "runStarted", "data": {"acpProtocolVersion": ' + huge + '}}',
+            json.dumps({"type": "sandboxStatus", "data": {"sessionId": NATIVE_ID}}),
+            line({"sessionUpdate": "tool_call", "toolCallId": "a", "kind": "execute"}),
+            line({"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": "completed",
+                  "rawOutput": {"output": "", "exitCode": 2 ** 70}}),
+            line({"sessionUpdate": "tool_call", "toolCallId": "b", "kind": "execute"}),
+            line({"sessionUpdate": "tool_call_update", "toolCallId": "b", "status": "failed",
+                  "rawOutput": {"exitCode": 1e999}}),
+            line({"sessionUpdate": "session_info_update", "_meta": {"kiro": {
+                "kind": "turn_completion", "elapsedTime": 2 ** 70}}}),
+            '{"type": "metadata", "data": {"meteringUsage": [{"value": ' + huge
+            + ', "unitPlural": "credits"}, {"value": NaN, "unitPlural": "credits"}]}}',
+            '{"type": "metadata", "data": {"meteringUsage": [{"value": 1.5e308, '
+            '"unitPlural": "credits"}, {"value": 1.5e308, "unitPlural": "credits"}]}}',
+        ])
+        record = self._record()
+        results = [s for s in record.steps if s.type is StepType.TOOL_RESULT]
+        self.assertEqual([r.exit_status for r in results], [None, None])
+        self.assertEqual([r.is_error for r in results], [None, True])
+        completion = next(s for s in record.steps if s.attributes.get("event") == "turn_completion")
+        self.assertIsNone(completion.duration_ms)
+        self.assertEqual(record.steps[0].attributes, {"event": "runStarted"})
+        self.assertIsNone(record.usage.cost)
+        self.assertIsNone(record.usage.cost_unit)
+        self.assertEqual(record.attributes["kiro.unusable_values"], 6)
+        for step in record.steps:
+            json.dumps(dict(step.attributes), allow_nan=False)
+
     def test_a_turn_boundary_without_a_timestamp_stays_unstamped(self) -> None:
         boundary = {"type": "sessionUpdate", "data": {"sessionId": NATIVE_ID, "update": {
             "sessionUpdate": "session_info_update", "_meta": {"kiro": {"kind": "turn_start"}}}}}
@@ -378,6 +434,7 @@ class TestKiroRobustness(KiroTempCase):
         self.assertEqual([s.ts for s in steps], [None, None])
         self.assertEqual([s.ts_basis for s in steps], [TimeBasis.ORDER_ONLY] * 2)
         self.assertIsNone(self._record().started_at)
+        self.assertIsNone(self._record().ended_at)
 
     def test_an_empty_file_and_files_that_are_not_streams_yield_nothing(self) -> None:
         self.write("empty.jsonl", [])
@@ -443,6 +500,141 @@ class TestKiroRootConfiguration(KiroTempCase):
         with packaged_config(env):
             refs = kiro.KiroStreamJsonSource().discover(None)
         self.assertEqual([r.native_id for r in refs], [NATIVE_ID])
+
+
+# Canaries of the redaction tests: each sits where user content can sit.
+CANARY_TITLE = "TITLECANARY_cmd"
+CANARY_INPUT = "INPUTCANARY_cmd"
+CANARY_OUTPUT = "OUTPUTCANARY_out"
+CANARY_SESSION_PLAIN = "SESSIONPLAINCANARY"
+CANARY_SESSION_FENCED = "SESSIONFENCEDCANARY"
+CANARY_MESSAGE_PLAIN = "MESSAGEPLAINCANARY"
+CANARY_MESSAGE_FENCED = "MESSAGEFENCEDCANARY"
+FENCE = "`" * 3
+UNDER_CODE_ABSENT = (CANARY_TITLE, CANARY_INPUT, CANARY_OUTPUT,
+                     CANARY_SESSION_FENCED, CANARY_MESSAGE_FENCED)
+ALL_CANARIES = UNDER_CODE_ABSENT + (CANARY_SESSION_PLAIN, CANARY_MESSAGE_PLAIN)
+
+
+def _canary_stream() -> list[str]:
+    """SYNTHETIC: not a recorded capture. One tool call whose title, input and
+    output, one session title and one message carry a canary each."""
+    def line(update: dict[str, Any]) -> str:
+        return json.dumps({"type": "sessionUpdate",
+                           "data": {"sessionId": NATIVE_ID, "update": update}})
+
+    def info(**kiro: Any) -> str:
+        return line({"sessionUpdate": "session_info_update", "_meta": {"kiro": kiro}})
+    title = f"{CANARY_SESSION_PLAIN} {FENCE}\n{CANARY_SESSION_FENCED}\n{FENCE}"
+    message = f"{CANARY_MESSAGE_PLAIN} {FENCE}\n{CANARY_MESSAGE_FENCED}\n{FENCE}"
+    return [
+        json.dumps({"type": "runStarted", "data": {"engine": "v3"}}),
+        json.dumps({"type": "sandboxStatus", "data": {"sessionId": NATIVE_ID, "status": "disabled"}}),
+        info(kind="focus_update", title=title, focus={"title": title}),
+        info(kind="turn_start", timestamp=TURN_START),
+        line({"sessionUpdate": "tool_call", "toolCallId": "c-1", "kind": "execute",
+              "title": f"Run {CANARY_TITLE}",
+              "rawInput": {"command": CANARY_INPUT, "description": f"Run {CANARY_TITLE}"}}),
+        info(kind="pending_interaction", pendingInteraction={
+            "toolCallId": "c-1", "interactionType": "tool_approval", "question": CANARY_INPUT}),
+        line({"sessionUpdate": "tool_call_update", "toolCallId": "c-1", "status": "completed",
+              "content": [{"type": "content", "content": {"type": "text", "text": CANARY_OUTPUT}}],
+              "rawOutput": {"output": CANARY_OUTPUT, "exitCode": 0, "message": CANARY_OUTPUT}}),
+        line({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": message},
+              "_meta": {"kiro": {"replayId": "r-1"}}}),
+        info(kind="turn_end", timestamp=TURN_END, stopReason="end_turn"),
+        json.dumps({"type": "runFinished", "data": {
+            "sessionId": NATIVE_ID, "status": "success", "stopReason": "end_turn"}}),
+    ]
+
+
+class TestKiroRedaction(KiroTempCase):
+    """Nothing a source copies from an event is stored readable in a mode
+    that redacts it, in any column of any table (rule 7, FR-15)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("canary/events.jsonl", _canary_stream())
+        context = packaged_config({ENV_HARNESS_STAMPS: str(self.tmp / "no-stamps.jsonl")})
+        context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        unregister = _register.unregister_all_for_tests
+        unregister()
+        self.addCleanup(unregister)
+        _register.register_all()
+        self.dsn = f"sqlite:///{self.tmp / 'sa.db'}"
+
+    def _store_text(self) -> str:
+        db = Database.connect(self.dsn)
+        try:
+            tables = [r[0] for r in db.query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+            cells = [str(v) for table in tables for row in db.query(f'SELECT * FROM "{table}"')
+                     for v in row if v is not None]
+        finally:
+            db.close()
+        self.assertGreater(len(cells), 100)
+        return "\n".join(cells)
+
+    def _ingest(self, mode: str) -> str:
+        with self.assertNoLogs(level="WARNING"):
+            ingest(copilots=[C.SOURCE_KIRO_STREAM_JSON], root=self.tmp / "canary",
+                   dsn=self.dsn, redaction_mode=mode)
+        return self._store_text()
+
+    def test_the_canary_stream_loads_whole(self) -> None:
+        record = _load(self.tmp / "canary")[0]
+        call = next(st for st in record.steps if st.type is StepType.TOOL_CALL)
+        self.assertEqual(call.text, f"Run {CANARY_TITLE}")
+        self.assertEqual(call.input["command"], CANARY_INPUT)
+
+    def test_under_code_nothing_that_is_tool_content_or_code_is_stored(self) -> None:
+        text = self._ingest(C.REDACT_CODE)
+        for canary in UNDER_CODE_ABSENT:
+            self.assertNotIn(canary, text, canary)
+        self.assertIn(CANARY_MESSAGE_PLAIN, text)  # code keeps prose
+
+    def test_under_metadata_only_no_canary_is_stored(self) -> None:
+        text = self._ingest(C.REDACT_METADATA_ONLY)
+        for canary in ALL_CANARIES:
+            self.assertNotIn(canary, text, canary)
+
+    def test_under_metadata_only_the_fixtures_prompt_is_not_stored(self) -> None:
+        with self.assertNoLogs(level="WARNING"):
+            ingest(copilots=[C.SOURCE_KIRO_STREAM_JSON], root=FIXTURE_ROOT, dsn=self.dsn,
+                   redaction_mode=C.REDACT_METADATA_ONLY)
+        text = self._store_text()
+        for prompt_text in ("Do exactly these steps", "Execute Sequential Tool Commands",
+                            "needle", "echo hello", "no-such-file"):
+            self.assertNotIn(prompt_text, text, prompt_text)
+
+    def test_with_redaction_off_the_content_is_kept(self) -> None:
+        text = self._ingest(C.REDACT_NONE)
+        for canary in ALL_CANARIES:
+            self.assertIn(canary, text, canary)
+
+    def test_the_title_in_session_metadata_is_redacted_like_the_record(self) -> None:
+        self._ingest(C.REDACT_CODE)
+        db = Database.connect(self.dsn)
+        try:
+            row = db.query_one("SELECT value FROM copilot_session_metadata WHERE key = 'kiro.title'")
+        finally:
+            db.close()
+        self.assertIn("code redacted", row[0])
+        self.assertNotIn(CANARY_SESSION_FENCED, row[0])
+
+    def test_evaluations_and_the_event_log_carry_no_canary(self) -> None:
+        self._ingest(C.REDACT_CODE)
+        evaluations, events = self.tmp / "evaluations.jsonl", self.tmp / "events.json"
+        for argv in (["evaluate", "--db", self.dsn, "--out", str(evaluations)],
+                     ["eventlog", "--db", self.dsn, "--out", str(events)]):
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(argv), C.EXIT_OK, argv)
+        for path in (evaluations, events):
+            text = path.read_text(encoding="utf-8")
+            self.assertGreater(len(text), 10)
+            for canary in UNDER_CODE_ABSENT:
+                self.assertNotIn(canary, text, f"{canary} in {path.name}")
 
 
 class TestKiroIngest(RegistryResetTestCase):
