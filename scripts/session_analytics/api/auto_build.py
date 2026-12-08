@@ -25,7 +25,7 @@ from ..config import REPO_ROOT, AutoBuildConfig
 from ..mcp.tools import _parse_ts
 from ..relational import runs as runs_store
 from ..relational.db import Database, now_iso
-from ..sources.auto_build import auto_build_run_key
+from ..sources.auto_build import ledger_run_key
 
 
 @dataclass
@@ -501,7 +501,10 @@ def scan_runs(root: Path, *, now: datetime, active_window_seconds: int) -> ScanR
 
 def _verdict_target(run: dict[str, Any], key: str) -> EntityRef:
     """The run a verdict is about, addressed as the ledger source does."""
-    return EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD, auto_build_run_key(run["feature_id"], key))
+    return EntityRef(
+        ENTITY_RUN, C.SOURCE_AUTO_BUILD,
+        ledger_run_key(run["feature_id"], key, Path(run["ledger"]).name),
+    )
 
 
 def _verdict_rows(db: Database) -> dict[str, dict[str, Any]]:
@@ -669,13 +672,7 @@ def clear_verdict(db: Database, cfg: AutoBuildConfig, key: str, *, now: Optional
     run = _find_run(db, cfg, key, now)
     if run is None:
         raise LookupError(f"no auto-build run {key!r} under the ledger root")
-    try:
-        target = _verdict_target(run, key)
-    except ValueError:
-        # No run key can be formed for this ledger, so no verdict was ever set.
-        target = None
-    if target is not None:
-        runs_store.delete_observations(db, target, C.OBS_CHANGE_VERDICT)
+    runs_store.delete_observations(db, _verdict_target(run, key), C.OBS_CHANGE_VERDICT)
     db.commit()
     run["verdict"] = None
     return run

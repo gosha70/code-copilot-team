@@ -32,7 +32,7 @@ from .. import threads
 from ..activity import ensure_activity
 from ..config import AnalyticsConfig, PricingConfig, ProjectIdRule, ProjectOverride
 from ..cost import UnpricedStats
-from ..registry import get_adapter, get_source, list_adapter_ids
+from ..registry import get_adapter, get_source, selected_ids
 from ..relational import runs as runs_store
 from ..relational import store
 from ..heartbeat import ingest_heartbeats
@@ -151,7 +151,7 @@ def ingest(
     since, newest N, an explicit pick) before the incremental gate and
     before any transcript is parsed; ``None`` loads everything found.
     """
-    selected = list(copilots) if copilots else list_adapter_ids()
+    selected = selected_ids(copilots)
     selection = selection or IngestSelection()
     stats = IngestStats()
     unpriced = UnpricedStats()
@@ -376,7 +376,7 @@ def discover_sessions(
     gate the load uses). Nothing is parsed. The list is capped at
     DISCOVER_LIST_CAP rows; ``total`` and ``total_bytes`` cover them all.
     """
-    selected = list(copilots) if copilots else list_adapter_ids()
+    selected = selected_ids(copilots)
     selection = selection or IngestSelection()
     rows: list[dict] = []
     db = Database.connect(dsn)

@@ -39,6 +39,13 @@ _LEDGER_FILES = (
 )
 
 
+def ledger_run_key(feature_id: Optional[str], attempt_id: str, ledger_name: str) -> str:
+    """The run key of one ledger — the only place it is formed from a
+    ledger's own facts: a ledger that names no feature is the feature of
+    its directory, as ``expectations.read_ledger`` has always read it."""
+    return auto_build_run_key(feature_id or ledger_name, attempt_id)
+
+
 class LedgerSkipped(ValueError):
     """A ledger directory that yields no run, and why (today's skip
     reason). ``path`` is the ledger directory."""
@@ -66,6 +73,17 @@ def auto_build_run_key(feature_id: str, attempt_id: str) -> str:
             "'<feature_id>:<attempt_id>' would be ambiguous"
         )
     return f"{feature_id}{RUN_KEY_SEP}{attempt_id}"
+
+
+def _mtime(path: Path) -> Optional[float]:
+    """The modification time of a regular file or directory, or None when
+    it cannot be read — absent, or inside a directory this process may not
+    enter. Such a ledger is still listed; ``load`` reports why it is not a
+    run."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
 
 
 def _all_unknown() -> Capabilities:
@@ -99,8 +117,10 @@ class AutoBuildLedgerSource:
             if not base.is_dir():
                 continue
             for ledger in sorted(p for p in base.iterdir() if p.is_dir()):
-                files = tuple(ledger / n for n in _LEDGER_FILES if (ledger / n).is_file())
-                mtime = max((f.stat().st_mtime for f in files), default=ledger.stat().st_mtime)
+                mtimes = {n: _mtime(ledger / n) for n in _LEDGER_FILES}
+                files = tuple(ledger / n for n in _LEDGER_FILES if mtimes[n] is not None)
+                mtime = max((m for m in mtimes.values() if m is not None),
+                            default=_mtime(ledger) or 0.0)
                 if cutoff is not None and mtime < cutoff:
                     continue
                 refs.append(RecordRef(
@@ -116,6 +136,11 @@ class AutoBuildLedgerSource:
         """The run of one ledger. ``LedgerSkipped`` when the ledger holds
         none: unreadable state, no attempt id, no frozen contract, no
         ``init`` event, or an attempt id that cannot be part of a key."""
+        return [self.read(ref)[0]]
+
+    def read(self, ref: RecordRef) -> "tuple[Run, exp.LedgerRun]":
+        """``load``, with the ledger as read — for a caller that needs more
+        of it than the run keeps (the frozen contract's own entries)."""
         ledger = Path(ref.native_id)
         ledger_root = str(ref.metadata[C.REF_META_LEDGER_ROOT])
         ledger_run, skip = exp.read_ledger(ledger, ledger_root)
@@ -125,7 +150,7 @@ class AutoBuildLedgerSource:
         if fingerprint is None:
             raise LedgerSkipped(str(ledger), f"no readable {C.LEDGER_EVENT_INIT} event")
         try:
-            run_key = auto_build_run_key(ledger_run.feature_id, ledger_run.attempt_id)
+            run_key = ledger_run_key(ledger_run.feature_id, ledger_run.attempt_id, ledger.name)
         except ValueError as err:
             raise LedgerSkipped(str(ledger), str(err)) from None
         target = EntityRef(ENTITY_RUN, self.source_id, run_key)
@@ -179,7 +204,7 @@ class AutoBuildLedgerSource:
             C.AB_ATTR_LEDGER_ROOT: ledger_run.ledger_root,
             C.AB_ATTR_EVALUATED_AT: ledger_run.evaluated_at,
         }
-        return [Run(
+        run = Run(
             source_id=self.source_id,
             run_key=run_key,
             workflow=C.RUN_WORKFLOW_AUTO_BUILD,
@@ -189,7 +214,8 @@ class AutoBuildLedgerSource:
             expectations=tuple(expectations),
             observations=tuple(observations),
             attributes=attributes,
-        )]
+        )
+        return run, ledger_run
 
 
 def _state_of(row: "exp.ResultRow") -> ExpectationState:

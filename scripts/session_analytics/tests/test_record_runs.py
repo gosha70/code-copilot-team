@@ -527,11 +527,25 @@ class TestVerdictObservation(ABT._Ledgers):
         self.assertEqual([p.name for p in ddl_dir.glob("*auto_build_verdict*")], [])
         self.assertTrue((ddl_dir / "016_run.sql").exists())
 
-    def test_a_ledger_without_a_feature_id_takes_no_verdict_and_clears_as_a_no_op(self) -> None:
+    def test_a_ledger_without_a_feature_id_takes_a_verdict_on_the_run_the_source_stores(self) -> None:
+        from session_analytics.sources.auto_build import AutoBuildLedgerSource
+
         key = "55555-666666666"
         ABT._write_ledger(self.root, C.AUTO_BUILD_LIVE_DIR, "no-feature",
-                          ABT._state(key, feature_id=None))
-        with self.assertRaises(ValueError):
-            AB.set_verdict(self.db, self.cfg, key, C.VERDICT_REJECTED, None, now=ABT.NOW)
-        self.assertEqual(self._verdicts(), [])
+                          ABT._state(key, feature_id=None),
+                          events=(("2026-09-09T10:00:00Z", "init", "profile=unattended"),))
+        source = AutoBuildLedgerSource()
+        (ref,) = [r for r in source.discover(self.root) if r.native_id.endswith("no-feature")]
+        (stored,) = source.load(ref)
+        self.assertEqual(stored.run_key, f"no-feature:{key}")
+
+        run = AB.set_verdict(self.db, self.cfg, key, C.VERDICT_REJECTED, "no feature", now=ABT.NOW)
+        self.assertEqual(run["verdict"]["verdict"], C.VERDICT_REJECTED)
+        (obs,) = self._verdicts()
+        self.assertEqual(obs.target, EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD, stored.run_key))
+        self.assertIsNone(obs.attributes[C.OBS_ATTR_FEATURE_ID])
+        shown = {r["key"]: r["verdict"] for r in AB.list_runs(self.db, self.cfg, now=ABT.NOW)["runs"]}
+        self.assertEqual(shown[key]["verdict"], C.VERDICT_REJECTED)
+
         self.assertIsNone(AB.clear_verdict(self.db, self.cfg, key, now=ABT.NOW)["verdict"])
+        self.assertEqual(self._verdicts(), [], "clearing removes the verdict that was set")

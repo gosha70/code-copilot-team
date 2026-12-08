@@ -22,7 +22,13 @@ COPILOT_PI = "pi"
 # id whose source is not registered (yet) excludes nothing.
 SOURCE_AUTO_BUILD = "auto-build"
 SOURCE_BENCHMARK = "benchmark"
-DEDICATED_RUN_SOURCES: tuple[str, ...] = (SOURCE_AUTO_BUILD, SOURCE_BENCHMARK)
+#: Each of them and the command that stores its runs, with that command's
+#: own rules: `ingest` refuses to be pointed at one by name.
+DEDICATED_RUN_COMMANDS: dict[str, str] = {
+    SOURCE_AUTO_BUILD: "session-analytics expectations",
+    SOURCE_BENCHMARK: "session-analytics correlate",
+}
+DEDICATED_RUN_SOURCES: tuple[str, ...] = tuple(DEDICATED_RUN_COMMANDS)
 
 # Pi (T11.1) sources CCT's OWN emitted analytics under a project's .cct/, NOT
 # Pi's native session transcript (format unverified). Defined once here.

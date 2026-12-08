@@ -26,6 +26,7 @@ __all__ = [
     "list_adapter_ids",
     "register_adapter",
     "register_source",
+    "selected_ids",
 ]
 
 _AdapterFactory = Callable[[], SessionAdapter]
@@ -47,6 +48,21 @@ def list_adapter_ids() -> list[str]:
         source_id for source_id in _ar.list_source_ids()
         if source_id not in C.DEDICATED_RUN_SOURCES
     ]
+
+
+def selected_ids(copilots: Any) -> list[str]:
+    """The ids an ingest or discovery call drives: those named, or every
+    ingestible source. A source a dedicated command stores is refused by
+    name — going through ``ingest`` would bypass that command's rules."""
+    if not copilots:
+        return list_adapter_ids()
+    for copilot_id in copilots:
+        command = C.DEDICATED_RUN_COMMANDS.get(copilot_id)
+        if command is not None:
+            raise UnknownAdapterError(
+                f"{copilot_id!r} is not ingested by `ingest`; its runs are stored by `{command}`"
+            )
+    return list(copilots)
 
 
 def get_source(copilot_id: str) -> Any:

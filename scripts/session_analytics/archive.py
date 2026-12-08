@@ -32,7 +32,7 @@ from .config import NoiseConfig, ProjectIdRule, ProjectOverride
 from .contracts import SessionRef
 from .ingest.project_key import ProjectKeyResolver
 from .ingest.redaction import redact_text, stricter_mode
-from .registry import get_adapter, list_adapter_ids
+from .registry import get_adapter, selected_ids
 from .session_filter import keep_clause
 from .relational.db import Database, apply_ddl, now_iso
 from .relational import store
@@ -231,7 +231,7 @@ def archive(
     run repairs/completes them. ``stats`` may be passed in pre-created
     (mutated in place and returned) so a failure still reports partials.
     """
-    selected = list(copilots) if copilots else list_adapter_ids()
+    selected = selected_ids(copilots)
     if stats is None:
         stats = ArchiveStats()
     projects = projects or {}

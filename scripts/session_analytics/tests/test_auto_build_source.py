@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -57,20 +58,23 @@ INIT_DETAIL = "profile=unattended branch=feat/x base=abc1234"
 GATE_TS = "2026-03-01T09:30:00Z"
 FR_MET, FR_FAILED = "FR-1", "FR-2"
 SESSIONS = (("sess-one", 1), ("sess-two", 2))
+WHOLE_SECOND_EPOCH = 1_780_000_000
 
 
 def write_ledger(
     root: Path, *, sub: str = C.AUTO_BUILD_LIVE_DIR, dirname: str = FEATURE,
-    feature: str = FEATURE, attempt: str = ATTEMPT, sessions=SESSIONS,
+    feature: str = FEATURE, attempt: str = ATTEMPT, sessions=SESSIONS, tests_per_fr: int = 1,
 ) -> Path:
     """A ledger holding two requirements and three verifier results: a
     green deterministic and a WAIVED visual (which the driver writes
     `green: true`) under FR-1, and an `exit 1` deterministic under FR-2."""
     ledger = root / sub / dirname
     ledger.mkdir(parents=True)
+    # One contract entry per test: a requirement with several tests is listed
+    # several times.
     contract = {"verifiers": {"timeout_sec": 900, "set": [
-        {"fr": FR_MET, "statement_sha": SHA_1, "test": "pytest -k fr1", "metric": None},
-        {"fr": FR_FAILED, "statement_sha": SHA_2, "test": "pytest -k fr2", "metric": None},
+        {"fr": fr, "statement_sha": sha, "test": f"pytest -k {fr.lower()}-{n}", "metric": None}
+        for fr, sha in ((FR_MET, SHA_1), (FR_FAILED, SHA_2)) for n in range(tests_per_fr)
     ]}}
     (ledger / C.LEDGER_STATE_FILE).write_text(json.dumps({
         "schema_version": 1, "feature_id": feature, "attempt_id": attempt,
@@ -102,8 +106,9 @@ def write_ledger(
     }))
     for session_id, phase in sessions:
         phase_dir = ledger / f"{C.LEDGER_PHASE_DIR_PREFIX}{phase}"
-        phase_dir.mkdir()
-        (phase_dir / "build-result-1.json").write_text(json.dumps(
+        phase_dir.mkdir(exist_ok=True)
+        number = len(list(phase_dir.glob(C.LEDGER_BUILD_RESULT_GLOB))) + 1
+        (phase_dir / f"build-result-{number}.json").write_text(json.dumps(
             [{"type": "system", "subtype": "init", "session_id": session_id}]))
     return ledger
 
@@ -264,8 +269,13 @@ class TestAutoBuildLedgerSource(LedgerCase):
     def test_a_missing_root_has_nothing_and_since_is_inclusive(self) -> None:
         self.assertEqual(self.source.discover(self.root / "absent"), [])
         self.assertEqual(self.source.discover(self.root), [])
-        write_ledger(self.root)
+        ledger = write_ledger(self.root)
+        # A whole-second epoch, so the ISO text of `since` is exactly the
+        # mtime (file mtimes carry nanoseconds; the text keeps microseconds).
+        for path in ledger.rglob("*"):
+            os.utime(path, (WHOLE_SECOND_EPOCH, WHOLE_SECOND_EPOCH))
         (ref,) = self.source.discover(self.root)
+        self.assertEqual(ref.latest_mtime, WHOLE_SECOND_EPOCH)
         from datetime import datetime, timezone
 
         def iso(epoch: float) -> str:
@@ -399,6 +409,138 @@ class TestAutoBuildLedgerSource(LedgerCase):
                           again.sessions_recorded), (1, 0, 0, 0))
         self.assertEqual(E.list_runs(db), [first])
         self.assertEqual(run_store.load_run(db, (C.SOURCE_AUTO_BUILD, RUN_KEY)), before)
+
+
+SESSIONS_FIVE = (("zz", 2), ("aa", 1), ("mm", 1), ("pp", 10))
+#: The order `list_runs()` listed them in at 042aab1 on SQLite: no phase
+#: first, then by phase, then by session id.
+SESSION_ORDER_AT_042AAB1 = [("nophase", None), ("aa", 1), ("mm", 1), ("zz", 2), ("pp", 10)]
+
+
+def write_five_sessions(root: Path) -> Path:
+    ledger = write_ledger(root, sessions=SESSIONS_FIVE)
+    odd = ledger / "phase-x"
+    odd.mkdir()
+    (odd / "build-result-1.json").write_text(json.dumps(
+        [{"type": "system", "session_id": "nophase"}]))
+    return ledger
+
+
+class TestRescanKeepsWhatWasRecorded(LedgerCase):
+    def _sessions(self, db: Database) -> list[tuple[str, object]]:
+        return [(s["session_id"], s["phase_num"]) for s in E.list_runs(db)[0]["sessions"]]
+
+    def test_a_session_the_ledger_no_longer_names_stays_recorded(self) -> None:
+        ledger = write_five_sessions(self.root)
+        db = self.new_db()
+        first = E.ingest_runs(db, self.root, project_dir=self.root)
+        self.assertEqual(first.sessions_recorded, 5)
+        self.assertEqual(self._sessions(db), SESSION_ORDER_AT_042AAB1)
+
+        shutil.rmtree(ledger / "phase-2")
+        again = E.ingest_runs(db, self.root, project_dir=self.root)
+        self.assertEqual((again.sessions_recorded, again.sessions_unresolved), (0, 4),
+                         "what the pass found, not what it kept")
+        self.assertEqual(self._sessions(db), SESSION_ORDER_AT_042AAB1,
+                         "the pruned session is still recorded, in the same order")
+        stored = run_store.load_run(db, (C.SOURCE_AUTO_BUILD, RUN_KEY))
+        self.assertEqual(sorted(s.seq for s in stored.agents), list(range(5)))
+        self.assertEqual({s.record.key for s in stored.agents}, {"zz", "aa", "mm", "pp", "nophase"})
+
+    def test_a_session_recorded_again_under_a_new_id_adds_to_the_old_one(self) -> None:
+        ledger = write_ledger(self.root)
+        db = self.new_db()
+        E.ingest_runs(db, self.root, project_dir=self.root)
+        (ledger / "phase-1" / "build-result-1.json").write_text(json.dumps(
+            [{"type": "system", "subtype": "init", "session_id": "sess-resumed"}]))
+        E.ingest_runs(db, self.root, project_dir=self.root)
+        self.assertEqual(self._sessions(db), [("sess-one", 1), ("sess-resumed", 1), ("sess-two", 2)])
+
+
+class TestSessionOrderPerDialect(unittest.TestCase):
+    def _order(self, dialect: str) -> list[object]:
+        from types import SimpleNamespace
+
+        slots = tuple(
+            AgentSlot(EntityRef(ENTITY_AGENT_RECORD, C.COPILOT_CLAUDE_CODE, sid), role, seq)
+            for seq, (sid, role) in enumerate(
+                [("b", "phase-2"), ("z", None), ("a", "phase-2"), ("c", "phase-1"), ("y", None)])
+        )
+        run = Run(source_id=C.SOURCE_AUTO_BUILD, run_key=RUN_KEY, workflow="auto-build", agents=slots)
+        db = SimpleNamespace(dialect=dialect, query_one=lambda *a, **k: None)
+        return [(s["session_id"], s["phase_num"]) for s in E._sessions_for_run(db, run)]
+
+    def test_no_phase_sorts_first_on_sqlite_and_last_on_postgres(self) -> None:
+        from session_analytics.relational.db import DIALECT_POSTGRES, DIALECT_SQLITE
+
+        self.assertEqual(self._order(DIALECT_SQLITE),
+                         [("y", None), ("z", None), ("c", 1), ("a", 2), ("b", 2)])
+        self.assertEqual(self._order(DIALECT_POSTGRES),
+                         [("c", 1), ("a", 2), ("b", 2), ("y", None), ("z", None)])
+
+
+class TestStatementCountersCountEntries(LedgerCase):
+    def test_a_requirement_listed_once_per_test_counts_once_per_entry(self) -> None:
+        write_ledger(self.root, tests_per_fr=3)
+        db = self.new_db()
+        first = E.ingest_runs(db, self.root, project_dir=self.root)
+        # Numbers the code at 042aab1 reported for this ledger.
+        self.assertEqual(
+            (first.expectations_stored, first.results_stored, first.statements_recovered,
+             first.statements_unavailable, first.sessions_recorded),
+            (2, 3, 0, 6, 2))
+        again = E.ingest_runs(db, self.root, project_dir=self.root)
+        self.assertEqual((again.expectations_stored, again.results_stored,
+                          again.statements_recovered, again.statements_unavailable), (0, 0, 0, 6))
+        self.assertEqual(len(E.list_runs(db)[0]["expectations"]), 2)
+
+
+class TestAnUnreadableLedgerDirectory(LedgerCase):
+    def test_it_is_skipped_with_todays_reason_and_the_rest_is_stored(self) -> None:
+        import os
+
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root can read a mode-000 directory")
+        write_ledger(self.root)
+        locked = write_ledger(self.root, dirname="locked", feature="lk", attempt="2-2")
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        db = self.new_db()
+        stats = E.ingest_runs(db, self.root, project_dir=self.root)
+        self.assertEqual((stats.runs_seen, stats.runs_stored, stats.runs_skipped), (2, 1, 1))
+        self.assertEqual([(s.path, s.reason) for s in stats.skipped],
+                         [(str(locked), f"no readable {C.LEDGER_STATE_FILE}")])
+        self.assertEqual([r["feature_id"] for r in E.list_runs(db)], [FEATURE])
+
+
+class TestIngestRefusesTheDedicatedSources(LedgerCase):
+    def test_ingest_by_name_points_at_the_command_that_stores_runs(self) -> None:
+        from session_analytics.ingest.pipeline import discover_sessions, ingest
+        from session_analytics.registry import UnknownAdapterError
+
+        write_ledger(self.root)
+        dsn = f"sqlite:///{Path(self._tmp.name) / 'ing.db'}"
+        for source_id, command in C.DEDICATED_RUN_COMMANDS.items():
+            for call in (ingest, discover_sessions):
+                with self.subTest(source=source_id, call=call.__name__):
+                    with self.assertRaises(UnknownAdapterError) as caught:
+                        call(dsn=dsn, copilots=[source_id], root=self.root)
+                    self.assertIn(f"`{command}`", str(caught.exception))
+        self.assertEqual(C.DEDICATED_RUN_COMMANDS[C.SOURCE_AUTO_BUILD], "session-analytics expectations")
+        self.assertFalse((Path(self._tmp.name) / "ing.db").exists(), "nothing was opened or written")
+
+    def test_the_ingest_command_says_so_and_stores_nothing(self) -> None:
+        from session_analytics.tests.support import packaged_config
+
+        write_ledger(self.root)
+        db_file = Path(self._tmp.name) / "cli-ing.db"
+        out, err = io.StringIO(), io.StringIO()
+        with packaged_config(), redirect_stdout(out), redirect_stderr(err):
+            code = main(["ingest", "--copilot", "auto-build", "--root", str(self.root),
+                         "--db", f"sqlite:///{db_file}"])
+        self.assertEqual(code, C.EXIT_USAGE)
+        self.assertIn("session-analytics expectations", err.getvalue())
+        self.assertFalse(db_file.exists())
 
 
 class TestLegacyExpectationTablesGone(LedgerCase):

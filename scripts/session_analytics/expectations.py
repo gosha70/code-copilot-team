@@ -38,10 +38,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from agentic_records.model import AgentSlot, Expectation, ExpectationState, Observation, Run
+from agentic_records.model import AgentSlot, EntityRef, Expectation, ExpectationState, Observation, Run
 
 from . import constants as C
 from .relational import runs
+from .relational.db import DIALECT_POSTGRES
 
 _log = logging.getLogger(__name__)
 
@@ -501,12 +502,12 @@ def ingest_runs(db, ledger_root: Path, *, project_dir: Optional[Path] = None) ->
     for ref in source.discover(ledger_root):
         stats.runs_seen += 1
         try:
-            (run,) = source.load(ref)
+            run, ledger_run = source.read(ref)
         except LedgerSkipped as skipped:
             stats.runs_skipped += 1
             stats.skipped.append(SkipReason(skipped.path, skipped.reason))
             continue
-        if not _store_run(db, run, project, stats):
+        if not _store_run(db, run, _entries_per_fr(ledger_run.contract), project, stats):
             stats.runs_skipped += 1
             continue
         stats.runs_stored += 1
@@ -514,7 +515,21 @@ def ingest_runs(db, ledger_root: Path, *, project_dir: Optional[Path] = None) ->
     return stats
 
 
-def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
+def _entries_per_fr(contract: dict[str, Any]) -> dict[str, int]:
+    """How many verifier entries the frozen contract lists for each
+    requirement (one per test is the normal shape). The statement counters
+    count entries, as they always have."""
+    counted: dict[str, int] = {}
+    for entry in verifier_set(contract):
+        fr = entry.get("fr")
+        if isinstance(fr, str) and isinstance(entry.get("statement_sha"), str):
+            counted[fr] = counted.get(fr, 0) + 1
+    return counted
+
+
+def _store_run(
+    db, run: Run, entries: dict[str, int], project: Path, stats: IngestStats
+) -> bool:
     ledger_path = str(run.attributes[C.AB_ATTR_LEDGER_PATH])
     existing = db.query_one(
         f"SELECT id, attributes_json, ingested_at FROM {C.TBL_RUN} "
@@ -523,7 +538,7 @@ def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
     )
     stored_expectations: dict[str, Optional[str]] = {}
     stored_results: dict[str, int] = {}
-    stored_sessions: set[str] = set()
+    stored_agents: list[AgentSlot] = []
     first_ingested_at: Optional[str] = None
     if existing is not None:
         run_id, first_ingested_at = int(existing[0]), existing[2]
@@ -550,11 +565,13 @@ def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
                 "WHERE run_ref = ? AND ordinal IS NOT NULL GROUP BY expectation_id", (run_id,)
             )
         }
-        stored_sessions = {
-            rkey for (rkey,) in db.query(
-                f"SELECT record_key FROM {C.TBL_RUN_AGENT} WHERE run_ref = ?", (run_id,)
+        stored_agents = [
+            AgentSlot(record=EntityRef(rtype, rsource, rkey), role=role, seq=int(seq))
+            for seq, role, rtype, rsource, rkey in db.query(
+                "SELECT seq, role, record_type, record_source_id, record_key "
+                f"FROM {C.TBL_RUN_AGENT} WHERE run_ref = ? ORDER BY seq", (run_id,)
             )
-        }
+        ]
 
     # Recovery shells out to `git show` plus the parser, so a rescan of
     # a large archive would pay that per run every pass. A run whose
@@ -579,10 +596,11 @@ def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
             # Nothing was re-read; the stored text stands and is counted
             # as held, which the preserve branch below does anyway.
             text, source = None, C.STATEMENT_SOURCE_UNAVAILABLE
+        entry_count = entries.get(expectation.id, 1)
         if source == C.STATEMENT_SOURCE_RECOVERED:
-            stats.statements_recovered += 1
+            stats.statements_recovered += entry_count
         else:
-            stats.statements_unavailable += 1
+            stats.statements_unavailable += entry_count
         held = stored_expectations.get(expectation.id)
         # A RECOVERED statement is never demoted to unavailable. The
         # base commit can be garbage-collected, the pass can be run
@@ -593,8 +611,8 @@ def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
         # recovery replaced by another.
         if source == C.STATEMENT_SOURCE_UNAVAILABLE and held is not None:
             text = held
-            stats.statements_unavailable -= 1
-            stats.statements_recovered += 1
+            stats.statements_unavailable -= entry_count
+            stats.statements_recovered += entry_count
         filled.append(dataclasses.replace(expectation, statement=text))
     run = dataclasses.replace(run, expectations=tuple(filled))
 
@@ -608,6 +626,16 @@ def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
         max(0, count - stored_results.get(eid, 0)) for eid, count in new_results.items()
     )
 
+    # A session the ledger recorded once is kept: a later scan can lose it
+    # (a phase directory pruned, a build result rewritten on resume), and
+    # recorded sessions only ever accumulated.
+    discovered = run.agents
+    seen = {slot.record.key for slot in discovered}
+    kept = [slot for slot in stored_agents if slot.record.key not in seen]
+    run = dataclasses.replace(run, agents=discovered + tuple(
+        dataclasses.replace(slot, seq=len(discovered) + offset)
+        for offset, slot in enumerate(kept)
+    ))
     run_id = runs.upsert_run(db, run)
     if first_ingested_at is not None:
         # The first ingest time stands: it orders a run that was never
@@ -615,11 +643,12 @@ def _store_run(db, run: Run, project: Path, stats: IngestStats) -> bool:
         db.execute(
             f"UPDATE {C.TBL_RUN} SET ingested_at = ? WHERE id = ?", (first_ingested_at, run_id)
         )
-    for slot in run.agents:
+    stored_keys = {slot.record.key for slot in stored_agents}
+    for slot in discovered:
         resolved = _session_ref(db, slot) is not None
         stats.sessions_resolved += resolved
         stats.sessions_unresolved += not resolved
-        stats.sessions_recorded += slot.record.key not in stored_sessions
+        stats.sessions_recorded += slot.record.key not in stored_keys
     return True
 
 
@@ -754,9 +783,14 @@ def _sessions_for_run(db, run: Run) -> list[dict[str, Any]]:
             "session_ref": _session_ref(db, slot),
             "phase_num": None if phase is None else int(phase),
         })
-    # Phase order, a session with no phase first (the order the store
-    # has always answered in on SQLite), then by session id.
-    sessions.sort(key=lambda s: (s["phase_num"] is not None, s["phase_num"] or 0, s["session_id"]))
+    # Phase order, then session id; a session with no phase sorts where
+    # the store's own NULL ordering put it (first on SQLite, last on
+    # Postgres), as `ORDER BY phase_num, session_id` always answered.
+    none_last = db.dialect == DIALECT_POSTGRES
+    sessions.sort(key=lambda s: (
+        (s["phase_num"] is None) if none_last else (s["phase_num"] is not None),
+        s["phase_num"] or 0, s["session_id"],
+    ))
     return sessions
 
 
