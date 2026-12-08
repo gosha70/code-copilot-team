@@ -8,11 +8,14 @@ Analytics; ``session_analytics.contracts`` re-exports them under their old
 names (``RawHarnessStamp`` as ``HarnessStamp``).
 
 ``from_raw_session`` turns a ``RawSession`` into an ``AgentRecord`` and
-``to_raw_session`` turns it back, losslessly for what the legacy adapters
-emit: every legacy field with no contract field rides in a
-``compat.``-prefixed attribute. A record with no ``compat.`` attributes
-(a native source) is grouped into turns by ``group_turns``, the Studio
-rule. ``LegacyAdapterSource`` presents a legacy adapter as a
+``to_raw_session`` turns it back, losslessly for records
+``from_raw_session`` built: every legacy field with no contract field
+rides in a ``compat.``-prefixed attribute (the prefix is reserved for this
+module). A record without ``compat.metadata_json`` (a native source) is
+not lossless: it is grouped into turns by ``group_turns``, the Studio
+rule, each turn's ``content_length`` is the length of its text, and only
+the record's scalar, non-``compat.`` attributes become metadata.
+``LegacyAdapterSource`` presents a legacy adapter as a
 ``RecordSource``; ``SourceSessionAdapter`` presents a ``RecordSource`` to
 legacy callers.
 
@@ -496,6 +499,11 @@ def _compat_turns(record: AgentRecord) -> list[RawTurn]:
         elif step.type is StepType.TOOL_RESULT:
             if step.parent_seq not in calls:
                 raise ValueError(f"tool_result step {step.seq} names no tool_call step")
+            if calls[step.parent_seq][1] is not None:
+                raise ValueError(
+                    f"tool_result step {step.seq} names tool_call step {step.parent_seq}, "
+                    "which already has a result"
+                )
             calls[step.parent_seq][1] = step
         elif ATTR_ROLE in step.attributes:
             turns[step.seq] = (step, [])
@@ -503,15 +511,15 @@ def _compat_turns(record: AgentRecord) -> list[RawTurn]:
     for step, pairs in turns.values():
         attrs = step.attributes
         out.append(RawTurn(
-            sequence_num=int(attrs[ATTR_SEQUENCE_NUM]),
+            sequence_num=_required_int(step, ATTR_SEQUENCE_NUM),
             role=str(attrs[ATTR_ROLE]),
             text=step.text or "",
-            content_length=int(attrs[ATTR_CONTENT_LENGTH]),
+            content_length=_required_int(step, ATTR_CONTENT_LENGTH),
             uuid=attrs.get(ATTR_UUID),
             parent_uuid=attrs.get(ATTR_PARENT_UUID),
             is_sidechain=bool(attrs.get(ATTR_IS_SIDECHAIN, False)),
             tool_calls=tuple(
-                _raw_call(call, result, int(call.attributes[ATTR_SEQUENCE_NUM]))
+                _raw_call(call, result, _required_int(call, ATTR_SEQUENCE_NUM))
                 for call, result in pairs
             ),
             model=attrs.get(ATTR_MODEL),
@@ -520,6 +528,12 @@ def _compat_turns(record: AgentRecord) -> list[RawTurn]:
             **_tokens(step.usage),
         ))
     return out
+
+
+def _required_int(step: Step, key: str) -> int:
+    if key not in step.attributes:
+        raise ValueError(f"step {step.seq} lacks the {key!r} attribute from_raw_session writes")
+    return int(step.attributes[key])
 
 
 def _native_turns(record: AgentRecord) -> list[RawTurn]:
@@ -598,7 +612,8 @@ class LegacyAdapterSource:
 
     ``capabilities`` comes from the adapter's ``capabilities`` attribute,
     or from the explicit argument; a source without one is refused, since
-    no default may answer for a source.
+    no default may answer for a source. ``discover(..., since=T)`` is
+    inclusive: it keeps refs whose ``latest_mtime`` is at or after ``T``.
     """
 
     contract_version = CONTRACT_VERSION

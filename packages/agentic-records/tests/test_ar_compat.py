@@ -158,6 +158,7 @@ class TestLegacyTypes(unittest.TestCase):
         code = (
             "import sys; sys.path.insert(0, sys.argv[1]);"
             "import agentic_records.compat, agentic_records.testing;"
+            "assert agentic_records.__file__.startswith(sys.argv[1]), agentic_records.__file__;"
             "bad = sorted(m for m in sys.modules if m.split('.')[0] == 'session_analytics');"
             "print(bad); sys.exit(1 if bad else 0)"
         )
@@ -249,6 +250,21 @@ class TestRoundTripSynthetic(unittest.TestCase):
             for value in step.attributes.values():
                 self.assertIsInstance(value, (bool, int, float, str, type(None)))
         self.assertIsInstance(record.attributes[compat.ATTR_METADATA_JSON], str)
+
+    def test_malformed_compat_record_is_refused(self) -> None:
+        record = from_raw_session(_synthetic_session(), capabilities=_caps())
+        result = next(s for s in record.steps if s.type is StepType.TOOL_RESULT)
+        second = dataclasses.replace(result, seq=len(record.steps))
+        turn = record.steps[0]
+        bare = {k: v for k, v in turn.attributes.items() if k != compat.ATTR_CONTENT_LENGTH}
+        cases = {
+            "second result for one call": record.steps + (second,),
+            "turn lacks content_length": (dataclasses.replace(turn, attributes=bare),)
+            + record.steps[1:],
+        }
+        for name, steps in cases.items():
+            with self.subTest(case=name), self.assertRaises(ValueError):
+                to_raw_session(dataclasses.replace(record, steps=steps))
 
     def test_unserialisable_metadata_is_refused(self) -> None:
         raw = dataclasses.replace(_synthetic_session(), metadata={"p": Path("/x")})

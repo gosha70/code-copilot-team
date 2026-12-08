@@ -3,7 +3,10 @@
 ``assert_source_conforms(source, root)`` discovers and loads everything a
 ``RecordSource`` yields under ``root`` and checks it against the contract;
 each violation is an ``AssertionError`` whose message starts with the
-rule's name in brackets (the ``RULE_*`` constants). ``sample_records()``
+rule's name in brackets (the ``RULE_*`` constants). A source's
+``contract_version`` is compatible when it is ``MAJOR.MINOR.PATCH`` with
+the kit's major and, while the major is 0, the kit's minor too.
+``sample_records()``
 holds one instance of every top-level record type, for schema checks and
 for consumers' own tests.
 """
@@ -167,10 +170,14 @@ def _check_steps(record: AgentRecord, where: str) -> None:
                f"{here} has ts={step.ts!r} with ts_basis {step.ts_basis.value}")
         if step.type is StepType.TOOL_RESULT:
             parent = seen.get(step.parent_seq) if step.parent_seq is not None else None
-            paired = (parent is not None and parent.type is StepType.TOOL_CALL) or (
-                step.call_id is not None and step.call_id in call_ids)
+            parent_call = parent is not None and parent.type is StepType.TOOL_CALL
+            paired = parent_call or (step.call_id is not None and step.call_id in call_ids)
             _check(paired, RULE_TOOL_RESULT_PAIRED,
                    f"{here} (call_id {step.call_id!r}) has no matching tool_call")
+            if parent_call and step.call_id is not None and parent.call_id is not None:
+                _check(step.call_id == parent.call_id, RULE_TOOL_RESULT_PAIRED,
+                       f"{here} has call_id {step.call_id!r}; its parent tool_call "
+                       f"{step.parent_seq} has {parent.call_id!r}")
         if step.type is StepType.TOOL_CALL and step.call_id is not None:
             call_ids.add(step.call_id)
         _check_attributes(step.attributes, here)

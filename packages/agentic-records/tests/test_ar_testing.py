@@ -132,6 +132,10 @@ class TestConformanceKit(unittest.TestCase):
                                      Step(1, StepType.TOOL_RESULT, ActorType.AGENT, parent_seq=0)),
             "unknown call id": (Step(0, StepType.TOOL_CALL, ActorType.AGENT, call_id="a"),
                                 Step(1, StepType.TOOL_RESULT, ActorType.AGENT, call_id="b")),
+            "call id disagrees with parent": (
+                Step(0, StepType.TOOL_CALL, ActorType.AGENT, call_id="a"),
+                Step(1, StepType.TOOL_CALL, ActorType.AGENT, call_id="b"),
+                Step(2, StepType.TOOL_RESULT, ActorType.AGENT, call_id="b", parent_seq=0)),
         }
         for name, steps in cases.items():
             with self.subTest(case=name):
