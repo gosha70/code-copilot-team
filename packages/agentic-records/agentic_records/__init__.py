@@ -92,6 +92,7 @@ from .protocols import (
     RecordRef,
     RecordSource,
     Sink,
+    run_evaluator,
 )
 
 __all__ = [
@@ -119,5 +120,5 @@ __all__ = [
     "Usage", "Value",
     "from_dict", "ref_of", "step_key", "to_dict",
     "EvalContext", "Evaluator", "Judge", "Loaded", "Projector", "RecordRef",
-    "RecordSource", "Sink",
+    "RecordSource", "Sink", "run_evaluator",
 ]

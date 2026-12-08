@@ -183,6 +183,11 @@ KIND_BASIS_LEGACY = "legacy RawSession: how the agent was started is not recorde
 
 #: Prefix of every attribute key this module writes.
 COMPAT_PREFIX = "compat."
+#: The legacy ``RawSession.metadata`` key a source uses for the session's
+#: total cost in US dollars; ``from_raw_session`` carries it into
+#: ``AgentRecord.usage`` so a record delivers the cost its source declares.
+METADATA_COST_USD = "cost_usd"
+COST_UNIT_USD = "usd"
 
 # Record attributes.
 ATTR_METADATA_JSON = COMPAT_PREFIX + "metadata_json"   # RawSession.metadata, whole, as JSON
@@ -263,6 +268,13 @@ def _usage_of(turn: RawTurn) -> Optional[Usage]:
         cache_read_tokens=turn.cache_read_tokens,
         cache_write_tokens=turn.cache_write_tokens,
     )
+
+
+def _session_usage(metadata: Mapping[str, Any]) -> Optional[Usage]:
+    cost = metadata.get(METADATA_COST_USD)
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        return None
+    return Usage(cost=float(cost), cost_unit=COST_UNIT_USD)
 
 
 def _stamped(ts: Optional[str]) -> TimeBasis:
@@ -365,6 +377,7 @@ def from_raw_session(
         started_at=raw.started_at,
         ended_at=raw.ended_at,
         source_files=tuple(str(p) for p in raw.source_files),
+        usage=_session_usage(raw.metadata),
         attributes=attributes,
     )
 

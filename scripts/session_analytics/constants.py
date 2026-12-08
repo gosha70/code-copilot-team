@@ -61,6 +61,13 @@ TBL_RUN_AGENT = "run_agent"
 TBL_RUN_SUBJECT = "run_subject"
 TBL_RUN_EXPECTATION = "run_expectation"
 TBL_OBSERVATION = "observation"
+TBL_EVALUATION = "evaluation"
+#: `session-analytics evaluate` (#583, FR-24): the evaluator id of the
+#: failed evaluation standing for a stored record that could not be read,
+#: and the `inputs_seen` key of a failed evaluation (the exception's class
+#: name only: its text may carry content).
+EVALUATOR_LOAD = "evaluate.load"
+EVALUATE_INPUT_ERROR_TYPE = "error_type"
 #: Observation names SA itself writes (FR-16, FR-17).
 OBS_CHANGE_VERDICT = "change.verdict"
 OBS_CHANGE_MERGED = "change.merged"

@@ -437,6 +437,28 @@ def _build_parser() -> argparse.ArgumentParser:
         "--db", "--dsn", dest="dsn", default=None, help="Database: sqlite:////abs/path.db or postgresql://… (else .env CCT_SA_DB)."
     )
 
+    p_eval = sub.add_parser(
+        "evaluate",
+        help="Run every registered evaluator over the stored records and runs, "
+             "store the results and write them as JSON Lines (#583).",
+    )
+    p_eval.add_argument(
+        "--db", "--dsn", dest="dsn", default=None,
+        help="Database: sqlite:////abs/path.db or postgresql://… (else .env CCT_SA_DB).",
+    )
+    p_eval.add_argument(
+        "--session", type=int, default=None,
+        help="Evaluate only this stored session (its numeric id).",
+    )
+    p_eval.add_argument(
+        "--run", default=None,
+        help="Evaluate only the stored run with this run key.",
+    )
+    p_eval.add_argument(
+        "--out", type=Path, default=None,
+        help="Write the evaluations here as JSON Lines (default: stdout).",
+    )
+
     p_watch = sub.add_parser(
         "watch", help="Loop incremental ingest() every --interval seconds (E6)."
     )
@@ -1064,6 +1086,50 @@ def _cmd_archive(args: argparse.Namespace) -> int:
     return C.EXIT_OK
 
 
+def _cmd_evaluate(args: argparse.Namespace) -> int:
+    """#583 FR-24: evaluate the stored records and runs, store the results,
+    and write them, then the judge evaluations, as JSON Lines."""
+    from agentic_records.model import EVAL_STATUS_FAILED, to_dict
+
+    from . import evaluate as ev
+    from .setup_cmd import ensure_initialized
+
+    if args.out is not None and args.out.is_dir():
+        print(f"error: --out must be a file path, got a directory: {args.out}", file=sys.stderr)
+        return C.EXIT_USAGE
+    if not ensure_initialized(args.dsn):
+        return C.EXIT_USAGE
+    cfg = load_config(dsn=args.dsn)
+    if not cfg.dsn:
+        print(
+            "error: no database configured. Run setup, pass --db, or set CCT_SA_DB.",
+            file=sys.stderr,
+        )
+        return C.EXIT_USAGE
+
+    try:
+        results = ev.evaluate_store(cfg.dsn, session=args.session, run=args.run, cfg=cfg)
+    except LookupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return C.EXIT_USAGE
+    except (SchemaMismatch, StoreUnavailable):
+        raise  # the store predates the schema; main() prints the remedy
+    except Exception as exc:  # noqa: BLE001
+        _log.exception("evaluate failed")
+        print(f"error: evaluate failed: {exc}", file=sys.stderr)
+        return C.EXIT_RUNTIME
+
+    lines = "".join(json.dumps(to_dict(e), sort_keys=True) + "\n" for e in results)
+    if args.out is None:
+        sys.stdout.write(lines)
+    else:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(lines, encoding="utf-8")
+    failed = sum(1 for e in results if e.status == EVAL_STATUS_FAILED)
+    print(f"evaluations: {len(results)} written, {failed} failed", file=sys.stderr)
+    return C.EXIT_OK
+
+
 def _cmd_search(args: argparse.Namespace) -> int:
     from . import archive as arch
     from .relational.db import Database, apply_ddl
@@ -1636,6 +1702,7 @@ _HANDLERS = {
     "threads": _cmd_threads,
     "archive": _cmd_archive,
     "search": _cmd_search,
+    "evaluate": _cmd_evaluate,
     "watch": _cmd_watch,
 }
 

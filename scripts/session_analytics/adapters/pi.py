@@ -28,6 +28,7 @@ import logging
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from agentic_records.compat import METADATA_COST_USD
 from agentic_records.model import Capabilities
 
 from .. import constants as C
@@ -158,7 +159,7 @@ class PiAdapter:
             )
 
         metadata: dict[str, Any] = {
-            "cost_usd": cost_total,
+            METADATA_COST_USD: cost_total,
             "correlation_ids": correlation_ids,
             "worker_outcomes": [_outcome(r) for r in records],
             "final_verdict": _verdict(records),

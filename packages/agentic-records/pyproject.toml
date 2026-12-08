@@ -14,4 +14,4 @@ license = {text = "MIT"}
 include = ["agentic_records*"]
 
 [tool.setuptools.package-data]
-agentic_records = ["schemas/*.json", "vocab/*.json"]
+agentic_records = ["schemas/*.json", "vocab/*.json", "builtin/*.json"]

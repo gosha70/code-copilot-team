@@ -1,0 +1,5 @@
+{
+  "headless.efficiency": {
+    "idle_wait_seconds": 60
+  }
+}

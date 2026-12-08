@@ -65,6 +65,11 @@ def _register_everything() -> None:
     from .embedding import _register as embedding_register
     embedding_register.register_all_embeddings()
 
+    # The record contract's built-in evaluators (#583), explicitly and
+    # never through the package's own entry points.
+    from agentic_records.builtin import register_builtins
+    register_builtins()
+
     # Out-of-tree sources, evaluators, projectors and sinks (#583).
     from agentic_records.registry import load_entry_points
     load_entry_points()

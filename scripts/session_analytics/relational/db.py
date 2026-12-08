@@ -98,6 +98,7 @@ _DDL_FILES = (
     "ddl/postgres/014_session_analysis_mode.sql",
     "ddl/postgres/015_agent_record.sql",
     "ddl/postgres/016_run.sql",
+    "ddl/postgres/017_evaluation.sql",
 )
 # 3: + local_heartbeat (Slice B1, #187)
 # 4: + trace search index (E10 Slice B, #65). NOTE that apply_ddl creates
@@ -165,6 +166,8 @@ _DDL_FILES = (
 #    - lets feedback target any record (FR-20): feedback.target_type,
 #      target_source_id and target_key, and session_ref nullable for a
 #      row whose target is not a session's;
+#    - adds evaluation (FR-24): the current Evaluation of one target by
+#      one evaluator, written by `session-analytics evaluate`;
 #    - makes copilot_tool_result.is_error NULLABLE: NULL is a tool result
 #      whose outcome was not reported (defect 2), never stored as FALSE.
 #    Nullability is a property create-if-absent cannot change, so a

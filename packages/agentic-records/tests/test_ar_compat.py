@@ -393,6 +393,29 @@ class TestRoundTripSynthetic(unittest.TestCase):
         self.assertEqual((unanswered.result_text, unanswered.result_is_error), (None, None))
 
 
+class TestSessionCost(unittest.TestCase):
+    """A session whose metadata reports a USD total delivers it as the
+    record's usage, and the round trip stays lossless."""
+
+    def _raw(self, metadata) -> RawSession:
+        return dataclasses.replace(_synthetic_session(), metadata=metadata)
+
+    def test_the_total_becomes_usage_with_its_unit_and_the_round_trip_holds(self) -> None:
+        for cost in (0.03, 0.0, 2):
+            raw = self._raw({compat.METADATA_COST_USD: cost, "other": [1]})
+            record = from_raw_session(raw, capabilities=_caps())
+            with self.subTest(cost=cost):
+                self.assertEqual(record.usage, Usage(cost=float(cost), cost_unit="usd"))
+                self.assertIs(type(record.usage.cost), float)
+                self.assertEqual(to_raw_session(record), raw)
+
+    def test_no_total_leaves_usage_unset(self) -> None:
+        for metadata in ({}, {compat.METADATA_COST_USD: None}, {compat.METADATA_COST_USD: True},
+                         {compat.METADATA_COST_USD: "0.5"}):
+            with self.subTest(metadata=metadata):
+                self.assertIsNone(from_raw_session(self._raw(metadata), capabilities=_caps()).usage)
+
+
 class _FakeAdapter:
     copilot_id = "fake"
 
