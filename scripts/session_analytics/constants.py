@@ -19,7 +19,9 @@ COPILOT_PI = "pi"
 # own command (with their own roots) rather than by `ingest` (#583, D22).
 # Every other registered source — entry-point ones included — is listed
 # by `list_adapter_ids()` and ingested.
-DEDICATED_RUN_SOURCES: tuple[str, ...] = ()
+SOURCE_AUTO_BUILD = "auto-build"
+SOURCE_BENCHMARK = "benchmark"
+DEDICATED_RUN_SOURCES: tuple[str, ...] = (SOURCE_AUTO_BUILD, SOURCE_BENCHMARK)
 
 # Pi (T11.1) sources CCT's OWN emitted analytics under a project's .cct/, NOT
 # Pi's native session transcript (format unverified). Defined once here.
@@ -47,6 +49,14 @@ STATUS_COMPLETED = "completed"
 # ── Record contract tables (#583, schema 15) ───────────────────────────
 TBL_AGENT_RECORD = "agent_record"
 TBL_AGENT_STEP = "agent_step"
+TBL_RUN = "run"
+TBL_RUN_AGENT = "run_agent"
+TBL_RUN_SUBJECT = "run_subject"
+TBL_RUN_EXPECTATION = "run_expectation"
+TBL_OBSERVATION = "observation"
+#: Observation names SA itself writes (FR-16, FR-17).
+OBS_CHANGE_VERDICT = "change.verdict"
+OBS_CHANGE_MERGED = "change.merged"
 #: Capabilities fields a redacting mode makes False on the stored record
 #: (redaction.capabilities_after, plan D24): ``code`` removes these ...
 CAPABILITIES_REMOVED_UNDER_CODE = ("tool_input", "tool_output")
