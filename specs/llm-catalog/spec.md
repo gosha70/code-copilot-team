@@ -23,9 +23,11 @@ origin:
     - specs/llm-catalog/origin/2026-12-02-s8-rulings.md
     - specs/llm-catalog/origin/2026-12-03-s6-recheck-rulings.md
     - specs/llm-catalog/origin/2026-12-03-s9-rulings.md
+    - specs/llm-catalog/origin/2026-12-03-s10-rulings.md
     - specs/llm-catalog/origin/2026-12-04-s7-review-rulings.md
     - specs/llm-catalog/origin/2026-12-05-s8-review-rulings.md
     - specs/llm-catalog/origin/2026-12-06-s9-review-rulings.md
+    - specs/llm-catalog/origin/2026-12-06-s10-review-rulings.md
 ---
 
 # Spec: harness-agnostic LLM catalog and per-launch `--llm` selection
@@ -384,7 +386,11 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `claude-code` | `codex` | `pi` | `kiro`), `llm`, `endpoint`
   (required for an `api` provider, refused for `managed`) and
   harness-specific optional keys enumerated per adapter (FR-20–23); a
-  key another harness owns is refused by name.
+  key another harness owns is refused by name. *S10 note (2026-12-03), on
+  the owner's ruling of that day:* routing now consumes a provider's
+  `data_policy`, so the catalog accepts it, in routing's vocabulary
+  (`approved-cloud` | `local-only`); a routing profile that names one of
+  the provider's llms takes it (FR-25's S10 note).
 - **FR-3 Grammar.** The file is parsed by the same constrained-TOML
   grammar the routing registry accepts (comments, one root key, table
   headers, bare keys, basic strings, integers, booleans, single-line
@@ -1291,6 +1297,44 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   the same resolver, so routed, headless and interactive launches
   share the launch-identity digest; `routing_launch_env` journals the llm
   and binding ids.
+  *S10 note (2026-12-03), on the owner's rulings of that day
+  (`origin/2026-12-03-s10-rulings.md`):* built in
+  `scripts/lib/routing-config.sh`, where the parser's last step derives
+  an llm profile's fields from the catalog, as if written, so every
+  reader of a profile sees one shape; `binding` is required beside `llm`;
+  a binding on a harness routing does not launch (Kiro) is refused; the
+  derived `data_policy` is the provider's (FR-2's S10 note), and a provider
+  without one cannot back an llm profile. The identity tuple is the
+  derived profile's, unchanged in shape. A routed llm profile launches
+  through the launchers' `--llm <llm>@<binding>` (ruling 1): the build
+  driver, delegate and reconcile run claude-code -p, pi-code -p (a resume
+  by `--session`) and codex-code exec instead of the raw codex binary, and
+  the supervisor wires no endpoint or credential itself; the launcher
+  resolves, gates and stamps the session. The effective policy carries
+  each llm profile's target and its compatibility state, the worktree's
+  allow-list applied as it is at launch (FR-24), and selection skips one
+  that is not `supported`, journaling why (ruling 2). The
+  journal's `routing_launch_env` line and the attempt's started record
+  carry the target and the launch-identity digest the stamp records; the
+  catalog credential the child reads is scrubbed from its output. The
+  routing probe runs an llm profile with `--llm`; a codex target, which
+  the probe (claude-code or pi) cannot run, is unverifiable there, before
+  any spend.
+  *S10 review note (2026-12-06), on the owner's rulings of that day
+  (`origin/2026-12-06-s10-review-rulings.md`):* the supervisor reads each
+  llm profile's gate again before every selection, against the catalog
+  parsed again then, so a target whose test is voided during a run (an
+  edit of its model included) is skipped from then on, one tested meanwhile
+  becomes eligible, and the launch identity it journals follows the edit; a
+  catalog that has become invalid refuses every llm profile, and the other
+  profiles keep routing. A profile whose catalog entry changes a field its
+  identity tuple records (backend, provider, model, data_policy,
+  credential, endpoint) is refused for the rest of the run, which keeps the
+  record it started with (the owner's ruling of 2026-12-07). The probe scrubs the target's credential from what the
+  child prints, as the supervisor's launch does, and removes the stamp the
+  launcher writes for the probe's session. While any profile names an llm,
+  a missing or invalid catalog fails the whole registry's validation, which
+  stops routing for every profile; the routing guide says so.
 - **FR-26 Studio (F).** Studio reads `cct llm list --json`,
   `compatibility --json` and `harness explain --json`, renders
   targets, states and the explained launch, edits non-secret catalog
@@ -1337,7 +1381,9 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   benchmark backends without `--llm` is byte-for-byte unchanged in
   argv and environment; the provider-emit setup path and
   `providers.toml` are untouched; routing profiles without `llm`
-  validate and execute as before.
+  validate and execute as before. *S10 note (2026-12-03):* a registry with
+  no profile that names an llm reads no catalog, and every existing
+  profile keeps its fields, its identity tuple and its launch.
 - **FR-28 Diagnostics and docs.** `cct doctor` gains an **LLM
   catalog** section (file state, validation, per-binding
   compatibility, records degraded by digest or rule changes).

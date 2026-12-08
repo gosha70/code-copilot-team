@@ -119,6 +119,32 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   edit`, and the command to copy. A refused save shows the command's own
   reason. Studio never starts a harness. Part of #400.
 
+- **Routing profiles can name an LLM catalog target.** A profile in the
+  routing registry may say `llm = "<id>"` and `binding = "<id>"`: its
+  backend, provider, model, endpoint, credential and data policy then come
+  from the catalog, and one written beside `llm` is refused as a conflict,
+  as is a binding on a harness routing does not launch (Kiro). The
+  catalog's providers accept `data_policy` (`approved-cloud` or
+  `local-only`), which such a profile takes. The profile is selected only
+  when its target has passed `cct llm test` and the worktree's `[llm]`
+  allow-list, where it has one, names it, and the supervisor launches it
+  through the launchers' `--llm`: claude-code -p, pi-code -p, and
+  codex-code exec instead of the raw codex binary. Each resolves, gates and
+  stamps the session, and the journal and the attempt's started record
+  carry the target and the launch-identity digest the stamp records. The
+  supervisor checks the target's test again before every selection, against
+  the catalog as it is then, so a long run skips a target whose test no
+  longer stands; one whose provider, model, endpoint, credential or data
+  policy changed is not selected again in that run, which keeps the record
+  it started with. The routing probe
+  runs such a profile with `--llm` too, scrubs the target's credential from
+  what it prints, and removes the stamp the launcher writes for the probe's
+  session. `cct routing status` marks such a profile with its target, and
+  `cct routing explain` rejects one whose target has not passed its test, as
+  selection does. A registry with no such profile runs as before and needs
+  no catalog; while one does, a missing or invalid catalog stops routing for
+  the whole registry. The last slice of #400.
+
 - **Active time is shown beside wall clock, and the judge is told both.**
   The session page has an Active time tile that names the idle cutoff and
   how many gaps it measured and skipped, for a missing timestamp and for a

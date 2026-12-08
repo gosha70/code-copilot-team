@@ -18,7 +18,9 @@
 #   [bindings.<id>]   "run this llm on this harness, through this endpoint"
 #
 # A credential is NAMED, never written here: credential_env is the name
-# of the environment variable that holds it. The file is strict: an
+# of the environment variable that holds it. A provider's data_policy
+# (approved-cloud | local-only) is what a routing profile that names one
+# of its llms takes (docs/llm-routing.md). The file is strict: an
 # unknown table, key or value is refused by name. docs/llm-catalog.md
 # has every key.
 
@@ -32,6 +34,7 @@ schema_version = 1
 [providers.anthropic]
 display_name = "Anthropic"
 kind = "managed"
+data_policy = "approved-cloud"
 credential_mode = "native"
 
 [llms.opus]
@@ -58,6 +61,7 @@ llm = "sonnet"
 [providers.deepseek]
 display_name = "DeepSeek"
 kind = "api"
+data_policy = "approved-cloud"
 credential_mode = "env"
 credential_env = "DEEPSEEK_API_KEY"
 
@@ -84,6 +88,7 @@ endpoint = "deepseek"
 [providers.ollama]
 display_name = "Ollama (local)"
 kind = "api"
+data_policy = "local-only"
 credential_mode = "none"
 
 [endpoints.ollama]
@@ -120,6 +125,7 @@ endpoint = "ollama"
 [providers.spark]
 display_name = "DGX Spark (vLLM)"
 kind = "api"
+data_policy = "local-only"
 credential_mode = "none"
 
 [endpoints.spark]
@@ -152,6 +158,7 @@ max_output_tokens = 32000
 [providers.local-gateway]
 display_name = "Local gateway"
 kind = "api"
+data_policy = "local-only"
 credential_mode = "none"
 
 [endpoints.local-gateway]
@@ -181,6 +188,7 @@ max_output_tokens = 32000
 [providers.openai]
 display_name = "OpenAI"
 kind = "api"
+data_policy = "approved-cloud"
 credential_mode = "env"
 credential_env = "OPENAI_API_KEY"
 
@@ -224,6 +232,7 @@ endpoint = "openai"
 [providers.kiro]
 display_name = "Kiro"
 kind = "managed"
+data_policy = "approved-cloud"
 credential_mode = "native"
 
 [llms.kiro-sonnet]

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from session_analytics.routing_registry import registry_summary
 
@@ -12,6 +14,22 @@ TEMPLATE = (
     Path(__file__).resolve().parents[3]
     / "shared/templates/routing/routing.toml.example"
 )
+CATALOG = (
+    Path(__file__).resolve().parents[3]
+    / "shared/templates/llm/llms.toml.example"
+)
+# docs/llm-routing.md's example: a profile that names a catalog target.
+ROUTED_PROFILE = """
+[[profiles]]
+id = "deepseek-routed"
+llm = "deepseek"
+binding = "deepseek-claude"
+capability_tier = "tier1"
+priority = 15
+quota_pool = "deepseek-api"
+roles = ["build"]
+tool_profile = "deepseek-compatible"
+"""
 
 
 class TestRoutingRegistrySummary(unittest.TestCase):
@@ -39,6 +57,31 @@ class TestRoutingRegistrySummary(unittest.TestCase):
         blob = repr(summary)
         self.assertNotIn("DEEPSEEK_API_KEY", blob)
         self.assertNotIn("https://api.deepseek.com", blob)
+
+    def test_a_profile_that_names_a_catalog_target_shows_its_target(self) -> None:
+        # #400 S10: the page shows the target, which the summary passes
+        # through. The fields the catalog decides are not read here.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "llms.toml").write_text(
+                CATALOG.read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            path = home / "routing.toml"
+            path.write_text(
+                TEMPLATE.read_text(encoding="utf-8") + ROUTED_PROFILE,
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"CCT_HOME": tmp}):
+                summary = registry_summary(path)
+        self.assertTrue(summary["valid"], summary["error"])
+        routed = next(
+            p for p in summary["profiles"] if p["id"] == "deepseek-routed"
+        )
+        self.assertEqual(
+            (routed["llm"], routed["binding"]), ("deepseek", "deepseek-claude")
+        )
+        self.assertIsNone(routed["backend"])
+        self.assertNotIn("DEEPSEEK_API_KEY", repr(summary))
 
     def test_a_rejected_toml_feature_is_not_reported_as_valid(self) -> None:
         # Valid TOML (an inline table), refused by the constrained reader:

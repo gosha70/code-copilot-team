@@ -42,7 +42,7 @@ LC_QUIRKS="rejects-dynamic-tools"
 LC_INPUTS="text image"
 LC_HARNESSES="claude-code codex pi kiro"
 
-LC_PROVIDER_KEYS="display_name kind credential_mode credential_env"
+LC_PROVIDER_KEYS="display_name kind credential_mode credential_env data_policy"
 LC_ENDPOINT_KEYS="provider protocol base_url base_url_env auth_header quirks"
 LC_LLM_KEYS="provider model context_window reasoning input"
 LC_BINDING_KEYS="harness llm endpoint"
@@ -52,8 +52,10 @@ LC_BINDING_KEYS_CODEX="reasoning_effort"
 # for the launch declares (#562).
 LC_BINDING_KEYS_PI="thinking max_output_tokens"
 LC_PI_THINKING_LEVELS="off minimal low medium high xhigh max"
-# Named in #400 for a later slice; refused until something consumes it.
-LC_KEYS_NOT_BUILT="data_policy"
+# A provider's data_policy, in routing's vocabulary (routing-config.sh's
+# RC_DATA_POLICIES): a routing profile that names an llm takes its
+# provider's (#400 FR-2, FR-25; the owner's ruling of 2026-12-03).
+LC_DATA_POLICIES="approved-cloud local-only"
 
 lc_catalog_path() {  # -> the catalog file (it may not exist)
     cct_home_path "$LC_FILE_NAME"
@@ -310,11 +312,7 @@ _lc_closed_keys() {  # <ctx> <accepted keys>
     while IFS= read -r k; do
         [[ -z "$k" ]] && continue
         _lc_in "$k" "$2" && continue
-        if _lc_in "$k" "$LC_KEYS_NOT_BUILT"; then
-            _lc_v "$1" "$k" "'$k' is not implemented in this version"
-        else
-            _lc_v "$1" "$k" "unknown key '$k' (accepted: ${2// /, })"
-        fi
+        _lc_v "$1" "$k" "unknown key '$k' (accepted: ${2// /, })"
     done <<< "$(lc_keys "$1")"
     return 0
 }
@@ -378,6 +376,14 @@ _lc_check_provider() {
         fi
     elif [[ $rc -eq 1 && "$mode" == "env" ]]; then
         _lc_v "$ctx" credential_mode "credential_env is required with credential_mode = \"env\" (the NAME of the variable that holds the credential)"
+    fi
+
+    rc=0; _lc_typed "$ctx" data_policy string || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        v=$(lc_get "$ctx" data_policy) || v=""
+        if ! _lc_in "$v" "$LC_DATA_POLICIES"; then
+            _lc_v "$ctx" data_policy "data_policy '$(_lc_q "$v")' is not accepted (${LC_DATA_POLICIES// / | })"
+        fi
     fi
     return 0
 }

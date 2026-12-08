@@ -14,6 +14,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/test-counts.env"
+# A caller's own Anthropic gateway variables (a gateway's ANTHROPIC_BASE_URL,
+# say) would reach the stub harnesses, which stand in for launchers that
+# clear them: the suite starts from none, as CI does.
+unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 CLIB="$REPO_DIR/scripts/lib/routing-config.sh"
 SELLIB="$REPO_DIR/scripts/lib/routing-select.sh"
 STLIB="$REPO_DIR/scripts/lib/routing-state.sh"
@@ -1061,6 +1065,137 @@ assert "F: ...naming task metadata as the cause" \
     grep -q "the task metadata does not validate at build time" "$TMP/fctx/out.log"
 assert "F: ...and no child was ever launched unconstrained" \
     bash -c "[[ ! -f '$TMP/fctx/mock/count-t2loc' && ! -f '$TMP/fctx/mock/count-t1main' ]]"
+
+# ── #400 S10: the packet sites with profiles that name an LLM catalog target ──
+# The delegate and the reconcile launch an llm profile through its
+# launcher's --llm, in the branches the mock above replaces. Here the
+# claude-code launcher is a stub: it records its command line and the
+# endpoint and credential it was given, makes the packet's edit once, and
+# gives the verdict.
+S10DH="$TMP/s10-dhome"; S10DBIN="$TMP/s10-dbin"; mkdir -p "$S10DH" "$S10DBIN"
+cat > "$S10DH/llms.toml" <<'S10DCAT'
+schema_version = 1
+
+[providers.dc]
+display_name = "DC"
+kind = "api"
+credential_mode = "env"
+credential_env = "CCT_SAME_KEY"
+data_policy = "approved-cloud"
+
+[providers.dl]
+display_name = "DL"
+kind = "api"
+credential_mode = "env"
+credential_env = "CCT_DLOC_KEY"
+data_policy = "local-only"
+
+[endpoints.dc]
+provider = "dc"
+protocol = "anthropic-messages"
+base_url = "https://api.dc.example/anthropic"
+auth_header = "bearer"
+
+[endpoints.dl]
+provider = "dl"
+protocol = "anthropic-messages"
+base_url = "http://localhost:11434/anthropic"
+auth_header = "bearer"
+
+[llms.dc-chat]
+provider = "dc"
+model = "dc-chat"
+
+[llms.dl-coder]
+provider = "dl"
+model = "dl-coder"
+
+[bindings.dc-claude]
+harness = "claude-code"
+llm = "dc-chat"
+endpoint = "dc"
+
+[bindings.dl-claude]
+harness = "claude-code"
+llm = "dl-coder"
+endpoint = "dl"
+S10DCAT
+printf '#!/bin/sh\necho "2.1.400 (Claude Code)"\n' > "$S10DBIN/claude"
+cat > "$S10DBIN/claude-code-stub" <<'S10DSTUB'
+#!/usr/bin/env bash
+cat > /dev/null
+printf '%s\n' "$*" >> "$S10D_LOG.argv"
+printf '%s|%s\n' "${ANTHROPIC_BASE_URL:-}" "${ANTHROPIC_API_KEY:-}" >> "$S10D_LOG.env"
+grep -q MAGIC1 src/target.py 2>/dev/null || printf 'MAGIC1\nMAGIC2\nMAGIC3\n' >> src/target.py
+echo "RECONCILE_VERDICT: accepted"
+S10DSTUB
+chmod +x "$S10DBIN/claude" "$S10DBIN/claude-code-stub"
+s10d_seed() {  # passing tests of both targets, by the writer cct llm test uses
+    ( export CCT_HOME="$S10DH" PATH="$S10DBIN:$PATH" CCT_DLOC_KEY="dloc-secret-value-88bb" CCT_SAME_KEY="same-key"
+      bash -c '
+        r="$1"; m="$2"
+        for l in llm-catalog.sh llm-adapters/claude-code.sh llm-resolve.sh cct-statefile.sh llm-compat.sh; do source "$r/scripts/lib/$l"; done
+        lc_validate "$(lc_catalog_path)" >/dev/null || exit 1
+        for t in dc-chat@dc-claude dl-coder@dl-claude; do
+          lcm_state claude-code "$t" || exit 1
+          a=$(jq -nc --argjson m "$m" --argjson e "$LCM_EVIDENCE" "{at: \"2026-12-06T12:00:00Z\", outcome: \"pass\", matrix: \$m, evidence: \$e, detail: \"seeded\"}")
+          lcm_record_attempt claude-code "$LR_LLM" "$LR_BINDING" "$a" || exit 1
+        done' _ "$REPO_DIR" \
+        '{"auth":"pass","model_identity":"pass","streaming":"pass","system_prompt":"pass","tool_call":"pass","tool_result":"pass","output_parsing":"pass","clean_exit":"pass","limit_controls":"not_applicable","reasoning_control":"not_applicable","image_input":"not_applicable"}' )
+}
+assert "S10 packet sites: (fixture) passing tests of both targets are on record" s10d_seed
+DREG_S10="$TMP/dreg-s10.toml"
+cat > "$DREG_S10" <<'S10DREG'
+schema_version = 1
+
+[route_classes.tier1_only]
+tier_order = ["tier1"]
+
+[[profiles]]
+id = "t1main"
+llm = "dc-chat"
+binding = "dc-claude"
+capability_tier = "tier1"
+priority = 10
+quota_pool = "poolMain"
+roles = ["build", "reconcile", "bounded-build"]
+tool_profile = "full-cct"
+
+[[profiles]]
+id = "t2loc"
+llm = "dl-coder"
+binding = "dl-claude"
+capability_tier = "tier2"
+priority = 5
+quota_pool = "poolLocal"
+roles = ["bounded-build"]
+tool_profile = "local-builder-minimal"
+S10DREG
+s10d_run() {  # <name> --delegate|--reconcile <task>
+    local root="$TMP/$1"
+    ( set +e; cd "$REPO_DIR"
+      env CCT_HOME="$S10DH" PATH="$S10DBIN:$PATH" CCT_CLAUDE_BIN="$S10DBIN/claude-code-stub" S10D_LOG="$root/child" \
+          CCT_DLOC_KEY="dloc-secret-value-88bb" CCT_SAME_KEY="same-key" \
+          CCT_SUPERVISOR_SLEEP=true CCT_SUPERVISOR_DIR="$root/led" \
+          CCT_ROUTING_REGISTRY="$DREG_S10" CCT_ROUTING_STATE="$root/state.json" \
+          bash "$SUP" dfeat --routing --worktree "$root/wr" --profile unattended "$2" "$3" \
+          > "$root/s10$2.log" 2>&1 )
+}
+delegate_fixture s10pk
+s10d_run s10pk --delegate bounded-fix
+assert_eq "S10 packet sites: the delegate runs the llm builder through claude-code --llm" \
+    "--llm dl-coder@dl-claude -p --output-format json --permission-mode acceptEdits --allowedTools Read Grep Glob Edit Write Bash" \
+    "$(head -1 "$TMP/s10pk/child.argv" 2>/dev/null)"
+assert_eq "S10 packet sites: ...wiring no endpoint or credential itself" "|" \
+    "$(head -1 "$TMP/s10pk/child.env" 2>/dev/null)"
+assert_eq "S10 packet sites: ...and its verified work is provisional, built by that profile" "verified_provisional t2loc" \
+    "$(jq -r '.provisional["bounded-fix"] | "\(.verdict) \(.builder.id)"' "$TMP/s10pk/led/dfeat/run.json" 2>/dev/null)"
+s10d_run s10pk --reconcile bounded-fix
+assert_eq "S10 packet sites: the reconcile runs the llm reconciler through claude-code --llm, wiring nothing" \
+    "--llm dc-chat@dc-claude -p --output-format json --permission-mode acceptEdits --allowedTools Read Grep Glob Edit Write Bash / |" \
+    "$(tail -1 "$TMP/s10pk/child.argv" 2>/dev/null) / $(tail -1 "$TMP/s10pk/child.env" 2>/dev/null)"
+assert_eq "S10 packet sites: ...and its verdict stands, naming that reconciler" "true t1main" \
+    "$(jq -r '.provisional["bounded-fix"] | "\(.verdict | startswith("accepted")) \(.reconciler.id)"' "$TMP/s10pk/led/dfeat/run.json" 2>/dev/null)"
 
 echo ""
 echo "========================================="

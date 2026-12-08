@@ -283,6 +283,8 @@ status)
         fi
         mark=""
         [[ "$id" == "$pref" ]] && mark=" *preferred"
+        # A profile that names an LLM catalog target says so (#400 S10).
+        if lt=$(rc_llm_target "$i" 2>/dev/null); then mark="$mark (--llm $lt)"; fi
         printf '%-18s %-6s %-8s %-22s %-28s %-10s %-12s %s%s\n' \
             "$id" "$(rc_get "$ctx" capability_tier)" "$(rc_get "$ctx" priority)" \
             "$(rc_get "$ctx" quota_pool)" \
@@ -378,6 +380,27 @@ explain)
         echo "  this is not an availability decision: nothing is probed, selected, or executed."
         tier_order=$(rc_array_elems "route_classes.$ROUTE_CLASS" tier_order)
     fi
+    # A profile that names an LLM catalog target (#400 S10): selection
+    # rejects it unless its target is supported, in these words
+    # (rt_select), and an eligible one launches with --llm.
+    llm_gate_refusal() {  # <id>: the refusal and rc 0, or rc 1
+        local t s h
+        t=$(jq -r --arg id "$1" '(.llm_targets // {})[$id] // empty' <<< "$eff")
+        [[ -n "$t" ]] || return 1
+        s=$(jq -r --arg id "$1" '(.llm_gates // {})[$id].state // "unverified"' <<< "$eff")
+        [[ "$s" != "supported" ]] || return 1
+        h=$(rc_get "profiles.$(rc_index_of "$1")" backend)
+        printf 'its LLM catalog target %s is %s on %s: %s' "$t" "$s" "$h" \
+            "$(jq -r --arg id "$1" '(.llm_gates // {})[$id].reason // "never tested"' <<< "$eff")"
+        [[ "$s" == "unverified" ]] && printf '; test it: cct llm test %s --harness %s' "$t" "$h"
+        return 0
+    }
+    llm_launch_note() {  # <id>
+        local t
+        t=$(jq -r --arg id "$1" '(.llm_targets // {})[$id] // empty' <<< "$eff")
+        [[ -n "$t" ]] && printf ' — launches with --llm %s' "$t"
+        return 0
+    }
     # every profile gets a verdict, in tier order then priority
     while IFS= read -r tier; do
         [[ -z "$tier" ]] && continue
@@ -403,8 +426,10 @@ explain)
                 echo "  $id: excluded by repository policy (not in the effective allowed set)"
             elif [[ -n "$ROLE" ]] && ! ( rc_array_elems "profiles.$(rc_index_of "$id")" roles | grep -qx "$ROLE" ); then
                 echo "  $id: rejected — does not hold role '$ROLE'"
+            elif llm_why=$(llm_gate_refusal "$id"); then
+                echo "  $id: rejected — $llm_why"
             else
-                echo "  $id: eligible in $tier at priority $_pri (state: $st$( [[ "$st" == "unknown" ]] && printf ' — never treated as healthy' ))"
+                echo "  $id: eligible in $tier at priority $_pri (state: $st$( [[ "$st" == "unknown" ]] && printf ' — never treated as healthy' ))$(llm_launch_note "$id")"
             fi
         done <<< "$(sort -n <<< "$rows")"
     done <<< "$tier_order"
@@ -537,9 +562,10 @@ tick)
         # endpoint_ref="none", so a due probe tested the default endpoint
         # rather than the profile it claimed to verify.
         tuple=$(rc_profile_tuple "$idx")
-        pj=$(jq -nc --argjson c "$tuple" '
+        pj=$(jq -nc --argjson c "$tuple" --arg lt "$(rc_llm_target "$idx" 2>/dev/null || true)" '
             {id:$c[0], backend:$c[1], provider:$c[2], model:$c[3],
-             tool_profile:$c[8], credential_ref:$c[10], endpoint_ref:$c[11]}')
+             tool_profile:$c[8], credential_ref:$c[10], endpoint_ref:$c[11]}
+            + (if $lt == "" then {} else {llm_target: $lt} end)')
         backoff_attempts=$(rs_probe_backoff_count "$pid")
 
         # an ABANDONED in-flight marker is reconciled and NOT probed:

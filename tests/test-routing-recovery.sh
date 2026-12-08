@@ -11,6 +11,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/test-counts.env"
+# A caller's own Anthropic gateway variables (a gateway's ANTHROPIC_BASE_URL,
+# say) would reach the stub harnesses, which stand in for launchers that
+# clear them: the suite starts from none, as CI does.
+unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 SLIB="$REPO_DIR/scripts/lib/routing-state.sh"
 RLIB="$REPO_DIR/scripts/lib/routing-recovery.sh"
 SELECT_LIB="$REPO_DIR/scripts/lib/routing-select.sh"
@@ -418,6 +422,75 @@ mock 'printf "{\"result\":\"%s\"}\\n" "$EXPECTED"'
 P "$L1" "$PJ_CHAT" 33 "TMPDIR=$PT/tmp-root" >/dev/null
 assert_eq "sandbox: a completed probe leaves no private temp directory" "0" \
     "$(find "$PT/tmp-root" -maxdepth 1 -type d -name 'cct-probe.*' | wc -l | tr -d ' ')"
+# #400 S10: a profile that names an LLM catalog target is probed through
+# the launcher's --llm, which reads its credential itself: nothing is
+# wired into the probe's environment. A codex target is tested by `cct llm
+# test`, and is unverifiable here before any spend.
+PJ_LLM_CX='{"id":"cx","backend":"codex","model":"m","tool_profile":"chat-only","credential_ref":"env:PROBE_KEY","endpoint_ref":"url:https://x.example","llm_target":"gpt@gpt-codex"}'
+assert "llm profile (S10): a codex target is unverifiable, naming cct llm test" \
+    grep -qF "probe_unverifiable	the routing probe runs claude-code or pi, and this profile names a codex target (gpt@gpt-codex): cct llm test gpt@gpt-codex --harness codex tests it" <<< "$(P "$L1" "$PJ_LLM_CX" 61)"
+assert_eq "llm profile (S10): ...decided before any spend is reserved" "0" \
+    "$(jq '[.probes[]? | select(.generation == 61)] | length' "$L1")"
+PJ_LLM_CC='{"id":"lc","backend":"claude-code","model":"ds-chat","tool_profile":"chat-only","credential_ref":"env:PROBE_KEY","endpoint_ref":"url:https://ds.example","llm_target":"ds-chat@ds-claude"}'
+mock '[[ -z "${ANTHROPIC_API_KEY:-}" && -z "${ANTHROPIC_BASE_URL:-}" ]] || { echo "the probe wired the profile itself"; exit 3; }; printf "{\"result\":\"%s\"}\n" "$EXPECTED"'
+assert_eq "llm profile (S10): a claude-code target is probed with nothing wired (its launcher reads the credential)" "probe_pass" \
+    "$(P "$L1" "$PJ_LLM_CC" 62 "PROBE_KEY=probe-key-llm" | cut -f1)"
+# ...and the credential its launcher reads is scrubbed from what the child
+# prints, as the supervisor's launch scrubs it (the review of #582).
+mock 'echo "leaking $PROBE_KEY into stdout" >&2; printf "{\"result\":\"%s\"}\n" "$EXPECTED"'
+RES=$(PFULL "$L1" "$PJ_LLM_CC" 65 PROBE_KEY=llm-secret-probe-value-31)
+TRANS=$(cut -d'|' -f3 <<< "$RES")
+assert_eq "llm profile (S10): the credential its launcher reads is absent from the probe's transcript" "probe_pass|0" \
+    "$(cut -d'|' -f1 <<< "$RES")|$(grep -c 'llm-secret-probe-value-31' "$TRANS" 2>/dev/null | head -1)"
+assert "llm profile (S10): ...which shows the redaction marker, named by the credential's variable" \
+    grep -q 'REDACTED:PROBE_KEY' "$TRANS"
+# The probe's own command line, with no override: --llm leads, ahead of
+# claude-code's -p and pi-code's --mode json.
+mkdir -p "$PT/llm-cfg"
+cat > "$PT/llm-bin" <<'BEOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$LLM_ARGV_FILE"
+PROMPT=$(cat)
+EXPECTED=$(printf '%s\n' "$PROMPT" | grep -oE "CCT_PROBE_OK:[0-9a-f]{20}" | tail -1)
+printf '{"result":"%s"}\n' "$EXPECTED"
+BEOF
+chmod +x "$PT/llm-bin"
+PLLM() {  # <profile-json> <generation> <argv-file>: rb_probe through its own command line
+    ( set +e
+      unset CCT_ROUTING_PROBE_CMD
+      export CCT_ROUTING_PROBE_LEDGER="$L1" CCT_CLAUDE_BIN="$PT/llm-bin" CCT_PI_BIN="$PT/llm-bin" \
+          CLAUDE_CONFIG_DIR="$PT/llm-cfg" LLM_ARGV_FILE="$3" PROBE_KEY=probe-key-llm RB_TIMEOUT_SEC=30
+      source "$PLIB"; rb_probe "$1" "$2" 2>/dev/null )
+}
+PLLM "$PJ_LLM_CC" 63 "$PT/argv-cc" > /dev/null
+assert "llm profile (S10): the probe runs claude-code with --llm <target> ahead of -p" \
+    grep -q '^--llm ds-chat@ds-claude -p --output-format json' "$PT/argv-cc"
+PJ_LLM_PI='{"id":"lp","backend":"pi","model":"ds-chat","tool_profile":"chat-only","credential_ref":"env:PROBE_KEY","endpoint_ref":"url:https://ds.example","llm_target":"ds-chat@ds-pi"}'
+PLLM "$PJ_LLM_PI" 64 "$PT/argv-pi" > /dev/null
+assert "llm profile (S10): ...and pi-code with --llm <target> ahead of --mode json -p" \
+    grep -qx -- '--llm ds-chat@ds-pi --mode json -p' "$PT/argv-pi"
+# The launcher stamps the probe's throwaway session, as it stamps any --llm
+# session, with the directory it runs in as the project: the probe removes
+# that stamp, and no other (the owner's ruling of 2026-12-06 on the review
+# of #582). The stub writes what the launcher writes, for those two fields.
+STH="$PT/stamp-home"; mkdir -p "$STH/llm-sessions/claude-code"
+printf '{"session_id":"keep-me","project":"/somewhere/else"}\n' > "$STH/llm-sessions/claude-code/keep-me.json"
+cat > "$PT/stamp-bin" <<'BEOF'
+#!/usr/bin/env bash
+d="$CCT_HOME/llm-sessions/claude-code"; mkdir -p "$d"
+printf '{"session_id":"probe-1","project":"%s"}\n' "$(pwd -P)" > "$d/probe-1.json"
+PROMPT=$(cat)
+EXPECTED=$(printf '%s\n' "$PROMPT" | grep -oE "CCT_PROBE_OK:[0-9a-f]{20}" | tail -1)
+printf '{"result":"%s"}\n' "$EXPECTED"
+BEOF
+chmod +x "$PT/stamp-bin"
+STOUT=$( ( set +e
+    unset CCT_ROUTING_PROBE_CMD
+    export CCT_ROUTING_PROBE_LEDGER="$L1" CCT_CLAUDE_BIN="$PT/stamp-bin" CCT_HOME="$STH" \
+        CLAUDE_CONFIG_DIR="$PT/llm-cfg" PROBE_KEY=probe-key-llm RB_TIMEOUT_SEC=30
+    source "$PLIB"; rb_probe "$PJ_LLM_CC" 66 2>/dev/null ) | cut -f1 )
+assert_eq "llm profile (S10): the probe removes the stamp its launcher left, and no other" "probe_pass|removed|kept" \
+    "$STOUT|$([[ -e "$STH/llm-sessions/claude-code/probe-1.json" ]] && echo left || echo removed)|$([[ -e "$STH/llm-sessions/claude-code/keep-me.json" ]] && echo kept || echo gone)"
 
 # ── evidence honesty
 mock 'echo "Error: 429 rate_limit_error"; exit 1'
@@ -1215,6 +1288,7 @@ assert_eq "profile tenure: all three launch modes stamp routing_profile_since on
     "$(grep -c 'if .routing_profile != \\$p then .routing_profile_since = \\$n' "$SUPV")"
 
 # park <name> <profile> [automation-json] -> a REAL parked routed run
+# (PARK_REG, when set, names another registry)
 park() {   # park <name> <profile> [automation-json|-] [extra supervisor args...]
     local n="$1" prof="$2" cfg="${3:--}"; shift 3 || shift $#
     local wt="$WK/$n"
@@ -1234,7 +1308,7 @@ park() {   # park <name> <profile> [automation-json|-] [extra supervisor args...
           CCT_ROUTING_PROBE_LEDGER="$WK/$n-probes.json" \
           CCT_ROUTING_PROBE_CMD="bash $TK/fail.sh" \
           CCT_SUPERVISOR_SLEEP=true \
-          CCT_ROUTING_REGISTRY="$TK/reg.toml" \
+          CCT_ROUTING_REGISTRY="${PARK_REG:-$TK/reg.toml}" \
           CCT_ROUTING_STATE="$WK/$n-state.json" \
           bash "$SUPV" "demo-$n" --routing --worktree "$wt" --profile "$prof" "$@" \
           > "$WK/$n-sup.log" 2>&1 )
@@ -1847,6 +1921,102 @@ assert "wake window: a relaunch after a crash before the reset still starts the 
     jq -e 'select(.event == "routing_wake_window") | .detail | test("alpha may be selected again")' "$WCLED/events.jsonl"
 assert "wake window: ...and launches an attempt on the recovered profile" \
     jq -e -s '(map(.event) | index("wake_acked")) as $i | $i != null and (.[$i:] | any(.event == "launch" and (.detail | test("via profile .alpha."))))' "$WCLED/events.jsonl"
+
+# ── a woken run on a profile that names an LLM catalog target (#400 S10) ──
+# The wake (#578's new window) and the llm profile's gate and launch meet
+# here: the relaunch opens the window, checks the target's test again, and
+# launches the recovered profile through --llm, wiring nothing itself; with
+# no passing test on record, the window opens but the gate still refuses.
+WKLH="$WK/llm-home"; WKLBIN="$WK/llm-bin"; mkdir -p "$WKLH" "$WKLBIN"
+cat > "$WKLH/llms.toml" <<'WLCAT'
+schema_version = 1
+
+[providers.wk]
+display_name = "WK"
+kind = "api"
+credential_mode = "env"
+credential_env = "TICK_KEY"
+data_policy = "approved-cloud"
+
+[endpoints.wk]
+provider = "wk"
+protocol = "anthropic-messages"
+base_url = "https://wk.example/anthropic"
+auth_header = "bearer"
+
+[llms.wk-chat]
+provider = "wk"
+model = "wk-chat"
+
+[bindings.wk-claude]
+harness = "claude-code"
+llm = "wk-chat"
+endpoint = "wk"
+WLCAT
+cp -R "$WKLH" "$WK/llm-home-untested"
+printf '#!/bin/sh\necho "2.1.400 (Claude Code)"\n' > "$WKLBIN/claude"; chmod +x "$WKLBIN/claude"
+wk_seed() {  # a passing test of the target, written by the writer cct llm test uses
+    ( export CCT_HOME="$WKLH" PATH="$WKLBIN:$PATH"
+      bash -c '
+        r="$1"; m="$2"
+        for l in llm-catalog.sh llm-adapters/claude-code.sh llm-resolve.sh cct-statefile.sh llm-compat.sh; do source "$r/scripts/lib/$l"; done
+        lc_validate "$(lc_catalog_path)" >/dev/null || exit 1
+        lcm_state claude-code wk-chat@wk-claude || exit 1
+        a=$(jq -nc --argjson m "$m" --argjson e "$LCM_EVIDENCE" "{at: \"2026-12-06T12:00:00Z\", outcome: \"pass\", matrix: \$m, evidence: \$e, detail: \"seeded\"}")
+        lcm_record_attempt claude-code "$LR_LLM" "$LR_BINDING" "$a"' _ "$REPO_DIR" \
+        '{"auth":"pass","model_identity":"pass","streaming":"pass","system_prompt":"pass","tool_call":"pass","tool_result":"pass","output_parsing":"pass","clean_exit":"pass","limit_controls":"not_applicable","reasoning_control":"not_applicable","image_input":"not_applicable"}' )
+}
+assert "wake on an llm profile: (fixture) a passing test of its target is on record" wk_seed
+cat > "$TK/reg-llm.toml" <<'WLREG'
+schema_version = 1
+[policy]
+enabled = true
+[route_classes.tier1_only]
+tier_order = ["tier1"]
+[[profiles]]
+id = "alpha"
+llm = "wk-chat"
+binding = "wk-claude"
+capability_tier = "tier1"
+priority = 10
+quota_pool = "poolA"
+roles = ["build"]
+tool_profile = "full-cct"
+WLREG
+# the woken run's harness records what it was given, then hits the limit again
+printf '#!/usr/bin/env bash\nprintf "%%s|%%s|%%s\\n" "${CCT_ROUTING_LLM:-none}" "${ANTHROPIC_BASE_URL:-}" "${ANTHROPIC_API_KEY:-}" >> "$WLOG"\ncat "$FIXTURE"\nexit 1\n' > "$WK/llm-blocked.sh"
+chmod +x "$WK/llm-blocked.sh"
+wake_llm() {  # <name> <cct-home>: wake the parked run, and wait for the relaunch
+    local led="$WK/$1/.cct/supervisor/demo-$1" w=0
+    jq '.routing_wake.claimed = null' "$led/run.json" > "$WK/$1.tmp" && mv "$WK/$1.tmp" "$led/run.json"
+    recovered "$WK/$1-recovered.json"
+    ( set +e; cd "$REPO_DIR"
+      CCT_HOME="$2" PATH="$WKLBIN:$PATH" \
+      CCT_ROUTING_REGISTRY="$TK/reg-llm.toml" CCT_ROUTING_STATE="$WK/$1-recovered.json" \
+      CCT_SUPERVISOR_HARNESS_CMD="FIXTURE='$WFIX' WLOG='$WK/$1-env.log' bash '$WK/llm-blocked.sh'" CCT_SUPERVISOR_SLEEP=true \
+      bash "$CLI" tick --due --once --wake --ledger-root "$WK/$1/.cct/supervisor" >/dev/null 2>&1 )
+    while [[ "$w" -lt 150 ]] && [[ -e "$led/routing-run.lock" ]]; do sleep 0.1; w=$((w+1)); done
+}
+PARK_REG="$TK/reg-llm.toml" CCT_HOME="$WKLH" PATH="$WKLBIN:$PATH" park wakellm unattended
+WLLED="$WK/wakellm/.cct/supervisor/demo-wakellm"
+assert_eq "wake on an llm profile: (fixture) the park launched alpha with --llm, and left it in its window" '["alpha"]|1' \
+    "$(jq -c '.epoch_attempted' "$WK/wakellm/.cct/auto-build/demo-wakellm/routing/control.json")|$(grep -c 'routing_launch_env.*it launches with --llm wk-chat@wk-claude' "$WLLED/events.jsonl")"
+wake_llm wakellm "$WKLH"
+assert "wake on an llm profile: (fixture) the woken run finished within the wait" \
+    test ! -e "$WLLED/routing-run.lock"
+assert "wake on an llm profile: the woken run opens a new eligibility window" \
+    jq -e 'select(.event == "routing_wake_window") | .detail | test("alpha may be selected again")' "$WLLED/events.jsonl"
+assert "wake on an llm profile: ...and launches the recovered profile through --llm, wiring nothing" \
+    jq -e -s '(map(.event) | index("wake_acked")) as $i | $i != null and (.[$i:] | any(.event == "routing_launch_env" and (.detail | test("nothing: it launches with --llm wk-chat@wk-claude \\(launch identity [0-9a-f]{64}\\)"))) and any(.event == "launch" and (.detail | test("via profile .alpha."))))' "$WLLED/events.jsonl"
+assert_eq "wake on an llm profile: ...and its harness gets the target, and no endpoint or credential" \
+    "wk-chat@wk-claude||" "$(tail -1 "$WK/wakellm-env.log" 2>/dev/null)"
+PARK_REG="$TK/reg-llm.toml" CCT_HOME="$WKLH" PATH="$WKLBIN:$PATH" park wakellmgate unattended
+WGLED="$WK/wakellmgate/.cct/supervisor/demo-wakellmgate"
+wake_llm wakellmgate "$WK/llm-home-untested"
+assert "wake on an untested target: (fixture) the woken run finished within the wait" \
+    test ! -e "$WGLED/routing-run.lock"
+assert "wake on an untested target: the window opens, but the gate still refuses the profile, and nothing launches" \
+    jq -e -s '(map(.event) | index("wake_acked")) as $i | $i != null and (.[$i:] | any(.event == "routing_wake_window") and (any(.event == "launch") | not) and any(.event == "routing_candidate" and (.detail | startswith("alpha: rejected — its LLM catalog target wk-chat@wk-claude is unverified on claude-code"))))' "$WGLED/events.jsonl"
 
 # ── structured invocation replay ──
 # `--wake` is explicit operator action. The supervisor records the run
