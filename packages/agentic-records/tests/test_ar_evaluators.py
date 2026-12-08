@@ -155,6 +155,31 @@ class TestRunEvaluatorRules(unittest.TestCase):
         p.run_evaluator(spy, target, {})
         self.assertEqual(spy.calls, [target])
 
+    def test_the_driver_decides_not_the_kind_for_human_turns(self) -> None:
+        cases = (
+            (m.Kind.INTERACTIVE, m.Driver.AUTOMATION, False),
+            (m.Kind.INTERACTIVE, m.Driver.AGENT, False),
+            (m.Kind.HEADLESS, m.Driver.HUMAN, True),
+            (m.Kind.SUBAGENT, m.Driver.AGENT, False),
+        )
+        for kind, driver, runs in cases:
+            spy = _Spy({"human_turns"})
+            target = record(capabilities=caps(human_turns=True), driver=driver, kind=kind)
+            with self.subTest(kind=kind, driver=driver):
+                outcome = p.run_evaluator(spy, target, {})
+                self.assertEqual(len(spy.calls), 1 if runs else 0)
+                self.assertEqual(outcome.status,
+                                 m.EVAL_STATUS_COMPLETED if runs else m.EVAL_STATUS_NOT_MEASURABLE)
+
+    def test_a_driver_other_than_human_is_never_enough(self) -> None:
+        for driver in m.Driver:
+            if driver is m.Driver.HUMAN:
+                continue
+            spy = _Spy({"human_turns"})
+            with self.subTest(driver=driver):
+                self.assert_not_measurable(
+                    spy, record(capabilities=caps(human_turns=True), driver=driver), reason_has=driver.value)
+
     def test_the_driver_is_not_checked_unless_human_turns_is_required(self) -> None:
         spy = _Spy({"tokens"})
         target = record(capabilities=caps(tokens=True), driver=m.Driver.AUTOMATION)

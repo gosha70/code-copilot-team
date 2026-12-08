@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import io
+import datetime
 import json
 import shutil
+import sqlite3
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -40,6 +42,7 @@ from agentic_records.model import (
     Observation,
     Run,
     from_dict,
+    ref_of,
     to_dict,
 )
 
@@ -56,7 +59,7 @@ from session_analytics.judge.evaluations import judge_evaluations
 from session_analytics.relational import db as db_mod
 from session_analytics.relational.db import Database, apply_ddl
 from session_analytics.relational.evaluations import list_evaluations, upsert_evaluation
-from session_analytics.relational.runs import upsert_run
+from session_analytics.relational.runs import load_run, upsert_run
 from session_analytics.tests import canary as K
 from session_analytics.tests.support import (
     CLAUDE_CODE_ROOT,
@@ -322,7 +325,7 @@ class TestEvaluationStore(_EvaluationDbCase):
             upsert_evaluation(self.db, unserialisable)
         missing_version = Evaluation("headless.trajectory", None, EVAL_KIND_FACTS, RECORD,
                                      EVAL_STATUS_COMPLETED)
-        with self.assertRaises(Exception):
+        with self.assertRaises(sqlite3.IntegrityError):
             upsert_evaluation(self.db, missing_version)
         self.db.rollback()
         self.assertEqual(list_evaluations(self.db), [original])
@@ -413,7 +416,7 @@ class TestEvaluateCommand(_EvaluateCase):
              (EXPECTATIONS, ENTITY_RUN, EVAL_STATUS_COMPLETED),
              ("judge:ollama", ENTITY_STEP, EVAL_STATUS_COMPLETED)])
         self.assertEqual(evaluations[-1].kind, EVAL_KIND_JUDGE)
-        self.assertEqual(err.strip(), "evaluations: 4 written, 0 failed")
+        self.assertEqual(err.strip(), "evaluations: 4 written, 0 failed, 0 unreadable without a reference")
 
     def test_the_trajectory_of_the_fixture_session_under_none(self) -> None:
         _, evaluations, _ = self.run_command()
@@ -616,6 +619,113 @@ class TestEvaluateFloorsAndFailures(_EvaluateCase):
             self.evaluate()
         only = [e for e in list_evaluations(self.db, RECORD) if e.evaluator_id == TRAJECTORY]
         self.assertEqual([(e.status, e.evaluator_version) for e in only], [(EVAL_STATUS_FAILED, "7")])
+
+    def test_an_evaluation_that_cannot_be_stored_fails_that_pair_and_not_the_pass(self) -> None:
+        with self.config():
+            self.evaluate()
+        before = list_evaluations(self.db)
+
+        class Unserialisable:
+            evaluator_id = "unserialisable"
+            version = "1"
+            kind = EVAL_KIND_FACTS
+            requires = frozenset()
+
+            def applies_to(self, target):
+                return isinstance(target, Run)
+
+            def evaluate(self, target, ctx):
+                return Evaluation(self.evaluator_id, self.version, self.kind, ref_of(target),
+                                  EVAL_STATUS_COMPLETED,
+                                  metrics=(Metric("when", datetime.date(2026, 12, 8)),))
+
+        class UnknownStatus(Unserialisable):
+            evaluator_id = "unknown-status"
+
+            def evaluate(self, target, ctx):
+                return Evaluation(self.evaluator_id, self.version, self.kind, ref_of(target), "weird")
+
+        class LongKind(Unserialisable):
+            evaluator_id = "long-kind"
+
+            def evaluate(self, target, ctx):
+                return Evaluation(self.evaluator_id, self.version, "k" * 40, ref_of(target),
+                                  EVAL_STATUS_COMPLETED)
+
+        for cls in (Unserialisable, UnknownStatus, LongKind):
+            registry.register_evaluator(cls.evaluator_id, cls)
+        with self.config():
+            results = self.evaluate()
+        failed = {e.evaluator_id: e for e in results if e.status == EVAL_STATUS_FAILED}
+        self.assertEqual(sorted(failed), ["long-kind", "unknown-status", "unserialisable"])
+        self.assertEqual({e.evaluator_id: dict(e.inputs_seen) for e in failed.values()}, {
+            "unserialisable": {"error_type": "TypeError"},
+            "unknown-status": {"error_type": "ValueError"},
+            "long-kind": {"error_type": "ValueError"}})
+        self.assertEqual(
+            [e.evaluator_id for e in results if e.status == EVAL_STATUS_COMPLETED and e.kind != EVAL_KIND_JUDGE],
+            [EFFICIENCY, TRAJECTORY, EXPECTATIONS])
+        stored = list_evaluations(self.db)
+        self.assertEqual([e for e in stored if e.evaluator_id in (EFFICIENCY, TRAJECTORY, EXPECTATIONS)],
+                         [e for e in before if e.evaluator_id in (EFFICIENCY, TRAJECTORY, EXPECTATIONS)])
+        self.assertEqual(len(stored), len(before) + 3)
+
+    def test_a_threshold_that_is_not_a_number_fails_that_pair_through_the_store(self) -> None:
+        from agentic_records.builtin.evaluators import HeadlessEfficiency
+
+        class BadThreshold(HeadlessEfficiency):
+            def evaluate(self, target, ctx):
+                return super().evaluate(target, {**ctx, "config": {EFFICIENCY: {"idle_wait_seconds": None}}})
+
+        registry._reset_for_tests()
+        from agentic_records.builtin import register_builtins
+        register_builtins()
+        registry._REGISTRIES[registry.KIND_EVALUATOR][EFFICIENCY] = BadThreshold
+        with self.config():
+            results = {(e.evaluator_id, e.target.type): e for e in self.evaluate()}
+        failed = results[(EFFICIENCY, ENTITY_AGENT_RECORD)]
+        self.assertEqual((failed.status, dict(failed.inputs_seen)),
+                         (EVAL_STATUS_FAILED, {"error_type": "ValueError"}))
+        self.assertEqual(results[(TRAJECTORY, ENTITY_AGENT_RECORD)].status, EVAL_STATUS_COMPLETED)
+        self.assertEqual(results[(EXPECTATIONS, ENTITY_RUN)].status, EVAL_STATUS_COMPLETED)
+
+    def test_a_context_without_a_clock_does_not_break_the_failure_handler(self) -> None:
+        from session_analytics.evaluate import _evaluate_pair
+
+        class Boom:
+            evaluator_id = "boom"
+            version = "1"
+            kind = EVAL_KIND_FACTS
+            requires = frozenset()
+
+            def applies_to(self, target):
+                return True
+
+            def evaluate(self, target, ctx):
+                raise RuntimeError("x")
+
+        registry.register_evaluator("boom", Boom)
+        failed = _evaluate_pair("boom", load_run(self.db, (C.SOURCE_AUTO_BUILD, RUN_KEY)), {})
+        self.assertEqual(failed.status, EVAL_STATUS_FAILED)
+        self.assertIsNone(failed.created_at)
+        upsert_evaluation(self.db, failed)
+        self.db.commit()
+        (stored,) = [e for e in list_evaluations(self.db) if e.evaluator_id == "boom"]
+        self.assertIsNone(stored.created_at)
+
+    def test_a_record_that_cannot_be_read_or_referenced_is_counted_and_reported(self) -> None:
+        self.db.commit()
+        self.db.execute("PRAGMA foreign_keys = OFF")     # an orphaned record, as a damaged store has
+        self.db.execute("DELETE FROM copilot_session WHERE id = ?", (self.sid,))
+        self.db.commit()
+        stats: dict = {}
+        with self.config(), self.assertLogs("session_analytics.evaluate", "WARNING") as logs:
+            results = evaluate_store(self.dsn, clock=STAMP, stats=stats)
+        self.assertEqual(stats, {C.EVALUATE_UNREADABLE: 1})
+        self.assertIn(f"session row {self.sid} ", logs.output[0])
+        self.assertEqual([e.evaluator_id for e in results], [EXPECTATIONS])
+        _, _, err = self.run_command()
+        self.assertEqual(err.strip(), "evaluations: 1 written, 0 failed, 1 unreadable without a reference")
 
     def test_an_unreadable_record_is_one_failed_evaluation_and_the_pass_goes_on(self) -> None:
         self.db.execute(f"UPDATE {C.TBL_AGENT_RECORD} SET capabilities_json = ?", ("{not json " + RESULT_TEXT,))

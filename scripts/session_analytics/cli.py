@@ -1107,8 +1107,9 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
         )
         return C.EXIT_USAGE
 
+    stats: dict = {}
     try:
-        results = ev.evaluate_store(cfg.dsn, session=args.session, run=args.run, cfg=cfg)
+        results = ev.evaluate_store(cfg.dsn, session=args.session, run=args.run, cfg=cfg, stats=stats)
     except LookupError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return C.EXIT_USAGE
@@ -1126,7 +1127,9 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(lines, encoding="utf-8")
     failed = sum(1 for e in results if e.status == EVAL_STATUS_FAILED)
-    print(f"evaluations: {len(results)} written, {failed} failed", file=sys.stderr)
+    unreadable = stats.get(C.EVALUATE_UNREADABLE, 0)
+    print(f"evaluations: {len(results)} written, {failed} failed, {unreadable} unreadable without a reference",
+          file=sys.stderr)
     return C.EXIT_OK
 
 

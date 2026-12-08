@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 from typing import Any, Iterator, Mapping, Optional, Union
 
@@ -30,12 +31,14 @@ from agentic_records.model import (
     ENTITY_RUN,
     EVAL_KIND_FACTS,
     EVALUATION_KINDS,
+    EVALUATION_STATUSES,
     EVAL_STATUS_FAILED,
     AgentRecord,
     EntityRef,
     Evaluation,
     Run,
     ref_of,
+    to_dict,
 )
 from agentic_records.protocols import CTX_CLOCK, run_evaluator
 
@@ -97,7 +100,7 @@ def _as_it_leaves(record: AgentRecord, session_ref: int, policy: OutboundPolicy)
     )
 
 
-def _failed(evaluator_id: str, evaluator: Any, target: EntityRef, exc: Exception, clock: str) -> Evaluation:
+def _failed(evaluator_id: str, evaluator: Any, target: EntityRef, exc: Exception, clock: Optional[str]) -> Evaluation:
     kind = getattr(evaluator, "kind", None)
     version = getattr(evaluator, "version", None)
     return Evaluation(
@@ -109,6 +112,11 @@ def _failed(evaluator_id: str, evaluator: Any, target: EntityRef, exc: Exception
         inputs_seen={C.EVALUATE_INPUT_ERROR_TYPE: type(exc).__name__},
         created_at=clock,
     )
+
+
+def _clock_of(ctx: Mapping[str, object]) -> Optional[str]:
+    clock = ctx.get(CTX_CLOCK)
+    return clock if isinstance(clock, str) else None
 
 
 def _evaluate_pair(evaluator_id: str, target: Union[AgentRecord, Run], ctx: Mapping[str, object]) -> Optional[Evaluation]:
@@ -124,10 +132,13 @@ def _evaluate_pair(evaluator_id: str, target: Union[AgentRecord, Run], ctx: Mapp
         if (not isinstance(result, Evaluation) or result.evaluator_id != evaluator_id
                 or result.target != ref_of(target)):
             raise ValueError("the evaluator returned something other than its evaluation of the target")
+        if result.kind not in EVALUATION_KINDS or result.status not in EVALUATION_STATUSES:
+            raise ValueError("the evaluation's kind or status is not in the contract's sets")
+        json.dumps(to_dict(result))     # what the store will write must be writable
         return result
     except Exception as exc:  # noqa: BLE001 — one evaluator must not stop the pass
         _log.warning("evaluator %s failed on %s: %s", evaluator_id, type(target).__name__, type(exc).__name__)
-        return _failed(evaluator_id, evaluator, ref_of(target), exc, str(ctx[CTX_CLOCK]))
+        return _failed(evaluator_id, evaluator, ref_of(target), exc, _clock_of(ctx))
 
 
 def _store(db: Database, results: list[Evaluation]) -> None:
@@ -142,15 +153,21 @@ def _store(db: Database, results: list[Evaluation]) -> None:
 
 
 def _iter_targets(db: Database, sessions: list[int], runs: list[tuple[str, str]],
-                  policy: OutboundPolicy, clock: str) -> Iterator[tuple[Union[AgentRecord, Run, None], Optional[Evaluation]]]:
+                  policy: OutboundPolicy, clock: Optional[str]) -> Iterator[tuple[Union[AgentRecord, Run, None], Optional[Evaluation]]]:
     for session_ref in sessions:
         if not policy.keeps(session_ref):
             continue
         try:
             record = _as_it_leaves(load_agent_record(db, session_ref), session_ref, policy)
         except Exception as exc:  # noqa: BLE001 — one unreadable record must not stop the pass
-            row = db.query_one("SELECT copilot, session_id FROM copilot_session WHERE id = ?", (session_ref,))
-            if row is not None:
+            try:
+                row = db.query_one("SELECT copilot, session_id FROM copilot_session WHERE id = ?", (session_ref,))
+            except Exception:  # noqa: BLE001
+                row = None
+            if row is None:
+                _log.warning("the record of session row %s is unreadable and has no reference", session_ref)
+                yield None, None
+            else:
                 ref = EntityRef(ENTITY_AGENT_RECORD, row[0], row[1])
                 yield None, _failed(C.EVALUATOR_LOAD, None, ref, exc, clock)
             continue
@@ -171,6 +188,7 @@ def evaluate_store(
     run: Optional[str] = None,
     clock: Optional[str] = None,
     cfg: Any = None,
+    stats: Optional[dict[str, int]] = None,
 ) -> list[Evaluation]:
     """Evaluate the stored records and runs and return the results.
 
@@ -182,7 +200,9 @@ def evaluate_store(
     scope follow, not stored (they are views of rows already stored).
     ``clock`` is the ISO-8601 time stamped on each result (now, when
     omitted). ``LookupError`` when ``session`` or ``run`` names nothing
-    stored.
+    stored. ``stats``, when given, receives the number of stored records
+    that could not be read and have no reference to fail under
+    (``C.EVALUATE_UNREADABLE``).
     """
     stamp = clock if clock is not None else now_iso()
     ctx = {CTX_CLOCK: stamp}
@@ -194,9 +214,13 @@ def evaluate_store(
         runs = _run_refs(db, run) if (run is not None or everything) else []
         policy = OutboundPolicy.load(db, cfg)
         results: list[Evaluation] = []
+        unreadable = 0
         for target, failure in _iter_targets(db, sessions, runs, policy, stamp):
             if target is None:
-                results.append(failure)
+                if failure is None:
+                    unreadable += 1
+                else:
+                    results.append(failure)
                 continue
             mine = [e for e in (_evaluate_pair(i, target, ctx) for i in registry.list_evaluator_ids())
                     if e is not None]
@@ -205,6 +229,8 @@ def evaluate_store(
         for session_ref in sessions:
             if policy.keeps(session_ref):
                 results.extend(judge_evaluations(db, session_ref))
+        if stats is not None:
+            stats[C.EVALUATE_UNREADABLE] = unreadable
         return results
     finally:
         db.close()

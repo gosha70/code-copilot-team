@@ -68,6 +68,8 @@ TBL_EVALUATION = "evaluation"
 #: name only: its text may carry content).
 EVALUATOR_LOAD = "evaluate.load"
 EVALUATE_INPUT_ERROR_TYPE = "error_type"
+#: Key of the stats `evaluate_store` fills: unreadable records with no reference.
+EVALUATE_UNREADABLE = "unreadable"
 #: Observation names SA itself writes (FR-16, FR-17).
 OBS_CHANGE_VERDICT = "change.verdict"
 OBS_CHANGE_MERGED = "change.merged"
