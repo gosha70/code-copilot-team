@@ -211,11 +211,12 @@ def ingest(
                     continue
                 stored: list[tuple[AgentRecord, int]] = []
                 opted_out = False
+                ref_runs: list[Run] = []
                 for item in source.load(compat.to_record_ref(ref)):
                     if isinstance(item, Run):
-                        # Committed with the ref, with the sessions it names.
-                        runs_store.upsert_run(db, item)
-                        stats.runs_ingested += 1
+                        # Held until the whole ref is seen: a run names its
+                        # sessions, so one opted-out record keeps it unwritten.
+                        ref_runs.append(item)
                         continue
                     if not isinstance(item, AgentRecord):
                         # Counted, never silently dropped.
@@ -280,6 +281,11 @@ def ingest(
                         1 for t in raw.turns for tc in t.tool_calls if tc.result_is_error
                     )
                 if not opted_out:
+                    # Committed with the ref, with the sessions it names. A
+                    # ref that yields only Runs has no project to opt out by.
+                    for run in ref_runs:
+                        runs_store.upsert_run(db, run)
+                        stats.runs_ingested += 1
                     incremental.record_ingested(db, ref)
                 db.commit()
                 for record, session_pk in stored:

@@ -23,9 +23,11 @@ from agentic_records.model import (
     EntityRef,
     Expectation,
     ExpectationState,
+    HarnessStamp,
     Observation,
     Run,
     Subject,
+    Usage,
     ref_of,
 )
 from agentic_records.protocols import RecordRef
@@ -33,6 +35,7 @@ from agentic_records.testing import sample_run
 
 from session_analytics import constants as C
 from session_analytics.api import auto_build as AB
+from session_analytics.config import ProjectIdRule, ProjectOverride
 from session_analytics.ingest.pipeline import ingest
 from session_analytics.registry import register_source
 from session_analytics.relational import runs as runs_store
@@ -44,6 +47,7 @@ from session_analytics.tests.test_contract_sources import TempCase, write_events
 
 BIG = 2 ** 60 + 1
 VALUES = (True, False, 0, 7, -7, BIG, -BIG, 2 ** 53, 2 ** 53 + 1, 0.0, 1.5, -2.25, "", "0", "x", None)
+OPTED_OUT_ID = "opted-out"
 TABLES = (C.TBL_RUN, C.TBL_RUN_AGENT, C.TBL_RUN_SUBJECT, C.TBL_RUN_EXPECTATION,
           C.TBL_OBSERVATION)
 
@@ -110,6 +114,41 @@ class TestRunStore(DbCase):
                 _same_typed(self, original.value, stored.value)
         for key in ("zero", "empty", "none", "false"):
             _same_typed(self, run.attributes[key], loaded.attributes[key])
+
+    def test_falsy_nested_fields_keep_their_value_and_type(self) -> None:
+        target = EntityRef(ENTITY_RUN, "src", "k")
+        full_artifact = ArtifactRef(kind="log", path="p", digest="sha256:" + "0" * 64,
+                                    bytes=0, media_type="text/plain")
+        run = Run(
+            "src", "k", "wf", (),
+            harness=HarnessStamp(harness_id="cct", version="1", sha="s", instructions_digest="i",
+                                 config_digest="c", cli="claude", cli_version="2", mixed=True),
+            usage=Usage(0, 0, 0, 0, 0.0, "credits"),
+            artifacts=(full_artifact,),
+            observations=(Observation(target, "n", 0, Authority.CODE, evidence=full_artifact),),
+            attributes={"none": None, "zero": 0, "false": False, "empty": "", "fzero": 0.0},
+        )
+        runs_store.upsert_run(self.db, run)
+        loaded = runs_store.load_run(self.db, ("src", "k"))
+        self.assertEqual(loaded, run)
+        self.assertIs(loaded.harness.mixed, True)
+        for field in ("tokens_input", "tokens_output", "cache_read_tokens", "cache_write_tokens"):
+            with self.subTest(field=field):
+                self.assertIs(type(getattr(loaded.usage, field)), int)
+                self.assertEqual(getattr(loaded.usage, field), 0)
+        self.assertIs(type(loaded.usage.cost), float)
+        self.assertEqual(loaded.usage.cost, 0.0)
+        self.assertEqual(loaded.usage.cost_unit, "credits")
+        for artifact in (loaded.artifacts[0], loaded.observations[0].evidence):
+            self.assertEqual(artifact, full_artifact)
+            self.assertIs(type(artifact.bytes), int)
+        attrs = loaded.attributes
+        self.assertIsNone(attrs["none"])
+        self.assertIs(type(attrs["zero"]), int)
+        self.assertIs(attrs["false"], False)
+        self.assertEqual(attrs["empty"], "")
+        self.assertIs(type(attrs["fzero"]), float)
+        _same_typed(self, 0, loaded.observations[0].value)
 
     def test_a_value_is_in_exactly_one_column_and_none_is_in_none(self) -> None:
         run = Run("src", "k", "wf", (), observations=tuple(
@@ -208,9 +247,11 @@ class TestRunStore(DbCase):
         self.assertEqual(self.count("copilot_session"), 0)
         self.assertEqual(runs_store.load_run(self.db, ref_of(run)).agents, run.agents)
 
-    def test_a_run_key_separator_in_the_feature_id_is_refused(self) -> None:
-        self.assertEqual(auto_build_run_key("feat", "a:b"), "feat:a:b")
-        for feature_id, attempt_id in (("a:b", "c"), ("", "c"), ("a", ""), (None, "c")):
+    def test_a_run_key_separator_in_the_attempt_id_is_refused(self) -> None:
+        key = auto_build_run_key("feat:x", "12-345")
+        self.assertEqual(key, "feat:x:12-345")
+        self.assertEqual(key.rsplit(":", 1), ["feat:x", "12-345"])  # splits at the last separator
+        for feature_id, attempt_id in (("a", "b:c"), ("", "c"), ("a", ""), (None, "c"), ("a", None)):
             with self.subTest(feature_id=feature_id, attempt_id=attempt_id):
                 with self.assertRaises(ValueError):
                     auto_build_run_key(feature_id, attempt_id)
@@ -337,6 +378,11 @@ class TestPipelineStoresRuns(DbCase):
         self.source = type("Source", (NativeRunSource,), {"source_id": "runs-test-1"})
         register_source(self.source.source_id, self.source)
 
+    def opted_out(self) -> dict[str, Any]:
+        """ingest() options that opt the temp project out."""
+        return {"project_id_rules": (ProjectIdRule(match=str(self.tmp), id=OPTED_OUT_ID),),
+                "projects": {OPTED_OUT_ID: ProjectOverride(ingest=C.INGEST_OFF)}}
+
     def _ingest(self, full: bool = True) -> Any:
         return ingest(dsn=self.dsn, copilots=[self.source.source_id], root=self.tmp, full=full)
 
@@ -363,6 +409,31 @@ class TestPipelineStoresRuns(DbCase):
         self.assertEqual(self.count(C.TBL_RUN_AGENT), 2)
         self.assertEqual(self.count(C.TBL_OBSERVATION), 1)
         self.assertEqual(self.count("copilot_session"), 2)
+
+    def test_an_opted_out_project_keeps_its_run_unwritten_too(self) -> None:
+        stats = ingest(dsn=self.dsn, copilots=[self.source.source_id], root=self.tmp, full=True,
+                       **self.opted_out())
+        self.assertEqual(stats.sessions_opted_out, 2)
+        self.assertEqual(stats.runs_ingested, 0)
+        for table in TABLES + ("copilot_session",):
+            with self.subTest(table=table):
+                self.assertEqual(self.count(table), 0)
+        # The same source without the override stores the run.
+        self.assertEqual(self._ingest().runs_ingested, 1)
+        self.assertEqual(self.count(C.TBL_RUN), 1)
+
+    def test_a_ref_that_yields_only_a_run_is_stored_whatever_the_overrides(self) -> None:
+        class OnlyRun(self.source):  # type: ignore[name-defined, misc]
+            source_id = "runs-test-only"
+
+            def load(self, ref: RecordRef) -> list[Any]:
+                return [super().load(ref)[1]]
+
+        register_source(OnlyRun.source_id, OnlyRun)
+        stats = ingest(dsn=self.dsn, copilots=[OnlyRun.source_id], root=self.tmp, full=True,
+                       **self.opted_out())
+        self.assertEqual((stats.runs_ingested, stats.sessions_opted_out), (1, 0))
+        self.assertEqual(self.count(C.TBL_RUN), 1)
 
     def test_an_unknown_item_is_still_counted_as_skipped(self) -> None:
         class Odd(self.source):  # type: ignore[name-defined, misc]
