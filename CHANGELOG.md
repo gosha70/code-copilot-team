@@ -376,6 +376,26 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **A build session cut off by a usage limit no longer passes as a finished
+  phase.** The auto-build driver took a session's result on `subtype:
+  "success"` alone. A session the account's usage limit had cut off mid-phase
+  carried that subtype, so its partial work was tested, committed and reviewed
+  as the phase; the fix session after the review returned only the limit
+  message, with `is_error: true` under the same subtype, changed nothing, and
+  the run ended `git_anomaly`. Now a result with `is_error: true` is never a
+  completed session, and neither is a non-error result whose stream has the
+  harness's own `rate_limit_event` saying the limit was reached. Either stops
+  the run as `build_session_error` before anything of the session is tested,
+  committed as the phase or reviewed, with the first line of the session's
+  text in the detail; build, test-fix and review-fix sessions are checked
+  alike. A session that reports finishing inside the harness's grace
+  allowance is stopped too, since its text cannot be told from a cut-off
+  one's. The usage-limit pattern of `cooldown-supervisor.sh` moves to
+  `scripts/lib/supervisor-defaults.sh`, where the driver reads it to name an
+  error result a usage limit, and the supervisor classifies an attended park
+  of this kind as one. See
+  [A Session That Did Not Finish](docs/auto-build.md#a-session-that-did-not-finish)
+  (#586).
 - **A woken run now resumes on the profile that recovered.** `cct routing tick
   --wake` relaunches a parked run once a profile has passed its recovery
   probes. The relaunched run, though, still counted that profile as already

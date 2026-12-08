@@ -341,6 +341,65 @@ exits before the first phase. The conformance example above carries it too.
   are out of scope. The gate bounds an unattended pipeline against a
   drifting or sloppy harness, not against a hostile local user.
 
+## A Session That Did Not Finish
+
+A headless session's result can read `subtype: "success"` when the session
+did not finish its work. Before anything a build, test-fix or review-fix
+session wrote is tested, committed or reviewed, the driver reads two more
+things in the result (#586):
+
+- **An error result.** `is_error: true` is never a completed session,
+  whatever the subtype. A request refused at the account's usage limit
+  returns this way, with `api_error_status: 429` and the limit message as its
+  text.
+- **The usage limit reached mid-session.** The harness then gives the session
+  a short grace allowance and cuts it off; the result is not an error. The
+  driver goes by the harness's own record: a `rate_limit_event` in the
+  session's stream with `rateLimitGraceActive: true` or `status: "rejected"`.
+  The session's text decides nothing. The harness asks a session in its
+  allowance to say the limit was reached whether it finished or not, so a
+  session that reports finishing there is stopped as well; the next session
+  would meet the limit in any case. A session that ran near the limit without
+  reaching it (`status: "allowed_warning"`) is not affected.
+
+Either one stops the run as `build_session_error`, a park on the attended
+profiles and a policy termination under `unattended`:
+
+```
+[auto-build] PARK: build_session_error — the session ended on a usage limit and did not complete (phase 5): "You've hit your 5-hour limit · resets 2:10am (America/New_York)" — its result reads subtype=success, is_error=true, api_error_status=429 (see <project>/.cct/auto-build/<feature-id>/phase-5/fix-result-1.json)
+```
+
+The detail quotes the first line of the session's own text. An error result
+is called a usage limit when its status is 429 or its text matches the
+usage-limit pattern of `scripts/cooldown-supervisor.sh`
+(`CCT_SUPERVISOR_DEFAULT_USAGE_PATTERN` in
+`scripts/lib/supervisor-defaults.sh`), and an error result otherwise.
+
+The session is debited like any other. What it wrote stays in the working
+tree: it is not tested, not committed as the phase and not reviewed. (A
+termination's artifact commit takes the feature's spec directory, as it does
+for every termination.)
+
+To continue a parked run once the limit has reset, commit or discard what the
+session left and rerun with `--resume`. As for every `build_session_error`,
+`--resume` needs a clean working tree and a passing `test.command`; the
+phase's build session then runs again, or the review does when the phase
+commit already exists. An `unattended` run terminates, and like every
+`build_session_error` termination it needs a fresh run.
+
+Under `scripts/cooldown-supervisor.sh` with an attended `--profile`, the
+park's detail matches the usage-limit pattern, so the supervisor cools down
+and relaunches with `--resume`. That continues without anyone when the
+session left a clean tree and passing tests, as a build or review-fix session
+refused on its first request does, and stops at the same refusal otherwise. Under the
+supervisor's default `unattended` profile the driver exits 6, which the
+supervisor treats as terminal.
+
+The mid-session rule needs the claude backend's array result. The pi backend
+and the single-object result form carry no `rate_limit_event`, so only an
+error result stops a session there. Codex results are read by their own rule:
+any error event already fails the session.
+
 ## Landing Test Gate
 
 After the last phase, and before the driver pushes or opens a PR, it runs the

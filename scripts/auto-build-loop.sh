@@ -46,6 +46,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/lib/cct-home.sh"   # the CCT home (#411)
 # shellcheck source=lib/cct-statefile.sh
 source "$SCRIPT_DIR/lib/cct-statefile.sh"   # sf_dir_lock, the ledger lock (#530)
+# shellcheck source=lib/supervisor-defaults.sh
+source "$SCRIPT_DIR/lib/supervisor-defaults.sh"   # the usage-limit pattern (#586)
 
 # ── routed usage channel (#273, increment G of #109) ────────────────
 # The supervisor names the driver-owned evidence artifact via
@@ -4485,6 +4487,63 @@ publish_routed_usage() {
     fi
 }
 
+# session_cutoff_guard <result-file> — a `success` subtype alone is not a
+# completed session (#586). Two recorded results carried it while the
+# account's usage limit had stopped the work:
+#   - an error result: `is_error: true` with `api_error_status: 429` and
+#     the text "You've hit your 5-hour limit", one turn, nothing changed;
+#   - a session the harness cut short mid-phase: `is_error: false`, a
+#     `rate_limit_event` in its stream saying the limit was reached
+#     (`rateLimitGraceActive: true`), and a result that opens "Your usage
+#     limit was reached, so phase 5 is only partly done".
+# The first went on to an empty commit (git_anomaly); the second was
+# committed and reviewed as the phase. Both stop here instead, as
+# build_session_error: the reason for a session that ended without
+# finishing.
+#   An error result is never complete, whatever it says.
+#   A non-error result is stopped on the harness's own event alone: the
+#   limit was reached (a grace allowance running, or the request
+#   rejected). Its text decides nothing. The harness asks a session in
+#   its grace allowance to say the limit was reached whether it finished
+#   or not, so the words cannot tell the two apart; and the supervisor's
+#   pattern, written for process output, would stop a healthy phase whose
+#   summary reads "1429 tests pass". A session that finished inside the
+#   allowance is stopped with the rest: the next one would meet the limit.
+# The pattern only names an error result a usage limit. Both limit
+# details say "usage limit", so cooldown-supervisor.sh classifies an
+# attended park as one. A codex stream carries neither the field nor the
+# event, so the guard does nothing there; codex_result_obj already fails
+# closed on an error event.
+HTTP_TOO_MANY_REQUESTS=429
+session_cutoff_guard() {
+    local result_file="$1"
+    [[ "${SESSION_SUBTYPE:-}" == "success" ]] || return 0
+    local obj is_error text first api_status="" what
+    obj=$(session_result_obj "$result_file")
+    is_error=$(jq -r '.is_error? == true' <<< "$obj" 2>/dev/null || echo false)
+    text=$(jq -r '.result? | strings' <<< "$obj" 2>/dev/null || true)
+    first="${text%%$'\n'*}"
+    if [[ "$is_error" == "true" ]]; then
+        api_status=$(jq -r '.api_error_status? // empty' <<< "$obj" 2>/dev/null || true)
+        what="ended with an error result and did not complete"
+        if [[ "$api_status" == "$HTTP_TOO_MANY_REQUESTS" ]] \
+           || grep -qiE "$CCT_SUPERVISOR_DEFAULT_USAGE_PATTERN" <<< "$text"; then
+            what="ended on a usage limit and did not complete"
+        fi
+    elif jq -e -s 'map(if type == "array" then .[] else . end)
+                   | any(.[]; .type? == "rate_limit_event"
+                              and (.rate_limit_info.rateLimitGraceActive? == true
+                                   or .rate_limit_info.status? == "rejected"))' \
+             "$result_file" >/dev/null 2>&1; then
+        what="hit the usage limit before it ended, so its result is not taken as finished work"
+    else
+        return 0
+    fi
+    dispose "build_session_error" \
+        "the session $what (phase ${CURRENT_PHASE:-0}): \"$first\" — its result reads subtype=success, is_error=$is_error${api_status:+, api_error_status=$api_status} (see $result_file)" \
+        "$(jq -n --arg f "$result_file" '{result_file: $f}')"
+}
+
 run_session() {
     # Scheduler invocation contract: dispatch to the configured agent backend.
     case "$BACKEND" in
@@ -4505,6 +4564,9 @@ run_session() {
             "the routed usage evidence for this session could not be published — refusing to continue with accounting that cannot be reconstructed" \
             "null"
     fi
+    # After the debit and the publication: a cut-off session is still an
+    # invocation that was paid for and must be accounted (#586).
+    session_cutoff_guard "${2:-}"
 }
 
 compose_build_prompt() {

@@ -75,7 +75,7 @@ code-copilot-team/
 │   ├── test-peer-review.sh             99 peer-review runner tests
 │   ├── test-review-loop.sh           237 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
-│   ├── test-auto-build-loop.sh        1437 auto-build driver tests
+│   ├── test-auto-build-loop.sh        1470 auto-build driver tests
 │   ├── test-ui-harness.sh              87 visual-harness contract tests
 │   ├── test-routing-config.sh         379 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
 │   ├── test-routing-failover.sh       260 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)
