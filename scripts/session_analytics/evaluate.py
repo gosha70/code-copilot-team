@@ -20,7 +20,6 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 import logging
 from typing import Any, Iterator, Mapping, Optional, Union
 
@@ -38,7 +37,6 @@ from agentic_records.model import (
     Evaluation,
     Run,
     ref_of,
-    to_dict,
 )
 from agentic_records.protocols import CTX_CLOCK, run_evaluator
 
@@ -46,7 +44,7 @@ from . import constants as C
 from .ingest.redaction import OutboundPolicy, capabilities_after
 from .judge.evaluations import judge_evaluations
 from .relational.db import Database, apply_ddl, now_iso
-from .relational.evaluations import upsert_evaluation
+from .relational.evaluations import stored_payload, upsert_evaluation
 from .relational.records import iter_session_refs, load_agent_record
 from .relational.runs import load_run
 
@@ -74,7 +72,7 @@ def _run_refs(db: Database, run_key: Optional[str]) -> list[tuple[str, str]]:
     return refs
 
 
-def _as_it_leaves(record: AgentRecord, session_ref: int, policy: OutboundPolicy) -> AgentRecord:
+def as_it_leaves(record: AgentRecord, session_ref: int, policy: OutboundPolicy) -> AgentRecord:
     """``record`` as its text may leave the machine under the project's
     current mode, when that is stricter than the one it was stored under."""
     if not policy.floors(session_ref):
@@ -134,7 +132,7 @@ def _evaluate_pair(evaluator_id: str, target: Union[AgentRecord, Run], ctx: Mapp
             raise ValueError("the evaluator returned something other than its evaluation of the target")
         if result.kind not in EVALUATION_KINDS or result.status not in EVALUATION_STATUSES:
             raise ValueError("the evaluation's kind or status is not in the contract's sets")
-        json.dumps(to_dict(result))     # what the store will write must be writable
+        stored_payload(result)          # what the store will write must be writable, as it writes it
         return result
     except Exception as exc:  # noqa: BLE001 — one evaluator must not stop the pass
         _log.warning("evaluator %s failed on %s: %s", evaluator_id, type(target).__name__, type(exc).__name__)
@@ -158,7 +156,7 @@ def _iter_targets(db: Database, sessions: list[int], runs: list[tuple[str, str]]
         if not policy.keeps(session_ref):
             continue
         try:
-            record = _as_it_leaves(load_agent_record(db, session_ref), session_ref, policy)
+            record = as_it_leaves(load_agent_record(db, session_ref), session_ref, policy)
         except Exception as exc:  # noqa: BLE001 — one unreadable record must not stop the pass
             try:
                 row = db.query_one("SELECT copilot, session_id FROM copilot_session WHERE id = ?", (session_ref,))

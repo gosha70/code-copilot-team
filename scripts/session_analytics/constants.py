@@ -70,6 +70,11 @@ EVALUATOR_LOAD = "evaluate.load"
 EVALUATE_INPUT_ERROR_TYPE = "error_type"
 #: Key of the stats `evaluate_store` fills: unreadable records with no reference.
 EVALUATE_UNREADABLE = "unreadable"
+#: Keys of the stats `export_eventlog` fills (#583, FR-26): stored records and
+#: runs that could not be read, and runs left out for naming an opted-out project.
+EVENTLOG_UNREADABLE_RECORDS = "unreadable_records"
+EVENTLOG_UNREADABLE_RUNS = "unreadable_runs"
+EVENTLOG_LEFT_OUT_RUNS = "left_out_runs"
 #: Observation names SA itself writes (FR-16, FR-17).
 OBS_CHANGE_VERDICT = "change.verdict"
 OBS_CHANGE_MERGED = "change.merged"

@@ -12,7 +12,7 @@ import json
 from functools import lru_cache
 from importlib import resources
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from ..model import StepType
 
@@ -132,3 +132,37 @@ def _activity_table(table: Any, where: str) -> set[str]:
     if WILDCARD not in table:
         raise ValueError(f"{ACTIVITIES_FILE}: {where} needs a {WILDCARD!r} fallback")
     return {_activity_name(v, f"{where}.{k}") for k, v in table.items()}
+
+
+def activity_for_step(step_type: Any, canonical_tool: Optional[str] = None) -> str:
+    """The activity of a step of ``step_type`` (a ``StepType`` or its value).
+
+    ``tool_call`` and ``tool_result`` are keyed by the canonical tool id
+    (``canonical_tool_name``), never the raw name; a tool the table does not
+    list takes the ``"*"`` entry. ``ValueError`` for an unknown step type.
+    """
+    value = step_type.value if isinstance(step_type, StepType) else step_type
+    steps = load_activities()[ACTIVITIES_STEPS_KEY]
+    if value not in steps:
+        raise ValueError(f"unknown step type {value!r}")
+    if value in TOOL_KEYED_STEP_TYPES:
+        table = steps[value]
+        if not canonical_tool or canonical_tool == WILDCARD:
+            return table[WILDCARD]
+        return table.get(canonical_tool, table[WILDCARD])
+    return steps[value]
+
+
+def activity_for_observation(name: str) -> str:
+    """The activity of an observation called ``name``: an exact entry, else
+    the longest ``"<prefix>.*"`` pattern ``name`` starts with, else ``"*"``."""
+    table = load_activities()[ACTIVITIES_OBSERVATIONS_KEY]
+    if name in table and name != WILDCARD:
+        return table[name]
+    best: Optional[str] = None
+    for pattern in table:
+        if pattern.endswith(PREFIX_PATTERN_SUFFIX) and pattern != WILDCARD:
+            prefix = pattern[: -len(WILDCARD)]            # keeps the trailing "."
+            if name.startswith(prefix) and (best is None or len(pattern) > len(best)):
+                best = pattern
+    return table[best] if best is not None else table[WILDCARD]

@@ -34,8 +34,21 @@ _COLUMNS = (
 _KEY_WHERE = "evaluator_id = ? AND target_type = ? AND target_source_id = ? AND target_key = ?"
 
 
-def _dumps(items: Any) -> str:
-    return json.dumps(items, sort_keys=True)
+def stored_json(value: Any) -> str:
+    """The JSON text ``value`` is stored as. The one serialiser of this
+    table: whatever must be known to be storable is run through it."""
+    return json.dumps(value, sort_keys=True)
+
+
+def stored_payload(evaluation: Evaluation) -> tuple[str, str, str]:
+    """The ``(metrics, findings, inputs_seen)`` JSON texts of
+    ``evaluation`` as ``upsert_evaluation`` writes them. Raises what the
+    serialiser raises for a value that cannot be stored."""
+    return (
+        stored_json([to_dict(m) for m in evaluation.metrics]),
+        stored_json([to_dict(f) for f in evaluation.findings]),
+        stored_json(dict(evaluation.inputs_seen)),
+    )
 
 
 def upsert_evaluation(db: Database, evaluation: Evaluation) -> None:
@@ -43,12 +56,12 @@ def upsert_evaluation(db: Database, evaluation: Evaluation) -> None:
     target)``, replacing any earlier. Does not commit."""
     target = evaluation.target
     key = (evaluation.evaluator_id, target.type, target.source_id, target.key)
+    metrics_json, findings_json, inputs_json = stored_payload(evaluation)
     fields = (
         evaluation.evaluator_version, evaluation.kind, evaluation.status,
-        _dumps([to_dict(m) for m in evaluation.metrics]),
-        _dumps([to_dict(f) for f in evaluation.findings]),
+        metrics_json, findings_json,
         evaluation.rubric_id, evaluation.rubric_digest, evaluation.judge_model,
-        _dumps(dict(evaluation.inputs_seen)), evaluation.created_at,
+        inputs_json, evaluation.created_at,
     )
     updated = db.execute(
         f"UPDATE {C.TBL_EVALUATION} SET evaluator_version = ?, kind = ?, status = ?, "

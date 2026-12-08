@@ -595,6 +595,36 @@ class TestEvaluateFloorsAndFailures(_EvaluateCase):
         self.assertEqual(by_pair[(EXPECTATIONS, ENTITY_RUN)].status, EVAL_STATUS_COMPLETED)
         self.assertEqual(len(list_evaluations(self.db)), 3 + 4)
 
+    def test_a_value_the_store_cannot_write_fails_its_pair_and_the_pass_completes(self) -> None:
+        """Mixed-type keys pass a plain ``json.dumps`` and fail the store's
+        ``sort_keys`` one: the check must be the store's own serialiser."""
+        class MixedKeys:
+            evaluator_id = "mixed-keys"
+            version = "2"
+            kind = EVAL_KIND_OUTCOME
+            requires = frozenset()
+
+            def applies_to(self, target):
+                return True
+
+            def evaluate(self, target, ctx):
+                return Evaluation(self.evaluator_id, self.version, self.kind, ref_of(target),
+                                  EVAL_STATUS_COMPLETED, inputs_seen={1: "a", "b": "c"})
+
+        registry.register_evaluator("mixed-keys", MixedKeys)
+        with self.config():
+            results = self.evaluate()
+        by_pair = {(e.evaluator_id, e.target.type): e for e in results}
+        for target_type in (ENTITY_AGENT_RECORD, ENTITY_RUN):
+            failed = by_pair[("mixed-keys", target_type)]
+            self.assertEqual(failed.status, EVAL_STATUS_FAILED)
+            self.assertEqual(dict(failed.inputs_seen), {"error_type": "TypeError"})
+        self.assertEqual(by_pair[(TRAJECTORY, ENTITY_AGENT_RECORD)].status, EVAL_STATUS_COMPLETED)
+        self.assertEqual(by_pair[(EXPECTATIONS, ENTITY_RUN)].status, EVAL_STATUS_COMPLETED)
+        stored = {(e.evaluator_id, e.target.type): e.status for e in list_evaluations(self.db)}
+        self.assertEqual(stored[("mixed-keys", ENTITY_RUN)], EVAL_STATUS_FAILED)
+        self.assertEqual(len(stored), 3 + 2)
+
     def test_a_failure_replaces_the_previous_evaluation_of_that_pair(self) -> None:
         with self.config():
             self.evaluate()

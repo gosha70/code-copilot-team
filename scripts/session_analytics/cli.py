@@ -459,6 +459,24 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Write the evaluations here as JSON Lines (default: stdout).",
     )
 
+    p_evlog = sub.add_parser(
+        "eventlog",
+        help="Project the stored records and runs to an OCEL 2.0 JSON event log (#583).",
+    )
+    p_evlog.add_argument(
+        "--db", "--dsn", dest="dsn", default=None,
+        help="Database: sqlite:////abs/path.db or postgresql://… (else .env CCT_SA_DB).",
+    )
+    p_evlog.add_argument(
+        "--out", type=Path, required=True,
+        help="Write the OCEL 2.0 JSON document here. Events without a timestamp are left out and counted.",
+    )
+    p_evlog.add_argument(
+        "--process", default=None,
+        help="Keep only the events of this process of the activity vocabulary "
+             "(default: every event).",
+    )
+
     p_watch = sub.add_parser(
         "watch", help="Loop incremental ingest() every --interval seconds (E6)."
     )
@@ -1086,6 +1104,53 @@ def _cmd_archive(args: argparse.Namespace) -> int:
     return C.EXIT_OK
 
 
+def _cmd_eventlog(args: argparse.Namespace) -> int:
+    """#583 FR-26: project the stored records and runs through the default
+    projector and write them as an OCEL 2.0 JSON event log."""
+    from . import eventlog as el
+    from .setup_cmd import ensure_initialized
+
+    if args.out.is_dir():
+        print(f"error: --out must be a file path, got a directory: {args.out}", file=sys.stderr)
+        return C.EXIT_USAGE
+    if args.process is not None and args.process not in el.known_processes():
+        print(f"error: unknown --process {args.process!r}; known: {', '.join(el.known_processes())}",
+              file=sys.stderr)
+        return C.EXIT_USAGE
+    if not ensure_initialized(args.dsn):
+        return C.EXIT_USAGE
+    cfg = load_config(dsn=args.dsn)
+    if not cfg.dsn:
+        print(
+            "error: no database configured. Run setup, pass --db, or set CCT_SA_DB.",
+            file=sys.stderr,
+        )
+        return C.EXIT_USAGE
+
+    stats: dict = {}
+    try:
+        summary = el.export_eventlog(cfg.dsn, args.out, process=args.process, cfg=cfg, stats=stats)
+    except LookupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return C.EXIT_USAGE
+    except (SchemaMismatch, StoreUnavailable):
+        raise  # the store predates the schema; main() prints the remedy
+    except Exception as exc:  # noqa: BLE001 — the text of an exception may carry content
+        _log.error("eventlog failed: %s", type(exc).__name__)
+        print(f"error: eventlog failed ({type(exc).__name__})", file=sys.stderr)
+        return C.EXIT_RUNTIME
+
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    print(
+        f"eventlog: {summary['events_written']} events written, {summary['events_without_time']} "
+        f"without a time left out, {stats[C.EVENTLOG_UNREADABLE_RECORDS]} records and "
+        f"{stats[C.EVENTLOG_UNREADABLE_RUNS]} runs unreadable, {stats[C.EVENTLOG_LEFT_OUT_RUNS]} runs "
+        "left out for naming an opted-out project",
+        file=sys.stderr,
+    )
+    return C.EXIT_OK
+
+
 def _cmd_evaluate(args: argparse.Namespace) -> int:
     """#583 FR-24: evaluate the stored records and runs, store the results,
     and write them, then the judge evaluations, as JSON Lines."""
@@ -1706,6 +1771,7 @@ _HANDLERS = {
     "archive": _cmd_archive,
     "search": _cmd_search,
     "evaluate": _cmd_evaluate,
+    "eventlog": _cmd_eventlog,
     "watch": _cmd_watch,
 }
 
