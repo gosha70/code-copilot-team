@@ -420,7 +420,9 @@ if [[ "$ROUTING" == "1" ]]; then
     err "--routing refused: $RT_AUTOMATION does not validate; restrictions are never composed from a document the executable validator rejects."
     exit 64
   fi
-  if ! RT_EFFECTIVE=$(rc_effective "$RT_REGISTRY" "$RT_AUTOMATION"); then
+  # The worktree is the project an llm profile launches in: its [llm]
+  # allow-list applies to the selection as it does to the launch (#400 S10).
+  if ! RT_EFFECTIVE=$(rc_effective "$RT_REGISTRY" "$RT_AUTOMATION" "$WORKTREE"); then
     err "--routing refused: the effective policy does not compose:"
     printf '%s\n' "$RT_EFFECTIVE" >&2
     exit 64
@@ -550,13 +552,37 @@ rt_launch_env() {
   [[ "$backend" == "pi" ]] && RT_CHILD_BACKEND="pi"
   [[ "$backend" == "codex" ]] && RT_CHILD_BACKEND="codex"
   RT_ENV_BASE_URL=""; RT_ENV_API_KEY=""
-  case "$ep" in
-    url:*)    RT_ENV_BASE_URL="${ep#url:}";      names="$names ANTHROPIC_BASE_URL(base_url)" ;;
-    urlenv:*) local v="${ep#urlenv:}"; RT_ENV_BASE_URL="${!v:-}"; names="$names ANTHROPIC_BASE_URL(env:$v)" ;;
-  esac
-  case "$cred" in
-    env:*)    local c="${cred#env:}"; RT_ENV_API_KEY="${!c:-}"; names="$names ANTHROPIC_API_KEY(env:$c)" ;;
-  esac
+  RT_ENV_LLM=""; RT_ENV_LLM_SCRUB=""; RT_ENV_LLM_SCRUB_NAME=""; RT_LLM_LAUNCH_DIGEST=""
+  local lt
+  lt=$(jq -r '.llm_target // empty' <<< "$pj")
+  if [[ -n "$lt" ]]; then
+    # A profile that names an LLM catalog target launches through the
+    # launcher's --llm (#400 FR-25; the owner's ruling of 2026-12-03): the
+    # launcher resolves, gates, stamps and sets what the target needs, so
+    # nothing is wired here. Its launch-identity digest is the one the
+    # session's stamp records. The credential is read by the launcher; its
+    # value is kept here only to scrub the child's output.
+    RT_ENV_LLM="$lt"
+    case "$cred" in
+      env:*) RT_ENV_LLM_SCRUB_NAME="${cred#env:}"; RT_ENV_LLM_SCRUB="${!RT_ENV_LLM_SCRUB_NAME:-}" ;;
+    esac
+    RT_LLM_LAUNCH_DIGEST=$(rc_llm_launch_digest "$backend" "$lt" 2>/dev/null) || RT_LLM_LAUNCH_DIGEST=""
+    names=" nothing: it launches with --llm $lt (launch identity ${RT_LLM_LAUNCH_DIGEST:-not computed})"
+    case "$ep" in
+      url:*)    RT_UPSTREAM_URL="${ep#url:}" ;;
+      urlenv:*) local lv="${ep#urlenv:}"; RT_UPSTREAM_URL="${!lv:-}" ;;
+      *)        RT_UPSTREAM_URL="" ;;
+    esac
+  else
+    case "$ep" in
+      url:*)    RT_ENV_BASE_URL="${ep#url:}";      names="$names ANTHROPIC_BASE_URL(base_url)" ;;
+      urlenv:*) local v="${ep#urlenv:}"; RT_ENV_BASE_URL="${!v:-}"; names="$names ANTHROPIC_BASE_URL(env:$v)" ;;
+    esac
+    case "$cred" in
+      env:*)    local c="${cred#env:}"; RT_ENV_API_KEY="${!c:-}"; names="$names ANTHROPIC_API_KEY(env:$c)" ;;
+    esac
+    RT_UPSTREAM_URL=""
+  fi
   # THE ENDPOINT SOURCE IS PER BACKEND, and we record only what this
   # value actually establishes:
   #
@@ -629,6 +655,9 @@ rt_launch_env() {
   RT_UPSTREAM_ORIGIN_SOURCE="none"
   if [[ "$backend" != "codex" ]]; then
     RT_UPSTREAM_ORIGIN=$(rt_sanitize_origin "$RT_ENV_BASE_URL")
+    # An llm profile wires no base URL: its configured origin is the
+    # catalog endpoint's, resolved the same way (#400 S10).
+    if [[ -n "$RT_ENV_LLM" ]]; then RT_UPSTREAM_ORIGIN=$(rt_sanitize_origin "$RT_UPSTREAM_URL"); fi
     if [[ -n "$RT_UPSTREAM_ORIGIN" ]]; then
       case "$ep" in
         url:*)    RT_UPSTREAM_ORIGIN_SOURCE="profile_base_url" ;;
@@ -675,10 +704,16 @@ rt_codex_decode() {
 }
 
 rt_scrub_out() {  # <file>
-  [[ -n "${RT_ENV_API_KEY:-}" ]] || return 0
   local content
-  content="$(cat "$1")"
-  printf '%s\n' "${content//"$RT_ENV_API_KEY"/[REDACTED:ANTHROPIC_API_KEY]}" > "$1"
+  if [[ -n "${RT_ENV_API_KEY:-}" ]]; then
+    content="$(cat "$1")"
+    printf '%s\n' "${content//"$RT_ENV_API_KEY"/[REDACTED:ANTHROPIC_API_KEY]}" > "$1"
+  fi
+  # An llm profile's credential, which its launcher read (S10).
+  if [[ -n "${RT_ENV_LLM_SCRUB:-}" ]]; then
+    content="$(cat "$1")"
+    printf '%s\n' "${content//"$RT_ENV_LLM_SCRUB"/[REDACTED:$RT_ENV_LLM_SCRUB_NAME]}" > "$1"
+  fi
 }
 
 # Reviewer independence (#251 T5, decision 8): providers.toml is READ
@@ -1488,6 +1523,7 @@ delegate_run() {
     # selection legality: the packet's frozen route class, the
     # bounded-build role (delegation is per-profile opt-in)
     selector_attempted=$(jq -n --argjson a "$RT_EPOCH_ATTEMPTED" --argjson b "$RT_LOCAL_EXCLUDED" '($a + $b) | unique')
+    rt_refresh_llm_gates
     sel=$(rt_select "$RT_EFFECTIVE" "$selector_attempted" bounded-build "$PKT_CLASS" "$PKT_MINCTX") || \
       rt_refuse "routing_unknown_failure" "selection failed to evaluate for the packet"
     if rt_recover_due_profiles "$sel"; then
@@ -1563,6 +1599,15 @@ delegate_run() {
     # `-c key=value` verified against codex-cli 0.147.0.
     _cxp=$(jq -r '.provider // empty' <<< "$pj")
     [[ -n "$_cxp" ]] && CX_MODEL_ARGS+=(-c "model_provider=$_cxp")
+    # A profile that names an LLM catalog target launches through the
+    # launchers' --llm (#400 S10): codex through codex-code, whose --llm
+    # sets the model and provider (it refuses -m and -c model_provider
+    # beside it); pi-code and claude-code with --llm ahead.
+    CX_CMD=("${CCT_CODEX_BIN:-codex}"); RT_LLM_ARGS=()
+    if [[ -n "${RT_ENV_LLM:-}" ]]; then
+      CX_CMD=("${CCT_CODEX_CODE_BIN:-codex-code}" --llm "$RT_ENV_LLM"); CX_MODEL_ARGS=()
+      RT_LLM_ARGS=(--llm "$RT_ENV_LLM")
+    fi
     if [[ -n "${CCT_SUPERVISOR_HARNESS_CMD:-}" ]]; then
       ( cd "$PKT_WT" \
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
@@ -1574,6 +1619,7 @@ delegate_run() {
                CCT_ROUTING_TOOL_PROFILE="$(jq -r '.tool_profile' <<< "$pj")" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
+               ${RT_ENV_LLM:+CCT_ROUTING_LLM="$RT_ENV_LLM"} \
                bash -c "$CCT_SUPERVISOR_HARNESS_CMD" ) < "$prompt_file" >"$OUT" 2>&1
     elif [[ "$(jq -r '.backend' <<< "$pj")" == "codex" ]]; then
       # codex exec is non-interactive by construction and bounded by its
@@ -1585,7 +1631,7 @@ delegate_run() {
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
-               "${CCT_CODEX_BIN:-codex}" exec --json \
+               "${CX_CMD[@]}" exec --json \
                --sandbox workspace-write --skip-git-repo-check \
                ${CX_MODEL_ARGS[@]+"${CX_MODEL_ARGS[@]}"} \
                - ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
@@ -1594,13 +1640,13 @@ delegate_run() {
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
-               "${CCT_PI_BIN:-pi-code}" --mode json -p ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
+               "${CCT_PI_BIN:-pi-code}" ${RT_LLM_ARGS[@]+"${RT_LLM_ARGS[@]}"} --mode json -p ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
     else
       ( cd "$PKT_WT" \
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
-               "${CCT_CLAUDE_BIN:-claude-code}" -p --output-format json \
+               "${CCT_CLAUDE_BIN:-claude-code}" ${RT_LLM_ARGS[@]+"${RT_LLM_ARGS[@]}"} -p --output-format json \
                --permission-mode acceptEdits \
                --allowedTools "Read Grep Glob Edit Write Bash" ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
     fi
@@ -1894,6 +1940,7 @@ reconcile_run() {
       terminate "failed" 5 "wall-clock cap (${MAX_WALL_SEC}s) exceeded during reconciliation"
     fi
     selector_attempted=$(jq -n --argjson a "$RT_EPOCH_ATTEMPTED" --argjson b "$RT_LOCAL_EXCLUDED" '($a + $b) | unique')
+    rt_refresh_llm_gates
     sel=$(rt_select "$RT_EFFECTIVE" "$selector_attempted" reconcile tier1_only "$PKT_MINCTX") || \
       rt_refuse "routing_unknown_failure" "reconciler selection failed to evaluate"
     if rt_recover_due_profiles "$sel"; then
@@ -1980,6 +2027,15 @@ reconcile_run() {
     # `-c key=value` verified against codex-cli 0.147.0.
     _cxp=$(jq -r '.provider // empty' <<< "$pj")
     [[ -n "$_cxp" ]] && CX_MODEL_ARGS+=(-c "model_provider=$_cxp")
+    # A profile that names an LLM catalog target launches through the
+    # launchers' --llm (#400 S10): codex through codex-code, whose --llm
+    # sets the model and provider (it refuses -m and -c model_provider
+    # beside it); pi-code and claude-code with --llm ahead.
+    CX_CMD=("${CCT_CODEX_BIN:-codex}"); RT_LLM_ARGS=()
+    if [[ -n "${RT_ENV_LLM:-}" ]]; then
+      CX_CMD=("${CCT_CODEX_CODE_BIN:-codex-code}" --llm "$RT_ENV_LLM"); CX_MODEL_ARGS=()
+      RT_LLM_ARGS=(--llm "$RT_ENV_LLM")
+    fi
     if [[ -n "${CCT_SUPERVISOR_HARNESS_CMD:-}" ]]; then
       ( cd "$PKT_WT" \
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
@@ -1991,6 +2047,7 @@ reconcile_run() {
                CCT_ROUTING_TOOL_PROFILE="$(jq -r '.tool_profile' <<< "$pj")" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
+               ${RT_ENV_LLM:+CCT_ROUTING_LLM="$RT_ENV_LLM"} \
                bash -c "$CCT_SUPERVISOR_HARNESS_CMD" ) < "$prompt_file" >"$OUT" 2>&1
     elif [[ "$(jq -r '.backend' <<< "$pj")" == "codex" ]]; then
       # A codex RECONCILER must run codex. Falling through to the claude
@@ -2001,7 +2058,7 @@ reconcile_run() {
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
-               "${CCT_CODEX_BIN:-codex}" exec --json \
+               "${CX_CMD[@]}" exec --json \
                --sandbox workspace-write --skip-git-repo-check \
                ${CX_MODEL_ARGS[@]+"${CX_MODEL_ARGS[@]}"} \
                - ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
@@ -2010,13 +2067,13 @@ reconcile_run() {
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
-               "${CCT_PI_BIN:-pi-code}" --mode json -p ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
+               "${CCT_PI_BIN:-pi-code}" ${RT_LLM_ARGS[@]+"${RT_LLM_ARGS[@]}"} --mode json -p ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
     else
       ( cd "$PKT_WT" \
         && env CCT_PROJECT_DIR="$PKT_WT" CCT_PACKET_ID="$PKT_ID" \
                ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
                ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
-               "${CCT_CLAUDE_BIN:-claude-code}" -p --output-format json \
+               "${CCT_CLAUDE_BIN:-claude-code}" ${RT_LLM_ARGS[@]+"${RT_LLM_ARGS[@]}"} -p --output-format json \
                --permission-mode acceptEdits \
                --allowedTools "Read Grep Glob Edit Write Bash" ) < "$prompt_file" >"$OUT" 2>"$OUT.stderr"
     fi
@@ -2334,11 +2391,29 @@ rt_failback_boundary() {
   journal "routing_failback" "boundary switch from '$active' to probe-qualified preferred '$preferred' ($successes successes; both dwell checks passed)"
 }
 
+# Before each selection, the test state of each llm profile's target is
+# read again (#400 S10; the owner's ruling of 2026-12-06), from the catalog
+# as it is then: a target whose test was voided after the run started (by
+# an edit of its model, say) is skipped, as an untested one is, and one
+# tested since is eligible. The catalog is parsed again in this shell, so
+# the launch identity journaled later is the one the launcher stamps; a
+# catalog that has become invalid refuses every llm profile. A registry
+# without llm profiles is unchanged.
+rt_refresh_llm_gates() {
+  local eff
+  [[ "$(jq -r '(.llm_targets // {}) | length' <<< "$RT_EFFECTIVE")" == "0" ]] && return 0
+  rc_llm_catalog_reload || true
+  eff=$(rc_llm_gates_refresh "$RT_EFFECTIVE" "$WORKTREE" "${RC_LLM_CATALOG_REFUSAL:-}") || return 0
+  [[ -n "$eff" ]] && RT_EFFECTIVE="$eff"
+  return 0
+}
+
 # ── the routed iteration: decision 5's frozen ordering ──
 routing_iteration() {
   local sel selector_attempted select_eff
   rt_failback_boundary
   selector_attempted=$(jq -n --argjson a "$RT_EPOCH_ATTEMPTED" --argjson b "$RT_LOCAL_EXCLUDED" '($a + $b) | unique')
+  rt_refresh_llm_gates
   select_eff="$RT_EFFECTIVE"
   if [[ -n "$RT_BOUNDARY_TARGET" ]]; then
     select_eff=$(jq -c --arg p "$RT_BOUNDARY_TARGET" '.candidates |= map(select(.[0] == $p))' <<< "$RT_EFFECTIVE")
@@ -2403,8 +2478,10 @@ routing_iteration() {
   # step 1: persist attempt-started BEFORE any launch
   jq -n --arg id "$attempt_id" --argjson n "$attempt_no" --argjson p "$pj" \
         --argjson t "$(now_epoch)" --arg idt "$(rt_identity_of_profile "$id")" \
+        --arg lid "${RT_LLM_LAUNCH_DIGEST:-}" \
         '{attempt_id:$id, attempt:$n, profile:$p, started_epoch:$t,
-          identity:(if $idt == "" then null else $idt end)}' \
+          identity:(if $idt == "" then null else $idt end)}
+         + (if $lid == "" then {} else {launch_identity: $lid} end)' \
         > "$RT_DIR/started-$attempt_no.json"
 
   ATTEMPTS=$((ATTEMPTS + 1))
@@ -2437,6 +2514,7 @@ routing_iteration() {
            CCT_ROUTING_TOOL_PROFILE="$(jq -r '.tool_profile' <<< "$pj")" \
            ${RT_ENV_BASE_URL:+ANTHROPIC_BASE_URL="$RT_ENV_BASE_URL"} \
            ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
+           ${RT_ENV_LLM:+CCT_ROUTING_LLM="$RT_ENV_LLM"} \
            CCT_ROUTING_USAGE_OUT="$RT_USAGE_TMP" \
            bash -c "${CCT_SUPERVISOR_HARNESS_CMD:-bash \"$REPO_DIR/scripts/auto-build-loop.sh\" \"$FEATURE_ID\" --resume}" ) \
     >"$OUT" 2>&1

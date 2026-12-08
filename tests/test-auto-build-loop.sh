@@ -504,6 +504,7 @@ export MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT"
 cat > "$MOCK_BIN/pi-code" << 'MOCK'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "version" ]]; then echo "pi-code mock 0.0.1"; exit 0; fi
+if [[ -n "${MOCK_PI_ARGV_LOG:-}" ]]; then printf 'ARGV %s\n' "$*" >> "$MOCK_PI_ARGV_LOG"; fi
 # #234: same stdin capture as the mock claude — `pi -p` reads the prompt from
 # stdin, so the pi backend's oversized-prompt test must prove it arrived.
 if [[ -n "${MOCK_PI_STDIN_LOG:-}" ]]; then
@@ -4878,6 +4879,37 @@ assert_eq "codex backend: the ambient model never reaches the harness" "0" \
 assert_contains "codex backend: routed provider is bound (-c model_provider)" \
     "$(cat "$CXARGV3")" "model_provider=routed-provider"
 rm -f "$CXARGV3" "$CXCOUNT3"; rm -rf "$PCXP"
+
+# #400 S10: a routed profile that names an LLM catalog target launches
+# through the launcher's --llm, codex through codex-code, which sets the
+# model and provider itself (and refuses --model and -c model_provider).
+PCXL=$(setup_project); single_phase "$PCXL"
+CXARGV4=$(mktemp); CXCOUNT4=$(mktemp); echo 0 > "$CXCOUNT4"
+(cd "$PCXL" && CCT_PROJECT_DIR="$PCXL" CCT_AUTOBUILD_BACKEND=codex \
+    CCT_CODEX_BIN=/nonexistent-codex-xyz CCT_CODEX_CODE_BIN="$MOCK_BIN/codex" MOCK_CODEX_COUNTER="$CXCOUNT4" \
+    MOCK_CODEX_ARGV_LOG="$CXARGV4" MOCK_CODEX_SCRIPT="$DEFAULT_SCRIPT" \
+    CCT_ROUTING_LLM="gpt-coder@gpt-coder-codex" CCT_ROUTING_MODEL="gpt-5.6-sol" CCT_ROUTING_PROVIDER="openai" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" bash "$DRIVER" demo-feat >/dev/null 2>&1) || true
+assert_eq "codex backend, routed llm profile (S10): codex-code --llm <target> exec, with no --model or -c model_provider" \
+    "1|0|0" \
+    "$(head -1 "$CXARGV4" | grep -c '^--llm gpt-coder@gpt-coder-codex exec --json')|$(grep -c -- '--model' "$CXARGV4")|$(grep -c 'model_provider' "$CXARGV4")"
+rm -f "$CXARGV4" "$CXCOUNT4"; rm -rf "$PCXL"
+PCLL=$(setup_project); single_phase "$PCLL"
+CLARGV5=$(mktemp)
+CCT_ROUTING_LLM="deepseek@deepseek-claude" MOCK_CLAUDE_ARGV_LOG="$CLARGV5" run_driver "$PCLL"
+assert_contains "claude backend, routed llm profile (S10): claude-code --llm <target> ahead of -p" \
+    "$(head -1 "$CLARGV5")" "ARGV --llm deepseek@deepseek-claude -p --output-format json"
+rm -f "$CLARGV5"; rm -rf "$PCLL"
+PPLL=$(setup_project); single_phase "$PPLL"
+PIARGV6=$(mktemp); PICOUNT6=$(mktemp); echo 0 > "$PICOUNT6"
+(cd "$PPLL" && CCT_PROJECT_DIR="$PPLL" CCT_AUTOBUILD_BACKEND=pi \
+    CCT_PI_BIN="$MOCK_BIN/pi-code" MOCK_PI_COUNTER="$PICOUNT6" MOCK_PI_SCRIPT="$DEFAULT_SCRIPT" \
+    MOCK_PI_ARGV_LOG="$PIARGV6" MOCK_PI_SUBTYPE=error_max_turns CCT_ROUTING_LLM="deepseek@deepseek-pi" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" bash "$DRIVER" demo-feat >/dev/null 2>&1) || true
+assert_eq "pi backend, routed llm profile (S10): pi-code --llm <target>, its continuation resuming by --session, never --resume" \
+    "ARGV --llm deepseek@deepseek-pi --mode json -p|ARGV --llm deepseek@deepseek-pi --mode json -p --session pi-session-1" \
+    "$(sed -n 1p "$PIARGV6")|$(sed -n 2p "$PIARGV6")"
+rm -f "$PIARGV6" "$PICOUNT6"; rm -rf "$PPLL"
 
 # A REFUSED cost debit must stop the run, exactly as every other
 # invocation site does — not be swallowed by `|| true`.

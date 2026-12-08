@@ -180,9 +180,13 @@ cp shared/templates/routing/routing.toml.example ~/.cct/routing.toml
                   {reg.profiles.map((p) => (
                     <tr key={p.id} className="border-b border-slate-100">
                       <td className="py-2 pr-4 font-mono text-xs">{p.id}</td>
-                      <td className="py-2 pr-4">{p.backend ?? "—"}</td>
+                      <td className="py-2 pr-4">{p.backend ?? (p.llm ? "from the catalog" : "—")}</td>
                       <td className="py-2 pr-4 text-slate-600">
-                        {[p.provider, p.model].filter(Boolean).join(" / ") || "—"}
+                        {p.llm ? (
+                          <code className="text-xs">--llm {p.llm}@{p.binding}</code>
+                        ) : (
+                          [p.provider, p.model].filter(Boolean).join(" / ") || "—"
+                        )}
                       </td>
                       <td className="py-2 pr-4">{p.capability_tier ?? "—"}</td>
                       <td className="py-2 pr-4 text-right tabular-nums">

@@ -100,6 +100,21 @@ rt_select() {  # <effective-json> <attempted-json-array> [role] [route-class] [m
             _consider "$id" rejected "does not hold role '$role'"
             return 0
         fi
+        # A profile that names an LLM catalog target is eligible only when
+        # that target passed its test, the gate a --llm launch applies (#400
+        # FR-25; the owner's ruling of 2026-12-03).
+        local llm_t llm_s
+        llm_t=$(jq -r --arg id "$id" '(.llm_targets // {})[$id] // empty' <<< "$eff")
+        if [[ -n "$llm_t" ]]; then
+            llm_s=$(jq -r --arg id "$id" '(.llm_gates // {})[$id].state // "unverified"' <<< "$eff")
+            if [[ "$llm_s" != "supported" ]]; then
+                local llm_why
+                llm_why="its LLM catalog target $llm_t is $llm_s on $(jq -r '.[1]' <<< "$c"): $(jq -r --arg id "$id" '(.llm_gates // {})[$id].reason // "never tested"' <<< "$eff")"
+                if [[ "$llm_s" == unverified ]]; then llm_why="$llm_why; test it: cct llm test $llm_t --harness $(jq -r '.[1]' <<< "$c")"; fi
+                _consider "$id" rejected "$llm_why"
+                return 0
+            fi
+        fi
         # context capability (#109 increment F, §5 step 4). Runs ONLY
         # when the task states a requirement, so an absent
         # min_context_tokens leaves this ladder byte-identical to
@@ -162,10 +177,11 @@ rt_select() {  # <effective-json> <attempted-json-array> [role] [route-class] [m
                 _consider "$id" rejected "recovery state '$state' is not selectable until a canary is probe-qualified healthy" ;;
             *)
                 if [[ "$selected" == "null" ]]; then
-                    selected=$(jq -c '{id:.[0], backend:.[1], provider:.[2], model:.[3],
+                    selected=$(jq -c --arg lt "$llm_t" '{id:.[0], backend:.[1], provider:.[2], model:.[3],
                                        tier:.[4], priority:.[5], pool:.[6], roles:.[7],
                                        tool_profile:.[8], data_policy:.[9],
-                                       credential_ref:.[10], endpoint_ref:.[11]}' <<< "$c")
+                                       credential_ref:.[10], endpoint_ref:.[11]}
+                                      + (if $lt == "" then {} else {llm_target: $lt} end)' <<< "$c")
                     _consider "$id" selected "eligible in $tier at priority $priority (state: $state$( [[ "$state" == "unknown" ]] && printf '%s' " — never treated as healthy" ))"
                 else
                     _consider "$id" eligible "eligible at priority $priority, a higher-priority profile was selected"

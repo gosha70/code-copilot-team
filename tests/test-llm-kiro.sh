@@ -407,7 +407,7 @@ assert_eq "setup: never replaces a kiro-code it did not install" "1|mine" "$RC|$
 
 # ── The guide and the example never offer Kiro an endpoint (the spec's doc guard) ──
 echo "=== guide and example ==="
-GUIDE_KIRO=$(sed -n '/^## Kiro$/,/^## Not in this version$/p' "$REPO_DIR/docs/llm-catalog.md")
+GUIDE_KIRO=$(sed -n '/^## Kiro$/,/^## /p' "$REPO_DIR/docs/llm-catalog.md")
 assert_contains "guide: Kiro's section says a binding with an endpoint is unsupported" "$GUIDE_KIRO" 'a binding with an endpoint is `unsupported`'
 EH="$TMP/example-home"; mkdir -p "$EH/.cct"; cp "$REPO_DIR/shared/templates/llm/llms.toml.example" "$EH/.cct/llms.toml"
 run cct "$EH" -- harness explain kiro --llm kiro-sonnet --json

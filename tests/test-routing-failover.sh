@@ -10,6 +10,10 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "$SCRIPT_DIR/test-counts.env"
+# A caller's own Anthropic gateway variables (a gateway's ANTHROPIC_BASE_URL,
+# say) would reach the stub harnesses, which stand in for launchers that
+# clear them: the suite starts from none, as CI does.
+unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
 SLIB="$REPO_DIR/scripts/lib/routing-state.sh"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/cct-rfail.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
@@ -577,6 +581,7 @@ echo "$n" > "$cnt_file"
   echo "base_url=${ANTHROPIC_BASE_URL:-}"
   echo "api_key=${ANTHROPIC_API_KEY:-}"
   echo "profile=$p"
+  echo "llm=${CCT_ROUTING_LLM:-}"
 } > "$MOCK_DIR/env-$p-$n"
 spec="$MOCK_DIR/$p.spec"
 [[ -f "$spec" ]] || { echo "mock: no spec for $p"; exit 97; }
@@ -1490,6 +1495,274 @@ FUTS="$TMP/f-future-state.json"
 printf '{"schema_version":2,"profiles":{},"pools":{},"applied":{},"observations":{}}\n' > "$FUTS"
 assert_eq "compat: an unknown FUTURE state schema_version is REFUSED (rc 2), never read as today's" "rc=2 out=<empty>" \
     "$(RSOBS "$FUTS" "$BIG_DG")"
+# ── #400 S10 (#568): a profile that names an LLM catalog target ──────
+echo "=== S10: llm profiles: the gate, the launch through --llm ==="
+# The gate, at selection: a target that has not passed its test is not
+# eligible (the owner's ruling of 2026-12-03); a supported one is, and the
+# selection carries the target the launch passes as --llm.
+EFF_LLM=$(jq -c '. + {llm_targets: {alpha: "ds-chat@ds-claude"}, llm_gates: {alpha: {state: "unverified", reason: "never tested"}}}' <<< "$EFF")
+SEL=$(RT "$TMP/sel-llm.json" "$EFF_LLM" '[]')
+assert_eq "gate: an llm profile whose target has not passed its test is skipped, and the next profile selected" \
+    "rejected|beta" "$(verdict_of "$SEL" alpha)|$(jq -r '.selected.id' <<< "$SEL")"
+assert "gate: ...saying why, and how to make it eligible" \
+    grep -qF "its LLM catalog target ds-chat@ds-claude is unverified on claude-code: never tested; test it: cct llm test ds-chat@ds-claude --harness claude-code" <<< "$(reason_of "$SEL" alpha)"
+SEL=$(RT "$TMP/sel-llm.json" "$(jq -c '.llm_gates.alpha.state = "supported"' <<< "$EFF_LLM")" '[]')
+assert_eq "gate: a supported target is eligible, and the selection carries it for --llm" \
+    "alpha|ds-chat@ds-claude" "$(jq -r '"\(.selected.id)|\(.selected.llm_target)"' <<< "$SEL")"
+
+# The launch, end to end: a catalog, a passing test on record for the
+# target (written by the probe's own writer, as cct llm test writes it),
+# and a registry whose first profile names the target.
+S10H="$TMP/s10-home"; S10BIN="$TMP/s10-bin"; mkdir -p "$S10H" "$S10BIN"
+cat > "$S10H/llms.toml" <<'CATEOF'
+schema_version = 1
+
+[providers.ds]
+display_name = "DS"
+kind = "api"
+credential_mode = "env"
+credential_env = "CCT_S10_DS_KEY"
+data_policy = "approved-cloud"
+
+[endpoints.ds]
+provider = "ds"
+protocol = "anthropic-messages"
+base_url = "https://api.ds.example/anthropic"
+auth_header = "bearer"
+
+[llms.ds-chat]
+provider = "ds"
+model = "ds-chat"
+
+[bindings.ds-claude]
+harness = "claude-code"
+llm = "ds-chat"
+endpoint = "ds"
+CATEOF
+printf '#!/bin/sh\necho "2.1.400 (Claude Code)"\n' > "$S10BIN/claude"; chmod +x "$S10BIN/claude"
+S10_SECRET="s10-secret-value-91cc"
+cp -R "$S10H" "$TMP/s10-home-untested"
+( export CCT_HOME="$S10H" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET"
+  bash -c '
+    r="$1"; m="$2"
+    for l in llm-catalog.sh llm-adapters/claude-code.sh llm-resolve.sh cct-statefile.sh llm-compat.sh; do source "$r/scripts/lib/$l"; done
+    lc_validate "$(lc_catalog_path)" >/dev/null || exit 1
+    lcm_state claude-code ds-chat@ds-claude || exit 1
+    a=$(jq -nc --argjson m "$m" --argjson e "$LCM_EVIDENCE" "{at: \"2026-12-03T12:00:00Z\", outcome: \"pass\", matrix: \$m, evidence: \$e, detail: \"seeded\"}")
+    lcm_record_attempt claude-code "$LR_LLM" "$LR_BINDING" "$a"' _ "$REPO_DIR" \
+    '{"auth":"pass","model_identity":"pass","streaming":"pass","system_prompt":"pass","tool_call":"pass","tool_result":"pass","output_parsing":"pass","clean_exit":"pass","limit_controls":"not_applicable","reasoning_control":"not_applicable","image_input":"not_applicable"}' ) \
+    || echo "  FAIL: S10: could not seed a passing record"
+S10REG="$TMP/s10-reg.toml"
+supreg "$S10REG" claude-code
+cat >> "$S10REG" <<'S10EOF'
+[[profiles]]
+id = "routed"
+llm = "ds-chat"
+binding = "ds-claude"
+capability_tier = "tier1"
+priority = 5
+quota_pool = "poolL"
+roles = ["build"]
+tool_profile = "full-cct"
+S10EOF
+mkdir -p "$TMP/s10-llm/mock" "$TMP/s10-llm/wr/specs/demo-feat" "$TMP/s10-llm/led"
+printf -- "- [x] done\n" > "$TMP/s10-llm/wr/specs/demo-feat/tasks.md"
+cat > "$TMP/s10-llm/mock-wrapper.sh" <<WEOF
+#!/usr/bin/env bash
+if [[ "\${CCT_ROUTING_PROFILE}" == "routed" ]]; then echo "leaked=\${CCT_S10_DS_KEY}"; fi
+MOCK_DIR="\$MOCK_DIR" bash "$MOCK"
+WEOF
+chmod +x "$TMP/s10-llm/mock-wrapper.sh"
+printf '%s\n' "-|0" > "$TMP/s10-llm/mock/routed.spec"
+( set +e
+  cd "$REPO_DIR"
+  env MOCK_DIR="$TMP/s10-llm/mock" CCT_HOME="$S10H" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" \
+      CCT_SUPERVISOR_HARNESS_CMD="MOCK_DIR='$TMP/s10-llm/mock' bash '$TMP/s10-llm/mock-wrapper.sh'" \
+      CCT_SUPERVISOR_SLEEP=true CCT_SUPERVISOR_DIR="$TMP/s10-llm/led" \
+      CCT_ROUTING_REGISTRY="$S10REG" CCT_ROUTING_STATE="$TMP/s10-llm/state.json" \
+      bash "$SUP" demo-feat --routing --worktree "$TMP/s10-llm/wr" --profile unattended \
+      > "$TMP/s10-llm/out.log" 2>&1 ) || true
+LRTD="$TMP/s10-llm/wr/.cct/auto-build/demo-feat/routing"
+assert_eq "launch: the routed llm profile runs, with --llm's target and nothing wired by the supervisor" \
+    "llm=ds-chat@ds-claude|base_url=|api_key=" \
+    "$(grep '^llm=' "$TMP/s10-llm/mock/env-routed-1" 2>/dev/null)|$(grep '^base_url=' "$TMP/s10-llm/mock/env-routed-1" 2>/dev/null)|$(grep '^api_key=' "$TMP/s10-llm/mock/env-routed-1" 2>/dev/null)"
+assert_eq "launch: the started record carries the target and the launch-identity digest a --llm launch stamps" \
+    "ds-chat@ds-claude|true" \
+    "$(jq -r '"\(.profile.llm_target)|\(.launch_identity | test("^[0-9a-f]{64}$"))"' "$LRTD/started-1.json" 2>/dev/null)"
+assert "launch: the journal says the profile launches with --llm, wiring nothing" \
+    grep -q "routing_launch_env.*nothing: it launches with --llm ds-chat@ds-claude (launch identity [0-9a-f]\{64\})" "$TMP/s10-llm/led/demo-feat/events.jsonl"
+assert_eq "launch: the catalog credential, echoed by the child, reaches no durable artifact" "0" \
+    "$(grep -r "$S10_SECRET" "$TMP/s10-llm/led" "$LRTD" 2>/dev/null | wc -l | tr -d ' ')"
+assert "launch: ...the transcript carries the redaction marker, named by the credential's variable" \
+    grep -q "leaked=\[REDACTED:CCT_S10_DS_KEY\]" "$LRTD/transcript-1.log"
+# The gate end to end: the same registry with no passing test on record
+# runs the next profile, and never the untested one.
+mkdir -p "$TMP/s10-gate/mock"
+printf '%s\n' "-|0" > "$TMP/s10-gate/mock/alpha.spec"
+CCT_HOME="$TMP/s10-home-untested" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" sup_run s10-gate "$S10REG"
+assert_eq "gate end to end: an untested target's profile never runs; the next profile does" "absent|1" \
+    "$([[ -e "$TMP/s10-gate/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-gate/mock/count-alpha" 2>/dev/null)"
+# The project's allow-list end to end (FR-24): with a passing test on
+# record, a worktree whose .cct.toml does not allow the target runs the
+# next profile, as the launch there would refuse it.
+mkdir -p "$TMP/s10-deny/wr" "$TMP/s10-deny/mock"
+printf '[llm]\nallowed = ["ds-chat@ds-other"]\n' > "$TMP/s10-deny/wr/.cct.toml"
+printf '%s\n' "-|0" > "$TMP/s10-deny/mock/alpha.spec"
+CCT_HOME="$S10H" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" sup_run s10-deny "$S10REG"
+assert_eq "allow-list end to end: a tested target the project does not allow never runs; the next profile does" "absent|1" \
+    "$([[ -e "$TMP/s10-deny/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-deny/mock/count-alpha" 2>/dev/null)"
+assert "allow-list end to end: ...the journal names the project's refusal" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is refused on claude-code: --llm ds-chat@ds-claude is not allowed in this project" "$TMP/s10-deny/led/demo-feat/events.jsonl"
+# cct routing status and explain name an llm profile's target, and explain
+# rejects one whose target has not passed its test, as selection does.
+s10_cli() {  # <cct-home> <args...>
+    ( set +e; CCT_HOME="$1" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" CCT_ROUTING_REGISTRY="$S10REG" \
+        CCT_ROUTING_STATE="$TMP/s10-cli-absent-state.json" bash "$REPO_DIR/scripts/routing-cli.sh" "${@:2}" 2>&1 )
+}
+OUT=$(s10_cli "$S10H" status)
+assert "status: an llm profile is marked with its target" grep -qE '^routed .*\(--llm ds-chat@ds-claude\)$' <<< "$OUT"
+assert "status: ...and a profile without one is not" bash -c '! grep -qE "^alpha .*--llm" <<< "$1"' _ "$OUT"
+OUT=$(s10_cli "$S10H" explain --route-class tier1_only)
+assert "explain: a tested target's profile is eligible, and launches with --llm" \
+    grep -qxF "  routed: eligible in tier1 at priority 5 (state: unknown — never treated as healthy) — launches with --llm ds-chat@ds-claude" <<< "$OUT"
+OUT=$(s10_cli "$TMP/s10-home-untested" explain --route-class tier1_only)
+assert "explain: an untested target's profile is rejected, in selection's words" \
+    grep -qxF "  routed: rejected — its LLM catalog target ds-chat@ds-claude is unverified on claude-code: never tested; test it: cct llm test ds-chat@ds-claude --harness claude-code" <<< "$OUT"
+assert "explain: ...and a profile without a target reads as before" \
+    grep -qxF "  alpha: eligible in tier1 at priority 10 (state: unknown — never treated as healthy)" <<< "$OUT"
+# The gate is read again before each selection (the owner's ruling of
+# 2026-12-06 on the review of #582): the run starts with a passing test on
+# record; alpha's attempt voids it, then hits its limit; the next selection
+# skips the routed profile, whose test no longer stands, and runs beta.
+cp -R "$S10H" "$TMP/s10-home-void"
+S10REG2="$TMP/s10-reg2.toml"
+supreg "$S10REG2" claude-code
+cat >> "$S10REG2" <<'S10EOF2'
+[[profiles]]
+id = "routed"
+llm = "ds-chat"
+binding = "ds-claude"
+capability_tier = "tier1"
+priority = 15
+quota_pool = "poolL"
+roles = ["build"]
+tool_profile = "full-cct"
+S10EOF2
+mkdir -p "$TMP/s10-void/mock" "$TMP/s10-void/wr/specs/demo-feat" "$TMP/s10-void/led"
+printf -- "- [x] done\n" > "$TMP/s10-void/wr/specs/demo-feat/tasks.md"
+cat > "$TMP/s10-void/mock-wrapper.sh" <<WEOF
+#!/usr/bin/env bash
+if [[ "\${CCT_ROUTING_PROFILE}" == "alpha" ]]; then rm -rf "$TMP/s10-home-void/llm-compat"; fi
+MOCK_DIR="\$MOCK_DIR" bash "$MOCK"
+WEOF
+chmod +x "$TMP/s10-void/mock-wrapper.sh"
+printf '%s\n' "$FXD/claude-weekly-limit.out|1" > "$TMP/s10-void/mock/alpha.spec"
+printf '%s\n' "-|0" > "$TMP/s10-void/mock/routed.spec"
+printf '%s\n' "-|0" > "$TMP/s10-void/mock/beta.spec"
+( set +e
+  cd "$REPO_DIR"
+  env MOCK_DIR="$TMP/s10-void/mock" CCT_HOME="$TMP/s10-home-void" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" \
+      CCT_T4_DS_KEY="t4-secret-value-77aa" \
+      CCT_SUPERVISOR_HARNESS_CMD="MOCK_DIR='$TMP/s10-void/mock' bash '$TMP/s10-void/mock-wrapper.sh'" \
+      CCT_SUPERVISOR_SLEEP=true CCT_SUPERVISOR_DIR="$TMP/s10-void/led" \
+      CCT_ROUTING_REGISTRY="$S10REG2" CCT_ROUTING_STATE="$TMP/s10-void/state.json" \
+      bash "$SUP" demo-feat --routing --worktree "$TMP/s10-void/wr" --profile unattended \
+      > "$TMP/s10-void/out.log" 2>&1 ) || true
+assert_eq "gate refresh: a test voided mid-run keeps its profile from the next selection; the next profile runs" "absent|1" \
+    "$([[ -e "$TMP/s10-void/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-void/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...and the journal says why, in selection's words" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is unverified on claude-code" "$TMP/s10-void/led/demo-feat/events.jsonl"
+assert_eq "gate refresh: every selection site reads the gate again (build, delegate, reconcile)" "3" \
+    "$(grep -cE '^[[:space:]]*rt_refresh_llm_gates$' "$SUP")"
+# ...from the catalog as it is then (the re-check of aec9814): alpha's
+# attempt edits the catalog, and the next selection sees the edit.
+cat > "$TMP/s10-seed.sh" <<'SEEDEOF'
+#!/usr/bin/env bash
+# s10-seed.sh <repo> <target>: a passing test of <target> on claude-code in
+# $CCT_HOME, written by the writer `cct llm test` uses.
+r="$1"; t="$2"
+for l in llm-catalog.sh llm-adapters/claude-code.sh llm-resolve.sh cct-statefile.sh llm-compat.sh; do source "$r/scripts/lib/$l"; done
+lc_validate "$(lc_catalog_path)" >/dev/null || exit 1
+lcm_state claude-code "$t" || exit 1
+m='{"auth":"pass","model_identity":"pass","streaming":"pass","system_prompt":"pass","tool_call":"pass","tool_result":"pass","output_parsing":"pass","clean_exit":"pass","limit_controls":"not_applicable","reasoning_control":"not_applicable","image_input":"not_applicable"}'
+a=$(jq -nc --argjson m "$m" --argjson e "$LCM_EVIDENCE" '{at: "2026-12-07T00:00:00Z", outcome: "pass", matrix: $m, evidence: $e, detail: "seeded"}')
+lcm_record_attempt claude-code "$LR_LLM" "$LR_BINDING" "$a"
+SEEDEOF
+s10_midrun() {  # <name> <cct-home> <command alpha's attempt runs first>
+    local root="$TMP/$1"
+    mkdir -p "$root/mock" "$root/wr/specs/demo-feat" "$root/led"
+    printf -- "- [x] done\n" > "$root/wr/specs/demo-feat/tasks.md"
+    { printf '#!/usr/bin/env bash\n'
+      printf 'if [[ "${CCT_ROUTING_PROFILE}" == "alpha" ]]; then %s; fi\n' "$3"
+      printf 'MOCK_DIR="$MOCK_DIR" bash %q\n' "$MOCK"; } > "$root/mock-wrapper.sh"
+    chmod +x "$root/mock-wrapper.sh"
+    printf '%s\n' "$FXD/claude-weekly-limit.out|1" > "$root/mock/alpha.spec"
+    printf '%s\n' "-|0" > "$root/mock/routed.spec"
+    printf '%s\n' "-|0" > "$root/mock/beta.spec"
+    ( set +e
+      cd "$REPO_DIR"
+      env MOCK_DIR="$root/mock" CCT_HOME="$2" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET" \
+          CCT_T4_DS_KEY="t4-secret-value-77aa" \
+          CCT_SUPERVISOR_HARNESS_CMD="MOCK_DIR='$root/mock' bash '$root/mock-wrapper.sh'" \
+          CCT_SUPERVISOR_SLEEP=true CCT_SUPERVISOR_DIR="$root/led" \
+          CCT_ROUTING_REGISTRY="$S10REG2" CCT_ROUTING_STATE="$root/state.json" \
+          bash "$SUP" demo-feat --routing --worktree "$root/wr" --profile unattended \
+          > "$root/out.log" 2>&1 ) || true
+}
+s10_model_edit() {  # <cct-home>: the command that changes ds-chat's model in its catalog
+    printf "sed 's/^model = \"ds-chat\"\$/model = \"ds-chat-2\"/' '%s/llms.toml' > '%s/llms.new' && mv '%s/llms.new' '%s/llms.toml'" "$1" "$1" "$1" "$1"
+}
+s10_digest() {  # <cct-home>: the launch identity of ds-chat@ds-claude in that catalog now
+    ( export CCT_HOME="$1" PATH="$S10BIN:$PATH" CCT_S10_DS_KEY="$S10_SECRET"
+      bash -c 'source "$1/scripts/lib/routing-config.sh"; source "$1/scripts/lib/llm-catalog.sh"
+               lc_validate "$(lc_catalog_path)" >/dev/null || exit 1
+               rc_llm_launch_digest claude-code ds-chat@ds-claude' _ "$REPO_DIR" ) || true
+}
+# An edit of the model, seen in the catalog as it is then, keeps the profile
+# from the next selection (its test no longer applies, and the run's record
+# names the old model).
+cp -R "$S10H" "$TMP/s10-home-edit"
+s10_midrun s10-edit "$TMP/s10-home-edit" "$(s10_model_edit "$TMP/s10-home-edit")"
+assert_eq "gate refresh: a model edited mid-run keeps the profile from the next selection; the next one runs" "absent|1" \
+    "$([[ -e "$TMP/s10-edit/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-edit/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...saying its catalog entry changed, which the run's record of it would contradict" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is refused on claude-code: its catalog entry changed during the run (model was ds-chat, now ds-chat-2)" "$TMP/s10-edit/led/demo-feat/events.jsonl"
+# Edited and tested again meanwhile, a profile whose record would change
+# (its model here) is still refused for the rest of the run, which keeps the
+# record it started with (the owner's ruling of 2026-12-07).
+cp -R "$S10H" "$TMP/s10-home-retest"
+s10_midrun s10-retest "$TMP/s10-home-retest" "$(s10_model_edit "$TMP/s10-home-retest") && bash '$TMP/s10-seed.sh' '$REPO_DIR' ds-chat@ds-claude"
+assert_eq "gate refresh: a model edited and tested again mid-run is refused for the run, whose record it would contradict; the next profile runs" "absent|1" \
+    "$([[ -e "$TMP/s10-retest/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-retest/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...naming what changed" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is refused on claude-code: its catalog entry changed during the run (model was ds-chat, now ds-chat-2)" "$TMP/s10-retest/led/demo-feat/events.jsonl"
+# A data_policy edited mid-run needs no new test to apply, and is refused
+# the same way: the run's record of the profile names the old one.
+cp -R "$S10H" "$TMP/s10-home-dp"
+s10_midrun s10-dp "$TMP/s10-home-dp" "sed 's/^data_policy = \"approved-cloud\"\$/data_policy = \"local-only\"/' '$TMP/s10-home-dp/llms.toml' > '$TMP/s10-home-dp/llms.new' && mv '$TMP/s10-home-dp/llms.new' '$TMP/s10-home-dp/llms.toml'"
+assert_eq "gate refresh: a data_policy edited mid-run refuses the profile for the run; the next profile runs" "absent|1" \
+    "$([[ -e "$TMP/s10-dp/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-dp/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...naming what changed" \
+    grep -qF "its catalog entry changed during the run (data_policy was approved-cloud, now local-only)" "$TMP/s10-dp/led/demo-feat/events.jsonl"
+# An edit outside the record (the endpoint's auth header), tested again
+# meanwhile, runs, and the launch identity journaled is the edited one, the
+# one the launcher stamps.
+cp -R "$S10H" "$TMP/s10-home-auth"
+s10_midrun s10-auth "$TMP/s10-home-auth" "sed 's/^auth_header = \"bearer\"\$/auth_header = \"x-api-key\"/' '$TMP/s10-home-auth/llms.toml' > '$TMP/s10-home-auth/llms.new' && mv '$TMP/s10-home-auth/llms.new' '$TMP/s10-home-auth/llms.toml' && bash '$TMP/s10-seed.sh' '$REPO_DIR' ds-chat@ds-claude"
+S10_NEW_DIGEST=$(s10_digest "$TMP/s10-home-auth"); S10_OLD_DIGEST=$(s10_digest "$S10H")
+assert_eq "gate refresh: an auth header edited and tested again mid-run runs" "1" "$(cat "$TMP/s10-auth/mock/count-routed" 2>/dev/null)"
+assert "gate refresh: ...and the journal carries the edited launch identity, not the one the run started with" \
+    bash -c '[[ -n "$1" && "$1" != "$2" ]] && grep -qF "it launches with --llm ds-chat@ds-claude (launch identity $1)" "$3"' _ \
+    "$S10_NEW_DIGEST" "$S10_OLD_DIGEST" "$TMP/s10-auth/led/demo-feat/events.jsonl"
+# A catalog that becomes invalid mid-run refuses the llm profiles; an
+# ordinary profile keeps routing.
+cp -R "$S10H" "$TMP/s10-home-broken"
+s10_midrun s10-broken "$TMP/s10-home-broken" "printf 'bogus = 1\n' >> '$TMP/s10-home-broken/llms.toml'"
+assert_eq "gate refresh: a catalog made invalid mid-run refuses the llm profile; the next profile runs" "absent|1" \
+    "$([[ -e "$TMP/s10-broken/mock/count-routed" ]] && echo ran || echo absent)|$(cat "$TMP/s10-broken/mock/count-beta" 2>/dev/null)"
+assert "gate refresh: ...naming the catalog" \
+    grep -qF "routed: rejected — its LLM catalog target ds-chat@ds-claude is refused on claude-code: the LLM catalog at $TMP/s10-home-broken/llms.toml is not valid" "$TMP/s10-broken/led/demo-feat/events.jsonl"
+
 echo ""
 echo "========================================="
 echo "  routing-failover tests: $PASS passed, $FAIL failed"

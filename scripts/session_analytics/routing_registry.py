@@ -39,6 +39,11 @@ _PROFILE_FIELDS = (
     "roles",
     "quota_pool",
     "data_policy",
+    # #400 S10: a profile that names an LLM catalog target. Its backend,
+    # provider, model and data_policy then come from the catalog, which
+    # this summary does not read, so they show as null beside these.
+    "llm",
+    "binding",
 )
 
 
