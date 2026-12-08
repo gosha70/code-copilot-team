@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -269,7 +270,7 @@ def ingest(
                     # FU-1: persist RawSession.metadata (adapter-neutral) —
                     # the subsequent db.commit() persists it with the session.
                     store.upsert_session_metadata(
-                        db, session_pk, _metadata_for_store(item, raw.metadata, session_redaction)
+                        db, session_pk, _metadata_for_store(source, raw.metadata, session_redaction)
                     )
                     # #583: every step, redacted under the same mode, in the
                     # same transaction (committed with the metadata below).
@@ -330,15 +331,18 @@ def ingest(
     return stats
 
 
-def _metadata_for_store(record: AgentRecord, metadata: Mapping, mode: str) -> Mapping:
-    """``raw.metadata`` as it may be stored. A legacy adapter's metadata was
-    redacted by the adapter; a native source's record attributes are not, so
-    their string values pass through the session's redaction here, as the
-    record's own attributes do (rule 7)."""
-    if compat.ATTR_METADATA_JSON in record.attributes:
+def _metadata_for_store(source: object, metadata: Mapping, mode: str) -> Mapping:
+    """``raw.metadata`` as it may be stored. The legacy adapters' metadata was
+    redacted by the adapter; any other source's is not, so every value of it
+    passes through the session's redaction here (rule 7). Which case it is
+    comes from the source the record was loaded from, never from the record's
+    own attributes, which a source sets."""
+    if isinstance(source, compat.LegacyAdapterSource):
         return metadata
     return {
-        key: redaction.redact_text(value, mode) if isinstance(value, str) else value
+        key: value if value is None or isinstance(value, (bool, int, float))
+        else redaction.redact_text(
+            value if isinstance(value, str) else json.dumps(value, sort_keys=True, default=str), mode)
         for key, value in metadata.items()
     }
 

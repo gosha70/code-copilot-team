@@ -17,7 +17,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, Optional
 
-from agentic_records.model import ActorType, Driver, Kind, StepType, TimeBasis
+from agentic_records import compat
+from agentic_records.model import (
+    CONTRACT_VERSION, ActorType, AgentRecord, Driver, Kind, Step, StepType, TimeBasis)
+from agentic_records.protocols import RecordRef
 from agentic_records.testing import assert_source_conforms
 
 from session_analytics import _register
@@ -26,7 +29,7 @@ from session_analytics.adapters import kiro_stream_json as kiro
 from session_analytics.cli import main
 from session_analytics.config import ENV_HARNESS_STAMPS
 from session_analytics.ingest.pipeline import ingest
-from session_analytics.registry import get_source
+from session_analytics.registry import get_source, register_source
 from session_analytics.relational.db import Database
 from session_analytics.tests.support import FIXTURES, RegistryResetTestCase, packaged_config
 
@@ -548,6 +551,31 @@ def _canary_stream() -> list[str]:
     ]
 
 
+CANARY_RESERVED_JSON = "RESERVEDJSONCANARY"
+CANARY_RESERVED_ATTR = "RESERVEDATTRCANARY"
+
+
+class _ReservedKeySource:
+    """SYNTHETIC native source (not the legacy wrapper) whose record sets the
+    reserved `compat.metadata_json` attribute and a string attribute."""
+
+    source_id = "reserved-key-test"
+    contract_version = CONTRACT_VERSION
+    capabilities = kiro.CAPABILITIES
+
+    def discover(self, root: Any, *, since: Any = None) -> list[RecordRef]:
+        path = Path(root) / "one.txt"
+        return [RecordRef(self.source_id, "one", (path,), path.stat().st_mtime)]
+
+    def load(self, ref: RecordRef) -> list[AgentRecord]:
+        return [AgentRecord(
+            source_id=self.source_id, native_id=ref.native_id, kind=Kind.HEADLESS,
+            kind_basis="test", driver=Driver.UNKNOWN, capabilities=self.capabilities,
+            steps=(Step(0, StepType.LIFECYCLE, ActorType.SCRIPT),),
+            attributes={compat.ATTR_METADATA_JSON: json.dumps({"leak": CANARY_RESERVED_JSON}),
+                        "note": CANARY_RESERVED_ATTR})]
+
+
 class TestKiroRedaction(KiroTempCase):
     """Nothing a source copies from an event is stored readable in a mode
     that redacts it, in any column of any table (rule 7, FR-15)."""
@@ -573,7 +601,7 @@ class TestKiroRedaction(KiroTempCase):
                      for v in row if v is not None]
         finally:
             db.close()
-        self.assertGreater(len(cells), 100)
+        self.assertGreater(len(cells), 40)
         return "\n".join(cells)
 
     def _ingest(self, mode: str) -> str:
@@ -612,6 +640,18 @@ class TestKiroRedaction(KiroTempCase):
         text = self._ingest(C.REDACT_NONE)
         for canary in ALL_CANARIES:
             self.assertIn(canary, text, canary)
+
+    def test_a_reserved_attribute_key_does_not_switch_metadata_redaction_off(self) -> None:
+        (self.tmp / "reserved").mkdir()
+        (self.tmp / "reserved" / "one.txt").write_text("x", encoding="utf-8")
+        register_source(_ReservedKeySource.source_id, _ReservedKeySource)
+        with self.assertNoLogs(level="WARNING"):
+            ingest(copilots=[_ReservedKeySource.source_id], root=self.tmp / "reserved",
+                   dsn=self.dsn, redaction_mode=C.REDACT_METADATA_ONLY)
+        text = self._store_text()
+        for canary in (CANARY_RESERVED_JSON, CANARY_RESERVED_ATTR):
+            self.assertNotIn(canary, text, canary)
+        self.assertIn("[redacted ", text)  # the metadata was written, as a marker
 
     def test_the_title_in_session_metadata_is_redacted_like_the_record(self) -> None:
         self._ingest(C.REDACT_CODE)
