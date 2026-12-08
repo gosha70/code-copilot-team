@@ -38,6 +38,17 @@
           "annotation": "Optional[str]"
         }
       ]
+    },
+    "origin_protocols_parity": {
+      "origin": "specs/agentic-records/origin/2026-12-07-issue-583.md",
+      "heading": "### Protocols (`protocols.py`)",
+      "module": "packages/agentic-records/agentic_records/protocols.py",
+      "assignments": [
+        "EvalContext",
+        "Loaded"
+      ],
+      "methods": true,
+      "deviations": []
     }
   },
   "requirements": {
@@ -70,6 +81,9 @@
       ]
     },
     "FR-5": {
+      "builtin": [
+        "origin_protocols_parity"
+      ],
       "nodes": [
         "packages/agentic-records/tests/test_ar_protocols.py::TestProtocols",
         "scripts/session_analytics/tests/test_contract_protocols.py::TestJudgesSatisfyContract"

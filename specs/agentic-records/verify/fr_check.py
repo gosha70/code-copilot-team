@@ -17,7 +17,9 @@ An FR is green only when, for every node mapped to it,
   - pytest exits 0 on the node;
   - at least one test ran, and none was skipped (a skipped check
     verifies nothing);
-and every built-in check mapped to it passes.
+and every built-in check mapped to it passes. The built-in checks are
+the ones a build session cannot shape: FR-3 and FR-5 compare the built
+model.py and protocols.py with the code blocks of the origin issue.
 
 Exit: 0 every requested FR green | 1 any red | 64 usage.
 Writes nothing inside the repository.
@@ -129,12 +131,16 @@ def origin_model_source(spec: dict) -> str:
     return match.group(1)
 
 
-def describe_module(source: str, filename: str) -> tuple[dict, dict]:
+METHOD = "def"
+
+
+def describe_module(source: str, filename: str, methods: bool = False) -> tuple[dict, dict]:
     """(classes, assignments) of a module, as normalized source text.
 
     classes: name -> {"bases", "decorators", "members"}; a member is
     (name, annotation, value) with annotation "" for a plain assignment
-    (an enum member) and value "" for a field with no default.
+    (an enum member) and value "" for a field with no default. With
+    ``methods``, a method is a member too: (name, "def", its signature).
     """
     tree = ast.parse(source, filename=filename)
     classes: dict = {}
@@ -153,6 +159,11 @@ def describe_module(source: str, filename: str) -> tuple[dict, dict]:
                     for target in stmt.targets:
                         if isinstance(target, ast.Name):
                             members.append((target.id, "", ast.unparse(stmt.value)))
+                elif methods and isinstance(stmt, ast.FunctionDef):
+                    returns = ast.unparse(stmt.returns) if stmt.returns else ""
+                    members.append((
+                        stmt.name, METHOD, f"({ast.unparse(stmt.args)}) -> {returns}",
+                    ))
             classes[node.name] = {
                 "bases": [ast.unparse(base) for base in node.bases],
                 "decorators": [ast.unparse(dec) for dec in node.decorator_list],
@@ -165,15 +176,22 @@ def describe_module(source: str, filename: str) -> tuple[dict, dict]:
     return classes, assigns
 
 
-def check_origin_model_parity(spec: dict) -> list[str]:
+def check_origin_parity(spec: dict) -> list[str]:
+    """The built module against the origin's code block under a heading.
+
+    Compares every class the origin block defines (bases, decorators,
+    members in order) and the named module-level assignments; what the
+    built module adds beside them is not compared.
+    """
     built_path = REPO / spec["module"]
     if not built_path.is_file():
         return [f"{spec['module']} does not exist"]
+    methods = spec.get("methods", False)
     want_classes, want_assigns = describe_module(
-        origin_model_source(spec), spec["origin"]
+        origin_model_source(spec), spec["origin"], methods
     )
     have_classes, have_assigns = describe_module(
-        built_path.read_text(encoding="utf-8"), spec["module"]
+        built_path.read_text(encoding="utf-8"), spec["module"], methods
     )
     for override in spec["deviations"]:
         members = want_classes[override["class"]]["members"]
@@ -189,12 +207,12 @@ def check_origin_model_parity(spec: dict) -> list[str]:
         if have_assigns.get(name) != want_assigns[name]:
             problems.append(
                 f"{name}: origin has {want_assigns[name]}, "
-                f"model.py has {have_assigns.get(name, '<missing>')}"
+                f"{spec['module']} has {have_assigns.get(name, '<missing>')}"
             )
     for cls, want in want_classes.items():
         have = have_classes.get(cls)
         if have is None:
-            problems.append(f"class {cls} is missing from model.py")
+            problems.append(f"class {cls} is missing from {spec['module']}")
             continue
         for key in ("bases", "decorators"):
             if have[key] != want[key]:
@@ -205,19 +223,22 @@ def check_origin_model_parity(spec: dict) -> list[str]:
             if want_names != have_names:
                 problems.append(
                     f"{cls}: members or their order differ - origin {want_names}, "
-                    f"model.py {have_names}"
+                    f"built {have_names}"
                 )
             else:
                 for w, h in zip(want["members"], have["members"]):
                     if w != h:
                         problems.append(
                             f"{cls}.{w[0]}: expected `{w[1]} = {w[2]}`, "
-                            f"model.py has `{h[1]} = {h[2]}` (annotation = default)"
+                            f"built has `{h[1]} = {h[2]}` (annotation = default)"
                         )
     return problems
 
 
-BUILTINS = {"origin_model_parity": check_origin_model_parity}
+BUILTINS = {
+    "origin_model_parity": check_origin_parity,
+    "origin_protocols_parity": check_origin_parity,
+}
 
 
 # ── driver ─────────────────────────────────────────────────────────────
