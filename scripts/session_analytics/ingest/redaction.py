@@ -251,10 +251,11 @@ class OutboundPolicy:
     def load(cls, db: Any, cfg: Any = None, *, session_id: Optional[int] = None) -> "OutboundPolicy":
         """The policy for every session, or for ``session_id`` alone."""
         from ..config import load_config
-        from ..registry import is_legacy
+        from ..registry import ensure_registered, is_legacy
         from .project_key import ProjectKeyResolver
 
         cfg = cfg if cfg is not None else load_config()
+        ensure_registered()
         unplaced = unplaced_rule(cfg.projects, cfg.redaction_mode)
         resolver = ProjectKeyResolver(cfg.project_id_rules) if cfg.projects else None
         by_path: dict[Optional[str], tuple[str, bool]] = {}

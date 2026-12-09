@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, Iterable, Optional, Union
+from typing import Any, Iterable, Mapping, Optional, Union
 
 from agentic_records.model import (
     ENTITY_RUN,
@@ -138,8 +138,13 @@ def _identities(keys: Iterable[tuple]) -> list[tuple]:
     return out
 
 
+def _identity_attributes(attributes: Mapping[str, Any]) -> tuple:
+    return tuple(attributes.get(key) for key in C.CARRIED_IDENTITY_ATTRIBUTES)
+
+
 def _obs_key(obs: Observation) -> tuple:
-    return (obs.target.type, obs.target.source_id, obs.target.key, obs.name, obs.expectation_id)
+    return (obs.target.type, obs.target.source_id, obs.target.key, obs.name, obs.expectation_id,
+            _identity_attributes(obs.attributes))
 
 
 def _keep_carried(db: Database, run_id: int, observations: tuple) -> dict[int, int]:
@@ -147,20 +152,22 @@ def _keep_carried(db: Database, run_id: int, observations: tuple) -> dict[int, i
     return ``{new ordinal: row id}`` of those that are kept.
 
     A stored row is the same observation as a new one only when its identity
-    matches: target, name, expectation id, and its occurrence index among the
-    run's observations sharing those. Rows whose identity the run no longer
+    matches: target, name, expectation id, the values of the attributes in
+    ``C.CARRIED_IDENTITY_ATTRIBUTES``, and, as the tie-break among observations
+    equal on all of those, its occurrence index. Rows whose identity the run no longer
     carries are deleted; the kept rows' ordinals are moved to negative values
     (``-ordinal - 1``, all distinct, none equal to a final ordinal) in one
     statement, so the final ordinals assigned afterwards, row by row, never meet
     another row's value in the unique index on ``(run_ref, ordinal)``, whatever
     the order the dialect checks it in."""
     rows = list(db.query(
-        f"SELECT id, target_type, target_source_id, target_key, name, expectation_id "
+        f"SELECT id, target_type, target_source_id, target_key, name, expectation_id, attributes_json "
         f"FROM {C.TBL_OBSERVATION} WHERE run_ref = ? AND ordinal IS NOT NULL ORDER BY ordinal",
         (run_id,)))
     stored = {
         identity: int(row[0])
-        for row, identity in zip(rows, _identities(tuple(row[1:]) for row in rows))
+        for row, identity in zip(rows, _identities(
+            tuple(row[1:6]) + (_identity_attributes(json.loads(row[6])),) for row in rows))
     }
     wanted = _identities(_obs_key(o) for o in observations)
     for identity, row_id in stored.items():
@@ -179,7 +186,11 @@ def upsert_run(db: Database, run: Run) -> int:
     run_key)``: the run row is updated and its agents, subjects,
     expectations are replaced wholesale and the carried observations are
     kept by identity, so the stored facts always equal what the source
-    yielded. A carried observation keeps its row id across a re-store (it is
+    yielded. To keep its identity (and the feedback on it) an observation
+    needs a name, a target and an expectation id that tell it from its siblings,
+    or a value for one of ``C.CARRIED_IDENTITY_ATTRIBUTES`` (auto-build: the
+    verifier); siblings equal on all of those are told apart by their order
+    only. A carried observation keeps its row id across a re-store (it is
     updated in place when the run still carries an observation of the same
     identity: target, name, expectation id and occurrence among those; and
     deleted only when it no longer does), because feedback on an

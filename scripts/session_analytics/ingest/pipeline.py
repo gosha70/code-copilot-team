@@ -250,7 +250,8 @@ def ingest(
                     )
             c_ingested = c_skipped = 0
             tally = scrub.Tally()
-            found = _discover(source, root, tally)
+            originals: dict[int, SessionRef] = {}
+            found = _discover(source, root, tally, originals)
             stats.text_replaced += tally.surrogates
             stats.nul_replaced += tally.nuls
             shared = incremental.shared_files(found)
@@ -266,7 +267,9 @@ def ingest(
                 stored_modes: list[str] = []
                 opted_out = False
                 ref_runs: list[Run] = []
-                for item in source.load(compat.to_record_ref(ref)):
+                # The source is handed the ref it yielded, not the cleaned copy
+                # the store and the bookmark use.
+                for item in source.load(compat.to_record_ref(originals.get(id(ref), ref))):
                     if isinstance(item, Run):
                         # Held until the whole ref is seen: a run names its
                         # sessions, so one opted-out record keeps it unwritten.
@@ -377,6 +380,7 @@ def ingest(
                         tally = scrub.Tally()
                         run = scrub.clean(run, tally)
                         stats.text_replaced += tally.surrogates
+                        stats.nul_replaced += tally.nuls
                         run, dropped = run_guard.only_own_and_stored(db, run_guard.redact_run(run, run_mode))
                         stats.observations_refused += dropped
                         runs_store.upsert_run(db, run)
@@ -463,20 +467,29 @@ def _metadata_for_store(source: object, metadata: Mapping, mode: str) -> Mapping
     }
 
 
-def _discover(source, root: Optional[Path], tally: Optional[scrub.Tally] = None) -> list[SessionRef]:
+def _discover(
+    source, root: Optional[Path], tally: Optional[scrub.Tally] = None,
+    originals: Optional[dict[int, SessionRef]] = None,
+) -> list[SessionRef]:
     """The source's refs as the legacy refs selection, the incremental
     gate and ``describe`` work on. A native source's native ids are made
     storable text as its records' are (the id is written to the bookmark);
     its file paths stay as they are, because they are what ``load`` opens, and
-    the bookmark writes their storable form."""
+    the bookmark writes their storable form. ``originals``, when given,
+    receives ``id(cleaned ref) -> the ref as the source yielded it``, which is
+    what ``load`` is handed."""
     refs = [compat.to_session_ref(ref) for ref in source.discover(root)]
     if isinstance(source, compat.LegacyAdapterSource):
         return refs
     tally = tally if tally is not None else scrub.Tally()
-    return [
-        dataclasses.replace(ref, native_session_id=scrub.clean_text(ref.native_session_id, tally))
-        for ref in refs
-    ]
+    cleaned = []
+    for ref in refs:
+        clean_ref = dataclasses.replace(
+            ref, native_session_id=scrub.clean_text(ref.native_session_id, tally))
+        if originals is not None:
+            originals[id(clean_ref)] = ref
+        cleaned.append(clean_ref)
+    return cleaned
 
 
 def _detect_lineage(db: Database, record: AgentRecord, session_pk: int, ref: SessionRef) -> None:

@@ -32,6 +32,7 @@ from agentic_records.model import (
     HarnessStamp,
     Kind,
     LineageRef,
+    Run,
     Step,
     StepType,
     TimeBasis,
@@ -772,6 +773,44 @@ class TestUnstorableText(StepCase):
         self.assertEqual(self.query("SELECT session_id FROM copilot_session"), [("id\ufffd",)])
         again = ingest(dsn=self.dsn, copilots=[OddRefs.source_id], root=self.tmp)
         self.assertEqual((again.sessions_ingested, again.sessions_skipped), (0, 1))
+
+    def test_the_source_is_handed_the_ref_it_yielded_not_the_cleaned_copy(self) -> None:
+        received: list[str] = []
+        yielded = f"id{LONE_SURROGATE}"
+
+        class Strict(StepSource):
+            source_id = "strict-refs"
+
+            def discover(self, root, *, since=None):
+                real = sorted(Path(root).glob(f"*{NATIVE_SUFFIX}"))[0]
+                return [RecordRef(self.source_id, yielded, (real,), real.stat().st_mtime)]
+
+            def load(self, ref):
+                received.append(ref.native_id)
+                return [self.record(ref.native_id, str(ref.source_files[0]))]
+
+        register_source(Strict.source_id, Strict)
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            first = ingest(dsn=self.dsn, copilots=[Strict.source_id], root=self.tmp)
+        self.assertEqual(received, [yielded])
+        self.assertEqual(first.sessions_ingested, 1)
+        self.assertEqual(self.query("SELECT session_id FROM copilot_session"), [("id\ufffd",)])
+        again = ingest(dsn=self.dsn, copilots=[Strict.source_id], root=self.tmp)
+        self.assertEqual((again.sessions_ingested, again.sessions_skipped), (0, 1))
+        self.assertEqual(received, [yielded])
+
+    def test_replacements_in_a_yielded_run_are_counted(self) -> None:
+        class WithRun(StepSource):
+            source_id = "run-scrub"
+
+            def load(self, ref):
+                return [Run(self.source_id, "r1", "wf", (), attributes={
+                    "a": f"x{chr(0)}", "b": f"y{LONE_SURROGATE}", "c": f"{chr(0)}{chr(0)}"})]
+
+        register_source(WithRun.source_id, WithRun)
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            stats = ingest(dsn=self.dsn, copilots=[WithRun.source_id], root=self.tmp)
+        self.assertEqual((stats.runs_ingested, stats.nul_replaced, stats.text_replaced), (1, 3, 1))
 
     def test_the_text_is_kept_with_the_replacement_character_where_content_is_kept(self) -> None:
         self._ingest(C.REDACT_NONE)

@@ -1019,12 +1019,48 @@ class TestFeedbackFollowsTheObservationNotItsPosition(LedgerFixture):
         fb.add_feedback_record(self.db, Feedback(
             EntityRef(ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(v2b)), "note", "about v2b", "human", "g"))
         self.db.commit()
-        # Same kind, so identity is the occurrence: the reorder swaps the verifier names the rows hold,
-        # and the feedback stays with the occurrence (documented identity), never crossing requirements.
+        # The verifier is part of the identity, so each row follows its verifier through the reorder.
         self._rescan({"FR-1": ["v1a"], "FR-2": ["v2b", "v2a"]})
         self.assertEqual(self._on(self.v2a), ["about v2a"])
         self.assertEqual(self._on(v2b), ["about v2b"])
         self.assertEqual(self._order()[1:], [("FR-2", "v2b"), ("FR-2", "v2a")])
+
+    def _feedback_on(self, fr: str, verifier: str, text: str) -> int:
+        row_id = self._id_of(fr, verifier)
+        fb.add_feedback_record(self.db, Feedback(
+            EntityRef(ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(row_id)), "note", text, "human", "g"))
+        self.db.commit()
+        return row_id
+
+    def test_within_one_requirement_feedback_follows_the_verifier(self) -> None:
+        self._rescan({"FR-1": ["v1a", "v1b"], "FR-2": ["v2a"]})
+        v1a = self._feedback_on("FR-1", "v1a", "about v1a")
+        v1b = self._feedback_on("FR-1", "v1b", "about v1b")
+        self._rescan({"FR-1": ["v1b"], "FR-2": ["v2a"]})
+        self.assertEqual(self._id_of("FR-1", "v1b"), v1b)
+        self.assertEqual(self._on(v1b), ["about v1b"])
+        self.assertEqual(self._order()[0], ("FR-1", "v1b"))
+        # v1a's feedback is orphaned: still listed by its key, naming no live observation.
+        self.assertEqual(self._on(v1a), ["about v1a"])
+        self.assertIsNone(self.db.query_one(f"SELECT 1 FROM {C.TBL_OBSERVATION} WHERE id = ?", (v1a,)))
+        self._rescan({"FR-1": ["v1b", "v1c"], "FR-2": ["v2a"]})
+        v1c = self._id_of("FR-1", "v1c")
+        self.assertNotIn(v1c, (v1a, v1b))
+        self.assertEqual((self._on(v1c), self._on(v1b), self._on(v1a)),
+                         ([], ["about v1b"], ["about v1a"]))
+
+    def test_results_with_the_same_verifier_fall_back_to_their_order(self) -> None:
+        self._rescan({"FR-1": ["same", "same"], "FR-2": ["v2a"]})
+        first = [r[0] for r in self.db.query(
+            f"SELECT id FROM {C.TBL_OBSERVATION} WHERE {CARRIED} AND expectation_id = 'FR-1' ORDER BY ordinal")]
+        self._rescan({"FR-1": ["same", "same"], "FR-2": ["v2a"]})
+        again = [r[0] for r in self.db.query(
+            f"SELECT id FROM {C.TBL_OBSERVATION} WHERE {CARRIED} AND expectation_id = 'FR-1' ORDER BY ordinal")]
+        self.assertEqual(again, first)
+        self._rescan({"FR-1": ["same"], "FR-2": ["v2a"]})
+        (kept,) = [r[0] for r in self.db.query(
+            f"SELECT id FROM {C.TBL_OBSERVATION} WHERE {CARRIED} AND expectation_id = 'FR-1'")]
+        self.assertEqual(kept, first[0], "of equal siblings the first occurrence keeps the row")
 
     def test_ids_of_untouched_observations_are_stable_across_three_re_stores(self) -> None:
         v1a = self._id_of("FR-1", "v1a")

@@ -951,6 +951,37 @@ class TestKiroUnplacedSessionIsHeldOnTheWayOut(KiroStoreCase):
         tight = K.config_for(self.tmp / "elsewhere", project_mode=C.REDACT_METADATA_ONLY, global_mode=C.REDACT_NONE)
         self.assertEqual(self._evaluations(K.user_config(tight))["headless.trajectory"], "not_measurable")
 
+    def test_a_library_caller_who_never_registered_gets_the_same_answers(self) -> None:
+        from session_analytics.config import load_config
+        from session_analytics.eventlog import export_eventlog
+        from session_analytics.ingest.redaction import OutboundPolicy
+        from session_analytics.tests import canary as K
+        from session_analytics.tests.support import CLAUDE_CODE_ROOT
+        ingest(copilots=[C.COPILOT_CLAUDE_CODE], root=CLAUDE_CODE_ROOT, dsn=self.dsn,
+               redaction_mode=C.REDACT_NONE)
+        db = Database.connect(self.dsn)
+        try:
+            db.execute("UPDATE copilot_session SET project_path = NULL")
+            db.commit()
+        finally:
+            db.close()
+        off = K.config_for(self.tmp / "elsewhere", ingest_off=True)
+        out = self.tmp / "library-events.json"
+        _register.unregister_all_for_tests()          # a fresh process: register_all() never ran
+        with K.user_config(off):
+            export_eventlog(self.dsn, out, cfg=load_config())
+            db = Database.connect(self.dsn)
+            try:
+                policy = OutboundPolicy.load(db, load_config())
+                rows = {c: int(i) for i, c in db.query("SELECT id, copilot FROM copilot_session")}
+            finally:
+                db.close()
+        text = out.read_text(encoding="utf-8")
+        self.assertIn("sess-tiny-001", text)             # the legacy project-less session is served
+        self.assertNotIn(NATIVE_ID, text)                # the native one is withheld
+        self.assertTrue(policy.keeps(rows[C.COPILOT_CLAUDE_CODE]))
+        self.assertFalse(policy.keeps(rows[C.SOURCE_KIRO_STREAM_JSON]))
+
     def test_a_legacy_session_with_no_project_is_unaffected(self) -> None:
         from session_analytics.tests import canary as K
         from session_analytics.ingest.redaction import OutboundPolicy

@@ -53,7 +53,17 @@ def is_legacy(copilot_id: str) -> bool:
     """Whether ``copilot_id`` was registered as a legacy session adapter. Any
     other id (a native source, or one that is not registered here) is held to
     the rules a native record is held to."""
-    return copilot_id in _LEGACY_IDS
+    return copilot_id in _LEGACY_IDS or copilot_id in C.BUILTIN_LEGACY_COPILOTS
+
+
+def ensure_registered() -> None:
+    """Load the registry when nothing is in it (``register_all`` is
+    idempotent), so a caller that never ran it (a library user of
+    ``OutboundPolicy``) is answered as one that did. A registry that already
+    holds sources is left as it is."""
+    if not _ar.list_source_ids():
+        from ._register import register_all
+        register_all()
 
 
 def list_adapter_ids() -> list[str]:

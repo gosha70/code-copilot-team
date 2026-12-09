@@ -14,6 +14,10 @@ from __future__ import annotations
 COPILOT_CLAUDE_CODE = "claude-code"
 COPILOT_AIDER = "aider"
 COPILOT_PI = "pi"
+#: The legacy session adapters this repository ships. A session of one with no
+#: project keeps the global mode; every other source is native and is held to
+#: the strictest-project rule (registry.is_legacy).
+BUILTIN_LEGACY_COPILOTS = (COPILOT_CLAUDE_CODE, COPILOT_AIDER, COPILOT_PI)
 
 # Registered record sources that yield only runs and are driven by their
 # own command (with their own roots) rather than by `ingest` (#583, D22).
@@ -512,6 +516,14 @@ AB_ATTR_EVALUATED_AT = "evaluated_at"
 #: Attributes of a verifier-result observation.
 AB_OBS_ATTR_ORDINAL = "ordinal"
 AB_OBS_ATTR_VERIFIER = "verifier"
+#: The attribute keys that, when an observation a run carries has them, are
+#: part of its identity across a re-store (``runs.upsert_run``): the row keeps
+#: its id, and so the feedback on it, only while target, name, expectation id
+#: and these values match. A source whose observations share a name and an
+#: expectation should put what tells them apart in one of these attributes.
+#: Auto-build: the verifier's own command or name. Benchmark facts differ by
+#: name already and need none.
+CARRIED_IDENTITY_ATTRIBUTES = (AB_OBS_ATTR_VERIFIER,)
 AB_OBS_ATTR_WAIVED = "waived"
 AB_OBS_ATTR_DETAIL = "detail"
 AB_OBS_ATTR_EVIDENCE = "evidence"
