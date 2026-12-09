@@ -138,8 +138,25 @@ def _identities(keys: Iterable[tuple]) -> list[tuple]:
     return out
 
 
+def _identity_value(value: Any) -> tuple:
+    """A hashable identity for an attribute value. A scalar is its type name
+    and value, so ``7`` and ``7.0``, ``True`` and ``1`` stay different (NaN, which
+    is not equal to itself, is its own marker). A list or dict (a producer
+    defect: attributes are scalars) is its deterministic JSON text; a value that
+    cannot be serialised has one shared identity, so such observations are told
+    apart by their order only. Never raises."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return (type(value).__name__, value)
+    if isinstance(value, float):
+        return ("float", "nan" if value != value else value)
+    try:
+        return ("json", json.dumps(value, sort_keys=True, allow_nan=False))
+    except (TypeError, ValueError, RecursionError):
+        return ("unserialisable",)
+
+
 def _identity_attributes(attributes: Mapping[str, Any]) -> tuple:
-    return tuple(attributes.get(key) for key in C.CARRIED_IDENTITY_ATTRIBUTES)
+    return tuple(_identity_value(attributes.get(key)) for key in C.CARRIED_IDENTITY_ATTRIBUTES)
 
 
 def _obs_key(obs: Observation) -> tuple:
@@ -167,7 +184,7 @@ def _keep_carried(db: Database, run_id: int, observations: tuple) -> dict[int, i
     stored = {
         identity: int(row[0])
         for row, identity in zip(rows, _identities(
-            tuple(row[1:6]) + (_identity_attributes(json.loads(row[6])),) for row in rows))
+            tuple(row[1:6]) + (_identity_attributes(json.loads(row[6] or "{}")),) for row in rows))
     }
     wanted = _identities(_obs_key(o) for o in observations)
     for identity, row_id in stored.items():

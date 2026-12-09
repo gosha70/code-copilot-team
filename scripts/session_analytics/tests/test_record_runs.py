@@ -649,6 +649,58 @@ class TestYieldedRunsAreGuarded(DbCase):
         self.assertEqual(stats.observations_refused, 2)
         self.assertEqual(len(runs_store.load_run(self.db, ("runs-guard-own", "mine")).observations), 3)
 
+    def test_a_non_scalar_identity_attribute_is_stored_and_keeps_its_ids(self) -> None:
+        from session_analytics.relational.runs import _identity_value
+
+        class Unserialisable:
+            pass
+
+        target = EntityRef(ENTITY_RUN, "plugin-odd", "r1")
+        odd_values = (["a", "b"], {"k": ["v", 1]}, Unserialisable(), float("nan"), 7, 7.0, True, 1, None)
+
+        def run(values: tuple) -> Run:
+            return Run("plugin-odd", "r1", "wf", (), observations=tuple(
+                Observation(target, "n", 1, Authority.PIPELINE, attributes={C.AB_OBS_ATTR_VERIFIER: v})
+                for v in values))
+
+        self.assertEqual(len({_identity_value(v) for v in (7, 7.0, True, 1)}), 4)
+        self.assertEqual(_identity_value(["a"]), _identity_value(["a"]))
+        self.assertEqual(_identity_value(Unserialisable()), _identity_value(Unserialisable()))
+        stored = run(odd_values[:2] + odd_values[4:])        # the two non-scalars and the scalars
+        runs_store.upsert_run(self.db, stored)
+        first = [int(r[0]) for r in self.db.query(
+            f"SELECT id FROM {C.TBL_OBSERVATION} WHERE ordinal IS NOT NULL ORDER BY ordinal")]
+        runs_store.upsert_run(self.db, stored)
+        again = [int(r[0]) for r in self.db.query(
+            f"SELECT id FROM {C.TBL_OBSERVATION} WHERE ordinal IS NOT NULL ORDER BY ordinal")]
+        self.assertEqual(again, first)
+        self.assertEqual(runs_store.load_run(self.db, ("plugin-odd", "r1")), stored)
+
+    def test_a_yielded_run_with_a_list_or_dict_verifier_is_stored_through_the_pipeline(self) -> None:
+        target = EntityRef(ENTITY_RUN, "runs-guard-lists", "mine")
+
+        def load(source: Any, ref: RecordRef) -> list[Any]:
+            return [Run("runs-guard-lists", "mine", "wf", (), observations=(
+                Observation(target, "v", 1, Authority.PIPELINE, expectation_id="FR-1",
+                            attributes={C.AB_OBS_ATTR_VERIFIER: ["a", "b"]}),
+                Observation(target, "v", 1, Authority.PIPELINE, expectation_id="FR-1",
+                            attributes={C.AB_OBS_ATTR_VERIFIER: {"cmd": "x"}})),
+                expectations=(Expectation("FR-1", "spec"),))]
+
+        self._source("runs-guard-lists", load)
+        write_events(self.tmp, "s1", ["{}"])
+        for _ in range(2):
+            stats = self._ingest("runs-guard-lists")
+            self.assertEqual(stats.runs_ingested, 1)
+            ids = [int(r[0]) for r in self.db.query(
+                f"SELECT id FROM {C.TBL_OBSERVATION} WHERE ordinal IS NOT NULL ORDER BY ordinal")]
+            if _ == 0:
+                first = ids
+        self.assertEqual(ids, first)
+        stored = runs_store.load_run(self.db, ("runs-guard-lists", "mine"))
+        self.assertEqual([o.attributes[C.AB_OBS_ATTR_VERIFIER] for o in stored.observations],
+                         [["a", "b"], {"cmd": "x"}])
+
     def test_a_run_of_a_dedicated_id_is_never_stored_through_ingest(self) -> None:
         run = Run(C.SOURCE_AUTO_BUILD, "k", "wf", ())
         self.assertFalse(run_guard.owns(C.SOURCE_AUTO_BUILD, run))
