@@ -16,7 +16,9 @@ An FR is green only when, for every node mapped to it,
   - the test file exists, and a named class is defined in it;
   - pytest exits 0 on the node;
   - at least one test ran, and none was skipped (a skipped check
-    verifies nothing);
+    verifies nothing). A test that needs something only one machine
+    has is deselected in fr_map.json, with the reason, so the check
+    gives the same answer on a fresh clone;
 and every built-in check mapped to it passes. The built-in checks are
 the ones a build session cannot shape: FR-3 and FR-5 compare the built
 model.py and protocols.py with the code blocks of the origin issue.
@@ -74,8 +76,12 @@ def junit_totals(report: Path) -> dict:
     }
 
 
-def check_node(node: str, runner: dict) -> list[str]:
-    """Problems for one pytest node id; empty means green."""
+def check_node(node: str, runner: dict, deselect: list[str]) -> list[str]:
+    """Problems for one pytest node id; empty means green.
+
+    ``deselect`` names tests the requirement does not rest on because they
+    need something only one machine has (the map says what and why).
+    """
     rel, _, class_name = node.partition(NODE_SEP)
     path = REPO / rel
     if not path.is_file():
@@ -92,6 +98,7 @@ def check_node(node: str, runner: dict) -> list[str]:
         report = Path(tmp) / "junit.xml"
         cmd = [
             sys.executable, "-m", "pytest", *runner["pytest_args"],
+            *(f"--deselect={name}" for name in deselect),
             f"--junitxml={report}", node,
         ]
         proc = subprocess.run(
@@ -254,8 +261,9 @@ def check_fr(fr: str, config: dict) -> list[str]:
             f"{name}: {problem}"
             for problem in BUILTINS[name](config["builtin"][name])
         ]
+    deselect = [item["node"] for item in entry.get("deselect", [])]
     for node in entry["nodes"]:
-        problems += check_node(node, config["runner"])
+        problems += check_node(node, config["runner"], deselect)
     return problems
 
 
