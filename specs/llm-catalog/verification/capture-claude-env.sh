@@ -18,7 +18,7 @@
 # planted sentinels.
 #
 # Usage: capture-claude-env.sh [record.md]   (default: claude-code-env-capture.md beside it)
-# Needs: claude, python3, perl. CLAUDE_BIN names the binary outright.
+# Needs: claude, python3, perl, openssl. CLAUDE_BIN names the binary outright.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,6 +42,7 @@ real_claude() {
 CLAUDE="$(real_claude)" || { echo "no claude binary on PATH (a wrapper script does not count); set CLAUDE_BIN" >&2; exit 2; }
 command -v python3 >/dev/null || { echo "python3 not found" >&2; exit 2; }
 command -v perl >/dev/null || { echo "perl not found (it sets each run's time limit)" >&2; exit 2; }
+command -v openssl >/dev/null || { echo "openssl not found (it makes the path-logging proxy's certificate)" >&2; exit 2; }
 CLAUDE_REAL="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$CLAUDE")"
 
 W="$(mktemp -d "${TMPDIR:-/tmp}/cct-capture-env.XXXXXX")"
@@ -71,9 +72,15 @@ done
 python3 "$PROXY" "$W/P.jsonl" "$W/P.port" &
 STUB_PIDS+=("$!")
 disown "$!" 2>/dev/null || true
-for _ in $(seq 1 50); do [[ -s "$W/A.port" && -s "$W/B.port" && -s "$W/P.port" ]] && break; sleep 0.1; done
-[[ -s "$W/A.port" && -s "$W/B.port" && -s "$W/P.port" ]] || { echo "the stubs did not start" >&2; exit 2; }
-PA="$(cat "$W/A.port")"; PB="$(cat "$W/B.port")"; PP="$(cat "$W/P.port")"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=capture -keyout "$W/key.pem" -out "$W/cert.pem" 2>/dev/null \
+  || { echo "openssl could not make a certificate" >&2; exit 2; }
+: > "$W/T.jsonl"
+python3 "$PROXY" "$W/T.jsonl" "$W/T.port" "$W/cert.pem" "$W/key.pem" &
+STUB_PIDS+=("$!")
+disown "$!" 2>/dev/null || true
+for _ in $(seq 1 50); do [[ -s "$W/A.port" && -s "$W/B.port" && -s "$W/P.port" && -s "$W/T.port" ]] && break; sleep 0.1; done
+[[ -s "$W/A.port" && -s "$W/B.port" && -s "$W/P.port" && -s "$W/T.port" ]] || { echo "the stubs did not start" >&2; exit 2; }
+PA="$(cat "$W/A.port")"; PB="$(cat "$W/B.port")"; PP="$(cat "$W/P.port")"; PT="$(cat "$W/T.port")"
 
 printf 'capture-identity-token' > "$W/idtoken"
 printf '{"base_url":"http://127.0.0.1:%s","organization_id":"org-capture","authentication":{"type":"oidc_federation","federation_rule_id":"rule-capture","identity_token":{"source":"file","path":"%s"}}}\n' \
@@ -84,7 +91,7 @@ run() {
   local label="$1" shape="$2"; shift 2
   local envs=() base=() cred=() e
   while [[ $# -gt 0 && "$1" != "--" ]]; do
-    e="${1//@B/http://127.0.0.1:$PB}"; e="${e//@CFG/$W/cfg}"; e="${e//@IDFILE/$W/idtoken}"; e="${e//@CACHE/$W/cache}"; envs+=("$e"); shift
+    e="${1//@B/http://127.0.0.1:$PB}"; e="${e//@CFG/$W/cfg}"; e="${e//@IDFILE/$W/idtoken}"; e="${e//@CACHE/$W/cache}"; e="${e//@T/http://127.0.0.1:$PT}"; envs+=("$e"); shift
   done
   shift
   case "$shape" in
@@ -93,9 +100,9 @@ run() {
     placeholder) base=("ANTHROPIC_BASE_URL=http://127.0.0.1:$PA"); cred=("ANTHROPIC_AUTH_TOKEN=none") ;;
     managed) base=("CLAUDE_CODE_MAX_RETRIES=0") ;;
   esac
-  local a0 b0 p0
+  local a0 b0 p0 t0
   rm -rf "$W/cache"; mkdir -p "$W/cache"
-  a0=$(wc -l < "$W/A.jsonl"); b0=$(wc -l < "$W/B.jsonl"); p0=$(wc -l < "$W/P.jsonl")
+  a0=$(wc -l < "$W/A.jsonl"); b0=$(wc -l < "$W/B.jsonl"); p0=$(wc -l < "$W/P.jsonl"); t0=$(wc -l < "$W/T.jsonl")
   ( cd "$W/proj" && env -i HOME="$H" PATH="$RUN_PATH" TERM=dumb \
       HTTPS_PROXY="http://127.0.0.1:$PP" HTTP_PROXY="http://127.0.0.1:$PP" NO_PROXY=127.0.0.1,localhost \
       ANTHROPIC_MODEL=capture-main DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
@@ -106,6 +113,7 @@ run() {
   tail -n +"$((a0 + 1))" "$W/A.jsonl" > "$W/runs/$label.A"
   tail -n +"$((b0 + 1))" "$W/B.jsonl" > "$W/runs/$label.B"
   tail -n +"$((p0 + 1))" "$W/P.jsonl" > "$W/runs/$label.P"
+  tail -n +"$((t0 + 1))" "$W/T.jsonl" > "$W/runs/$label.T"
   ( cd "$W/cache" && find . -type f | sort ) > "$W/runs/$label.cache"
   printf '%s\t%s\n' "$label" "$shape" >> "$W/runs/order"
 }
@@ -167,6 +175,70 @@ run identity-managed-stored-login-org managed ANTHROPIC_ORGANIZATION_ID=capture-
 rm -f "$H/.claude/.credentials.json"
 rm -f "$W/cfg/active_config"
 
+PROVIDER=(ANTHROPIC_AWS_API_KEY=capture-aws-key ANTHROPIC_AWS_WORKSPACE_ID=capture-aws-workspace
+  ANTHROPIC_BEDROCK_REGION_PREFIX=eu ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION=eu-central-1
+  ANTHROPIC_FOUNDRY_API_KEY=capture-foundry-key ANTHROPIC_FOUNDRY_AUTH_TOKEN=capture-foundry-token
+  ANTHROPIC_FOUNDRY_RESOURCE=capture-resource ANTHROPIC_GOOGLE_CLOUD_PROJECT=capture-gc-project
+  ANTHROPIC_GOOGLE_CLOUD_LOCATION=capture-gc-location ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID=capture-gc-workspace
+  ANTHROPIC_VERTEX_PROJECT_ID=capture-vertex-project CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH=1
+  CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH=1 CLAUDE_CODE_SKIP_BEDROCK_AUTH=1
+  CLAUDE_CODE_SKIP_FOUNDRY_AUTH=1 CLAUDE_CODE_SKIP_MANTLE_AUTH=1 CLAUDE_CODE_SKIP_VERTEX_AUTH=1)
+SMALL=(ANTHROPIC_SMALL_FAST_MODEL=capture-small ANTHROPIC_DEFAULT_HAIKU_MODEL=capture-small)
+printf '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"prompt","prompt":"Reply OK. $ARGUMENTS"}]}]}}\n' \
+  > "$H/.claude/settings.json"
+
+run hook-baseline bearer "${SMALL[@]}" -- "${ASK[@]}"
+run providers-bearer bearer "${SMALL[@]}" "${PROVIDER[@]}" -- "${ASK[@]}"
+run providers-apikey apikey "${SMALL[@]}" "${PROVIDER[@]}" -- "${ASK[@]}"
+run providers-placeholder placeholder "${SMALL[@]}" "${PROVIDER[@]}" -- "${ASK[@]}"
+run hook-managed-nologin managed CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+run providers-managed-nologin managed "${PROVIDER[@]}" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+printf '{"claudeAiOauth":{"accessToken":"capture-stored-login","refreshToken":"capture-stored-login","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}\n' \
+  > "$H/.claude/.credentials.json"
+run providers-stored-login bearer "${SMALL[@]}" "${PROVIDER[@]}" -- "${ASK[@]}"
+run hook-managed managed CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+run providers-managed managed "${PROVIDER[@]}" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 -- "${ASK[@]}"
+rm -f "$H/.claude/.credentials.json"
+rm -f "$H/.claude/settings.json"
+
+AWS=(CLAUDE_CODE_USE_ANTHROPIC_AWS=1 ANTHROPIC_AWS_BASE_URL=@B ANTHROPIC_AWS_WORKSPACE_ID=capture-aws-workspace)
+FOUNDRY=(CLAUDE_CODE_USE_FOUNDRY=1 ANTHROPIC_FOUNDRY_BASE_URL=@B)
+GCLOUD=(CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD=1 ANTHROPIC_GOOGLE_CLOUD_PROJECT=capture-gc-project
+  ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID=capture-gc-workspace)
+VERTEX=(CLAUDE_CODE_USE_VERTEX=1 ANTHROPIC_VERTEX_BASE_URL=@B ANTHROPIC_VERTEX_PROJECT_ID=capture-vertex-project)
+BEDROCK=(CLAUDE_CODE_USE_BEDROCK=1 ANTHROPIC_BEDROCK_BASE_URL=@B)
+MANTLE=(CLAUDE_CODE_USE_MANTLE=1 ANTHROPIC_BEDROCK_MANTLE_BASE_URL=@B)
+TLS=(HTTPS_PROXY=@T NODE_TLS_REJECT_UNAUTHORIZED=0 CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH=1)
+
+run on-aws-key managed "${AWS[@]}" ANTHROPIC_AWS_API_KEY=capture-aws-key -- "${ASK[@]}"
+run on-aws managed "${AWS[@]}" -- "${ASK[@]}"
+run on-aws-skip managed "${AWS[@]}" CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH=1 -- "${ASK[@]}"
+run on-foundry-key managed "${FOUNDRY[@]}" ANTHROPIC_FOUNDRY_API_KEY=capture-foundry-key -- "${ASK[@]}"
+run on-foundry-token managed "${FOUNDRY[@]}" ANTHROPIC_FOUNDRY_AUTH_TOKEN=capture-foundry-token -- "${ASK[@]}"
+run on-foundry-resource managed CLAUDE_CODE_USE_FOUNDRY=1 ANTHROPIC_FOUNDRY_RESOURCE=capture-resource \
+  ANTHROPIC_FOUNDRY_API_KEY=capture-foundry-key -- "${ASK[@]}"
+run on-foundry managed "${FOUNDRY[@]}" -- "${ASK[@]}"
+run on-foundry-skip managed "${FOUNDRY[@]}" CLAUDE_CODE_SKIP_FOUNDRY_AUTH=1 -- "${ASK[@]}"
+run on-gcloud-location managed "${GCLOUD[@]}" "${TLS[@]}" ANTHROPIC_GOOGLE_CLOUD_LOCATION=capture-gc-location -- "${ASK[@]}"
+run on-gcloud-nolocation managed "${GCLOUD[@]}" "${TLS[@]}" -- "${ASK[@]}"
+run on-gcloud managed "${GCLOUD[@]}" ANTHROPIC_GOOGLE_CLOUD_BASE_URL=@B -- "${ASK[@]}"
+run on-gcloud-skip managed "${GCLOUD[@]}" ANTHROPIC_GOOGLE_CLOUD_BASE_URL=@B CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH=1 -- "${ASK[@]}"
+run on-vertex managed "${VERTEX[@]}" -- "${ASK[@]}"
+run on-vertex-skip managed "${VERTEX[@]}" CLAUDE_CODE_SKIP_VERTEX_AUTH=1 -- "${ASK[@]}"
+run on-bedrock managed "${BEDROCK[@]}" -- "${ASK[@]}"
+run on-bedrock-skip managed "${BEDROCK[@]}" CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 -- "${ASK[@]}"
+run on-bedrock-alias managed "${BEDROCK[@]}" CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 ANTHROPIC_MODEL=sonnet -- "${ASK[@]}"
+run on-bedrock-prefix managed "${BEDROCK[@]}" CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 ANTHROPIC_MODEL=sonnet \
+  ANTHROPIC_BEDROCK_REGION_PREFIX=eu -- "${ASK[@]}"
+run on-mantle managed "${MANTLE[@]}" -- "${ASK[@]}"
+run on-mantle-skip managed "${MANTLE[@]}" CLAUDE_CODE_SKIP_MANTLE_AUTH=1 -- "${ASK[@]}"
+printf '{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"prompt","prompt":"Reply OK. $ARGUMENTS"}]}]}}\n' \
+  > "$H/.claude/settings.json"
+run on-bedrock-small managed CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 "${SMALL[@]}" -- "${ASK[@]}"
+run on-bedrock-small-region managed CLAUDE_CODE_USE_BEDROCK=1 CLAUDE_CODE_SKIP_BEDROCK_AUTH=1 "${SMALL[@]}" \
+  ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION=eu-central-1 -- "${ASK[@]}"
+rm -f "$H/.claude/settings.json"
+
 python3 - "$W/runs" "$RECORD" "$VERSION" "$PA" "$PB" <<'PY'
 import json, os, sys
 
@@ -200,6 +272,11 @@ def exchanges(label, side):
     return [h for h in hits(label, side) if h["path"].startswith("/v1/oauth/token")]
 
 
+def paths(label):
+    path = os.path.join(runs, f"{label}.T")
+    return [json.loads(l)["path"] for l in open(path, encoding="utf-8") if l.strip()]
+
+
 order = [l.rstrip("\n").split("\t") for l in open(os.path.join(runs, "order"), encoding="utf-8")]
 lines = [
     "# Capture — the variables a --llm launch neither sets nor clears (#540, D-S4-env)",
@@ -212,7 +289,10 @@ lines = [
     "selected model is `capture-main`. Each run is headless:",
     "`-p \"Reply with the single word OK.\" --output-format json --max-turns 1`. Every run goes",
     "through a proxy (`capture-proxy.py`) that refuses each request and logs the host it was meant",
-    "for, so nothing left the machine; the only credentials are planted sentinels.",
+    "for, so nothing left the machine; the only credentials are planted sentinels. Runs 31 to 39,",
+    "60 and 61 add a `UserPromptSubmit` prompt hook, so a request for the small, fast model is made",
+    "too. In runs 48 and 49 the proxy has a certificate: it completes the TLS handshake, logs the",
+    "path and refuses, with the binary's certificate check off in those two runs.",
     "",
 ]
 for n, (label, shape) in enumerate(order, 1):
@@ -235,11 +315,16 @@ for n, (label, shape) in enumerate(order, 1):
     heading = proxied(label)
     if heading:
         lines.append("- the refusing proxy was asked for: " + ", ".join(f"`{t}`" for t in heading))
+    for p in sorted(set(paths(label))):
+        lines.append(f"- the path-logging proxy was asked to POST: `{p}`")
     decoy = hits(label, "B")
     if decoy:
         for h in decoy:
-            body = f" | body sentinels {h['body_marked']}" if h.get("body_marked") else ""
-            lines.append(f"- <B> received: {h['method']} {h['path']}{body}")
+            held = [v for v in h.get("body_marked", []) if not v.startswith("capture-env")]
+            body = f" | body sentinels {held}" if held and h["protocol"] == "unknown" else ""
+            auth = f" | auth {h['auth']}" if h.get("auth") else ""
+            marks = f" | headers with a sentinel {h['marked']}" if h.get("marked") else ""
+            lines.append(f"- <B> received: {h['method']} {h['path']}{auth}{marks}{body}")
     else:
         lines.append("- <B> received nothing")
     if shape == "managed" and result(label):
@@ -312,6 +397,78 @@ for label in ("identity-managed-stored-login-rule", "identity-managed-stored-log
     need(bool(proxied("managed-baseline")) and proxied(label) == proxied("managed-baseline"),
          f"{label}: the stored login's session was heading for the same hosts as without the variable")
 
+PROVIDER_VALUES = {"capture-aws-key", "capture-aws-workspace", "capture-foundry-key", "capture-foundry-token",
+                   "capture-resource", "capture-gc-project", "capture-gc-location", "capture-gc-workspace",
+                   "capture-vertex-project"}
+
+
+def seen_values(hit):
+    held = list(hit["marked"].values()) + list(hit["auth"].values())
+    return (set(hit["body_marked"]) & PROVIDER_VALUES) | {v for text in held for v in PROVIDER_VALUES if v in text}
+
+
+def shape_of(label):
+    return sorted((h["path"], h["model"], tuple(sorted(set(h["header_names"]) - {"authorization", "x-api-key"})))
+                  for h in hits(label, "A"))
+
+
+need(sorted(h["model"] for h in messages("hook-baseline")) == ["capture-main", "capture-small"],
+     "hook-baseline: <A> got the hook's request for the small model and the turn's for the selected one")
+for label in ("providers-bearer", "providers-apikey", "providers-placeholder", "providers-stored-login"):
+    m = messages(label)
+    need(shape_of(label) == shape_of("hook-baseline"),
+         f"{label}: <A> got the requests, models and header names the baseline's did")
+    need(bool(m) and all(h["auth"] and "<other>" not in json.dumps(h["auth"]) for h in m),
+         f"{label}: <A> got the launch's own credential")
+    need(not any(seen_values(h) for h in hits(label, "A")), f"{label}: no provider value reached <A>")
+    need(not hits(label, "B") and proxied(label) == proxied("hook-baseline"),
+         f"{label}: nothing at <B> and no host beyond the baseline's")
+for label, baseline in (("providers-managed", "hook-managed"), ("providers-managed-nologin", "hook-managed-nologin")):
+    need(not hits(label, "A") and not hits(label, "B") and proxied(label) == proxied(baseline)
+         and result(label) == result(baseline),
+         f"{label}: the same hosts and the same ending as {baseline}")
+need(bool(proxied("hook-managed")), "hook-managed: the stored login's session was heading somewhere")
+need(result("hook-managed-nologin").startswith("Not logged in"), "hook-managed-nologin: ended not logged in")
+
+
+def at_b(label):
+    return hits(label, "B")
+
+
+need(bool(at_b("on-aws-key")) and at_b("on-aws-key")[0]["auth"] == {"x-api-key": "capture-aws-key"}
+     and at_b("on-aws-key")[0]["marked"].get("anthropic-workspace-id") == "capture-aws-workspace",
+     "on-aws-key: <B> got ANTHROPIC_AWS_API_KEY and ANTHROPIC_AWS_WORKSPACE_ID")
+need(bool(at_b("on-foundry-key")) and at_b("on-foundry-key")[0]["auth"] == {"x-api-key": "capture-foundry-key"},
+     "on-foundry-key: <B> got ANTHROPIC_FOUNDRY_API_KEY")
+need(bool(at_b("on-foundry-token"))
+     and at_b("on-foundry-token")[0]["auth"] == {"authorization": "Bearer capture-foundry-token"},
+     "on-foundry-token: <B> got ANTHROPIC_FOUNDRY_AUTH_TOKEN")
+need("capture-resource.services.ai.azure.com:443" in proxied("on-foundry-resource"),
+     "on-foundry-resource: the session was heading for the host ANTHROPIC_FOUNDRY_RESOURCE names")
+for label, location in (("on-gcloud-location", "capture-gc-location"), ("on-gcloud-nolocation", "global")):
+    want = f"/projects/capture-gc-project/locations/{location}/workspaces/capture-gc-workspace/"
+    need(any(want in p for p in paths(label)),
+         f"{label}: the request's path held the project, the location {location} and the workspace")
+need(bool(at_b("on-vertex-skip")) and "/projects/capture-vertex-project/" in at_b("on-vertex-skip")[0]["path"],
+     "on-vertex-skip: <B>'s path held ANTHROPIC_VERTEX_PROJECT_ID")
+for family, credentials in (("aws", "AWS"), ("foundry", "Azure"), ("gcloud", "Google Cloud"), ("vertex", "Google Cloud"),
+                            ("bedrock", "AWS"), ("mantle", "AWS")):
+    need(not at_b(f"on-{family}") and f"Could not load {credentials} credentials" in result(f"on-{family}"),
+         f"on-{family}: without its skip setting the session stopped for want of {credentials} credentials")
+    need(bool(at_b(f"on-{family}-skip")), f"on-{family}-skip: with it the request was sent to <B>")
+
+
+def bedrock_models(label):
+    return {h["path"].split("/")[2] for h in at_b(label)}
+
+
+need(bool(bedrock_models("on-bedrock-alias")) and all(m.startswith("us.") for m in bedrock_models("on-bedrock-alias"))
+     and bool(bedrock_models("on-bedrock-prefix")) and all(m.startswith("eu.") for m in bedrock_models("on-bedrock-prefix")),
+     "on-bedrock-prefix: ANTHROPIC_BEDROCK_REGION_PREFIX changed the model id asked for")
+need("bedrock-runtime.eu-central-1.amazonaws.com:443" in proxied("on-bedrock-small-region")
+     and bool(proxied("on-bedrock-small")) and not any("eu-central-1" in t for t in proxied("on-bedrock-small")),
+     "on-bedrock-small-region: the small model's request went to ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION")
+
 if failed:
     for text in failed:
         print("the capture no longer supports a decision: " + text, file=sys.stderr)
@@ -330,6 +487,23 @@ lines += [
     "- `ANTHROPIC_SERVICE_ACCOUNT_ID`: api=keep managed=keep",
     "- `ANTHROPIC_SCOPE`: api=keep managed=keep",
     "- `CLAUDE_CODE_FEDERATION_CACHE_DIR`: api=keep managed=keep",
+    "- `ANTHROPIC_AWS_API_KEY`: api=keep managed=keep",
+    "- `ANTHROPIC_AWS_WORKSPACE_ID`: api=keep managed=keep",
+    "- `ANTHROPIC_BEDROCK_REGION_PREFIX`: api=keep managed=keep",
+    "- `ANTHROPIC_FOUNDRY_API_KEY`: api=keep managed=keep",
+    "- `ANTHROPIC_FOUNDRY_AUTH_TOKEN`: api=keep managed=keep",
+    "- `ANTHROPIC_FOUNDRY_RESOURCE`: api=keep managed=keep",
+    "- `ANTHROPIC_GOOGLE_CLOUD_LOCATION`: api=keep managed=keep",
+    "- `ANTHROPIC_GOOGLE_CLOUD_PROJECT`: api=keep managed=keep",
+    "- `ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID`: api=keep managed=keep",
+    "- `ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION`: api=keep managed=keep",
+    "- `ANTHROPIC_VERTEX_PROJECT_ID`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SKIP_BEDROCK_AUTH`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SKIP_FOUNDRY_AUTH`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SKIP_MANTLE_AUTH`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SKIP_VERTEX_AUTH`: api=keep managed=keep",
     "",
     "- `CLAUDE_CODE_EXTRA_BODY` replaces the model the launch selected and adds body fields of its own,",
     "  with or without the `rejects-dynamic-tools` quirk's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`",
@@ -372,6 +546,30 @@ lines += [
     "- The profile and the config directory also did nothing with the placeholder token an endpoint with no",
     "  credential gets (runs 20 and 22), which settles the api launch for `ANTHROPIC_PROFILE` in every credential",
     "  mode.",
+    "",
+    "Batch 3 (the settings bound to a provider switch):",
+    "",
+    "- With no provider switch set, the 17 changed nothing a run could show. They were set together. On an api",
+    "  launch (runs 32 to 34 and 37) <A> got the baseline's two requests (run 31), for the small model and the",
+    "  selected one, with the launch's own credential and the same header names, no value of theirs reached it,",
+    "  <B> got nothing and no further host was asked for. A managed session asked for the same hosts and ended",
+    "  the same way with and without them, with no sign-in (runs 35 and 36) and with a stored login (runs 38",
+    "  and 39). The managed runs end at the first refused connection, so that evidence covers that connection",
+    "  only.",
+    "- Each of them is read once its switch is on, so those runs could have shown it:",
+    "  - `ANTHROPIC_AWS_API_KEY` and `ANTHROPIC_AWS_WORKSPACE_ID` reached <B> (run 40);",
+    "  - `ANTHROPIC_FOUNDRY_API_KEY` and `ANTHROPIC_FOUNDRY_AUTH_TOKEN` reached <B> (runs 43 and 44), and",
+    "    `ANTHROPIC_FOUNDRY_RESOURCE` named the host (run 45);",
+    "  - `ANTHROPIC_GOOGLE_CLOUD_PROJECT`, `ANTHROPIC_GOOGLE_CLOUD_LOCATION` and",
+    "    `ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID` were in the request's path, with `global` for no location",
+    "    (runs 48 and 49);",
+    "  - `ANTHROPIC_VERTEX_PROJECT_ID` was in the path at <B> (run 53);",
+    "  - `ANTHROPIC_BEDROCK_REGION_PREFIX` changed the model id an alias became (runs 56 and 57);",
+    "  - `ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION` changed the host of the small model's request (runs 60 and 61);",
+    "  - each `CLAUDE_CODE_SKIP_*_AUTH` let a request out that otherwise stopped for want of cloud credentials",
+    "    (runs 41 and 42, 46 and 47, 50 and 51, 52 and 53, 54 and 55, 58 and 59).",
+    "- A `--llm` launch removes every one of those switches, so all 17 are kept on both kinds of launch. The",
+    "  launch-first slice's departure 7 had left the AWS and Foundry keys alone on that ground.",
     "",
 ]
 open(record, "w", encoding="utf-8").write(scrub("\n".join(lines)))
