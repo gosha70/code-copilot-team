@@ -1459,7 +1459,13 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   on an api launch and are kept; on a managed one they are one of Claude
   Code's own sign-in forms and come before a stored login (the rule ID and
   organization ID together are enough), so they are kept as
-  `ANTHROPIC_PROFILE` is (review of #564).
+  `ANTHROPIC_PROFILE` is (review of #564). *Batch 3 (bound to a provider
+  switch):* the Claude Platform on AWS and Google Cloud, Bedrock, Vertex,
+  Foundry and Mantle settings (17 names, listed in the record) are kept
+  on both. The launch removes every provider switch; with none set they
+  changed nothing on an api launch, and nothing at a managed launch's
+  first connection. Each is read once its switch is on, which the record
+  shows for each.
 
 ## Constraints / What NOT to Build
 

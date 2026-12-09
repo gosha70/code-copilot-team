@@ -373,6 +373,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   whose `active_config` picks a profile, as `ANTHROPIC_PROFILE` does. No
   launch changes. Seven more of #540's 71 variables, from the same
   capture. Part of #540.
+- **The provider-switch settings stay on a `--llm` launch.** The 17
+  settings that belong to Bedrock, Vertex, Foundry, Mantle and the Claude
+  Platform on AWS and Google Cloud, such as `ANTHROPIC_AWS_API_KEY`,
+  `ANTHROPIC_VERTEX_PROJECT_ID` and the `CLAUDE_CODE_SKIP_*_AUTH`
+  variables, were tested against Claude Code 2.1.332. The launch removes
+  every provider switch, and with none set they changed nothing on an
+  `api` launch, and nothing at a managed launch's first connection. No
+  launch changes. 17 more of #540's 71 variables, from the same capture.
+  Part of #540.
 
 ### Fixed
 

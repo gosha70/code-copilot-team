@@ -26,7 +26,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REPLY = "stub-ok"
 AUTH_HEADERS = {"authorization", "x-api-key", "api-key"}
-SENTINELS = {"capture-planted-credential", "capture-ambient-credential", "capture-stored-login", "none"}
+SENTINELS = {"capture-planted-credential", "capture-ambient-credential", "capture-stored-login", "none",
+             "capture-aws-key", "capture-foundry-key", "capture-foundry-token"}
 
 
 def _auth_seen(headers) -> dict:
