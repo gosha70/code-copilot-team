@@ -373,6 +373,9 @@ _UNUSABLE_CODE = textwrap.dedent('''
     def raising_factory():
         raise RuntimeError("MESSAGE-THAT-MUST-NOT-BE-LOGGED")
 
+    def exiting_factory():
+        raise SystemExit(7)
+
     class NoCapabilitiesSource(NativeSource):
         source_id = "no-caps-sa"
         capabilities = None
@@ -380,7 +383,8 @@ _UNUSABLE_CODE = textwrap.dedent('''
     class OtherIdSource(NativeSource):
         source_id = "declares-another-sa"
 ''')
-_UNUSABLE = {"raises-sa": "RuntimeError", "no-caps-sa": "TypeError", "other-id-sa": "ValueError"}
+_UNUSABLE = {"raises-sa": "RuntimeError", "no-caps-sa": "TypeError", "other-id-sa": "ValueError",
+             "exits-sa": "SystemExit"}
 
 
 class TestUnusableEntryPointSources(PluginSiteCase):
@@ -395,6 +399,7 @@ class TestUnusableEntryPointSources(PluginSiteCase):
                 "raises-sa = unusable_sa_plugin:raising_factory",
                 "no-caps-sa = unusable_sa_plugin:NoCapabilitiesSource",
                 "other-id-sa = unusable_sa_plugin:OtherIdSource",
+                "exits-sa = unusable_sa_plugin:exiting_factory",
             ],
         })
         importlib.invalidate_caches()
@@ -418,12 +423,25 @@ class TestUnusableEntryPointSources(PluginSiteCase):
                              [reason])
         self.assertNotIn("MESSAGE-THAT-MUST-NOT-BE-LOGGED", "\n".join(logs.output))
 
-    def test_ingest_of_everything_skips_them_and_ingests_the_rest(self) -> None:
-        with self.assertLogs(ar.__name__, level="WARNING"):
-            stats = ingest(dsn=self.dsn, copilots=[*_UNUSABLE, _PLUGIN_SOURCE_ID], root=self.data)
-        self.assertEqual(stats.sessions_ingested, 1)
-        self.assertEqual(session_rows(self.dsn), [(_PLUGIN_SOURCE_ID, "run-1", 2)])
-        self.assertEqual(sorted(stats.per_copilot), [_PLUGIN_SOURCE_ID])
+    def test_naming_an_unusable_source_is_an_error_not_a_skip(self) -> None:
+        with self.assertLogs(ar.__name__, level="WARNING"), self.assertRaises(UnknownAdapterError) as caught:
+            ingest(dsn=self.dsn, copilots=[*_UNUSABLE, _PLUGIN_SOURCE_ID], root=self.data)
+        self.assertEqual(str(caught.exception).count("\n"), 0)
+        self.assertNotIn("MESSAGE-THAT-MUST-NOT-BE-LOGGED", str(caught.exception))
+        self.assertEqual(session_rows(self.dsn), [])
+
+    def test_the_cli_exits_with_a_one_line_error_naming_the_class_only(self) -> None:
+        for source_id, reason in _UNUSABLE.items():
+            with self.subTest(source=source_id):
+                err = io.StringIO()
+                with self.assertLogs(ar.__name__, level="WARNING"), \
+                        redirect_stdout(io.StringIO()), redirect_stderr(err):
+                    code = main(["ingest", "--db", self.dsn, "--copilot", source_id,
+                                 "--root", str(self.data)])
+                self.assertEqual(code, C.EXIT_USAGE)
+                self.assertEqual(err.getvalue().strip().count("\n"), 0)
+                self.assertIn(reason, err.getvalue())
+                self.assertNotIn("MESSAGE-THAT-MUST-NOT-BE-LOGGED", err.getvalue())
 
     def test_ingest_with_no_selection_skips_them(self) -> None:
         empty = self.tmp / "empty-root"
@@ -433,6 +451,36 @@ class TestUnusableEntryPointSources(PluginSiteCase):
         self.assertIn(_PLUGIN_SOURCE_ID, stats.per_copilot)
         for source_id in _UNUSABLE:
             self.assertNotIn(source_id, stats.per_copilot)
+
+    def test_archive_skips_them_without_a_traceback_or_their_message(self) -> None:
+        out, err = io.StringIO(), io.StringIO()
+        with self.assertLogs(ar.__name__, level="WARNING") as logs, redirect_stdout(out), redirect_stderr(err):
+            code = main(["archive", "--db", self.dsn, "--root", str(self.data)])
+        self.assertEqual(code, C.EXIT_OK, err.getvalue())
+        for text in (out.getvalue(), err.getvalue(), *logs.output):
+            self.assertNotIn("MESSAGE-THAT-MUST-NOT-BE-LOGGED", text)
+            self.assertNotIn("Traceback", text)
+
+    def test_lineage_support_and_a_threads_backfill_treat_them_as_unsupported(self) -> None:
+        from session_analytics import threads
+        with self.assertLogs(ar.__name__, level="WARNING"):
+            for source_id in _UNUSABLE:
+                self.assertEqual(threads.lineage_support(source_id), C.LINEAGE_SUPPORT_UNSUPPORTED)
+        db = Database.connect(self.dsn)
+        try:
+            from session_analytics.relational.db import apply_ddl
+            apply_ddl(db)
+            db.execute("INSERT INTO copilot_session (copilot, session_id) VALUES (?, ?)", ("raises-sa", "s1"))
+            db.execute("INSERT INTO ingest_state (copilot, source_file, last_session_id) VALUES (?, ?, ?)",
+                       ("raises-sa", str(self.data / "s1.events"), "s1"))
+            db.commit()
+        finally:
+            db.close()
+        err = io.StringIO()
+        with self.assertLogs(ar.__name__, level="WARNING"), redirect_stdout(io.StringIO()), redirect_stderr(err):
+            code = main(["threads", "--backfill", "--db", self.dsn])
+        self.assertEqual(code, C.EXIT_OK, err.getvalue())
+        self.assertNotIn("MESSAGE-THAT-MUST-NOT-BE-LOGGED", err.getvalue())
 
     def test_a_builtin_with_the_same_defects_still_fails_loudly(self) -> None:
         def boom() -> None:

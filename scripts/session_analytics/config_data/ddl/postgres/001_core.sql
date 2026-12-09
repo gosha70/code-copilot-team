@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS copilot_session (
     error_count       INTEGER NOT NULL DEFAULT 0,
     started_at        TEXT,
     ended_at          TEXT,
-    duration_seconds  INTEGER,
+    duration_seconds  BIGINT,
     redaction_mode    VARCHAR(20) NOT NULL DEFAULT 'code',    -- E8
     content_redacted  BOOLEAN NOT NULL DEFAULT TRUE,          -- E8
     benchmark_run_dir VARCHAR(1000),                          -- E9
@@ -66,10 +66,10 @@ CREATE TABLE IF NOT EXISTS copilot_turn (
     parent_uuid         VARCHAR(100),
     is_sidechain        BOOLEAN NOT NULL DEFAULT FALSE,
     slash_command       VARCHAR(100),
-    tokens_input        INTEGER,
-    tokens_output       INTEGER,
-    cache_read_tokens   INTEGER,
-    cache_write_tokens  INTEGER,
+    tokens_input        BIGINT,
+    tokens_output       BIGINT,
+    cache_read_tokens   BIGINT,
+    cache_write_tokens  BIGINT,
     model               VARCHAR(100),                          -- E5 (nullable, per-message + session fallback)
     cost_usd            DOUBLE PRECISION,                      -- E5 (nullable)
     cost_price_version  VARCHAR(50),                            -- E5 (nullable, effective_date that priced this turn)
@@ -133,15 +133,15 @@ CREATE TABLE IF NOT EXISTS benchmark_result (
     task_id           VARCHAR(200),
     backend_id        VARCHAR(50),
     run_id            VARCHAR(50),
-    attempt           INTEGER,
+    attempt           BIGINT,
     result            VARCHAR(20),
     tests_passed      BOOLEAN,
     lint_passed       BOOLEAN,
     typecheck_passed  BOOLEAN,
     elapsed_seconds   DOUBLE PRECISION,
-    files_changed     INTEGER,
-    lines_added       INTEGER,
-    lines_removed     INTEGER,
+    files_changed     BIGINT,
+    lines_added       BIGINT,
+    lines_removed     BIGINT,
     session_ref       BIGINT REFERENCES copilot_session(id),
     ingested_at       TEXT
 );

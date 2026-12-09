@@ -953,6 +953,88 @@ class TestCarriedObservationIdentity(LedgerFixture):
         self.assertNotEqual(regrown[1], self.first[1], "an id is never reused for another row")
 
 
+class TestFeedbackFollowsTheObservationNotItsPosition(LedgerFixture):
+    """A result added to one requirement shifts every later position in the
+    run's flat observation list; feedback on a later result must stay on it."""
+
+    def _write(self, ledger, per_fr: dict[str, list[str]]) -> None:
+        (ledger / "verification-results.json").write_text(json.dumps({
+            "schema_version": 1, "green": True,
+            "frs": {fr: {"green": True, "verifiers": [
+                {"fr": fr, "kind": "deterministic", "verifier": name, "green": True, "detail": "exit 0"}
+                for name in names]} for fr, names in per_fr.items()}}))
+
+    def _id_of(self, fr: str, verifier: str) -> int:
+        for row_id, attributes in self.db.query(
+                f"SELECT id, attributes_json FROM {C.TBL_OBSERVATION} WHERE {CARRIED} "
+                "AND expectation_id = ?", (fr,)):
+            if json.loads(attributes)[C.AB_OBS_ATTR_VERIFIER] == verifier:
+                return int(row_id)
+        raise AssertionError((fr, verifier))
+
+    def _on(self, row_id: int) -> list[str]:
+        return [f.value for f in fb.list_feedback_for(
+            self.db, EntityRef(ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(row_id)))]
+
+    def _order(self) -> list[tuple[str, str]]:
+        return [(r[0], json.loads(r[1])[C.AB_OBS_ATTR_VERIFIER]) for r in self.db.query(
+            f"SELECT expectation_id, attributes_json FROM {C.TBL_OBSERVATION} WHERE {CARRIED} "
+            "ORDER BY ordinal")]
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ledger = self.write_run("auto-build", "f", feature="f", attempt="a", frs=("FR-1", "FR-2"))
+        self._write(self.ledger, {"FR-1": ["v1a"], "FR-2": ["v2a"]})
+        E.ingest_runs(self.db, self.root, project_dir=REPO)
+        self.v2a = self._id_of("FR-2", "v2a")
+        fb.add_feedback_record(self.db, Feedback(
+            EntityRef(ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(self.v2a)),
+            "note", "about v2a", "human", "gosha"))
+        self.db.commit()
+
+    def _rescan(self, per_fr) -> None:
+        self._write(self.ledger, per_fr)
+        E.ingest_runs(self.db, self.root, project_dir=REPO)
+        run_key = self.db.query_one(f"SELECT run_key FROM {C.TBL_RUN}")[0]
+        stored = run_store.load_run(self.db, (C.SOURCE_AUTO_BUILD, run_key))
+        self.assertEqual([o.expectation_id for o in stored.observations],
+                         [fr for fr, _ in self._order()])
+
+    def test_a_result_added_to_an_earlier_requirement_does_not_move_the_feedback(self) -> None:
+        self._rescan({"FR-1": ["v1a", "v1b"], "FR-2": ["v2a"]})
+        self.assertEqual(self._id_of("FR-2", "v2a"), self.v2a)
+        self.assertEqual(self._on(self.v2a), ["about v2a"])
+        self.assertEqual(self._on(self._id_of("FR-1", "v1b")), [])
+        self.assertEqual(self._order(), [("FR-1", "v1a"), ("FR-1", "v1b"), ("FR-2", "v2a")])
+
+    def test_a_result_removed_from_the_middle_keeps_the_later_one(self) -> None:
+        self._rescan({"FR-1": ["v1a", "v1b"], "FR-2": ["v2a"]})
+        self._rescan({"FR-1": ["v1b"], "FR-2": ["v2a"]})
+        self.assertEqual(self._on(self.v2a), ["about v2a"])
+        self.assertEqual(self._order(), [("FR-1", "v1b"), ("FR-2", "v2a")])
+
+    def test_results_reordered_within_one_requirement_keep_their_own_feedback(self) -> None:
+        self._rescan({"FR-1": ["v1a"], "FR-2": ["v2a", "v2b"]})
+        v2b = self._id_of("FR-2", "v2b")
+        fb.add_feedback_record(self.db, Feedback(
+            EntityRef(ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(v2b)), "note", "about v2b", "human", "g"))
+        self.db.commit()
+        # Same kind, so identity is the occurrence: the reorder swaps the verifier names the rows hold,
+        # and the feedback stays with the occurrence (documented identity), never crossing requirements.
+        self._rescan({"FR-1": ["v1a"], "FR-2": ["v2b", "v2a"]})
+        self.assertEqual(self._on(self.v2a), ["about v2a"])
+        self.assertEqual(self._on(v2b), ["about v2b"])
+        self.assertEqual(self._order()[1:], [("FR-2", "v2b"), ("FR-2", "v2a")])
+
+    def test_ids_of_untouched_observations_are_stable_across_three_re_stores(self) -> None:
+        v1a = self._id_of("FR-1", "v1a")
+        for per_fr in ({"FR-1": ["v1a", "v1b"], "FR-2": ["v2a"]},
+                       {"FR-1": ["v1a", "v1b"], "FR-2": ["v2a"]},
+                       {"FR-1": ["v1a", "v1b", "v1c"], "FR-2": ["v2a"]}):
+            self._rescan(per_fr)
+            self.assertEqual((self._id_of("FR-1", "v1a"), self._id_of("FR-2", "v2a")), (v1a, self.v2a))
+
+
 class TestRescanKeepsTheRecordedPhase(LedgerFixture):
     """A session recorded once keeps the phase it was recorded with: the
     stored phase never changed on a rescan before runs were records."""

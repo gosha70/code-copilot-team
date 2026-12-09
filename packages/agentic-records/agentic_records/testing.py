@@ -80,6 +80,10 @@ RULE_STEP_SEQ_ORDER = "step seq strictly increasing"
 RULE_PARENT_SEQ = "parent_seq names an earlier step"
 RULE_TIMESTAMP_BASIS = "timestamp matches ts_basis"
 RULE_TOOL_RESULT_PAIRED = "tool_result has a matching tool_call"
+#: A CONFORMING source yields at most one ``tool_result`` per ``tool_call``. A
+#: consumer tolerates a second (``compat.group_turns`` pairs the first and
+#: leaves the rest unpaired), so this rule holds a source to more than a
+#: consumer needs: that is intended.
 RULE_TOOL_RESULT_UNIQUE = "tool_call has at most one tool_result"
 RULE_ENUM_MEMBER = "enum field holds an enum member"
 RULE_ATTRIBUTE_VALUE = "attribute value is a scalar"

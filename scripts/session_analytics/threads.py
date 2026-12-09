@@ -1601,7 +1601,7 @@ def lineage_support(copilot: str) -> str:
     capability.
     """
     from ._register import register_all
-    from .registry import UnknownAdapterError, get_source
+    from .registry import UnknownAdapterError, usable_source
 
     # UNCONDITIONALLY, because it is idempotent and because "the
     # registry is non-empty" does not mean "the built-ins are in it":
@@ -1610,12 +1610,14 @@ def lineage_support(copilot: str) -> str:
     # depend on who happened to register what.
     register_all()
     try:
-        source = get_source(copilot)
+        source = usable_source(copilot)
     except UnknownAdapterError:
         # The ONLY failure that is a real answer. A registration or
         # constructor defect (a source declaring no Capabilities is
         # refused when it is built) must surface as itself, not be
         # flattened into "this source cannot express lineage".
+        return C.LINEAGE_SUPPORT_UNSUPPORTED
+    if source is None:      # a plugin that cannot be used expresses nothing
         return C.LINEAGE_SUPPORT_UNSUPPORTED
     # Only a declared True is native: False is "cannot", and None
     # (unknown) must not be promoted to a capability (rule 5).

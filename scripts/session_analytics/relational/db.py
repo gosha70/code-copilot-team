@@ -173,7 +173,17 @@ _DDL_FILES = (
 #    - declares every integer a source can supply (agent_step.seq,
 #      exit_status, duration_ms, parent_seq; run_agent.seq) BIGINT: a
 #      Windows exit code or a long duration in ms aborted the ingest on
-#      Postgres as INTEGER. The pipeline refuses a value beyond 64 bits.
+#      Postgres as INTEGER. The pipeline refuses a value beyond 64 bits;
+#    - widens the pre-existing columns a source's values reach through the
+#      compat path to BIGINT (a store is recreated at 15 anyway):
+#      copilot_turn.tokens_input/tokens_output/cache_read_tokens/
+#      cache_write_tokens (token counts), copilot_session.duration_seconds
+#      (timestamps 0001..9999 span 3.2e11 s: always inside int64),
+#      benchmark_result.attempt/files_changed/lines_added/lines_removed
+#      (result files) and feedback.sequence_num/tool_sequence_num (API
+#      input). The integer columns left INTEGER are row counts, positions
+#      and small enumerations derived by the pipeline: the allow-list in
+#      test_agent_steps names each.
 #    Nullability is a property create-if-absent cannot change, so a
 #    pre-15 store is refused (_NULLABLE_COLUMNS) and must be recreated,
 #    then `session-analytics ingest --full`. No migration, by the owner's

@@ -17,6 +17,7 @@ from typing import Collection, Iterable
 
 from .. import constants as C
 from ..contracts import SessionRef
+from . import scrub
 from ..relational.db import Database
 
 
@@ -35,9 +36,15 @@ def shared_files(refs: Iterable[SessionRef]) -> frozenset[Path]:
     return frozenset(path for path, ids in owners.items() if len(ids) > 1)
 
 
-def _keys(ref: SessionRef, shared: Collection[Path]) -> list[str]:
+def ref_keys(ref: SessionRef, shared: Collection[Path]) -> list[str]:
+    """The bookkeeping key of each of ``ref``'s files (shared by ingest and archive)."""
+    # The key is written to a text column: a path with a character the store
+    # cannot hold (a lone surrogate from an undecodable file name) is keyed by
+    # its storable form.
     return [
-        f"{path}{REF_KEY_SEP}{ref.native_session_id}" if path in shared else str(path)
+        scrub.clean_text(
+            f"{path}{REF_KEY_SEP}{ref.native_session_id}" if path in shared else str(path),
+            scrub.Tally())
         for path in ref.source_files
     ]
 
@@ -56,7 +63,7 @@ def should_ingest(
 
 def record_ingested(db: Database, ref: SessionRef, shared: Collection[Path] = ()) -> None:
     now = _now_iso()
-    for path, key in zip(ref.source_files, _keys(ref, shared)):
+    for path, key in zip(ref.source_files, ref_keys(ref, shared)):
         mtime = path.stat().st_mtime if path.exists() else ref.latest_mtime
         db.execute(
             """
@@ -69,12 +76,12 @@ def record_ingested(db: Database, ref: SessionRef, shared: Collection[Path] = ()
                 last_session_id=excluded.last_session_id,
                 ingested_at=excluded.ingested_at
             """,
-            (ref.copilot, key, mtime, ref.native_session_id, now),
+            (ref.copilot, key, mtime, scrub.clean_text(ref.native_session_id, scrub.Tally()), now),
         )
 
 
 def _recorded_mtime(db: Database, ref: SessionRef, shared: Collection[Path]):
-    keys = _keys(ref, shared)
+    keys = ref_keys(ref, shared)
     placeholders = ",".join("?" for _ in ref.source_files)
     if not placeholders:
         return None

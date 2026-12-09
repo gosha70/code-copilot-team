@@ -14,7 +14,10 @@ from typing import Any, Mapping
 
 from agentic_records.model import (
     ENTITY_AGENT_RECORD,
+    ENTITY_ARTIFACT,
+    ENTITY_RUN,
     ENTITY_STEP,
+    ENTITY_SUBJECT,
     STEP_KEY_SEP,
     EntityRef,
     Run,
@@ -76,19 +79,40 @@ def _names_stored_record(db: Database, ref: EntityRef) -> bool:
     return bool(native_id) and _stored(db, ref.source_id, native_id)
 
 
-def only_stored_records(db: Database, run: Run) -> Run:
-    """``run`` without the agent slots that name a record the store does not
-    hold and the observations whose target is such a record or one of its
-    steps (a session of an opted-out project ingested from another ref must
-    not be named by a run of this one)."""
-    def names_missing(ref: EntityRef) -> bool:
-        return ref.type in (ENTITY_AGENT_RECORD, ENTITY_STEP) and not _names_stored_record(db, ref)
+def _belongs_to(run: Run, ref: EntityRef) -> bool:
+    """Whether ``ref`` is the run itself or one of its own subjects or
+    artifacts. An observation row id is never one: it cannot precede the run
+    that would carry it."""
+    if ref.source_id != run.source_id:
+        return False
+    if ref.type == ENTITY_RUN:
+        return ref.key == run.run_key
+    if ref.type == ENTITY_SUBJECT:
+        return any(ref.key in (s.key, f"{s.type}:{s.key}") for s in run.subjects)
+    if ref.type == ENTITY_ARTIFACT:
+        return any(ref.key in (a.path, a.digest) for a in run.artifacts if ref.key)
+    return False
 
+
+def only_own_and_stored(db: Database, run: Run) -> tuple[Run, int]:
+    """``run`` without the agent slots that name a record the store does not
+    hold, and without the observations it may not carry: one whose target is
+    a record or step the store does not hold (a session of an opted-out
+    project ingested from another ref), or a run, subject, artifact or
+    observation that is not the run's own (a run carries facts about itself,
+    never about another source's run). Returns the run and how many
+    observations were dropped."""
+    def allowed(ref: EntityRef) -> bool:
+        if ref.type in (ENTITY_AGENT_RECORD, ENTITY_STEP):
+            return _names_stored_record(db, ref)
+        return _belongs_to(run, ref)
+
+    kept = tuple(o for o in run.observations if allowed(o.target))
     return dataclasses.replace(
         run,
         agents=tuple(
             slot for slot in run.agents
             if slot.record.type == ENTITY_AGENT_RECORD and _names_stored_record(db, slot.record)
         ),
-        observations=tuple(o for o in run.observations if not names_missing(o.target)),
-    )
+        observations=kept,
+    ), len(run.observations) - len(kept)

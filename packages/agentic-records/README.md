@@ -121,7 +121,9 @@ source yields under `root` and checks it against the contract: the protocol
 members, a compatible `contract_version`, declared capabilities (each `True`,
 `False` or `None`, and no record claiming more than its source), strictly
 increasing step numbers, a timestamp exactly when `ts_basis` is not
-`order_only`, every tool result paired with a call and no call resulted twice,
+`order_only`, every tool result paired with a call and no call resulted twice (a conforming
+source yields at most one `tool_result` per `tool_call`; a consumer tolerates a
+second, `compat.group_turns` pairing only the first),
 enum fields holding enum members (not their string values), scalar attributes, and a
 `to_dict` / `from_dict` round trip. A violation is an `AssertionError` that
 names the rule; the call returns a summary of what it found

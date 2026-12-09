@@ -469,6 +469,18 @@ class TestKiroRobustness(KiroTempCase):
         self.assertEqual(result.output, "out\ufffd")
         self.assertEqual(record.attributes["kiro.replaced_unstorable_text"], 6)
 
+    def test_the_replacement_count_is_the_records_own_not_the_files(self) -> None:
+        escape = "\\ud800"
+        self._copy([
+            '{"type": "runStarted", "data": {}}',
+            '{"type": "sessionUpdate", "data": {"sessionId": "%s", "update": {"sessionUpdate": '
+            '"agent_message_chunk", "content": {"type": "text", "text": "a%s b%s"}}}}' % (OTHER_ID, escape, escape),
+        ])
+        source = kiro.KiroStreamJsonSource()
+        records = {r.native_id: r for ref in source.discover(self.tmp) for r in source.load(ref)}
+        self.assertEqual(records[NATIVE_ID].attributes["kiro.replaced_unstorable_text"], 0)
+        self.assertEqual(records[OTHER_ID].attributes["kiro.replaced_unstorable_text"], 2)
+
     def test_a_lone_surrogate_in_the_session_id_is_replaced_in_the_ref_too(self) -> None:
         escape = "\\ud800"
         self.write("run.jsonl", [
@@ -896,6 +908,71 @@ class TestKiroUnplacedProject(KiroStoreCase):
                              for v in row if v is not None)
         finally:
             db.close()
+
+
+class TestKiroUnplacedSessionIsHeldOnTheWayOut(KiroStoreCase):
+    """A project-less native session stored BEFORE a project was configured
+    is held to the same strictest-project rule when it is read out (evaluate,
+    eventlog). The canary stream has no workspace root. SYNTHETIC."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        ingest(copilots=[C.SOURCE_KIRO_STREAM_JSON], root=self.tmp / "canary", dsn=self.dsn,
+               redaction_mode=C.REDACT_NONE)
+
+    def _eventlog(self, config: Any) -> str:
+        out = self.tmp / "events.json"
+        with config, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            code = main(["eventlog", "--db", self.dsn, "--out", str(out)])
+        self.assertEqual(code, C.EXIT_OK)
+        return out.read_text(encoding="utf-8")
+
+    def _evaluations(self, config: Any) -> dict[str, str]:
+        from session_analytics.config import load_config
+        from session_analytics.evaluate import evaluate_store
+        with config:
+            results = evaluate_store(self.dsn, cfg=load_config())
+        return {e.evaluator_id: e.status for e in results if e.target.source_id == C.SOURCE_KIRO_STREAM_JSON}
+
+    def test_before_any_project_is_off_the_session_is_exported(self) -> None:
+        from session_analytics.tests import canary as K
+        elsewhere = K.config_for(self.tmp / "elsewhere", project_mode=C.REDACT_NONE, global_mode=C.REDACT_NONE)
+        self.assertIn(NATIVE_ID, self._eventlog(K.user_config(elsewhere)))
+        self.assertEqual(self._evaluations(K.user_config(elsewhere))["headless.trajectory"], "completed")
+
+    def test_after_a_project_is_switched_off_nothing_of_it_leaves(self) -> None:
+        from session_analytics.tests import canary as K
+        off = K.config_for(self.tmp / "elsewhere", ingest_off=True)
+        self.assertNotIn(NATIVE_ID, self._eventlog(K.user_config(off)))
+        self.assertEqual(self._evaluations(K.user_config(off)), {})
+
+    def test_under_a_tightened_override_it_leaves_as_the_strictest_mode_allows(self) -> None:
+        from session_analytics.tests import canary as K
+        tight = K.config_for(self.tmp / "elsewhere", project_mode=C.REDACT_METADATA_ONLY, global_mode=C.REDACT_NONE)
+        self.assertEqual(self._evaluations(K.user_config(tight))["headless.trajectory"], "not_measurable")
+
+    def test_a_legacy_session_with_no_project_is_unaffected(self) -> None:
+        from session_analytics.tests import canary as K
+        from session_analytics.ingest.redaction import OutboundPolicy
+        register_adapter(_NoProjectLegacy.copilot_id, _NoProjectLegacy)
+        (self.tmp / "legacy").mkdir()
+        (self.tmp / "legacy" / "one.txt").write_text("x", encoding="utf-8")
+        ingest(copilots=[_NoProjectLegacy.copilot_id], root=self.tmp / "legacy", dsn=self.dsn,
+               redaction_mode=C.REDACT_NONE)
+        off = K.config_for(self.tmp / "elsewhere", ingest_off=True)
+        db = Database.connect(self.dsn)
+        try:
+            from session_analytics.config import load_config
+            with K.user_config(off):
+                policy = OutboundPolicy.load(db, load_config())
+            legacy = int(db.query_one("SELECT id FROM copilot_session WHERE copilot = ?",
+                                      (_NoProjectLegacy.copilot_id,))[0])
+            kiro_row = int(db.query_one("SELECT id FROM copilot_session WHERE copilot = ?",
+                                        (C.SOURCE_KIRO_STREAM_JSON,))[0])
+        finally:
+            db.close()
+        self.assertTrue(policy.keeps(legacy))
+        self.assertFalse(policy.keeps(kiro_row))
 
 
 class TestKiroIngest(RegistryResetTestCase):

@@ -511,8 +511,10 @@ def _verdict_rows(db: Database) -> dict[str, dict[str, Any]]:
     """The current verdict of every auto-build run, keyed by attempt id."""
     rows: dict[str, dict[str, Any]] = {}
     for obs in runs_store.observations_named(
-        db, ENTITY_RUN, C.SOURCE_AUTO_BUILD, C.OBS_CHANGE_VERDICT
+        db, ENTITY_RUN, C.SOURCE_AUTO_BUILD, C.OBS_CHANGE_VERDICT, added_only=True
     ):
+        if obs.authority is not Authority.HUMAN:
+            continue
         attempt_id = obs.attributes.get(C.OBS_ATTR_ATTEMPT_ID)
         if attempt_id is None:
             continue

@@ -169,6 +169,23 @@ def outbound_text(text: Optional[str], recorded: Optional[str], outbound: str) -
     return redact_text(text, C.REDACT_METADATA_ONLY)
 
 
+def unplaced_rule(
+    projects: Mapping[str, Any], global_mode: str, cli_override: Optional[str] = None
+) -> tuple[str, bool]:
+    """``(redaction mode, withhold)`` for a NATIVE session whose project cannot
+    be established: never more lenient than the strictest project (FAIL
+    CLOSED). The mode is the strictest of ``global_mode`` and every project
+    override's mode; an explicit ``cli_override`` (which wins over a project's
+    mode for a known project too) replaces that fold. ``withhold`` is true when
+    any project is configured ``ingest: off``, whatever the mode."""
+    mode = cli_override if cli_override is not None else global_mode
+    if cli_override is None:
+        for override in projects.values():
+            if override.redaction_mode is not None:
+                mode = stricter_mode(mode, override.redaction_mode)
+    return mode, any(o.ingest == C.INGEST_OFF for o in projects.values())
+
+
 def current_mode(cfg: Any, override: Any) -> tuple[str, bool]:
     """(the project's current redaction mode, whether it is opted out),
     from its combined ``override`` (``ProjectKeyResolver.override``), else
@@ -234,9 +251,11 @@ class OutboundPolicy:
     def load(cls, db: Any, cfg: Any = None, *, session_id: Optional[int] = None) -> "OutboundPolicy":
         """The policy for every session, or for ``session_id`` alone."""
         from ..config import load_config
+        from ..registry import is_legacy
         from .project_key import ProjectKeyResolver
 
         cfg = cfg if cfg is not None else load_config()
+        unplaced = unplaced_rule(cfg.projects, cfg.redaction_mode)
         resolver = ProjectKeyResolver(cfg.project_id_rules) if cfg.projects else None
         by_path: dict[Optional[str], tuple[str, bool]] = {}
         skip_ids: set[int] = set()
@@ -251,10 +270,15 @@ class OutboundPolicy:
             sql += " WHERE id = ?"
             params = (int(session_id),)
         for sid, copilot, native, path, recorded in db.query(sql, params):
-            if path not in by_path:
-                override = resolver.override(cfg.projects, path) if resolver is not None else None
-                by_path[path] = current_mode(cfg, override)
-            current, ingest_off = by_path[path]
+            if not path and not is_legacy(copilot):
+                # A native session with no project is held to the strictest
+                # project, as ingest holds it (the same rule).
+                current, ingest_off = unplaced
+            else:
+                if path not in by_path:
+                    override = resolver.override(cfg.projects, path) if resolver is not None else None
+                    by_path[path] = current_mode(cfg, override)
+                current, ingest_off = by_path[path]
             mode = outbound_mode(recorded, current, ingest_off)
             if mode is None:
                 skip_ids.add(int(sid))

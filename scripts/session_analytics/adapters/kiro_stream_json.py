@@ -214,26 +214,29 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _read_objects(path: Path, tally: Optional[scrub.Tally] = None) -> list[Optional[dict[str, Any]]]:
+def _read_objects(path: Path, counts: Optional[list[int]] = None) -> list[Optional[dict[str, Any]]]:
     """The JSON objects of ``path`` in order; a non-blank line that is not
     a JSON object is ``None`` (skipped, to be counted). A lone surrogate (a
-    JSON ``"\\ud800"`` escape) is not storable text: it is replaced with
-    U+FFFD in every string and key here, where the module takes strings from
-    the stream, and counted in ``tally``. ``OSError`` when the file cannot
-    be read."""
-    tally = tally if tally is not None else scrub.Tally()
+    JSON ``"\\ud800"`` escape) or a NUL is not storable text: it is replaced
+    with U+FFFD in every string and key here, where the module takes strings
+    from the stream. ``counts``, when given, receives for each returned object
+    how many characters were replaced in it, so a record counts only its own.
+    ``OSError`` when the file cannot be read."""
     out: list[Optional[dict[str, Any]]] = []
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.strip()
             if not line:
                 continue
+            tally = scrub.Tally()
             try:
                 obj = json.loads(line)
             except (ValueError, RecursionError):
-                out.append(None)
-                continue
-            out.append(scrub.clean(obj, tally) if isinstance(obj, dict) else None)
+                obj = None
+            cleaned = scrub.clean(obj, tally) if isinstance(obj, dict) else None
+            out.append(cleaned)
+            if counts is not None:
+                counts.append(tally.surrogates + tally.nuls)
     return out
 
 
@@ -682,17 +685,17 @@ class KiroStreamJsonSource:
         """The record of one session. Never raises on a bad line; a file
         that cannot be read is counted and skipped."""
         builder = _Builder(ref.native_id)
-        tally = scrub.Tally()
         for path in sorted(Path(p) for p in ref.source_files):
+            counts: list[int] = []
             try:
-                objects = _read_objects(path, tally)
+                objects = _read_objects(path, counts)
             except OSError:
                 builder.unreadable += 1
                 continue
-            for sid, obj in _attributed(objects):
+            for (sid, obj), replaced in zip(_attributed(objects), counts):
                 if sid == ref.native_id:
                     builder.feed(obj)
-        builder.replaced = tally.surrogates
+                    builder.replaced += replaced
         return [builder.record(tuple(str(p) for p in sorted(Path(p) for p in ref.source_files)))]
 
     @staticmethod

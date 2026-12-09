@@ -16,12 +16,14 @@ from typing import Any
 from agentic_records.model import (
     ENTITY_AGENT_RECORD,
     ENTITY_ARTIFACT,
+    ENTITY_OBSERVATION,
     ENTITY_RUN,
     AgentSlot,
     ArtifactRef,
     Authority,
     EntityRef,
     Expectation,
+    Feedback,
     ExpectationState,
     HarnessStamp,
     Observation,
@@ -35,6 +37,7 @@ from agentic_records.testing import sample_run
 
 from session_analytics import constants as C
 from session_analytics import expectations as E
+from session_analytics import feedback as fb
 from session_analytics.api import auto_build as AB
 from session_analytics.config import ProjectIdRule, ProjectOverride
 from session_analytics.ingest import run_guard
@@ -449,6 +452,50 @@ class TestPipelineStoresRuns(DbCase):
         self.assertEqual((stats.records_skipped, stats.runs_ingested), (1, 0))
 
 
+class TestCarriedObservationsKeepTheirIdentity(DbCase):
+    """A fact that appears (a benchmark's lint going from None to a value)
+    shifts every later position; the later fact keeps its row, so feedback on it
+    still names it. load_run reads the run back equal after every store."""
+
+    def _run(self, *names: str) -> Run:
+        target = EntityRef(ENTITY_RUN, "plugin", "r1")
+        return Run("plugin", "r1", "wf", (), observations=tuple(
+            Observation(target, name, index, Authority.PIPELINE) for index, name in enumerate(names)))
+
+    def _ids(self) -> dict[str, int]:
+        return {name: int(i) for i, name in self.db.query(
+            f"SELECT id, name FROM {C.TBL_OBSERVATION} WHERE ordinal IS NOT NULL")}
+
+    def _store(self, *names: str) -> None:
+        run = self._run(*names)
+        runs_store.upsert_run(self.db, run)
+        self.assertEqual(runs_store.load_run(self.db, ("plugin", "r1")), run)
+
+    def test_a_fact_appearing_before_a_later_one_does_not_move_the_later_one(self) -> None:
+        self._store("bench.build", "bench.test")
+        before = self._ids()
+        fb.add_feedback_record(self.db, Feedback(
+            EntityRef(ENTITY_OBSERVATION, "plugin", str(before["bench.test"])), "note", "x", "human", "g"))
+        self._store("bench.build", "bench.lint", "bench.test")
+        after = self._ids()
+        self.assertEqual((after["bench.build"], after["bench.test"]), (before["bench.build"], before["bench.test"]))
+        self.assertNotIn(after["bench.lint"], before.values())
+        self.assertEqual(len(fb.list_feedback_for(self.db, EntityRef(
+            ENTITY_OBSERVATION, "plugin", str(after["bench.test"])))), 1)
+        self.assertEqual(fb.list_feedback_for(self.db, EntityRef(
+            ENTITY_OBSERVATION, "plugin", str(after["bench.lint"]))), [])
+
+    def test_ids_stay_across_three_re_stores_a_removal_and_a_reorder(self) -> None:
+        self._store("a", "b", "c")
+        first = self._ids()
+        for names in (("a", "b", "c"), ("c", "a", "b"), ("c", "b")):
+            self._store(*names)
+            kept = self._ids()
+            for name in names:
+                self.assertEqual(kept[name], first[name], name)
+        self.assertEqual(set(self._ids()), {"c", "b"})
+
+
 CANARY_RUN_ATTRIBUTE = "RUNATTRIBUTECANARY"
 CANARY_RUN_VALUE = "RUNVALUECANARY"
 CANARY_RUN_OBS_ATTRIBUTE = "RUNOBSATTRIBUTECANARY"
@@ -515,6 +562,92 @@ class TestYieldedRunsAreGuarded(DbCase):
             stats = self._ingest("runs-guard-wide")
         self.assertEqual((stats.sessions_ingested, stats.runs_ingested, stats.runs_refused), (1, 0, 1))
         self.assertEqual(self.count(C.TBL_RUN), 0)
+
+    # R2: a run carries facts about itself only
+    def _victim(self) -> EntityRef:
+        attributes = {key: "x" for key in E._RUN_ATTRIBUTES}
+        runs_store.upsert_run(self.db, Run(C.SOURCE_AUTO_BUILD, "feat:att-1", "auto-build", (),
+                                           attributes=attributes))
+        target = EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD, "feat:att-1")
+        runs_store.add_observation(self.db, Observation(
+            target, C.OBS_CHANGE_VERDICT, "merged", Authority.HUMAN,
+            attributes={C.OBS_ATTR_ATTEMPT_ID: "att-1"}))
+        self.db.commit()
+        return target
+
+    def _forging_source(self, source_id: str, *observations: Observation) -> None:
+        def load(source: Any, ref: RecordRef) -> list[Any]:
+            return [Run(source_id, "mine", "wf", (), observations=observations)]
+
+        self._source(source_id, load)
+        write_events(self.tmp, "s1", ["{}"])
+
+    def test_a_run_cannot_carry_a_verdict_about_another_sources_run(self) -> None:
+        from session_analytics.api.auto_build import _verdict_rows
+        victim = self._victim()
+        self._forging_source("runs-guard-forge", Observation(
+            victim, C.OBS_CHANGE_VERDICT, "abandoned", Authority.HUMAN,
+            attributes={C.OBS_ATTR_ATTEMPT_ID: "att-1"}))
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            stats = self._ingest("runs-guard-forge")
+        self.assertEqual((stats.runs_ingested, stats.runs_refused, stats.observations_refused), (1, 0, 1))
+        self.assertEqual(stats.as_dict()["observations_refused"], 1)
+        self.assertEqual([o.value for o in runs_store.observations_for(self.db, victim)], ["merged"])
+        self.assertEqual(_verdict_rows(self.db)["att-1"]["verdict"], "merged")
+
+    def test_a_verdict_a_run_carried_is_never_read_as_a_human_one(self) -> None:
+        from session_analytics.api.auto_build import _verdict_rows
+        victim = self._victim()
+        # Written past the pipeline, as a defect or a hand-edited store could.
+        runs_store.upsert_run(self.db, Run(
+            "plugin", "p", "wf", (), observations=(Observation(
+                victim, C.OBS_CHANGE_VERDICT, "abandoned", Authority.HUMAN,
+                attributes={C.OBS_ATTR_ATTEMPT_ID: "att-1"}),)))
+        self.db.commit()
+        self.assertEqual(_verdict_rows(self.db)["att-1"]["verdict"], "merged")
+        runs_store.upsert_run(self.db, Run(
+            "plugin", "p", "wf", (), observations=(Observation(
+                victim, C.OBS_CHANGE_VERDICT, "abandoned", Authority.PIPELINE,
+                attributes={C.OBS_ATTR_ATTEMPT_ID: "att-2"}),)))
+        runs_store.add_observation(self.db, Observation(
+            victim, C.OBS_CHANGE_VERDICT, "merged", Authority.PIPELINE,
+            attributes={C.OBS_ATTR_ATTEMPT_ID: "att-3"}))
+        self.db.commit()
+        self.assertEqual(sorted(_verdict_rows(self.db)), ["att-1"])
+
+    def test_a_run_cannot_carry_a_verifier_result_about_an_auto_build_run(self) -> None:
+        victim = self._victim()
+        self._forging_source("runs-guard-forge-verifier", Observation(
+            victim, "verifier.deterministic", True, Authority.PIPELINE, expectation_id="FR-1",
+            state=ExpectationState.MET))
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            stats = self._ingest("runs-guard-forge-verifier")
+        self.assertEqual(stats.observations_refused, 1)
+        self.assertEqual(runs_store.observations_for(self.db, victim, "verifier.deterministic"), [])
+        (listed,) = E.list_runs(self.db)
+        self.assertEqual((listed['expectations'], listed['expectations_evaluated']), ([], 0))
+
+    def test_a_run_may_carry_facts_about_itself_its_subjects_and_artifacts(self) -> None:
+        own = EntityRef(ENTITY_RUN, "runs-guard-own", "mine")
+        subject = EntityRef("subject", "runs-guard-own", "task:t1")
+        artifact = EntityRef(ENTITY_ARTIFACT, "runs-guard-own", "report.md")
+
+        def load(source: Any, ref: RecordRef) -> list[Any]:
+            return [Run("runs-guard-own", "mine", "wf", (), subjects=(Subject("task", "t1"),),
+                        artifacts=(ArtifactRef(kind="report", path="report.md"),),
+                        observations=tuple(Observation(t, "n", 1, Authority.PIPELINE)
+                                           for t in (own, subject, artifact)) + (
+                            Observation(EntityRef(ENTITY_ARTIFACT, "runs-guard-own", "other.md"), "x", 1,
+                                        Authority.PIPELINE),
+                            Observation(EntityRef("observation", "runs-guard-own", "1"), "y", 1,
+                                        Authority.PIPELINE)))]
+
+        self._source("runs-guard-own", load)
+        write_events(self.tmp, "s1", ["{}"])
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            stats = self._ingest("runs-guard-own")
+        self.assertEqual(stats.observations_refused, 2)
+        self.assertEqual(len(runs_store.load_run(self.db, ("runs-guard-own", "mine")).observations), 3)
 
     def test_a_run_of_a_dedicated_id_is_never_stored_through_ingest(self) -> None:
         run = Run(C.SOURCE_AUTO_BUILD, "k", "wf", ())

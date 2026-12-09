@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 from agentic_records import registry as _ar
 from agentic_records.compat import LegacyAdapterSource, SourceSessionAdapter
@@ -21,6 +21,9 @@ from .contracts import SessionAdapter
 
 __all__ = [
     "UnknownAdapterError",
+    "UnusableSourceError",
+    "named_source",
+    "usable_adapter",
     "get_adapter",
     "get_source",
     "list_adapter_ids",
@@ -37,9 +40,20 @@ class UnknownAdapterError(UnknownSourceError):
     pass
 
 
+_LEGACY_IDS: set[str] = set()
+
+
 def register_adapter(copilot_id: str, factory: _AdapterFactory) -> None:
     """Register a legacy session adapter as a ``RecordSource``."""
     register_source(copilot_id, lambda: LegacyAdapterSource(factory()))
+    _LEGACY_IDS.add(copilot_id)
+
+
+def is_legacy(copilot_id: str) -> bool:
+    """Whether ``copilot_id`` was registered as a legacy session adapter. Any
+    other id (a native source, or one that is not registered here) is held to
+    the rules a native record is held to."""
+    return copilot_id in _LEGACY_IDS
 
 
 def list_adapter_ids() -> list[str]:
@@ -88,6 +102,31 @@ def usable_source(copilot_id: str) -> Any:
         ) from None
 
 
+class UnusableSourceError(UnknownAdapterError):
+    """A source the caller NAMED cannot be used (an entry-point plugin whose
+    factory fails). The message names the exception class, never its text."""
+
+
+def named_source(copilot_id: str) -> Any:
+    """``usable_source`` for a source the user named: one that cannot be used
+    is an error, not a skip."""
+    source = usable_source(copilot_id)
+    if source is None:
+        raise UnusableSourceError(
+            f"source {copilot_id!r} cannot be used ({_ar.unusable_reason(copilot_id)})")
+    return source
+
+
+def usable_adapter(copilot_id: str) -> Optional[SessionAdapter]:
+    """``get_adapter`` for a caller that skips a source that cannot be used
+    (``None``): the legacy adapter of a wrapped one, else the source as a
+    ``SourceSessionAdapter``."""
+    source = usable_source(copilot_id)
+    if source is None:
+        return None
+    return source.adapter if isinstance(source, LegacyAdapterSource) else SourceSessionAdapter(source)
+
+
 def get_adapter(copilot_id: str) -> SessionAdapter:
     """The legacy adapter of a wrapped one; any other source as a
     ``SourceSessionAdapter``."""
@@ -99,4 +138,5 @@ def get_adapter(copilot_id: str) -> SessionAdapter:
 
 def _reset_for_tests() -> None:
     """Clear the registry. Test-suite use only."""
+    _LEGACY_IDS.clear()
     _ar._reset_for_tests()

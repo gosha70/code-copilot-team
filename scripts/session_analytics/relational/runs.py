@@ -127,15 +127,63 @@ def _run_id(db: Database, source_id: str, run_key: str) -> Optional[int]:
     return None if row is None else int(row[0])
 
 
+def _identities(keys: Iterable[tuple]) -> list[tuple]:
+    """Each key with its occurrence index among the equal keys before it, in
+    order: the identity of a carried observation."""
+    seen: dict[tuple, int] = {}
+    out = []
+    for key in keys:
+        out.append(key + (seen.get(key, 0),))
+        seen[key] = seen.get(key, 0) + 1
+    return out
+
+
+def _obs_key(obs: Observation) -> tuple:
+    return (obs.target.type, obs.target.source_id, obs.target.key, obs.name, obs.expectation_id)
+
+
+def _keep_carried(db: Database, run_id: int, observations: tuple) -> dict[int, int]:
+    """Prepare the stored carried observations of a run for a re-store and
+    return ``{new ordinal: row id}`` of those that are kept.
+
+    A stored row is the same observation as a new one only when its identity
+    matches: target, name, expectation id, and its occurrence index among the
+    run's observations sharing those. Rows whose identity the run no longer
+    carries are deleted; the kept rows' ordinals are moved to negative values
+    (``-ordinal - 1``, all distinct, none equal to a final ordinal) in one
+    statement, so the final ordinals assigned afterwards, row by row, never meet
+    another row's value in the unique index on ``(run_ref, ordinal)``, whatever
+    the order the dialect checks it in."""
+    rows = list(db.query(
+        f"SELECT id, target_type, target_source_id, target_key, name, expectation_id "
+        f"FROM {C.TBL_OBSERVATION} WHERE run_ref = ? AND ordinal IS NOT NULL ORDER BY ordinal",
+        (run_id,)))
+    stored = {
+        identity: int(row[0])
+        for row, identity in zip(rows, _identities(tuple(row[1:]) for row in rows))
+    }
+    wanted = _identities(_obs_key(o) for o in observations)
+    for identity, row_id in stored.items():
+        if identity not in set(wanted):
+            db.execute(f"DELETE FROM {C.TBL_OBSERVATION} WHERE id = ?", (row_id,))
+    db.execute(
+        f"UPDATE {C.TBL_OBSERVATION} SET ordinal = -ordinal - 1 "
+        "WHERE run_ref = ? AND ordinal IS NOT NULL",
+        (run_id,),
+    )
+    return {ordinal: stored[identity] for ordinal, identity in enumerate(wanted) if identity in stored}
+
+
 def upsert_run(db: Database, run: Run) -> int:
     """Store ``run`` and return its row id. Idempotent on ``(source_id,
     run_key)``: the run row is updated and its agents, subjects,
     expectations are replaced wholesale and the carried observations are
-    kept by ordinal, so the stored facts always equal what the source
+    kept by identity, so the stored facts always equal what the source
     yielded. A carried observation keeps its row id across a re-store (it is
-    updated in place when the run still carries an observation at its
-    ordinal, and deleted only when it no longer does), because feedback on
-    an observation names that id. Observations added afterwards
+    updated in place when the run still carries an observation of the same
+    identity: target, name, expectation id and occurrence among those; and
+    deleted only when it no longer does), because feedback on an
+    observation names that id; the ordinal column still gives the run's order. Observations added afterwards
     (``add_observation``) are kept. Does not commit.
 
     ``ValueError`` when the run names an agent ``seq``, a subject or an
@@ -172,17 +220,7 @@ def upsert_run(db: Database, run: Run) -> int:
         )
         for table in (C.TBL_RUN_AGENT, C.TBL_RUN_SUBJECT, C.TBL_RUN_EXPECTATION):
             db.execute(f"DELETE FROM {table} WHERE run_ref = ?", (run_id,))
-        # Carried observations are kept by ordinal (below), not deleted: a
-        # row keeps its id, which is what feedback on an observation names.
-        db.execute(
-            f"DELETE FROM {C.TBL_OBSERVATION} WHERE run_ref = ? AND ordinal >= ?",
-            (run_id, len(run.observations)),
-        )
-    carried = {
-        int(ordinal): int(row_id) for row_id, ordinal in db.query(
-            f"SELECT id, ordinal FROM {C.TBL_OBSERVATION} WHERE run_ref = ? "
-            "AND ordinal IS NOT NULL", (run_id,))
-    }
+    carried = _keep_carried(db, run_id, run.observations)
     for slot in run.agents:
         db.execute(
             f"INSERT INTO {C.TBL_RUN_AGENT} (run_ref, seq, role, record_type, "
@@ -203,10 +241,11 @@ def upsert_run(db: Database, run: Run) -> int:
              exp.authority.value),
         )
     for ordinal, obs in enumerate(run.observations):
-        if ordinal in carried:
+        row_id = carried.get(ordinal)
+        if row_id is not None:
             db.execute(
-                f"UPDATE {C.TBL_OBSERVATION} SET {_OBSERVATION_ASSIGNMENTS} WHERE id = ?",
-                _observation_params(obs) + (carried[ordinal],),
+                f"UPDATE {C.TBL_OBSERVATION} SET ordinal = ?, {_OBSERVATION_ASSIGNMENTS} WHERE id = ?",
+                (ordinal,) + _observation_params(obs) + (row_id,),
             )
             continue
         db.execute(
@@ -282,13 +321,19 @@ def observations_for(db: Database, target: EntityRef, name: Optional[str] = None
     return [_observation_of(row) for row in db.query(sql + " ORDER BY id", params)]
 
 
-def observations_named(db: Database, target_type: str, source_id: str, name: str) -> list[Observation]:
+def observations_named(
+    db: Database, target_type: str, source_id: str, name: str, *, added_only: bool = False
+) -> list[Observation]:
     """Every observation called ``name`` on a target of ``target_type``
-    from ``source_id``, whatever its key, in the order stored."""
+    from ``source_id``, whatever its key, in the order stored. With
+    ``added_only``, only those added afterwards (``add_observation``), never one
+    a run carried: a reader that takes an observation as authoritative (a
+    human verdict) asks for those."""
     return [
         _observation_of(row) for row in db.query(
             f"SELECT {_OBSERVATION_COLUMNS} FROM {C.TBL_OBSERVATION} "
-            "WHERE target_type = ? AND target_source_id = ? AND name = ? ORDER BY id",
+            "WHERE target_type = ? AND target_source_id = ? AND name = ?"
+            + (" AND ordinal IS NULL" if added_only else "") + " ORDER BY id",
             (target_type, source_id, name),
         )
     ]

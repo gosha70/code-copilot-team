@@ -277,11 +277,14 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   the strictest project setting: stored under the strictest redaction mode
   configured, and not stored at all when any project is `ingest: off`; it is
   counted as `sessions_unplaced_withheld`. A file holding several sessions is
-  gated per session, so one appended to it is ingested without `--full`. A
-  plugin source that cannot be instantiated is skipped, logged and shown by
-  `list` as unavailable; a built-in that cannot still fails. On Postgres the
-  step columns a source feeds (`exit_status`, `duration_ms`, `seq`) are
-  `BIGINT`. **Limit:** rule 8 (human-interaction metrics
+  gated per session (ingest and `archive`), so one appended to it is ingested
+  without `--full`. A plugin source that cannot be instantiated (its factory
+  raises, even `SystemExit`) is skipped and logged by every command that runs
+  every source, and shown by `list` as unavailable; one you name with
+  `--copilot` is an error naming only the exception class; a built-in that
+  cannot still fails. Integer columns a source's values can reach are `BIGINT`
+  (step, token, duration and benchmark-result columns), and the same project
+  rule holds when a stored session is read out. **Limit:** rule 8 (human-interaction metrics
   need `driver` human) is enforced for contract evaluators only; Session
   Analytics' existing judge KPIs are not gated on `driver`.
 

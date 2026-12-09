@@ -222,13 +222,20 @@ object is skipped and counted (`kiro.skipped_lines`), as is an event this
 version does not know (`kiro.unrecognized_events`).
 
 A Kiro session names its project only in a permission prompt (the workspace
-root, recorded as `kiro.project_from`); one with no prompt has none, and is
-treated as the strictest project: it is stored under the strictest redaction
-mode among the global mode and every project override, and is not stored at
-all, and is counted as `sessions_unplaced_withheld` in the ingest summary, when
-any project is configured `ingest: off`. A file holding several sessions is
-gated per session, so a session appended to it is ingested by the next
-incremental run (the sessions already in that file are re-read with it).
+root, recorded as `kiro.project_from`); one with no prompt has none, and any
+native session with no project is treated as the strictest project. It is
+stored under the strictest redaction mode among the global mode and every
+project override, unless you pass `--redact`, which replaces that mode (the
+CLI wins over a project's mode, as it does for a known project). It is not
+stored at all, and is counted as `sessions_unplaced_withheld` in the ingest
+summary, when any project is configured `ingest: off`; `--redact none` does not
+change that. The same rule applies when a stored session of that kind is read
+out: `evaluate`, `eventlog`, export and the other outbound surfaces skip it when
+any project is `ingest: off` since it was stored, and treat its current mode as
+the strictest configured one. A file holding several sessions is gated per
+session (ingest and `archive` alike), so a session appended to it is picked up
+by the next incremental run (the sessions already in that file are re-read with
+it).
 
 **This source rests on ONE recorded capture** of `kiro-cli 3.8.1`. It may
 need a second pass against other versions' event files, or against files from

@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 from dataclasses import dataclass, field
@@ -33,7 +34,7 @@ from .. import threads
 from ..activity import ensure_activity
 from ..config import AnalyticsConfig, PricingConfig, ProjectIdRule, ProjectOverride
 from ..cost import UnpricedStats
-from ..registry import get_adapter, selected_ids, usable_source
+from ..registry import get_adapter, named_source, selected_ids, usable_source
 from ..relational import runs as runs_store
 from ..relational import store
 from ..heartbeat import ingest_heartbeats
@@ -66,6 +67,8 @@ class IngestStats:
     records_refused: int = 0  # records with a step seq beyond 64 bits (not storable)
     values_dropped: int = 0  # integers beyond 64 bits dropped to unknown
     text_replaced: int = 0  # lone surrogates replaced with U+FFFD
+    nul_replaced: int = 0  # NUL characters replaced with U+FFFD
+    observations_refused: int = 0  # observations a yielded Run may not carry
     runs_refused: int = 0  # Runs a source yielded that it may not store (owner, or unstorable)
 
     def as_dict(self) -> dict:
@@ -88,7 +91,9 @@ class IngestStats:
             "records_refused": self.records_refused,
             "values_dropped": self.values_dropped,
             "text_replaced": self.text_replaced,
+            "nul_replaced": self.nul_replaced,
             "runs_refused": self.runs_refused,
+            "observations_refused": self.observations_refused,
         }
 
 
@@ -110,13 +115,7 @@ class _UnplacedPolicy:
         redaction_mode: str,
         cli_redaction_override: Optional[str],
     ) -> None:
-        mode = cli_redaction_override if cli_redaction_override is not None else redaction_mode
-        if cli_redaction_override is None:
-            for override in projects.values():
-                if override.redaction_mode is not None:
-                    mode = redaction.stricter_mode(mode, override.redaction_mode)
-        self.mode = mode
-        self.withhold = any(o.ingest == C.INGEST_OFF for o in projects.values())
+        self.mode, self.withhold = redaction.unplaced_rule(projects, redaction_mode, cli_redaction_override)
 
     def applies(self, source: object, project_path: Optional[str]) -> bool:
         return not project_path and not isinstance(source, compat.LegacyAdapterSource)
@@ -220,7 +219,9 @@ def ingest(
         store.upsert_developer(db, developer_id)
         db.commit()
         for copilot in selected:
-            source = usable_source(copilot)
+            # A source the caller named must work; one that is merely among
+            # "everything" is skipped, logged.
+            source = named_source(copilot) if copilots else usable_source(copilot)
             if source is None:
                 continue  # an unusable entry-point source: logged, the rest go on
             # Slice B1 (#187): sweep heartbeats for pi projects — BEFORE the
@@ -248,7 +249,10 @@ def ingest(
                         "pi adapter lacks resolve_root — heartbeat sweep skipped"
                     )
             c_ingested = c_skipped = 0
-            found = _discover(source, root)
+            tally = scrub.Tally()
+            found = _discover(source, root, tally)
+            stats.text_replaced += tally.surrogates
+            stats.nul_replaced += tally.nuls
             shared = incremental.shared_files(found)
             refs = selection.apply(found)
             stats.sessions_not_selected += len(found) - len(refs)
@@ -279,6 +283,7 @@ def ingest(
                         tally = scrub.Tally()
                         item = scrub.clean_record(item, tally)
                         stats.text_replaced += tally.surrogates
+                        stats.nul_replaced += tally.nuls
                         stats.values_dropped += tally.dropped
                         if item is None:
                             stats.records_refused += 1
@@ -372,7 +377,8 @@ def ingest(
                         tally = scrub.Tally()
                         run = scrub.clean(run, tally)
                         stats.text_replaced += tally.surrogates
-                        run = run_guard.only_stored_records(db, run_guard.redact_run(run, run_mode))
+                        run, dropped = run_guard.only_own_and_stored(db, run_guard.redact_run(run, run_mode))
+                        stats.observations_refused += dropped
                         runs_store.upsert_run(db, run)
                         stats.runs_ingested += 1
                     incremental.record_ingested(db, ref, shared)
@@ -408,16 +414,23 @@ def ingest(
                 "established and a project is configured ingest off",
                 count, source_id,
             )
+        if stats.observations_refused:
+            _log.warning(
+                "ingest: %d observation(s) carried by a yielded run dropped: not about the run "
+                "itself or a record in the store", stats.observations_refused,
+            )
         for source_id, count in sorted(refused_runs.items()):
             _log.warning(
                 "ingest: %d run(s) yielded by source %s skipped: not a run it may store",
                 count, source_id,
             )
-        if stats.records_refused or stats.values_dropped or stats.text_replaced:
+        if (stats.records_refused or stats.values_dropped or stats.text_replaced
+                or stats.nul_replaced):
             _log.warning(
                 "ingest: %d record(s) refused (a step seq beyond 64 bits), %d integer(s) "
-                "beyond 64 bits dropped, %d lone surrogate(s) replaced with U+FFFD",
-                stats.records_refused, stats.values_dropped, stats.text_replaced,
+                "beyond 64 bits dropped, %d lone surrogate(s) replaced with U+FFFD, %d NUL(s) "
+                "replaced",
+                stats.records_refused, stats.values_dropped, stats.text_replaced, stats.nul_replaced,
             )
         if stats.sessions_opted_out:
             _log.warning(
@@ -450,10 +463,20 @@ def _metadata_for_store(source: object, metadata: Mapping, mode: str) -> Mapping
     }
 
 
-def _discover(source, root: Optional[Path]) -> list[SessionRef]:
+def _discover(source, root: Optional[Path], tally: Optional[scrub.Tally] = None) -> list[SessionRef]:
     """The source's refs as the legacy refs selection, the incremental
-    gate and ``describe`` work on."""
-    return [compat.to_session_ref(ref) for ref in source.discover(root)]
+    gate and ``describe`` work on. A native source's native ids are made
+    storable text as its records' are (the id is written to the bookmark);
+    its file paths stay as they are, because they are what ``load`` opens, and
+    the bookmark writes their storable form."""
+    refs = [compat.to_session_ref(ref) for ref in source.discover(root)]
+    if isinstance(source, compat.LegacyAdapterSource):
+        return refs
+    tally = tally if tally is not None else scrub.Tally()
+    return [
+        dataclasses.replace(ref, native_session_id=scrub.clean_text(ref.native_session_id, tally))
+        for ref in refs
+    ]
 
 
 def _detect_lineage(db: Database, record: AgentRecord, session_pk: int, ref: SessionRef) -> None:
@@ -514,7 +537,7 @@ def discover_sessions(
             )
         }
         for copilot in selected:
-            source = usable_source(copilot)
+            source = named_source(copilot) if copilots else usable_source(copilot)
             if source is None:
                 continue
             found = _discover(source, root)

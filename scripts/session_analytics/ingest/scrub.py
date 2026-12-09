@@ -2,8 +2,9 @@
 # the store (#583, M6/M7 of the PR review).
 #
 # A string that cannot be encoded as UTF-8 (a lone surrogate, which a JSON
-# "\ud800" escape decodes to) is not storable text: every one becomes
-# U+FFFD, and the replacements are counted. An integer a source supplies
+# "\ud800" escape decodes to) or that Postgres text cannot hold (NUL) is not
+# storable text: every such character becomes U+FFFD, and the replacements are
+# counted. An integer a source supplies
 # beyond 64 bits does not fit any integer column of either dialect: where a
 # value may be absent (exit_status, duration_ms, parent_seq, a token count)
 # it is dropped and counted, and a step whose own ``seq`` is out of range
@@ -24,6 +25,7 @@ from .. import constants as C
 
 REPLACEMENT = "�"
 _SURROGATES = re.compile("[\ud800-\udfff]")
+NUL = "\x00"
 
 #: The fields of a model type that may be absent and are stored in an
 #: integer column.
@@ -38,6 +40,7 @@ class Tally:
     """What a scrub changed."""
 
     surrogates: int = 0   # lone surrogates replaced with U+FFFD
+    nuls: int = 0         # NUL characters replaced with U+FFFD (Postgres text cannot hold one)
     dropped: int = 0      # integers beyond 64 bits dropped to None
 
 
@@ -48,6 +51,9 @@ def in_int64(value: Any) -> bool:
 def clean_text(text: str, tally: Tally) -> str:
     cleaned, count = _SURROGATES.subn(REPLACEMENT, text)
     tally.surrogates += count
+    if NUL in cleaned:
+        tally.nuls += cleaned.count(NUL)
+        cleaned = cleaned.replace(NUL, REPLACEMENT)
     return cleaned
 
 

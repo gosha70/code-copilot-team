@@ -405,8 +405,10 @@ def group_turns(record: AgentRecord) -> list[TurnGroup]:
     the current assistant turn or opens an assistant turn with empty text;
     a ``tool_result`` fills its call's result (the call its ``parent_seq``
     names, else the earliest unfilled call with its ``call_id``); the first
-    result of a call wins and a later one is not paired. Every other
-    step type is not a turn and is left out."""
+    result of a call wins and a later one is not paired (a tolerance for
+    NON-CONFORMING input: a conforming source yields at most one
+    ``tool_result`` per ``tool_call``, and the conformance kit rejects a
+    second). Every other step type is not a turn and is left out."""
     groups: list[dict[str, Any]] = []
     calls: dict[int, list[Any]] = {}
     for step in record.steps:

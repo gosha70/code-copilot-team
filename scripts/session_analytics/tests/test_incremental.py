@@ -11,7 +11,8 @@ from pathlib import Path
 from session_analytics import _register
 from session_analytics import constants as C
 from session_analytics.adapters import claude_code
-from session_analytics.config import ENV_HARNESS_STAMPS
+from session_analytics import archive as arch
+from session_analytics.config import ENV_HARNESS_STAMPS, ProjectIdRule, ProjectOverride
 from session_analytics.ingest import incremental
 from session_analytics.ingest.pipeline import ingest
 from session_analytics.relational.db import Database
@@ -133,6 +134,41 @@ class TestRefsSharingAFile(RegistryResetTestCase):
         self._kiro()
         self.assertEqual(self._state_keys(), sorted(
             f"{path}{incremental.REF_KEY_SEP}{sid}" for sid in (SECOND_ID, THIRD_ID)))
+
+    def test_the_archive_walk_gates_per_session_as_ingest_does(self) -> None:
+        workspace = "/work/shared-file-project"
+
+        def session(sid: str) -> list[str]:
+            return [
+                json.dumps({"type": "runStarted", "data": {"engine": "v3"}}),
+                json.dumps({"type": "sessionUpdate", "data": {"sessionId": sid, "update": {
+                    "sessionUpdate": "session_info_update", "_meta": {"kiro": {
+                        "kind": "pending_interaction", "pendingInteraction": {
+                            "toolCallId": "c", "_meta": {"kiro": {"consent": {"workspaceRoot": workspace}}}}}}}}}),
+                json.dumps({"type": "sessionUpdate", "data": {"sessionId": sid, "update": {
+                    "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"said {sid}"}}}}),
+                json.dumps({"type": "runFinished", "data": {"sessionId": sid, "status": "success"}}),
+            ]
+
+        path = self.tmp / "events.jsonl"
+        path.write_text("\n".join(line for sid in (SECOND_ID, THIRD_ID) for line in session(sid)) + "\n",
+                        encoding="utf-8")
+        os.utime(path, (FIRST_PASS_EPOCH, FIRST_PASS_EPOCH))
+        options = {
+            "project_id_rules": (ProjectIdRule(match=workspace, id="shared"),),
+            "projects": {"shared": ProjectOverride(trace_archive=True)},
+        }
+        ingest(dsn=self.dsn, copilots=[C.SOURCE_KIRO_STREAM_JSON], root=self.tmp, **options)
+
+        def run(**kwargs: object) -> arch.ArchiveStats:
+            return arch.archive(dsn=self.dsn, copilots=[C.SOURCE_KIRO_STREAM_JSON], root=self.tmp,
+                                redaction_mode=C.REDACT_NONE, **options, **kwargs)
+
+        first = run()
+        self.assertEqual((first.sessions_scanned, first.sessions_archived, first.sessions_skipped_unchanged),
+                         (2, 2, 0))
+        again = run()
+        self.assertEqual((again.sessions_archived, again.sessions_skipped_unchanged), (0, 2))
 
     def test_pi_sessions_sharing_a_file_are_each_ingested_once(self) -> None:
         proj = _write_project(self.tmp / "proj", [_rec("w1", parent="p-1"), _rec("w2", parent="p-2")])

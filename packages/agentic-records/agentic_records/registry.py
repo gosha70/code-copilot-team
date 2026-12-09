@@ -200,7 +200,10 @@ def usable_source(source_id: str) -> Optional[Any]:
         return _checked_source(source_id)
     except UnknownComponentError:
         raise
-    except Exception as exc:  # noqa: BLE001 — a broken plugin must not stop the rest
+    except (Exception, SystemExit) as exc:  # noqa: BLE001 — a broken plugin must not stop the rest
+        # SystemExit is a plugin's way of ending the process it was loaded
+        # into: that is a failure to instantiate, like any other. Never
+        # KeyboardInterrupt.
         if source_id not in _ENTRY_POINT_IDS[KIND_SOURCE]:
             raise
         reason = type(exc).__name__
@@ -213,6 +216,12 @@ def usable_source(source_id: str) -> Optional[Any]:
         return None
 
 
+def unusable_reason(source_id: str) -> Optional[str]:
+    """The exception class ``usable_source`` recorded for ``source_id``."""
+    return next((e["error"] for e in _ENTRY_POINT_ERRORS
+                 if e["group"] == GROUP_SOURCES and e["name"] == source_id), None)
+
+
 def list_sources() -> list[dict[str, Any]]:
     """Each registered source's ``source_id``, ``contract_version`` and
     ``capabilities`` (all twelve fields), sorted by id, so a UI can say
@@ -223,8 +232,7 @@ def list_sources() -> list[dict[str, Any]]:
     for source_id in list_source_ids():
         source = usable_source(source_id)
         if source is None:
-            reason = next(e["error"] for e in _ENTRY_POINT_ERRORS
-                          if e["group"] == GROUP_SOURCES and e["name"] == source_id)
+            reason = unusable_reason(source_id)
             out.append({"source_id": source_id, KEY_AVAILABLE: False, KEY_REASON: reason})
             continue
         out.append({

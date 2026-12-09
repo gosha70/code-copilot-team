@@ -14,11 +14,13 @@ import itertools
 import json
 import re
 import sqlite3
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, Optional
 from unittest import mock
 
+from agentic_records import compat
 from agentic_records.model import (
     CONTRACT_VERSION,
     ActorType,
@@ -594,34 +596,99 @@ class TestWideIntegers(StepCase):
         self.assertEqual(self.query("SELECT COUNT(*) FROM copilot_session"), [(0,)])
 
 
+#: Every integer column of every DDL file that is NOT 64-bit, and why that is
+#: safe: each is a count, a position or a small enumeration the pipeline
+#: derives (bounded by the size of one in-memory record, or by a rubric), a
+#: configured value, or the schema version. A column a source file's value can
+#: reach is BIGINT and is not listed.
+NARROW_INTEGER_COLUMNS = {
+    "schema_version.version": "the schema version",
+    "copilot_session.turn_count": "len(turns)",
+    "copilot_session.tool_call_count": "a count of tool calls of one record",
+    "copilot_session.error_count": "a count of tool results of one record",
+    "copilot_turn.sequence_num": "the turn's position, assigned by the pipeline",
+    "copilot_turn.content_length": "len(text) of one turn",
+    "copilot_tool_call.sequence_num": "the call's position, assigned by the pipeline",
+    "copilot_tool_result.output_length": "len(text) of one result",
+    "trace_document.sequence_num": "a turn position",
+    "human_label.sequence_num": "a turn position",
+    "human_label.interaction_quality": "a judge rubric rating, 1 to 5",
+    "heuristic_label.interaction_quality": "a judge rubric rating, 1 to 5",
+    "session_analysis.transcript_chars": "len(text) of one transcript",
+    "session_kpi.labeled_turn_count": "a count of labels",
+    "session_activity.idle_cutoff_seconds": "a configured, validated threshold",
+    "session_activity.gaps_measured": "a count of gaps of one session",
+    "session_activity.gaps_unstamped": "a count of gaps of one session",
+    "session_activity.gaps_negative": "a count of gaps of one session",
+    "session_thread.member_count": "a count of members",
+    "thread_member.turn_uuid_count": "a count of turns of one session",
+    "thread_edge.shared_uuids": "a count of shared turns",
+    "thread_edge.ancestor_only": "a count of turns",
+    "thread_edge.descendant_only": "a count of turns",
+    "thread_relation_candidate.shared_uuids": "a count of shared turns",
+    "thread_relation_candidate.a_only": "a count of turns",
+    "thread_relation_candidate.b_only": "a count of turns",
+    "observation.ordinal": "the observation's position in its run",
+}
+
+
 class TestSourceFedIntegerColumnsAreBigint(unittest.TestCase):
     def _columns(self) -> list[tuple[str, str, str]]:
         found = []
-        for name in ("015_agent_record.sql", "016_run.sql", "017_evaluation.sql"):
-            for table, body in CREATE_TABLE_RE.findall((DDL_DIR / name).read_text(encoding="utf-8")):
+        for path in sorted(DDL_DIR.glob("*.sql")):
+            text = path.read_text(encoding="utf-8")
+            tables = CREATE_TABLE_RE.findall(text)
+            self.assertEqual(len(tables), len(re.findall(r"CREATE TABLE IF NOT EXISTS", text)), path.name)
+            for table, body in tables:
                 found.extend((table, column, kind.upper()) for column, kind in COLUMN_RE.findall(body))
         return found
 
     def test_the_files_are_read(self) -> None:
         columns = {(t, c) for t, c, _ in self._columns()}
         self.assertTrue({("agent_step", "exit_status"), ("agent_step", "duration_ms"),
-                         ("run_agent", "seq"), ("observation", "ordinal")} <= columns)
+                         ("run_agent", "seq"), ("observation", "ordinal"),
+                         ("copilot_turn", "tokens_input"), ("copilot_session", "duration_seconds")} <= columns)
 
-    def test_no_source_fed_integer_column_is_32_bit(self) -> None:
-        narrow = [f"{t}.{c}" for t, c, kind in self._columns()
-                  if kind in ("INTEGER", "INT") and f"{t}.{c}" not in DERIVED_INTEGER_COLUMNS]
-        self.assertEqual(narrow, [])
+    def test_no_integer_column_a_source_can_reach_is_32_bit(self) -> None:
+        narrow = {f"{t}.{c}" for t, c, kind in self._columns() if kind in ("INTEGER", "INT", "SMALLINT")}
+        self.assertEqual(sorted(narrow - set(NARROW_INTEGER_COLUMNS)), [])
+
+    def test_every_allow_listed_column_exists_and_is_still_narrow(self) -> None:
+        narrow = {f"{t}.{c}" for t, c, kind in self._columns() if kind in ("INTEGER", "INT", "SMALLINT")}
+        self.assertEqual(sorted(set(NARROW_INTEGER_COLUMNS) - narrow), [])
 
     def test_the_named_columns_are_bigint(self) -> None:
         kinds = {f"{t}.{c}": kind for t, c, kind in self._columns()}
         for column in ("agent_step.seq", "agent_step.exit_status", "agent_step.duration_ms",
-                       "agent_step.parent_seq", "run_agent.seq"):
+                       "agent_step.parent_seq", "run_agent.seq", "copilot_turn.tokens_input",
+                       "copilot_turn.tokens_output", "copilot_turn.cache_read_tokens",
+                       "copilot_turn.cache_write_tokens", "copilot_session.duration_seconds",
+                       "benchmark_result.attempt", "benchmark_result.files_changed",
+                       "benchmark_result.lines_added", "benchmark_result.lines_removed",
+                       "feedback.sequence_num", "feedback.tool_sequence_num"):
             self.assertEqual(kinds[column], "BIGINT", column)
 
     def test_the_feedback_target_columns_hold_no_integer(self) -> None:
         text = (DDL_DIR / "010_feedback.sql").read_text(encoding="utf-8")
         for column in ("target_type", "target_source_id", "target_key"):
             self.assertRegex(text, rf"{column}\s+VARCHAR")
+
+    def test_a_token_count_and_a_session_span_beyond_32_bits_are_stored(self) -> None:
+        from session_analytics.relational import store
+        raw = compat.RawSession(
+            "tok-test", "s1",
+            (compat.RawTurn(0, "assistant", "x", 1, tokens_input=3_000_000_000, cache_write_tokens=2 ** 40),),
+            (), started_at="0001-01-01T00:00:00Z", ended_at="2026-01-01T00:00:00Z")
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database.connect(f"sqlite:///{Path(tmp) / 'x.db'}")
+            try:
+                dbmod.apply_ddl(db)
+                store.upsert_session(db, raw, developer_id="local", redaction_mode=C.REDACT_NONE, commit=True)
+                self.assertEqual(db.query_one("SELECT tokens_input, cache_write_tokens FROM copilot_turn"),
+                                 (3_000_000_000, 2 ** 40))
+                self.assertEqual(db.query_one("SELECT duration_seconds FROM copilot_session")[0], 63902822400)
+            finally:
+                db.close()
 
 
 LONE_SURROGATE = "\ud800"
@@ -664,6 +731,47 @@ class TestUnstorableText(StepCase):
                 self.assertGreaterEqual(stats.text_replaced, 7)
                 for cell in self._every_cell():
                     cell.encode("utf-8")
+
+    def test_a_nul_character_is_replaced_and_counted_for_postgres_text(self) -> None:
+        nul = "\x00"
+        steps = (Step(0, StepType.MESSAGE, ActorType.AGENT, text=f"a{nul}b", attributes={"k": f"v{nul}"}),
+                 Step(1, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="x", call_id="c",
+                      input={"command": f"echo{nul}"}),
+                 Step(2, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c", output=f"o{nul}",
+                      exit_status=0, is_error=False, parent_seq=1))
+        source = self.register(steps, agent=f"ag{nul}")
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING") as logs:
+            stats = ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp,
+                           redaction_mode=C.REDACT_NONE, full=True)
+        self.assertEqual((stats.sessions_ingested, stats.nul_replaced), (1, 5))
+        self.assertEqual(stats.as_dict()["nul_replaced"], 5)
+        self.assertTrue(any("5 NUL(s) replaced" in line for line in logs.output))
+        for cell in self._every_cell():
+            self.assertNotIn(nul, cell)
+        self.assertIn("a\ufffdb", "\n".join(self._every_cell()))
+
+    def test_a_ref_with_a_lone_surrogate_in_its_id_or_path_does_not_abort_the_ingest(self) -> None:
+        class OddRefs(StepSource):
+            source_id = "odd-refs"
+
+            def discover(self, root, *, since=None):
+                real = sorted(Path(root).glob(f"*{NATIVE_SUFFIX}"))[0]
+                return [RecordRef(self.source_id, f"id{LONE_SURROGATE}", (real, Path(f"/gone/f{chr(0xdcff)}")),
+                                  real.stat().st_mtime)]
+
+            def load(self, ref):
+                return [self.record(ref.native_id, str(ref.source_files[0]))]
+
+        register_source(OddRefs.source_id, OddRefs)
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            stats = ingest(dsn=self.dsn, copilots=[OddRefs.source_id], root=self.tmp, full=True)
+        self.assertEqual(stats.sessions_ingested, 1)
+        self.assertGreaterEqual(stats.text_replaced, 1)
+        for cell in self._every_cell():
+            cell.encode("utf-8")
+        self.assertEqual(self.query("SELECT session_id FROM copilot_session"), [("id\ufffd",)])
+        again = ingest(dsn=self.dsn, copilots=[OddRefs.source_id], root=self.tmp)
+        self.assertEqual((again.sessions_ingested, again.sessions_skipped), (0, 1))
 
     def test_the_text_is_kept_with_the_replacement_character_where_content_is_kept(self) -> None:
         self._ingest(C.REDACT_NONE)

@@ -25,14 +25,15 @@ import hashlib
 import logging
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Collection, Mapping, Optional, Sequence
 
 from . import constants as C
 from .config import NoiseConfig, ProjectIdRule, ProjectOverride
 from .contracts import SessionRef
+from .ingest import incremental
 from .ingest.project_key import ProjectKeyResolver
 from .ingest.redaction import redact_text, stricter_mode
-from .registry import get_adapter, selected_ids
+from .registry import selected_ids, usable_adapter
 from .session_filter import keep_clause
 from .relational.db import Database, apply_ddl, now_iso
 from .relational import store
@@ -131,15 +132,19 @@ def _digest(text: str) -> str:
 # ── archive-walk bookkeeping (ingest_state-shaped, separate table) ──────
 
 
-def should_archive(db: Database, ref: SessionRef, *, full: bool) -> bool:
+def should_archive(
+    db: Database, ref: SessionRef, *, full: bool, shared: Collection[Path] = ()
+) -> bool:
     """mtime gate against ``trace_archive_state`` (D-bookkeeping: separate
-    from ingest_state — the two walks gate independently)."""
+    from ingest_state — the two walks gate independently). Decided per ref,
+    keyed as ingest keys it (``incremental.ref_keys``): two sessions in one
+    file are gated separately."""
     if full:
         return True
     placeholders = ",".join("?" for _ in ref.source_files)
     if not placeholders:
         return True
-    params = (ref.copilot, *[str(p) for p in ref.source_files])
+    params = (ref.copilot, *incremental.ref_keys(ref, shared))
     row = db.query_one(
         f"SELECT MIN(last_mtime) FROM {C.TBL_TRACE_ARCHIVE_STATE} "
         f"WHERE copilot = ? AND source_file IN ({placeholders})",
@@ -157,11 +162,11 @@ def should_archive(db: Database, ref: SessionRef, *, full: bool) -> bool:
     return ref.latest_mtime > float(row[0]) + C.MTIME_EPSILON
 
 
-def record_archived(db: Database, ref: SessionRef) -> None:
+def record_archived(db: Database, ref: SessionRef, shared: Collection[Path] = ()) -> None:
     """Record the walk state for ``ref``'s source files (no commit — the
     archive run owns the transaction, D-transactions)."""
     now = now_iso()
-    for path in ref.source_files:
+    for path, key in zip(ref.source_files, incremental.ref_keys(ref, shared)):
         mtime = path.stat().st_mtime if path.exists() else ref.latest_mtime
         db.execute(
             f"""
@@ -173,7 +178,7 @@ def record_archived(db: Database, ref: SessionRef) -> None:
                 last_session_id=excluded.last_session_id,
                 archived_at=excluded.archived_at
             """,
-            (ref.copilot, str(path), mtime, ref.native_session_id, now),
+            (ref.copilot, key, mtime, ref.native_session_id, now),
         )
 
 
@@ -242,11 +247,15 @@ def archive(
         apply_ddl(db)
         _purge_unauthorized(db, projects, resolver, stats)
         for copilot in selected:
-            adapter = get_adapter(copilot)
-            for ref in adapter.discover(root):
+            adapter = usable_adapter(copilot)
+            if adapter is None:
+                continue  # a plugin that cannot be used: logged, the rest go on
+            refs = adapter.discover(root)
+            shared = incremental.shared_files(refs)
+            for ref in refs:
                 stats.sessions_scanned += 1
                 try:
-                    if not should_archive(db, ref, full=full):
+                    if not should_archive(db, ref, full=full, shared=shared):
                         stats.sessions_skipped_unchanged += 1
                         continue
                     raw = adapter.load(ref)
@@ -334,7 +343,7 @@ def archive(
                         # lagging turns must never be silently dropped.
                         stats.sessions_deferred += 1
                     else:
-                        record_archived(db, ref)
+                        record_archived(db, ref, shared)
                         stats.sessions_archived += 1
                 except Exception:  # noqa: BLE001 — per-source resilience
                     stats.source_failures += 1

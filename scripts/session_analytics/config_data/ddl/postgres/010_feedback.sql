@@ -25,8 +25,8 @@
 CREATE TABLE IF NOT EXISTS feedback (
     id                {PK},
     session_ref       BIGINT REFERENCES copilot_session(id),
-    sequence_num      INTEGER,
-    tool_sequence_num INTEGER,
+    sequence_num      BIGINT,
+    tool_sequence_num BIGINT,
     name              VARCHAR(80) NOT NULL,
     value_bool        BOOLEAN,
     value_num         DOUBLE PRECISION,
