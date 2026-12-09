@@ -69,3 +69,29 @@ as a state).
 
 Profile: unattended, not landed by the driver — the branch was pushed and the
 owner's pull request #585 tracks the work. Nothing was merged.
+
+## After the external review of the pull request (2026-12-09)
+
+An external reviewer read the pull request at `0f38972` and would not merge
+it: seven defects, a list of smaller items, and the observation that two of
+the 29 requirement checks were green only on the build machine.
+
+| Commit | What |
+|---|---|
+| `a900e3f` | the FR-18 check no longer rests on a test that reads this machine's own ledgers |
+| `3bf687e` | the seven defects and eight of the smaller items, each reproduced by a failing test first |
+| `d9cbdfe` | the independent Claude review of `3bf687e` found two of its fixes wrong (feedback re-pointed by position; a forged verdict through a carried observation) and six gaps of the same kind |
+| `2b161a0` | its re-check: identity by verifier inside one requirement; the read-side rule no longer depends on the registry being loaded |
+| `62f20d1` | its final re-check: a non-scalar identity attribute aborted an ingest |
+
+DeepSeek then reviewed the whole series (`a900e3f..62f20d1`) and passed it:
+`collaboration/build-review-external-review-fixes.md`.
+
+Left as the reviewer left them, for the owner: whether `headless.efficiency`
+should count a whole working turn as an idle wait on records that stamp only
+turn boundaries (it follows plan D25 and a test pins it), and whether
+`from_dict` should reject attribute values the schema rejects (FR-3 names two
+error cases).
+
+All 29 requirement verifiers are green on `62f20d1`, here and in a copy of the
+tree that has no auto-build ledgers.
