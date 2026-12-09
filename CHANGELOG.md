@@ -272,7 +272,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   on a source that does not declare native turn identifiers, so another
   source's file is never read as a Claude Code transcript, and a tool result
   that completed with no reported outcome is stored with `is_error` NULL
-  instead of "not an error". **Limit:** rule 8 (human-interaction metrics
+  instead of "not an error". A native session whose project cannot be
+  established (a Kiro session with no permission prompt names none) is held to
+  the strictest project setting: stored under the strictest redaction mode
+  configured, and not stored at all when any project is `ingest: off`; it is
+  counted as `sessions_unplaced_withheld`. A file holding several sessions is
+  gated per session, so one appended to it is ingested without `--full`. A
+  plugin source that cannot be instantiated is skipped, logged and shown by
+  `list` as unavailable; a built-in that cannot still fails. On Postgres the
+  step columns a source feeds (`exit_status`, `duration_ms`, `seq`) are
+  `BIGINT`. **Limit:** rule 8 (human-interaction metrics
   need `driver` human) is enforced for contract evaluators only; Session
   Analytics' existing judge KPIs are not gated on `driver`.
 

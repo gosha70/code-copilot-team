@@ -94,6 +94,9 @@ OBS_VALUE_NULL = "null"
 #: The largest magnitude of an int a DOUBLE PRECISION column holds exactly;
 #: a larger int is stored in ``value_text`` with ``value_type`` ``int``.
 OBS_INT_EXACT_IN_DOUBLE_MAX = 2 ** 53
+#: The largest integer a BIGINT column (SQLite's INTEGER) holds; an integer a
+#: source supplies beyond it is not storable and never reaches the store.
+INT64_MAX = 2 ** 63 - 1
 #: Capabilities fields a redacting mode makes False on the stored record
 #: (redaction.capabilities_after, plan D24): ``code`` removes these ...
 CAPABILITIES_REMOVED_UNDER_CODE = ("tool_input", "tool_output")

@@ -101,7 +101,11 @@ raises.
 the installed distributions declare, into the process that calls it. In
 Session Analytics that is the CLI, the API server and the MCP server. Install
 only plugins you trust; a plugin that fails to load is logged and listed by
-`entry_point_errors()`, it does not stop the others.
+`entry_point_errors()`, it does not stop the others. A plugin source that loads
+but cannot be used (its factory raises, it declares no `Capabilities`, or its
+`source_id` is not its id) is skipped by `list_sources()` and `usable_source()`,
+logged by entry point and exception class, and listed as `available: false`
+with its `reason`; a built-in with the same defect still raises.
 
 ## Conformance kit
 
@@ -117,7 +121,8 @@ source yields under `root` and checks it against the contract: the protocol
 members, a compatible `contract_version`, declared capabilities (each `True`,
 `False` or `None`, and no record claiming more than its source), strictly
 increasing step numbers, a timestamp exactly when `ts_basis` is not
-`order_only`, every tool result paired with a call, scalar attributes, and a
+`order_only`, every tool result paired with a call and no call resulted twice,
+enum fields holding enum members (not their string values), scalar attributes, and a
 `to_dict` / `from_dict` round trip. A violation is an `AssertionError` that
 names the rule; the call returns a summary of what it found
 (`refs`, `agent_records`, `runs`, `steps`). `sample_records()` returns one

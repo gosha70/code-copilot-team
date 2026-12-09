@@ -23,6 +23,9 @@ _PLUGIN_MODULE = "fake_ar_plugin"
 _PLUGIN_SOURCE_ID = "fake-src"
 _BROKEN_ID = "broken-src"
 _NOT_CALLABLE_ID = "zzz-bad"
+_RAISES_ID = "raises-src"
+_NO_CAPS_ID = "no-caps-src"
+_OTHER_ID = "other-id-src"
 
 
 class _Source:
@@ -154,6 +157,16 @@ _PLUGIN_CODE = textwrap.dedent(f'''
 
         def load(self, ref):
             return []
+
+    def raising_factory():
+        raise RuntimeError("MESSAGE-THAT-MUST-NOT-BE-LOGGED")
+
+    class NoCapabilitiesSource(FakeSource):
+        source_id = "no-caps-src"
+        capabilities = None
+
+    class OtherIdSource(FakeSource):
+        source_id = "declares-another-id"
 ''')
 
 
@@ -221,6 +234,55 @@ class TestEntryPoints(RegistryCase):
         errors = {e["name"]: e for e in reg.entry_point_errors()}
         self.assertIn(_NOT_CALLABLE_ID, errors)
         self.assertTrue(errors[_NOT_CALLABLE_ID]["error"].startswith("TypeError"))
+
+    def _register_unusable(self) -> None:
+        write_dist_info(self.root, "unusable_ar_plugin", {
+            reg.GROUP_SOURCES: [
+                f"{_RAISES_ID} = {_PLUGIN_MODULE}:raising_factory",
+                f"{_NO_CAPS_ID} = {_PLUGIN_MODULE}:NoCapabilitiesSource",
+                f"{_OTHER_ID} = {_PLUGIN_MODULE}:OtherIdSource",
+            ],
+        })
+        importlib.invalidate_caches()
+        with self.assertLogs(reg.__name__, level="WARNING"):
+            reg.load_entry_points()
+
+    def test_an_unusable_entry_point_source_is_skipped_by_list_sources(self) -> None:
+        self._register_unusable()
+        with self.assertLogs(reg.__name__, level="WARNING") as logs:
+            listed = {s["source_id"]: s for s in reg.list_sources()}
+        for source_id, reason in ((_RAISES_ID, "RuntimeError"), (_NO_CAPS_ID, "TypeError"),
+                                  (_OTHER_ID, "ValueError")):
+            with self.subTest(source=source_id):
+                self.assertEqual(listed[source_id],
+                                 {"source_id": source_id, "available": False, "reason": reason})
+                errors = [e for e in reg.entry_point_errors() if e["name"] == source_id]
+                self.assertEqual([e["error"] for e in errors], [reason])
+                self.assertTrue(any(source_id in line and reason in line for line in logs.output))
+        self.assertNotIn("MESSAGE-THAT-MUST-NOT-BE-LOGGED", "\n".join(logs.output))
+        self.assertIn("capabilities", listed[_PLUGIN_SOURCE_ID])
+
+    def test_usable_source_returns_none_for_an_unusable_entry_point_source(self) -> None:
+        self._register_unusable()
+        with self.assertLogs(reg.__name__, level="WARNING"):
+            self.assertIsNone(reg.usable_source(_RAISES_ID))
+        self.assertEqual(reg.usable_source(_PLUGIN_SOURCE_ID).source_id, _PLUGIN_SOURCE_ID)
+        with self.assertRaises(reg.UnknownSourceError):
+            reg.usable_source("never-registered")
+
+    def test_a_builtin_that_is_unusable_still_raises(self) -> None:
+        def boom() -> None:
+            raise RuntimeError("built-in defect")
+        reg.register_source("builtin-raises", boom)
+        reg.register_source("builtin-bare", lambda: _Source("builtin-bare", capabilities=None))
+        reg.register_source("builtin-registered-as", lambda: _Source("declares-other"))
+        for source_id, error in (("builtin-raises", RuntimeError), ("builtin-bare", TypeError),
+                                 ("builtin-registered-as", ValueError)):
+            with self.subTest(source=source_id):
+                with self.assertRaises(error):
+                    reg.usable_source(source_id)
+        with self.assertRaises((RuntimeError, TypeError, ValueError)):
+            reg.list_sources()
 
     def test_reset_clears_entry_point_state(self) -> None:
         with self.assertLogs(reg.__name__, level="WARNING"):

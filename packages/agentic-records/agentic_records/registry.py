@@ -7,7 +7,10 @@ entry point in one of the ``ENTRY_POINT_GROUPS``, whose name is the id and
 whose loaded object is the factory. A duplicate id raises
 ``DuplicateRegistrationError``, whichever way it arrived. An entry point
 that fails to load is logged at warning, kept in ``entry_point_errors()``
-and does not stop the others.
+and does not stop the others. An entry-point source that loads but cannot be
+used (its factory raises, it declares no ``Capabilities``, or its
+``source_id`` is not its id) is likewise skipped by ``list_sources`` and
+``usable_source`` and recorded; a built-in doing the same still raises.
 """
 
 from __future__ import annotations
@@ -78,6 +81,11 @@ _UNKNOWN_ERRORS = {
 _REGISTRIES: dict[str, dict[str, Factory]] = {kind: {} for kind in _UNKNOWN_ERRORS}
 _ENTRY_POINT_IDS: dict[str, set[str]] = {kind: set() for kind in _UNKNOWN_ERRORS}
 _ENTRY_POINT_ERRORS: list[dict[str, str]] = []
+_ENTRY_POINT_VALUES: dict[str, str] = {}   # source entry-point name -> its ``module:object``
+
+#: What ``list_sources`` says of an entry-point source it cannot use.
+KEY_AVAILABLE = "available"
+KEY_REASON = "reason"
 
 
 # ── generic ────────────────────────────────────────────────────────────
@@ -171,20 +179,58 @@ def capabilities_dict(caps: Capabilities) -> dict[str, Optional[bool]]:
     return {name: getattr(caps, name) for name in _CAPABILITY_FIELDS}
 
 
+def _checked_source(source_id: str) -> Any:
+    """The source with its ``Capabilities`` checked; ``TypeError`` when it
+    declares none."""
+    source = get_source(source_id)
+    if not isinstance(getattr(source, "capabilities", None), Capabilities):
+        raise TypeError(f"source {source_id!r} declares no Capabilities")
+    return source
+
+
+def usable_source(source_id: str) -> Optional[Any]:
+    """The source, or ``None`` when it came from an entry point and cannot
+    be used: its factory raises, it declares no ``Capabilities``, or its
+    ``source_id`` is not its id. That is logged at warning (the entry point
+    and the exception class, never the message) and recorded in
+    ``entry_point_errors()``. A built-in with the same defect raises: it is
+    a defect in the repository's own code. An unknown id raises
+    ``UnknownSourceError``."""
+    try:
+        return _checked_source(source_id)
+    except UnknownComponentError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — a broken plugin must not stop the rest
+        if source_id not in _ENTRY_POINT_IDS[KIND_SOURCE]:
+            raise
+        reason = type(exc).__name__
+        value = _ENTRY_POINT_VALUES.get(source_id, "")
+        entry = {"group": GROUP_SOURCES, "name": source_id, "value": value, "error": reason}
+        if entry not in _ENTRY_POINT_ERRORS:
+            _ENTRY_POINT_ERRORS.append(entry)
+        _log.warning("entry point %s = %s in %s is unusable and skipped: %s",
+                     source_id, value, GROUP_SOURCES, reason)
+        return None
+
+
 def list_sources() -> list[dict[str, Any]]:
     """Each registered source's ``source_id``, ``contract_version`` and
     ``capabilities`` (all twelve fields), sorted by id, so a UI can say
-    what each source can and cannot show."""
+    what each source can and cannot show. An entry-point source that cannot
+    be used is listed as ``{"source_id", "available": False, "reason":
+    <exception class>}``; a built-in that cannot be used raises."""
     out: list[dict[str, Any]] = []
     for source_id in list_source_ids():
-        source = get_source(source_id)
-        caps = getattr(source, "capabilities", None)
-        if not isinstance(caps, Capabilities):
-            raise TypeError(f"source {source_id!r} declares no Capabilities")
+        source = usable_source(source_id)
+        if source is None:
+            reason = next(e["error"] for e in _ENTRY_POINT_ERRORS
+                          if e["group"] == GROUP_SOURCES and e["name"] == source_id)
+            out.append({"source_id": source_id, KEY_AVAILABLE: False, KEY_REASON: reason})
+            continue
         out.append({
             "source_id": source_id,
             "contract_version": source.contract_version,
-            "capabilities": capabilities_dict(caps),
+            "capabilities": capabilities_dict(source.capabilities),
         })
     return out
 
@@ -224,6 +270,8 @@ def load_entry_points() -> dict[str, list[str]]:
                              ep.name, ep.value, group, exc)
                 continue
             _ENTRY_POINT_IDS[kind].add(ep.name)
+            if kind == KIND_SOURCE:
+                _ENTRY_POINT_VALUES[ep.name] = ep.value
             registered[kind].append(ep.name)
     return registered
 
@@ -240,3 +288,4 @@ def _reset_for_tests() -> None:
         _REGISTRIES[kind].clear()
         _ENTRY_POINT_IDS[kind].clear()
     _ENTRY_POINT_ERRORS.clear()
+    _ENTRY_POINT_VALUES.clear()

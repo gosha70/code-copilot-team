@@ -34,8 +34,10 @@ from agentic_records.protocols import RecordRef
 from agentic_records.testing import sample_run
 
 from session_analytics import constants as C
+from session_analytics import expectations as E
 from session_analytics.api import auto_build as AB
 from session_analytics.config import ProjectIdRule, ProjectOverride
+from session_analytics.ingest import run_guard
 from session_analytics.ingest.pipeline import ingest
 from session_analytics.registry import register_source
 from session_analytics.relational import runs as runs_store
@@ -445,6 +447,175 @@ class TestPipelineStoresRuns(DbCase):
         register_source(Odd.source_id, Odd)
         stats = ingest(dsn=self.dsn, copilots=[Odd.source_id], root=self.tmp, full=True)
         self.assertEqual((stats.records_skipped, stats.runs_ingested), (1, 0))
+
+
+CANARY_RUN_ATTRIBUTE = "RUNATTRIBUTECANARY"
+CANARY_RUN_VALUE = "RUNVALUECANARY"
+CANARY_RUN_OBS_ATTRIBUTE = "RUNOBSATTRIBUTECANARY"
+CANARY_RUN_STATEMENT = "RUNSTATEMENTCANARY"
+RUN_CANARIES = (CANARY_RUN_ATTRIBUTE, CANARY_RUN_VALUE, CANARY_RUN_OBS_ATTRIBUTE,
+                CANARY_RUN_STATEMENT)
+
+
+class TestYieldedRunsAreGuarded(DbCase):
+    """A Run a source yields through `ingest()` is stored only for the source
+    that owns its id, redacted like the sessions of its ref, and naming only
+    records that are in the store. SYNTHETIC sources."""
+
+    def _all_text(self) -> str:
+        tables = [r[0] for r in self.db.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+        return "\n".join(str(v) for t in tables for row in self.db.query(f'SELECT * FROM "{t}"')
+                         for v in row if v is not None)
+
+    def _source(self, source_id: str, load: Any, discover: Any = None) -> type:
+        body: dict[str, Any] = {"source_id": source_id, "load": load}
+        if discover is not None:
+            body["discover"] = discover
+        source = type("GuardSource", (AS.StepSource,), body)
+        register_source(source_id, source)
+        return source
+
+    def _ingest(self, source_id: str, **options: Any) -> Any:
+        return ingest(dsn=self.dsn, copilots=[source_id], root=self.tmp, full=True, **options)
+
+    # (a) owner check
+    def test_a_run_of_another_source_does_not_overwrite_what_that_source_stored(self) -> None:
+        attributes = {key: "x" for key in E._RUN_ATTRIBUTES}
+        stored = Run(C.SOURCE_AUTO_BUILD, "victim-key", "auto-build", (), attributes=attributes,
+                     outcome="landed")
+        runs_store.upsert_run(self.db, stored)
+        self.db.commit()
+        write_events(self.tmp, "s1", ["{}"])
+
+        def load(source: Any, ref: RecordRef) -> list[Any]:
+            return [Run(C.SOURCE_AUTO_BUILD, "victim-key", "forged", (), outcome="forged")]
+
+        self._source("runs-guard-owner", load)
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING") as logs:
+            stats = self._ingest("runs-guard-owner")
+        self.assertEqual((stats.runs_ingested, stats.runs_refused), (0, 1))
+        self.assertEqual(stats.as_dict()["runs_refused"], 1)
+        self.assertEqual(runs_store.load_run(self.db, (C.SOURCE_AUTO_BUILD, "victim-key")), stored)
+        self.assertEqual(len(E.list_runs(self.db)), 1)
+        line = next(line for line in logs.output if "runs-guard-owner" in line)
+        self.assertNotIn("victim-key", line)
+        self.assertNotIn("forged", line)
+
+    def test_a_run_whose_agent_slot_seq_passes_64_bits_is_refused_not_fatal(self) -> None:
+        write_events(self.tmp, "s1", ["{}"])
+
+        def load(source: Any, ref: RecordRef) -> list[Any]:
+            record = source.record(ref.native_id, str(ref.source_files[0]))
+            slot = AgentSlot(EntityRef("agent_record", "runs-guard-wide", ref.native_id), None, 2 ** 70)
+            return [record, Run("runs-guard-wide", "r1", "wf", (slot,))]
+
+        self._source("runs-guard-wide", load)
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            stats = self._ingest("runs-guard-wide")
+        self.assertEqual((stats.sessions_ingested, stats.runs_ingested, stats.runs_refused), (1, 0, 1))
+        self.assertEqual(self.count(C.TBL_RUN), 0)
+
+    def test_a_run_of_a_dedicated_id_is_never_stored_through_ingest(self) -> None:
+        run = Run(C.SOURCE_AUTO_BUILD, "k", "wf", ())
+        self.assertFalse(run_guard.owns(C.SOURCE_AUTO_BUILD, run))
+        self.assertFalse(run_guard.owns("someone-else", run))
+        self.assertTrue(run_guard.owns("plugin", Run("plugin", "k", "wf", ())))
+
+    # (b) redaction
+    def _canary_run(self, source_id: str, record_ids: tuple[str, ...]) -> Run:
+        target = EntityRef(ENTITY_RUN, source_id, "r1")
+        return Run(
+            source_id, "r1", "wf",
+            tuple(AgentSlot(EntityRef("agent_record", source_id, rid), None, n)
+                  for n, rid in enumerate(record_ids)),
+            attributes={"note": CANARY_RUN_ATTRIBUTE},
+            expectations=(Expectation("AC-1", "ticket", statement=CANARY_RUN_STATEMENT),),
+            observations=(Observation(target, "verifier.x", CANARY_RUN_VALUE, Authority.PIPELINE,
+                                      attributes={"detail": CANARY_RUN_OBS_ATTRIBUTE}),),
+        )
+
+    def _register_canary_source(self, source_id: str, with_record: bool) -> None:
+        def load(source: Any, ref: RecordRef) -> list[Any]:
+            record = source.record(ref.native_id, str(ref.source_files[0]))
+            run = self._canary_run(source_id, (ref.native_id,) if with_record else ())
+            return [record, run] if with_record else [run]
+
+        self._source(source_id, load)
+        write_events(self.tmp, "s1", ["{}"])
+
+    def test_a_runs_text_is_redacted_under_the_mode_of_its_sessions(self) -> None:
+        for mode, kept in ((C.REDACT_NONE, True), (C.REDACT_METADATA_ONLY, False)):
+            with self.subTest(mode=mode):
+                source_id = f"runs-guard-redact-{mode}"
+                self._register_canary_source(source_id, with_record=True)
+                stats = self._ingest(source_id, redaction_mode=mode)
+                self.assertEqual(stats.runs_ingested, 1)
+                (run_id,) = self.db.query_one(
+                    f"SELECT id FROM {C.TBL_RUN} WHERE source_id = ?", (source_id,))
+                run_text = "\n".join(
+                    str(v) for sql in (f"SELECT * FROM {C.TBL_RUN} WHERE id = ?",
+                                       f"SELECT * FROM {C.TBL_RUN_EXPECTATION} WHERE run_ref = ?",
+                                       f"SELECT * FROM {C.TBL_OBSERVATION} WHERE run_ref = ?")
+                    for row in self.db.query(sql, (run_id,)) for v in row if v is not None)
+                for canary in RUN_CANARIES:
+                    self.assertEqual(canary in run_text, kept, f"{mode}: {canary}")
+
+    def test_a_run_alone_in_its_ref_uses_the_strictest_mode_that_could_apply(self) -> None:
+        self._register_canary_source("runs-guard-alone", with_record=False)
+        self._ingest("runs-guard-alone", redaction_mode=C.REDACT_NONE,
+                     projects={"another": ProjectOverride(redaction_mode=C.REDACT_METADATA_ONLY)})
+        for canary in RUN_CANARIES:
+            self.assertNotIn(canary, self._all_text(), canary)
+
+    def test_a_run_alone_in_its_ref_with_no_overrides_keeps_the_global_mode(self) -> None:
+        self._register_canary_source("runs-guard-alone-plain", with_record=False)
+        self._ingest("runs-guard-alone-plain", redaction_mode=C.REDACT_NONE)
+        for canary in RUN_CANARIES:
+            self.assertIn(canary, self._all_text(), canary)
+
+    # (c) cross-ref opt-out
+    def test_a_run_never_names_a_session_of_an_opted_out_project_of_another_ref(self) -> None:
+        optout, fine = self.tmp / "a-optout", self.tmp / "b-ok"
+        for directory, name in ((optout, "hidden"), (fine, "shown")):
+            directory.mkdir()
+            write_events(directory, name, ["{}"])
+        source_id = "runs-guard-xref"
+
+        def discover(source: Any, root: Any, *, since: Any = None) -> list[RecordRef]:
+            return [RecordRef(source_id, path.stem, (path,), path.stat().st_mtime)
+                    for path in sorted(Path(root).glob("*/*.events"))]
+
+        def load(source: Any, ref: RecordRef) -> list[Any]:
+            record = source.record(ref.native_id, str(ref.source_files[0]))
+            if ref.native_id == "hidden":
+                return [record]
+            run_target = EntityRef(ENTITY_RUN, source_id, "r1")
+            return [record, Run(
+                source_id, "r1", "wf",
+                (AgentSlot(EntityRef("agent_record", source_id, "hidden"), "a", 0),
+                 AgentSlot(EntityRef("agent_record", source_id, "shown"), "b", 1)),
+                observations=(
+                    Observation(EntityRef("agent_record", source_id, "hidden"), "n.record", 1,
+                                Authority.PIPELINE),
+                    Observation(EntityRef("step", source_id, "hidden#0"), "n.step", 1,
+                                Authority.PIPELINE),
+                    Observation(EntityRef("step", source_id, "shown#0"), "n.shown-step", 1,
+                                Authority.PIPELINE),
+                    Observation(run_target, "n.run", 1, Authority.PIPELINE),
+                ))]
+
+        self._source(source_id, load, discover)
+        stats = self._ingest(
+            source_id,
+            project_id_rules=(ProjectIdRule(match="a-optout", id=OPTED_OUT_ID),),
+            projects={OPTED_OUT_ID: ProjectOverride(ingest=C.INGEST_OFF)})
+        self.assertEqual((stats.sessions_opted_out, stats.sessions_ingested, stats.runs_ingested),
+                         (1, 1, 1))
+        run = runs_store.load_run(self.db, (source_id, "r1"))
+        self.assertEqual([(s.record.key, s.role, s.seq) for s in run.agents], [("shown", "b", 1)])
+        self.assertEqual([o.name for o in run.observations], ["n.shown-step", "n.run"])
+        self.assertNotIn("hidden", self._all_text())
 
 
 class TestVerdictObservation(ABT._Ledgers):

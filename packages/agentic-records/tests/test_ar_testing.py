@@ -141,6 +141,65 @@ class TestConformanceKit(unittest.TestCase):
             with self.subTest(case=name):
                 self._assert_violates(self._source([_with_steps(*steps)]), kit.RULE_TOOL_RESULT_PAIRED)
 
+    def test_a_string_where_an_enum_member_is_required_is_refused_by_name(self) -> None:
+        sample = kit.sample_agent_record()
+        cases = {
+            "step type": _with_steps(Step(0, "tool_result", ActorType.AGENT)),
+            "step actor": _with_steps(Step(0, StepType.MESSAGE, "agent")),
+            "step ts_basis": _with_steps(Step(0, StepType.MESSAGE, ActorType.AGENT, ts_basis="order_only")),
+            "record kind": dataclasses.replace(sample, kind="headless"),
+            "record driver": dataclasses.replace(sample, driver="automation"),
+        }
+        for name, record in cases.items():
+            with self.subTest(case=name):
+                self._assert_violates(self._source([record]), kit.RULE_ENUM_MEMBER)
+
+    def test_a_string_authority_or_state_on_a_run_is_refused(self) -> None:
+        run = kit.sample_run()
+        observations = (dataclasses.replace(run.observations[0], authority="pipeline"),) + run.observations[1:]
+        states = (dataclasses.replace(run.observations[0], state="met"),) + run.observations[1:]
+        expectations = (dataclasses.replace(run.expectations[0], authority="human"),) + run.expectations[1:]
+        for name, changed in {"observation authority": dataclasses.replace(run, observations=observations),
+                              "observation state": dataclasses.replace(run, observations=states),
+                              "expectation authority": dataclasses.replace(run, expectations=expectations)}.items():
+            with self.subTest(case=name):
+                self._assert_violates(self._source([changed]), kit.RULE_ENUM_MEMBER)
+
+    def test_a_none_state_is_still_allowed(self) -> None:
+        run = kit.sample_run()
+        none_state = dataclasses.replace(run.observations[1], state=None)
+        kit.assert_source_conforms(
+            self._source([kit.sample_agent_record(), dataclasses.replace(
+                run, observations=(run.observations[0], none_state))]), self.root)
+
+    def test_a_second_result_for_one_call_is_refused(self) -> None:
+        cases = {
+            "by parent_seq": (
+                Step(0, StepType.TOOL_CALL, ActorType.AGENT, call_id="c"),
+                Step(1, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c", parent_seq=0),
+                Step(2, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c", parent_seq=0)),
+            "by call_id": (
+                Step(0, StepType.TOOL_CALL, ActorType.AGENT, call_id="c"),
+                Step(1, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c"),
+                Step(2, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c")),
+            "one by each": (
+                Step(0, StepType.TOOL_CALL, ActorType.AGENT, call_id="c"),
+                Step(1, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c", parent_seq=0),
+                Step(2, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c")),
+        }
+        for name, steps in cases.items():
+            with self.subTest(case=name):
+                self._assert_violates(self._source([_with_steps(*steps)]), kit.RULE_TOOL_RESULT_UNIQUE)
+
+    def test_two_calls_with_one_result_each_still_conform(self) -> None:
+        record = _with_steps(
+            Step(0, StepType.TOOL_CALL, ActorType.AGENT, call_id="a"),
+            Step(1, StepType.TOOL_CALL, ActorType.AGENT, call_id="b"),
+            Step(2, StepType.TOOL_RESULT, ActorType.AGENT, call_id="b"),
+            Step(3, StepType.TOOL_RESULT, ActorType.AGENT, call_id="a"),
+        )
+        kit.assert_source_conforms(self._source([record]), self.root)
+
     def test_record_capability_true_where_source_declares_false(self) -> None:
         record = kit.sample_agent_record()
         self.assertIs(record.capabilities.thinking, False)

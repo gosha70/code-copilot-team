@@ -33,12 +33,12 @@ from .. import threads
 from ..activity import ensure_activity
 from ..config import AnalyticsConfig, PricingConfig, ProjectIdRule, ProjectOverride
 from ..cost import UnpricedStats
-from ..registry import get_adapter, get_source, selected_ids
+from ..registry import get_adapter, selected_ids, usable_source
 from ..relational import runs as runs_store
 from ..relational import store
 from ..heartbeat import ingest_heartbeats
 from ..relational.db import Database, apply_ddl
-from . import incremental, redaction
+from . import incremental, redaction, run_guard, scrub
 from ..contracts import SessionRef
 from .project_key import ProjectKeyResolver
 from .selection import DISCOVER_LIST_CAP, IngestSelection, describe
@@ -61,6 +61,12 @@ class IngestStats:
     sessions_not_selected: int = 0  # discovered but outside the selection
     runs_ingested: int = 0  # Runs stored in the run tables (#583)
     records_skipped: int = 0  # yielded items of an unknown type (#583)
+    sessions_unplaced_withheld: int = 0  # native records with no project, withheld (see _UnplacedPolicy)
+    per_unplaced_source: dict = field(default_factory=dict)  # source id -> count withheld
+    records_refused: int = 0  # records with a step seq beyond 64 bits (not storable)
+    values_dropped: int = 0  # integers beyond 64 bits dropped to unknown
+    text_replaced: int = 0  # lone surrogates replaced with U+FFFD
+    runs_refused: int = 0  # Runs a source yielded that it may not store (owner, or unstorable)
 
     def as_dict(self) -> dict:
         return {
@@ -77,7 +83,43 @@ class IngestStats:
             "sessions_not_selected": self.sessions_not_selected,
             "runs_ingested": self.runs_ingested,
             "records_skipped": self.records_skipped,
+            "sessions_unplaced_withheld": self.sessions_unplaced_withheld,
+            "per_unplaced_source": self.per_unplaced_source,
+            "records_refused": self.records_refused,
+            "values_dropped": self.values_dropped,
+            "text_replaced": self.text_replaced,
+            "runs_refused": self.runs_refused,
         }
+
+
+class _UnplacedPolicy:
+    """How a NATIVE record with no project is treated: never more leniently
+    than the strictest project (FAIL CLOSED).
+
+    A record whose project cannot be established cannot be told apart from
+    one of any configured project, so its redaction mode is the strictest of
+    the global mode and every project override's (an explicit CLI mode, which
+    wins over a project's for a known project too, replaces that fold), and
+    it is not stored at all when any project is configured ``ingest: off``.
+    The legacy adapters are not held to this: their sessions with no project
+    keep the global mode, as they always had."""
+
+    def __init__(
+        self,
+        projects: Mapping[str, ProjectOverride],
+        redaction_mode: str,
+        cli_redaction_override: Optional[str],
+    ) -> None:
+        mode = cli_redaction_override if cli_redaction_override is not None else redaction_mode
+        if cli_redaction_override is None:
+            for override in projects.values():
+                if override.redaction_mode is not None:
+                    mode = redaction.stricter_mode(mode, override.redaction_mode)
+        self.mode = mode
+        self.withhold = any(o.ingest == C.INGEST_OFF for o in projects.values())
+
+    def applies(self, source: object, project_path: Optional[str]) -> bool:
+        return not project_path and not isinstance(source, compat.LegacyAdapterSource)
 
 
 def configured_options(cfg: AnalyticsConfig, *, developer_id: Optional[str] = None) -> dict:
@@ -155,8 +197,10 @@ def ingest(
     selected = selected_ids(copilots)
     selection = selection or IngestSelection()
     stats = IngestStats()
-    unpriced = UnpricedStats()
+    unpriced_models = UnpricedStats()
     projects = projects or {}
+    unplaced_policy = _UnplacedPolicy(projects, redaction_mode, cli_redaction_override)
+    refused_runs: dict[str, int] = {}
     resolver = ProjectKeyResolver(project_id_rules or ())
     skipped_types: set[str] = set()
 
@@ -176,7 +220,9 @@ def ingest(
         store.upsert_developer(db, developer_id)
         db.commit()
         for copilot in selected:
-            source = get_source(copilot)
+            source = usable_source(copilot)
+            if source is None:
+                continue  # an unusable entry-point source: logged, the rest go on
             # Slice B1 (#187): sweep heartbeats for pi projects — BEFORE the
             # session loop, so an in-flight project with no ingestable
             # session (the defining B1 case) still lands in local_heartbeat.
@@ -203,14 +249,17 @@ def ingest(
                     )
             c_ingested = c_skipped = 0
             found = _discover(source, root)
+            shared = incremental.shared_files(found)
             refs = selection.apply(found)
             stats.sessions_not_selected += len(found) - len(refs)
+            native = not isinstance(source, compat.LegacyAdapterSource)
             for ref in refs:
-                if not incremental.should_ingest(db, ref, full=full):
+                if not incremental.should_ingest(db, ref, full=full, shared=shared):
                     c_skipped += 1
                     stats.sessions_skipped += 1
                     continue
                 stored: list[tuple[AgentRecord, int]] = []
+                stored_modes: list[str] = []
                 opted_out = False
                 ref_runs: list[Run] = []
                 for item in source.load(compat.to_record_ref(ref)):
@@ -224,6 +273,16 @@ def ingest(
                         stats.records_skipped += 1
                         skipped_types.add(type(item).__name__)
                         continue
+                    if native:
+                        # What cannot be stored is replaced or refused before
+                        # anything else sees the record.
+                        tally = scrub.Tally()
+                        item = scrub.clean_record(item, tally)
+                        stats.text_replaced += tally.surrogates
+                        stats.values_dropped += tally.dropped
+                        if item is None:
+                            stats.records_refused += 1
+                            continue
                     raw = compat.to_raw_session(item)
 
                     # The project's entries under both of its keys, the
@@ -248,15 +307,26 @@ def ingest(
                         )
                         continue
 
-                    session_redaction = (
-                        cli_redaction_override
-                        if cli_redaction_override is not None
-                        else (
-                            override.redaction_mode
-                            if (override is not None and override.redaction_mode is not None)
-                            else redaction_mode
+                    unplaced = unplaced_policy.applies(source, raw.project_path)
+                    if unplaced and unplaced_policy.withhold:
+                        # No project can be established and a project is
+                        # opted out: this record may be that project's.
+                        opted_out = True
+                        stats.sessions_unplaced_withheld += 1
+                        stats.per_unplaced_source[copilot] = (
+                            stats.per_unplaced_source.get(copilot, 0) + 1
                         )
-                    )
+                        continue
+
+                    if cli_redaction_override is not None:
+                        session_redaction = cli_redaction_override
+                    elif unplaced:
+                        session_redaction = unplaced_policy.mode
+                    elif override is not None and override.redaction_mode is not None:
+                        session_redaction = override.redaction_mode
+                    else:
+                        session_redaction = redaction_mode
+                    stored_modes.append(session_redaction)
 
                     session_pk = store.upsert_session(
                         db,
@@ -264,7 +334,7 @@ def ingest(
                         developer_id=developer_id,
                         redaction_mode=session_redaction,
                         pricing=pricing,
-                        unpriced=unpriced,
+                        unpriced=unpriced_models,
                         commit=False,
                     )
                     # FU-1: persist RawSession.metadata (adapter-neutral) —
@@ -286,10 +356,26 @@ def ingest(
                 if not opted_out:
                     # Committed with the ref, with the sessions it names. A
                     # ref that yields only Runs has no project to opt out by.
+                    # Its runs' text is redacted under the strictest mode its
+                    # sessions were stored under, else the unplaced mode.
+                    run_mode = unplaced_policy.mode
+                    if stored_modes:
+                        run_mode = stored_modes[0]
+                        for mode in stored_modes[1:]:
+                            run_mode = redaction.stricter_mode(run_mode, mode)
                     for run in ref_runs:
+                        if not run_guard.owns(copilot, run) or not run_guard.storable(run):
+                            stats.runs_refused += 1
+                            refused_runs.setdefault(copilot, 0)
+                            refused_runs[copilot] += 1
+                            continue
+                        tally = scrub.Tally()
+                        run = scrub.clean(run, tally)
+                        stats.text_replaced += tally.surrogates
+                        run = run_guard.only_stored_records(db, run_guard.redact_run(run, run_mode))
                         runs_store.upsert_run(db, run)
                         stats.runs_ingested += 1
-                    incremental.record_ingested(db, ref)
+                    incremental.record_ingested(db, ref, shared)
                 db.commit()
                 for record, session_pk in stored:
                     _detect_lineage(db, record, session_pk, ref)
@@ -307,14 +393,31 @@ def ingest(
                 "skipped (not stored): %s",
                 stats.records_skipped, sorted(skipped_types),
             )
-        stats.unpriced_models = dict(unpriced.counts)
-        if unpriced.counts:
+        stats.unpriced_models = dict(unpriced_models.counts)
+        if unpriced_models.counts:
             _log.warning(
                 "ingest: %d turn(s) across %d unpriced model(s) — cost_usd left "
                 "NULL for: %s",
-                unpriced.total_turns,
-                len(unpriced.counts),
-                sorted(unpriced.counts),
+                unpriced_models.total_turns,
+                len(unpriced_models.counts),
+                sorted(unpriced_models.counts),
+            )
+        for source_id, count in sorted(stats.per_unplaced_source.items()):
+            _log.warning(
+                "ingest: %d record(s) of source %s withheld: no project could be "
+                "established and a project is configured ingest off",
+                count, source_id,
+            )
+        for source_id, count in sorted(refused_runs.items()):
+            _log.warning(
+                "ingest: %d run(s) yielded by source %s skipped: not a run it may store",
+                count, source_id,
+            )
+        if stats.records_refused or stats.values_dropped or stats.text_replaced:
+            _log.warning(
+                "ingest: %d record(s) refused (a step seq beyond 64 bits), %d integer(s) "
+                "beyond 64 bits dropped, %d lone surrogate(s) replaced with U+FFFD",
+                stats.records_refused, stats.values_dropped, stats.text_replaced,
             )
         if stats.sessions_opted_out:
             _log.warning(
@@ -411,10 +514,14 @@ def discover_sessions(
             )
         }
         for copilot in selected:
-            source = get_source(copilot)
-            for ref in selection.apply(_discover(source, root)):
+            source = usable_source(copilot)
+            if source is None:
+                continue
+            found = _discover(source, root)
+            shared = incremental.shared_files(found)
+            for ref in selection.apply(found):
                 row = describe(ref)
-                row["loaded"] = not incremental.should_ingest(db, ref, full=False)
+                row["loaded"] = not incremental.should_ingest(db, ref, full=False, shared=shared)
                 row["store_id"] = (
                     store_ids.get((copilot, str(row["session_id"])))
                     if row["loaded"] else None

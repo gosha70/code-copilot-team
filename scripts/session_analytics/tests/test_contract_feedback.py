@@ -143,6 +143,51 @@ class TestEntityFeedback(_Store):
             fb.add_feedback_record(self.db, self.feedback(EntityRef(ENTITY_SUBJECT, "x", " ")))
         self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_FEEDBACK}")[0], 0)
 
+    MALFORMED = (
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, "no-separator"),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, f"{NATIVE}#x"),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, f"{NATIVE}#\u00b2"),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, f"{NATIVE}#{2 ** 70}"),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, f"{NATIVE}#"),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, "#3"),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, ""),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, None),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, 5),
+        (ENTITY_STEP, "x" * 500, f"{NATIVE}#1"),
+        (ENTITY_STEP, None, f"{NATIVE}#1"),
+        (ENTITY_STEP, " ", f"{NATIVE}#1"),
+        (ENTITY_STEP, C.COPILOT_CLAUDE_CODE, "k" * 500),
+        (ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, "\u00b2"),
+        (ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(2 ** 70)),
+        (ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, ""),
+        (ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, None),
+        (ENTITY_OBSERVATION, "x" * 500, "1"),
+        (ENTITY_RUN, "x" * 500, RUN_KEY),
+        (ENTITY_RUN, C.SOURCE_AUTO_BUILD, ""),
+    )
+
+    def test_a_malformed_target_is_an_invalid_feedback_error_never_a_raw_error(self) -> None:
+        for kind, source_id, key in self.MALFORMED:
+            target = EntityRef(kind, source_id, key)
+            with self.subTest(target=target):
+                with self.assertRaises(fb.InvalidFeedbackError):
+                    fb.add_feedback_record(self.db, self.feedback(target))
+                with self.assertRaises(fb.InvalidFeedbackError):
+                    fb.list_feedback_for(self.db, target)
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_FEEDBACK}")[0], 0)
+
+    def test_a_well_formed_target_that_matches_nothing_is_an_unknown_target_error(self) -> None:
+        for target in (
+            EntityRef(ENTITY_STEP, C.COPILOT_CLAUDE_CODE, "ghost#0"),
+            EntityRef(ENTITY_STEP, C.COPILOT_CLAUDE_CODE, f"{NATIVE}#{2 ** 62}"),
+            EntityRef(ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(2 ** 62)),
+            EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD, "ghost:1"),
+        ):
+            with self.subTest(target=target):
+                with self.assertRaises(fb.UnknownTargetError):
+                    fb.add_feedback_record(self.db, self.feedback(target))
+                self.assertEqual(fb.list_feedback_for(self.db, target), [])
+
     def test_supersession_on_the_same_target_works_and_keeps_history(self) -> None:
         first = fb.add_feedback_record(self.db, self.feedback(self.run, "rating", 2))
         second = fb.add_feedback_record(

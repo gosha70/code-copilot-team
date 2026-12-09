@@ -295,7 +295,7 @@ _PLUGIN_CODE = textwrap.dedent(f'''
 ''')
 
 
-class TestOutOfTreeSource(TempCase):
+class PluginSiteCase(TempCase):
     def setUp(self) -> None:
         super().setUp()
         self.site = self.tmp / "site"
@@ -317,6 +317,8 @@ class TestOutOfTreeSource(TempCase):
         importlib.invalidate_caches()
         _register.unregister_all_for_tests()
 
+
+class TestOutOfTreeSource(PluginSiteCase):
     def test_it_registers_lists_and_ingests(self) -> None:
         _register.unregister_all_for_tests()
         _register.register_all()
@@ -363,6 +365,83 @@ class TestOutOfTreeSource(TempCase):
         self.assertEqual(messages[0], messages[1])
         self.assertIn(f"{_PLUGIN_MODULE}:PluginSource", messages[0])
         self.assertIn("distribution clash_sa_plugin", messages[0])
+
+
+_UNUSABLE_CODE = textwrap.dedent('''
+    from session_analytics.tests.test_contract_sources import NativeSource
+
+    def raising_factory():
+        raise RuntimeError("MESSAGE-THAT-MUST-NOT-BE-LOGGED")
+
+    class NoCapabilitiesSource(NativeSource):
+        source_id = "no-caps-sa"
+        capabilities = None
+
+    class OtherIdSource(NativeSource):
+        source_id = "declares-another-sa"
+''')
+_UNUSABLE = {"raises-sa": "RuntimeError", "no-caps-sa": "TypeError", "other-id-sa": "ValueError"}
+
+
+class TestUnusableEntryPointSources(PluginSiteCase):
+    """An entry-point source that loads but cannot be used must not break
+    `list` or `ingest`; a built-in with the same defect still raises."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.site / "unusable_sa_plugin.py").write_text(_UNUSABLE_CODE, encoding="utf-8")
+        write_dist_info(self.site, "unusable_sa_plugin", {
+            ar.GROUP_SOURCES: [
+                "raises-sa = unusable_sa_plugin:raising_factory",
+                "no-caps-sa = unusable_sa_plugin:NoCapabilitiesSource",
+                "other-id-sa = unusable_sa_plugin:OtherIdSource",
+            ],
+        })
+        importlib.invalidate_caches()
+        self.addCleanup(sys.modules.pop, "unusable_sa_plugin", None)
+        _register.unregister_all_for_tests()
+        _register.register_all()
+
+    def test_list_shows_the_others_and_the_unusable_ones_with_their_reason(self) -> None:
+        buf = io.StringIO()
+        with self.assertLogs(ar.__name__, level="WARNING") as logs, \
+                redirect_stdout(buf), redirect_stderr(io.StringIO()):
+            code = main(["list"])
+        self.assertEqual(code, C.EXIT_OK)
+        by_id = {s["source_id"]: s for s in json.loads(buf.getvalue())["sources"]}
+        self.assertTrue({*_BUILTIN_CLASSES, _PLUGIN_SOURCE_ID} <= set(by_id))
+        self.assertIn("capabilities", by_id[_PLUGIN_SOURCE_ID])
+        for source_id, reason in _UNUSABLE.items():
+            self.assertEqual(by_id[source_id], {"source_id": source_id, "available": False,
+                                                "reason": reason})
+            self.assertEqual([e["error"] for e in ar.entry_point_errors() if e["name"] == source_id],
+                             [reason])
+        self.assertNotIn("MESSAGE-THAT-MUST-NOT-BE-LOGGED", "\n".join(logs.output))
+
+    def test_ingest_of_everything_skips_them_and_ingests_the_rest(self) -> None:
+        with self.assertLogs(ar.__name__, level="WARNING"):
+            stats = ingest(dsn=self.dsn, copilots=[*_UNUSABLE, _PLUGIN_SOURCE_ID], root=self.data)
+        self.assertEqual(stats.sessions_ingested, 1)
+        self.assertEqual(session_rows(self.dsn), [(_PLUGIN_SOURCE_ID, "run-1", 2)])
+        self.assertEqual(sorted(stats.per_copilot), [_PLUGIN_SOURCE_ID])
+
+    def test_ingest_with_no_selection_skips_them(self) -> None:
+        empty = self.tmp / "empty-root"
+        empty.mkdir()
+        with self.assertLogs(ar.__name__, level="WARNING"):
+            stats = ingest(dsn=self.dsn, root=self.data)
+        self.assertIn(_PLUGIN_SOURCE_ID, stats.per_copilot)
+        for source_id in _UNUSABLE:
+            self.assertNotIn(source_id, stats.per_copilot)
+
+    def test_a_builtin_with_the_same_defects_still_fails_loudly(self) -> None:
+        def boom() -> None:
+            raise RuntimeError("built-in defect")
+        register_source("builtin-boom", boom)
+        with self.assertRaises(RuntimeError):
+            ar.list_sources()
+        with self.assertRaises(RuntimeError):
+            ingest(dsn=self.dsn, copilots=["builtin-boom"], root=self.data)
 
 
 if __name__ == "__main__":

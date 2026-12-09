@@ -44,7 +44,7 @@ from . import constants as C
 from .ingest.redaction import OutboundPolicy, capabilities_after
 from .judge.evaluations import judge_evaluations
 from .relational.db import Database, apply_ddl, now_iso
-from .relational.evaluations import stored_payload, upsert_evaluation
+from .relational.evaluations import require_text, stored_payload, upsert_evaluation
 from .relational.records import iter_session_refs, load_agent_record
 from .relational.runs import load_run
 
@@ -132,7 +132,8 @@ def _evaluate_pair(evaluator_id: str, target: Union[AgentRecord, Run], ctx: Mapp
             raise ValueError("the evaluator returned something other than its evaluation of the target")
         if result.kind not in EVALUATION_KINDS or result.status not in EVALUATION_STATUSES:
             raise ValueError("the evaluation's kind or status is not in the contract's sets")
-        stored_payload(result)          # what the store will write must be writable, as it writes it
+        require_text(result)            # what the store will write must be writable, as it writes it
+        stored_payload(result)
         return result
     except Exception as exc:  # noqa: BLE001 — one evaluator must not stop the pass
         _log.warning("evaluator %s failed on %s: %s", evaluator_id, type(target).__name__, type(exc).__name__)

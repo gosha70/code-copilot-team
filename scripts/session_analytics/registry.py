@@ -27,6 +27,7 @@ __all__ = [
     "register_adapter",
     "register_source",
     "selected_ids",
+    "usable_source",
 ]
 
 _AdapterFactory = Callable[[], SessionAdapter]
@@ -68,6 +69,18 @@ def selected_ids(copilots: Any) -> list[str]:
 def get_source(copilot_id: str) -> Any:
     try:
         return _ar.get_source(copilot_id)
+    except UnknownSourceError:
+        known = ", ".join(_ar.list_source_ids()) or "(none)"
+        raise UnknownAdapterError(
+            f"unknown copilot adapter: {copilot_id!r}; registered: {known}"
+        ) from None
+
+
+def usable_source(copilot_id: str) -> Any:
+    """``get_source``, except that an entry-point source that cannot be
+    used is logged, recorded and returned as ``None`` (a built-in raises)."""
+    try:
+        return _ar.usable_source(copilot_id)
     except UnknownSourceError:
         known = ", ".join(_ar.list_source_ids()) or "(none)"
         raise UnknownAdapterError(

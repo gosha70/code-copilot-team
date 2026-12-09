@@ -497,16 +497,23 @@ class TestStatementCountersCountEntries(LedgerCase):
 
 class TestAnUnreadableLedgerDirectory(LedgerCase):
     def test_it_is_skipped_with_todays_reason_and_the_rest_is_stored(self) -> None:
-        import os
+        import errno
+        from unittest import mock
 
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root can read a mode-000 directory")
         write_ledger(self.root)
         locked = write_ledger(self.root, dirname="locked", feature="lk", attempt="2-2")
-        os.chmod(locked, 0)
-        self.addCleanup(os.chmod, locked, 0o755)
+        real_read_text = Path.read_text
+
+        def deny(path: Path, *args: object, **kwargs: object) -> str:
+            # What a mode-000 directory does to a read of its state file,
+            # whoever runs the test.
+            if locked in path.parents:
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real_read_text(path, *args, **kwargs)
+
         db = self.new_db()
-        stats = E.ingest_runs(db, self.root, project_dir=self.root)
+        with mock.patch.object(Path, "read_text", deny):
+            stats = E.ingest_runs(db, self.root, project_dir=self.root)
         self.assertEqual((stats.runs_seen, stats.runs_stored, stats.runs_skipped), (2, 1, 1))
         self.assertEqual([(s.path, s.reason) for s in stats.skipped],
                          [(str(locked), f"no readable {C.LEDGER_STATE_FILE}")])

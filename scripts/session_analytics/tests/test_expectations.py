@@ -16,8 +16,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from agentic_records.model import (
+    ENTITY_OBSERVATION, ENTITY_RUN, Authority, EntityRef, Expectation, Feedback, Observation, Run)
+
 from session_analytics import constants as C
 from session_analytics import expectations as E
+from session_analytics import feedback as fb
 from session_analytics.adapters import claude_code
 from session_analytics.ingest.pipeline import ingest
 from session_analytics.relational import runs as run_store
@@ -856,6 +860,145 @@ class TestReadSurfaceContract(LedgerFixture):
             self.assertIsNone(ab.run_detail(db, cfg, "g1")["expectations"])
         finally:
             db.close()
+
+
+class TestCarriedObservationIdentity(LedgerFixture):
+    """Feedback on an observation names its row id, so a rescan must leave
+    the id of every observation the run still carries where it was."""
+
+    def _write(self, ledger, count):
+        TestResultFreshness._write_results(self, ledger, count)
+
+    def _carried(self) -> list[tuple[int, int]]:
+        return [(int(o), int(i)) for i, o in self.db.query(
+            f"SELECT id, ordinal FROM {C.TBL_OBSERVATION} WHERE {CARRIED} ORDER BY ordinal")]
+
+    def _target(self, row_id: int) -> EntityRef:
+        return EntityRef(ENTITY_OBSERVATION, C.SOURCE_AUTO_BUILD, str(row_id))
+
+    def _rescan(self) -> None:
+        E.ingest_runs(self.db, self.root, project_dir=REPO)
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ledger = self.write_run("auto-build", "f", feature="f", attempt="a", frs=("FR-1",))
+        self._write(self.ledger, 2)
+        self._rescan()
+        self.first = dict(self._carried())
+        fb.add_feedback_record(self.db, Feedback(
+            self._target(self.first[0]), "note", "this verifier is flaky", "human", "gosha"))
+        self.db.commit()
+
+    def _feedback(self, ordinal: int) -> list[str]:
+        return [f.value for f in fb.list_feedback_for(self.db, self._target(self.first[ordinal]))]
+
+    def test_the_ids_are_stable_across_three_rescans_of_an_unchanged_ledger(self) -> None:
+        for _ in range(3):
+            self._rescan()
+            self.assertEqual(dict(self._carried()), self.first)
+        self.assertEqual(self._feedback(0), ["this verifier is flaky"])
+
+    def test_feedback_survives_a_ledger_that_gained_a_result(self) -> None:
+        self._write(self.ledger, 3)
+        self._rescan()
+        after = dict(self._carried())
+        self.assertEqual({o: i for o, i in after.items() if o in self.first}, self.first)
+        self.assertEqual(len(after), 3)
+        self.assertEqual(self._feedback(0), ["this verifier is flaky"])
+        self.assertEqual(self._feedback(1), [])
+
+    def test_the_observation_of_a_changed_result_is_updated_in_place(self) -> None:
+        self._write(self.ledger, 2)
+        (self.ledger / "verification-results.json").write_text(json.dumps({
+            "schema_version": 1, "green": True,
+            "frs": {"FR-1": {"green": True, "verifiers": [
+                {"fr": "FR-1", "kind": "deterministic", "verifier": "v0", "green": False,
+                 "detail": "exit 1"},
+                {"fr": "FR-1", "kind": "deterministic", "verifier": "v1", "green": False,
+                 "detail": "exit 1"}]}},
+        }))
+        self._rescan()
+        self.assertEqual(dict(self._carried()), self.first)
+        self.assertEqual([r[0] for r in self.db.query(
+            f"SELECT state FROM {C.TBL_OBSERVATION} WHERE {CARRIED} ORDER BY ordinal")],
+            [C.EXPECTATION_NOT_MET, C.EXPECTATION_NOT_MET])
+
+    def test_a_removed_observation_resolves_as_no_target_and_nothing_raises(self) -> None:
+        self._write(self.ledger, 1)
+        self._rescan()
+        self.assertEqual(dict(self._carried()), {0: self.first[0]})
+        gone = self._target(self.first[1])
+        self.assertEqual(self._feedback(0), ["this verifier is flaky"])
+        self.assertEqual(fb.list_feedback_for(self.db, gone), [])
+        with self.assertRaises(fb.UnknownTargetError):
+            fb.add_feedback_record(self.db, Feedback(gone, "note", "x", "human", "gosha"))
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_FEEDBACK}")[0], 1)
+
+    def test_the_removed_observations_own_feedback_stays_and_lists_without_raising(self) -> None:
+        fb.add_feedback_record(self.db, Feedback(
+            self._target(self.first[1]), "note", "about the second", "human", "gosha"))
+        self.db.commit()
+        self._write(self.ledger, 1)
+        self._rescan()
+        self.assertEqual(self._feedback(1), ["about the second"])
+        self.assertEqual(self._feedback(0), ["this verifier is flaky"])
+
+    def test_the_ids_of_unchanged_observations_survive_a_removal_and_a_regrowth(self) -> None:
+        self._write(self.ledger, 1)
+        self._rescan()
+        self._write(self.ledger, 2)
+        self._rescan()
+        regrown = dict(self._carried())
+        self.assertEqual(regrown[0], self.first[0])
+        self.assertNotEqual(regrown[1], self.first[1], "an id is never reused for another row")
+
+
+class TestRescanKeepsTheRecordedPhase(LedgerFixture):
+    """A session recorded once keeps the phase it was recorded with: the
+    stored phase never changed on a rescan before runs were records."""
+
+    def _sessions(self) -> list[tuple[str, int]]:
+        return [(s["session_id"], s["phase_num"]) for s in E.list_runs(self.db)[0]["sessions"]]
+
+    def test_a_session_whose_phase_directory_changes_keeps_its_phase(self) -> None:
+        ledger = self.write_run("auto-build", "f", feature="f", attempt="a",
+                                sessions=(("sess-tiny-001", 1),))
+        E.ingest_runs(self.db, self.root, project_dir=REPO)
+        self.assertEqual(self._sessions(), [("sess-tiny-001", 1)])
+        (ledger / "phase-1" / "build-result-1.json").rename(ledger / "phase-1" / "moved.json")
+        (ledger / "phase-2").mkdir()
+        (ledger / "phase-2" / "build-result-1.json").write_text(json.dumps(
+            [{"type": "system", "subtype": "init", "session_id": "sess-tiny-001"},
+             ]))
+        (ledger / "phase-2" / "build-result-2.json").write_text(json.dumps(
+            [{"type": "system", "subtype": "init", "session_id": "sess-new-002"}]))
+        E.ingest_runs(self.db, self.root, project_dir=REPO)
+        self.assertEqual(sorted(self._sessions()), [("sess-new-002", 2), ("sess-tiny-001", 1)])
+
+
+class TestListRunsToleratesWhatItDidNotWrite(LedgerFixture):
+    def _written(self) -> None:
+        self.write_run("auto-build", "f", feature="f", attempt="a")
+        E.ingest_runs(self.db, self.root, project_dir=REPO)
+
+    def test_a_stored_run_without_the_attributes_is_not_listed_and_nothing_raises(self) -> None:
+        self._written()
+        run_store.upsert_run(self.db, Run(C.SOURCE_AUTO_BUILD, "foreign", "wf", ()))
+        self.db.commit()
+        self.assertEqual([r["attempt_id"] for r in E.list_runs(self.db)], ["a"])
+        self.assertEqual(len(E.list_runs(self.db, limit=None)), 1)
+
+    def test_a_run_whose_observation_lacks_the_attributes_is_not_listed(self) -> None:
+        self._written()
+        attributes = {key: "x" for key in E._RUN_ATTRIBUTES}
+        run_store.upsert_run(self.db, Run(
+            C.SOURCE_AUTO_BUILD, "odd", "wf", (), attributes=attributes,
+            expectations=(Expectation("FR-1", "spec"),),
+            observations=(Observation(EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD, "odd"),
+                                      C.OBS_VERIFIER_PREFIX + "x", True, Authority.PIPELINE,
+                                      expectation_id="FR-1"),)))
+        self.db.commit()
+        self.assertEqual([r["attempt_id"] for r in E.list_runs(self.db)], ["a"])
 
 
 if __name__ == "__main__":

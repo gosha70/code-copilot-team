@@ -44,6 +44,7 @@ _OBSERVATION_COLUMNS = (
     "value_num, value_text, authority, observed_at, final, expectation_id, "
     "state, evidence_json, attributes_json"
 )
+_OBSERVATION_ASSIGNMENTS = ", ".join(f"{c.strip()} = ?" for c in _OBSERVATION_COLUMNS.split(","))
 
 
 def _dumps(value: Any) -> Optional[str]:
@@ -129,9 +130,13 @@ def _run_id(db: Database, source_id: str, run_key: str) -> Optional[int]:
 def upsert_run(db: Database, run: Run) -> int:
     """Store ``run`` and return its row id. Idempotent on ``(source_id,
     run_key)``: the run row is updated and its agents, subjects,
-    expectations and carried observations are replaced wholesale, so the
-    stored facts always equal what the source yielded. Observations added
-    afterwards (``add_observation``) are kept. Does not commit.
+    expectations are replaced wholesale and the carried observations are
+    kept by ordinal, so the stored facts always equal what the source
+    yielded. A carried observation keeps its row id across a re-store (it is
+    updated in place when the run still carries an observation at its
+    ordinal, and deleted only when it no longer does), because feedback on
+    an observation names that id. Observations added afterwards
+    (``add_observation``) are kept. Does not commit.
 
     ``ValueError`` when the run names an agent ``seq``, a subject or an
     expectation id twice."""
@@ -167,10 +172,17 @@ def upsert_run(db: Database, run: Run) -> int:
         )
         for table in (C.TBL_RUN_AGENT, C.TBL_RUN_SUBJECT, C.TBL_RUN_EXPECTATION):
             db.execute(f"DELETE FROM {table} WHERE run_ref = ?", (run_id,))
+        # Carried observations are kept by ordinal (below), not deleted: a
+        # row keeps its id, which is what feedback on an observation names.
         db.execute(
-            f"DELETE FROM {C.TBL_OBSERVATION} WHERE run_ref = ? AND ordinal IS NOT NULL",
-            (run_id,),
+            f"DELETE FROM {C.TBL_OBSERVATION} WHERE run_ref = ? AND ordinal >= ?",
+            (run_id, len(run.observations)),
         )
+    carried = {
+        int(ordinal): int(row_id) for row_id, ordinal in db.query(
+            f"SELECT id, ordinal FROM {C.TBL_OBSERVATION} WHERE run_ref = ? "
+            "AND ordinal IS NOT NULL", (run_id,))
+    }
     for slot in run.agents:
         db.execute(
             f"INSERT INTO {C.TBL_RUN_AGENT} (run_ref, seq, role, record_type, "
@@ -191,6 +203,12 @@ def upsert_run(db: Database, run: Run) -> int:
              exp.authority.value),
         )
     for ordinal, obs in enumerate(run.observations):
+        if ordinal in carried:
+            db.execute(
+                f"UPDATE {C.TBL_OBSERVATION} SET {_OBSERVATION_ASSIGNMENTS} WHERE id = ?",
+                _observation_params(obs) + (carried[ordinal],),
+            )
+            continue
         db.execute(
             f"INSERT INTO {C.TBL_OBSERVATION} (run_ref, ordinal, {_OBSERVATION_COLUMNS}) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

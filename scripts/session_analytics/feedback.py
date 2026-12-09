@@ -405,11 +405,35 @@ def _session_of(db: Database, copilot: str, native_id: str) -> Optional[int]:
     return None if row is None else int(row[0])
 
 
+def _integer_text(text: str) -> bool:
+    """Whether ``text`` is a plain base-10 integer an int64 column holds."""
+    return text.isascii() and text.isdigit() and int(text) <= C.INT64_MAX
+
+
 def _split_step_key(key: str) -> tuple[str, int]:
     native_id, sep, seq = key.rpartition(STEP_KEY_SEP)
-    if not sep or not native_id or not seq.isdigit():
+    if not sep or not native_id or not _integer_text(seq):
         raise InvalidFeedbackError(f"a step key is '<native_id>{STEP_KEY_SEP}<seq>', got {key!r}")
     return native_id, int(seq)
+
+
+def _check_observation_key(key: str) -> None:
+    """An observation key made of digits is a row id: it must be one a
+    column holds (ASCII digits, within int64). Other text is a well-formed
+    key that no observation has."""
+    if key.isdigit() and not _integer_text(key):
+        raise InvalidFeedbackError(f"an observation key is a row id, got {key!r}")
+
+
+def _check_target_text(target: EntityRef) -> None:
+    """Refuse a target whose source id or key is not non-blank text of a
+    storable length."""
+    for what, text, limit in (("source_id", target.source_id, _TARGET_SOURCE_MAX),
+                              ("key", target.key, _TARGET_KEY_MAX)):
+        if not isinstance(text, str) or not text.strip():
+            raise InvalidFeedbackError(f"feedback target {what} must be non-blank text")
+        if len(text) > limit:
+            raise InvalidFeedbackError(f"feedback target {what} is over {limit} characters")
 
 
 def _check_entity_target(db: Database, target: EntityRef) -> Optional[int]:
@@ -419,12 +443,7 @@ def _check_entity_target(db: Database, target: EntityRef) -> Optional[int]:
     ``observation`` is addressed by its row id, and its ``source_id`` is
     the source of what it observes (the observation's ``target_source_id``,
     which for an observation a run carries is that run's source)."""
-    for what, text, limit in (("source_id", target.source_id, _TARGET_SOURCE_MAX),
-                              ("key", target.key, _TARGET_KEY_MAX)):
-        if not isinstance(text, str) or not text.strip():
-            raise InvalidFeedbackError(f"feedback target {what} must be non-blank text")
-        if len(text) > limit:
-            raise InvalidFeedbackError(f"feedback target {what} is over {limit} characters")
+    _check_target_text(target)
     if target.type == ENTITY_STEP:
         native_id, seq = _split_step_key(target.key)
         session = _session_of(db, target.source_id, native_id)
@@ -441,6 +460,7 @@ def _check_entity_target(db: Database, target: EntityRef) -> Optional[int]:
             raise UnknownTargetError(f"no run {target.key!r} of {target.source_id!r}")
     elif target.type == ENTITY_OBSERVATION:
         found = None
+        _check_observation_key(target.key)
         if target.key.isdigit():
             found = db.query_one(
                 f"SELECT target_source_id FROM {C.TBL_OBSERVATION} WHERE id = ?", (int(target.key),))
@@ -608,6 +628,9 @@ def list_feedback_for(db: Database, target: EntityRef) -> list[Feedback]:
     ``agent_record`` has its session-level rows, a ``step`` also the
     legacy turn or tool-call rows that address it; the other types have
     the rows written with ``add_feedback_record``."""
+    _check_target_text(target)
+    if target.type == ENTITY_OBSERVATION:
+        _check_observation_key(target.key)
     out: list[tuple[int, Feedback]] = []
     for r in db.query(
         f"SELECT {_ENTITY_COLS} {_ROW_FROM} WHERE f.target_type = ? AND f.target_source_id = ? "

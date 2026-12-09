@@ -80,6 +80,8 @@ RULE_STEP_SEQ_ORDER = "step seq strictly increasing"
 RULE_PARENT_SEQ = "parent_seq names an earlier step"
 RULE_TIMESTAMP_BASIS = "timestamp matches ts_basis"
 RULE_TOOL_RESULT_PAIRED = "tool_result has a matching tool_call"
+RULE_TOOL_RESULT_UNIQUE = "tool_call has at most one tool_result"
+RULE_ENUM_MEMBER = "enum field holds an enum member"
 RULE_ATTRIBUTE_VALUE = "attribute value is a scalar"
 RULE_OBSERVATION_EXPECTATION = "observation expectation_id names an expectation"
 RULE_ROUND_TRIP = "to_dict/from_dict round trip"
@@ -115,6 +117,16 @@ def _check_capabilities(caps: Any, where: str) -> None:
         value = getattr(caps, name)
         _check(any(value is v for v in _CAPABILITY_VALUES), RULE_CAPABILITY_VALUE,
                f"{where} capability {name}={value!r}")
+
+
+def _check_enums(obj: Any, fields: Mapping[str, type], where: str, *, optional: tuple[str, ...] = ()) -> None:
+    """Each named field holds a member of its enum, not the member's value
+    (``"tool_result"`` is not ``StepType.TOOL_RESULT``: every rule that
+    compares members would silently skip it)."""
+    for name, enum_type in fields.items():
+        value = getattr(obj, name)
+        _check(isinstance(value, enum_type) or (name in optional and value is None),
+               RULE_ENUM_MEMBER, f"{where} {name}={value!r} is not a {enum_type.__name__} member")
 
 
 def _check_attributes(attributes: Mapping[str, Any], where: str) -> None:
@@ -156,9 +168,12 @@ def _check_ref(ref: Any, source_id: str) -> None:
 def _check_steps(record: AgentRecord, where: str) -> None:
     seen: dict[int, Step] = {}
     call_ids: set[str] = set()
+    call_seq_of: dict[str, int] = {}
+    resulted: set[int] = set()
     last: Optional[int] = None
     for step in record.steps:
         here = f"{where} step {step.seq}"
+        _check_enums(step, {"type": StepType, "actor": ActorType, "ts_basis": TimeBasis}, here)
         _check(step.seq not in seen, RULE_STEP_SEQ_REPEATED, f"{here} repeats seq {step.seq}")
         _check(last is None or step.seq > last, RULE_STEP_SEQ_ORDER,
                f"{here} follows step {last}")
@@ -178,8 +193,13 @@ def _check_steps(record: AgentRecord, where: str) -> None:
                 _check(step.call_id == parent.call_id, RULE_TOOL_RESULT_PAIRED,
                        f"{here} has call_id {step.call_id!r}; its parent tool_call "
                        f"{step.parent_seq} has {parent.call_id!r}")
+            call_seq = parent.seq if parent_call else call_seq_of[step.call_id]
+            _check(call_seq not in resulted, RULE_TOOL_RESULT_UNIQUE,
+                   f"{here} is a second tool_result for tool_call {call_seq}")
+            resulted.add(call_seq)
         if step.type is StepType.TOOL_CALL and step.call_id is not None:
             call_ids.add(step.call_id)
+            call_seq_of[step.call_id] = step.seq
         _check_attributes(step.attributes, here)
         seen[step.seq] = step
 
@@ -188,6 +208,7 @@ def _check_record(record: AgentRecord, source: Any) -> None:
     where = f"record {record.native_id!r}"
     _check(record.source_id == source.source_id, RULE_ITEM_SOURCE_ID,
            f"{where} has source_id {record.source_id!r}")
+    _check_enums(record, {"kind": Kind, "driver": Driver}, where)
     _check_capabilities(record.capabilities, where)
     for name in _CAPABILITY_FIELDS:
         declared = getattr(source.capabilities, name)
@@ -202,7 +223,11 @@ def _check_run(run: Run, source: Any) -> None:
     _check(run.source_id == source.source_id, RULE_ITEM_SOURCE_ID,
            f"{where} has source_id {run.source_id!r}")
     expectation_ids = {e.id for e in run.expectations}
+    for expectation in run.expectations:
+        _check_enums(expectation, {"authority": Authority}, f"{where} expectation {expectation.id!r}")
     for index, obs in enumerate(run.observations):
+        _check_enums(obs, {"authority": Authority, "state": ExpectationState},
+                     f"{where} observation {index}", optional=("state",))
         _check(obs.expectation_id is None or obs.expectation_id in expectation_ids,
                RULE_OBSERVATION_EXPECTATION,
                f"{where} observation {index} ({obs.name}) names {obs.expectation_id!r}")

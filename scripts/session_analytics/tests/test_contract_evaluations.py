@@ -488,6 +488,40 @@ class TestEvaluateCommand(_EvaluateCase):
         self.assertEqual(code, C.EXIT_OK)
         self.assertEqual([e.evaluator_id for e in evaluations], [EXPECTATIONS])
 
+    def _second_session(self) -> int:
+        """A second stored session and a second run, so a scope has something to leave out."""
+        ingest(dsn=self.dsn, copilots=[C.COPILOT_AIDER], root=FIXTURES / "aider", full=True)
+        other = EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD, "other-run:1")
+        upsert_run(self.db, Run(C.SOURCE_AUTO_BUILD, "other-run:1", "auto-build", agents=(),
+                                expectations=(Expectation("FR-1", "spec"),),
+                                observations=(Observation(other, "verifier.unit", True, Authority.PIPELINE,
+                                                          expectation_id="FR-1",
+                                                          state=ExpectationState.MET),)))
+        self.db.commit()
+        return int(self.db.query_one(
+            "SELECT id FROM copilot_session WHERE copilot = ?", (C.COPILOT_AIDER,))[0])
+
+    def test_session_scope_computes_stores_and_writes_exactly_that_session(self) -> None:
+        other = self._second_session()
+        code, written, _ = self.run_command("--session", str(self.sid))
+        self.assertEqual(code, C.EXIT_OK)
+        self.assertIn(RECORD, {e.target for e in written})
+        self.assertEqual({e.target.source_id for e in written}, {C.COPILOT_CLAUDE_CODE})
+        self.assertNotIn(ENTITY_RUN, {e.target.type for e in written})
+        stored = {e.target for e in list_evaluations(self.db)}
+        self.assertEqual(stored, {RECORD})
+        self.assertNotIn(C.COPILOT_AIDER, {t.source_id for t in stored})
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_EVALUATION}")[0],
+                         len(list_evaluations(self.db, RECORD)))
+        self.assertNotEqual(other, self.sid)
+
+    def test_run_scope_computes_stores_and_writes_exactly_that_run(self) -> None:
+        self._second_session()
+        code, written, _ = self.run_command("--run", RUN_KEY)
+        self.assertEqual(code, C.EXIT_OK)
+        self.assertEqual({e.target for e in written}, {RUN_REF})
+        self.assertEqual({e.target for e in list_evaluations(self.db)}, {RUN_REF})
+
     def test_naming_something_that_is_not_stored_is_a_usage_error(self) -> None:
         for args in (("--session", "9999"), ("--run", "nope")):
             with self.subTest(args=args):
@@ -501,6 +535,24 @@ class TestEvaluateCommand(_EvaluateCase):
             code, _, err = _cli(["evaluate", "--db", self.dsn, "--out", str(self.tmp)])
         self.assertEqual(code, C.EXIT_USAGE)
         self.assertIn("--out", err)
+
+    def test_an_out_that_cannot_be_written_is_refused_before_anything_is_stored(self) -> None:
+        blocker = self.tmp / "a-file"
+        blocker.write_text("x", encoding="utf-8")
+        with self.config():
+            code, _, err = _cli(["evaluate", "--db", self.dsn, "--out", str(blocker / "out.jsonl")])
+        self.assertEqual(code, C.EXIT_USAGE)
+        self.assertIn("--out", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_EVALUATION}")[0], 0)
+        self.assertFalse((blocker / "out.jsonl").exists())
+
+    def test_a_probe_of_a_new_out_leaves_no_file_behind_when_the_run_is_refused(self) -> None:
+        out = self.tmp / "deeper" / "out.jsonl"
+        with self.config():
+            code, _, _ = _cli(["evaluate", "--db", self.dsn, "--session", "9999", "--out", str(out)])
+        self.assertEqual(code, C.EXIT_USAGE)
+        self.assertFalse(out.exists())
 
     def test_no_text_the_store_holds_reaches_the_output(self) -> None:
         self.db.execute(f"UPDATE {C.TBL_AGENT_STEP} SET text = ?, output = ?", (RESULT_TEXT, RESULT_TEXT))
@@ -624,6 +676,60 @@ class TestEvaluateFloorsAndFailures(_EvaluateCase):
         stored = {(e.evaluator_id, e.target.type): e.status for e in list_evaluations(self.db)}
         self.assertEqual(stored[("mixed-keys", ENTITY_RUN)], EVAL_STATUS_FAILED)
         self.assertEqual(len(stored), 3 + 2)
+
+    def _register_scalar_evaluator(self, evaluator_id: str, **fields) -> None:
+        class Scalar:
+            version = "1"
+            kind = EVAL_KIND_FACTS
+            requires = frozenset()
+
+            def applies_to(self, target):
+                return isinstance(target, Run)
+
+            def evaluate(self, target, ctx):
+                return Evaluation(**{"evaluator_id": evaluator_id, "evaluator_version": "1",
+                                     "kind": EVAL_KIND_FACTS, "target": ref_of(target),
+                                     "status": EVAL_STATUS_COMPLETED, **fields})
+
+        Scalar.evaluator_id = evaluator_id
+        registry.register_evaluator(evaluator_id, Scalar)
+
+    def test_a_scalar_the_store_cannot_write_fails_that_pair_not_the_pass(self) -> None:
+        bad = {
+            "bad-version-none": {"evaluator_version": None},
+            "bad-version-int": {"evaluator_version": 5},
+            "bad-created-at": {"created_at": 12},
+            "bad-rubric": {"rubric_id": ["a"]},
+            "metric-nan": {"metrics": (Metric("m", float("nan")),)},
+            "metric-inf": {"metrics": (Metric("m", float("inf")),)},
+            "metric-neg-inf": {"metrics": (Metric("m", float("-inf")),)},
+            "inputs-nan": {"inputs_seen": {"x": float("nan")}},
+        }
+        for evaluator_id, fields in bad.items():
+            self._register_scalar_evaluator(evaluator_id, **fields)
+        with self.config():
+            results = self.evaluate()
+        by_id = {e.evaluator_id: e for e in results}
+        for evaluator_id in bad:
+            with self.subTest(evaluator=evaluator_id):
+                self.assertEqual(by_id[evaluator_id].status, EVAL_STATUS_FAILED)
+                self.assertEqual(set(by_id[evaluator_id].inputs_seen), {"error_type"})
+        self.assertEqual(by_id[EXPECTATIONS].status, EVAL_STATUS_COMPLETED)
+        self.assertEqual(by_id[TRAJECTORY].status, EVAL_STATUS_COMPLETED)
+        for table_text in self.db.query(
+                f"SELECT metrics_json, findings_json, inputs_seen_json FROM {C.TBL_EVALUATION}"):
+            for text in table_text:
+                json.loads(text, parse_constant=self._refuse_constant)
+
+    @staticmethod
+    def _refuse_constant(name: str):
+        raise AssertionError(f"{name} is not valid JSON")
+
+    def test_a_finite_metric_of_zero_is_still_a_metric(self) -> None:
+        self._register_scalar_evaluator("zero-metric", metrics=(Metric("m", 0.0),))
+        with self.config():
+            results = {e.evaluator_id: e for e in self.evaluate()}
+        self.assertEqual(results["zero-metric"].status, EVAL_STATUS_COMPLETED)
 
     def test_a_failure_replaces_the_previous_evaluation_of_that_pair(self) -> None:
         with self.config():

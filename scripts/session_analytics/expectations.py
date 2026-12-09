@@ -64,6 +64,14 @@ _VERIFICATION_LIB = _PACKAGE_REPO / "scripts" / "lib" / "verification-common.sh"
 #: Defaulting to `unknown` makes the same drift show up as missing
 #: coverage instead, which is visible and harmless.
 _NEGATIVE_CONFORMANCE_DETAIL = "fail"
+#: The run attributes ``list_runs`` reads; a stored auto-build run without
+#: one of them was not written by this module and is not listed.
+_RUN_ATTRIBUTES = (
+    C.AB_ATTR_FEATURE_ID, C.AB_ATTR_ATTEMPT_ID, C.AB_ATTR_RUN_FINGERPRINT,
+    C.AB_ATTR_CONTRACT_FINGERPRINT, C.AB_ATTR_BRANCH_BASE_REF, C.AB_ATTR_LEDGER_PATH,
+    C.AB_ATTR_LEDGER_ROOT, C.AB_ATTR_STATUS, C.AB_ATTR_EVALUATED_AT,
+)
+
 #: The driver writes `exit $rc` where $rc is a shell exit status, so a
 #: leading sign is not a shape it produces; anything else falls through
 #: to `unknown` rather than being read as a failure.
@@ -629,7 +637,14 @@ def _store_run(
     # A session the ledger recorded once is kept: a later scan can lose it
     # (a phase directory pruned, a build result rewritten on resume), and
     # recorded sessions only ever accumulated.
-    discovered = run.agents
+    # A session already recorded keeps the role (its phase) it was recorded
+    # with: a rescan never changed an existing session's phase.
+    recorded_roles = {slot.record.key: slot.role for slot in stored_agents}
+    discovered = tuple(
+        dataclasses.replace(slot, role=recorded_roles[slot.record.key])
+        if slot.record.key in recorded_roles else slot
+        for slot in run.agents
+    )
     seen = {slot.record.key for slot in discovered}
     kept = [slot for slot in stored_agents if slot.record.key not in seen]
     run = dataclasses.replace(run, agents=discovered + tuple(
@@ -694,6 +709,8 @@ def list_runs(
         (C.SOURCE_AUTO_BUILD,),
     ):
         attributes = json.loads(attributes_json)
+        if not all(key in attributes for key in _RUN_ATTRIBUTES):
+            continue  # a stored run this module did not write: not listed, not an error
         if feature_id and attributes.get(C.AB_ATTR_FEATURE_ID) != feature_id:
             continue
         if attempt_id and attributes.get(C.AB_ATTR_ATTEMPT_ID) != attempt_id:
@@ -708,7 +725,10 @@ def list_runs(
     out: list[dict[str, Any]] = []
     for _, run_id, ingested_at in candidates:
         run = runs.load_run(db, run_id)
-        expectations = _expectations_for_run(run)
+        try:
+            expectations = _expectations_for_run(run)
+        except (KeyError, AttributeError):
+            continue  # an observation this module did not write
         out.append({
             "feature_id": run.attributes[C.AB_ATTR_FEATURE_ID],
             "attempt_id": run.attributes[C.AB_ATTR_ATTEMPT_ID],

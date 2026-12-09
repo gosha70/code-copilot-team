@@ -1151,6 +1151,19 @@ def _cmd_eventlog(args: argparse.Namespace) -> int:
     return C.EXIT_OK
 
 
+def _can_write(path: Path) -> bool:
+    """Whether a file can be written at ``path``, without creating or
+    changing anything: an existing file must be writable, else the nearest
+    existing ancestor must be a writable directory (the directories between
+    are created when the file is written)."""
+    if path.exists():
+        return os.access(path, os.W_OK)
+    ancestor = path.parent
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    return ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK)
+
+
 def _cmd_evaluate(args: argparse.Namespace) -> int:
     """#583 FR-24: evaluate the stored records and runs, store the results,
     and write them, then the judge evaluations, as JSON Lines."""
@@ -1161,6 +1174,9 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
 
     if args.out is not None and args.out.is_dir():
         print(f"error: --out must be a file path, got a directory: {args.out}", file=sys.stderr)
+        return C.EXIT_USAGE
+    if args.out is not None and not _can_write(args.out):
+        print(f"error: --out cannot be written: {args.out}", file=sys.stderr)
         return C.EXIT_USAGE
     if not ensure_initialized(args.dsn):
         return C.EXIT_USAGE
@@ -1189,8 +1205,13 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
     if args.out is None:
         sys.stdout.write(lines)
     else:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(lines, encoding="utf-8")
+        try:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(lines, encoding="utf-8")
+        except OSError as exc:
+            print(f"error: could not write --out {args.out} ({type(exc).__name__}); "
+                  "the evaluations are stored", file=sys.stderr)
+            return C.EXIT_RUNTIME
     failed = sum(1 for e in results if e.status == EVAL_STATUS_FAILED)
     unreadable = stats.get(C.EVALUATE_UNREADABLE, 0)
     print(f"evaluations: {len(results)} written, {failed} failed, {unreadable} unreadable without a reference",

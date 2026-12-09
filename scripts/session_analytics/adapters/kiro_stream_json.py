@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Optional
 
@@ -40,6 +41,7 @@ from agentic_records.model import (
 from agentic_records.protocols import RecordRef
 
 from .. import constants as C
+from ..ingest import scrub
 from ..registry import register_source
 
 SOURCE_ID = C.SOURCE_KIRO_STREAM_JSON
@@ -133,6 +135,9 @@ ATTR_UNRECOGNIZED_EVENTS = "kiro.unrecognized_events"
 ATTR_UNPAIRED_UPDATES = "kiro.unpaired_updates"
 ATTR_UNREADABLE_FILES = "kiro.unreadable_files"
 ATTR_UNUSABLE_VALUES = "kiro.unusable_values"
+ATTR_UNUSABLE_TIMESTAMPS = "kiro.unusable_timestamps"
+ATTR_REPLACED_TEXT = "kiro.replaced_unstorable_text"
+ATTR_PROJECT_FROM = "kiro.project_from"
 # Step attributes (`status` is the key the projector reads as native status).
 STEP_ATTR_EVENT = "event"
 STEP_ATTR_STATUS = "status"
@@ -147,6 +152,16 @@ STEP_ATTR_KIRO_TOOL_ID = "kiro_tool_id"
 STEP_ATTR_OUTCOME = "outcome"
 STEP_ATTR_SELECTED_OPTION = "selected_option"
 STEP_ATTR_FINAL_TEXT_TRUNCATED = "final_text_truncated"
+
+#: The fields of the stream that name the workspace (the project), in the
+#: order they are read, each as the dotted path of its keys; the one a
+#: record's project came from is its ``kiro.project_from`` attribute. A file
+#: path (``locations[].path``, ``rawInput.path``) is not the workspace.
+PROJECT_FIELDS = (
+    (KEY_PENDING, KEY_META, KEY_KIRO, KEY_CONSENT, KEY_WORKSPACE_ROOT),
+    (KEY_META, KEY_KIRO, KEY_CONSENT, KEY_WORKSPACE_ROOT),
+)
+PATH_SEP = "."
 
 USED_TOOLS_SEP = ","
 JSONL_SUFFIX = ".jsonl"
@@ -171,13 +186,10 @@ CAPABILITIES = Capabilities(
 
 # ── reading ────────────────────────────────────────────────────────────
 
-#: The store holds integers as 64-bit; a number outside it, or one that is
-#: not finite, is not a usable value.
-INT_MAX = 2**63 - 1
-
-
 def _is_int(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and -INT_MAX <= value <= INT_MAX
+    """An integer the store holds (64-bit); a number outside it, or one that
+    is not finite, is not a usable value."""
+    return scrub.in_int64(value)
 
 
 def _is_number(value: Any) -> bool:
@@ -202,10 +214,14 @@ def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _read_objects(path: Path) -> list[Optional[dict[str, Any]]]:
+def _read_objects(path: Path, tally: Optional[scrub.Tally] = None) -> list[Optional[dict[str, Any]]]:
     """The JSON objects of ``path`` in order; a non-blank line that is not
-    a JSON object is ``None`` (skipped, to be counted). ``OSError`` when
-    the file cannot be read."""
+    a JSON object is ``None`` (skipped, to be counted). A lone surrogate (a
+    JSON ``"\\ud800"`` escape) is not storable text: it is replaced with
+    U+FFFD in every string and key here, where the module takes strings from
+    the stream, and counted in ``tally``. ``OSError`` when the file cannot
+    be read."""
+    tally = tally if tally is not None else scrub.Tally()
     out: list[Optional[dict[str, Any]]] = []
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -217,7 +233,7 @@ def _read_objects(path: Path) -> list[Optional[dict[str, Any]]]:
             except (ValueError, RecursionError):
                 out.append(None)
                 continue
-            out.append(obj if isinstance(obj, dict) else None)
+            out.append(scrub.clean(obj, tally) if isinstance(obj, dict) else None)
     return out
 
 
@@ -266,6 +282,9 @@ class _Builder:
         self.unpaired = 0
         self.unreadable = 0
         self.unusable = 0
+        self.unusable_timestamps = 0
+        self.replaced = 0
+        self.project_from: Optional[str] = None
         self.engine: Optional[str] = None
         self.project: Optional[str] = None
         self.status: Optional[str] = None
@@ -464,6 +483,9 @@ class _Builder:
 
     def _turn_boundary(self, kind: str, kiro: Mapping[str, Any]) -> None:
         stamp = _str(kiro.get(KEY_TIMESTAMP))
+        if kiro.get(KEY_TIMESTAMP) is not None and not _is_timestamp(stamp):
+            self.unusable_timestamps += 1
+            stamp = None
         attributes: dict[str, Any] = {}
         for key, name in ((KEY_TURN_ID, STEP_ATTR_TURN_ID), (KEY_EXECUTION_ID, STEP_ATTR_EXECUTION_ID)):
             value = _str(kiro.get(key))
@@ -497,7 +519,22 @@ class _Builder:
         if _is_number(elapsed) and not _is_int(elapsed):
             self.unusable += 1
 
+    def _workspace(self, kiro: Mapping[str, Any]) -> None:
+        """The project, from the first field of ``PROJECT_FIELDS`` that
+        names a workspace; the field is recorded with it."""
+        if self.project is not None:
+            return
+        for keys in PROJECT_FIELDS:
+            node: Any = kiro
+            for key in keys:
+                node = _dict(node).get(key)
+            root = _str(node)
+            if root is not None:
+                self.project, self.project_from = root, PATH_SEP.join(keys)
+                return
+
     def _pending(self, kiro: Mapping[str, Any]) -> None:
+        self._workspace(kiro)
         pending = _dict(kiro.get(KEY_PENDING))
         call_id = _str(pending.get(KEY_TOOL_CALL_ID))
         if call_id is None:
@@ -511,8 +548,6 @@ class _Builder:
         tool_id = _str(inner.get(KEY_TOOL_ID))
         if tool_id is not None:
             attributes[STEP_ATTR_KIRO_TOOL_ID] = tool_id
-        if self.project is None:
-            self.project = _str(_dict(inner.get(KEY_CONSENT)).get(KEY_WORKSPACE_ROOT))
         self._add(StepType.PERMISSION, ActorType.AGENT, call_id=call_id,
                   text=_str(pending.get(KEY_QUESTION)), attributes=attributes)
 
@@ -540,6 +575,9 @@ class _Builder:
             ATTR_UNPAIRED_UPDATES: self.unpaired,
             ATTR_UNREADABLE_FILES: self.unreadable,
             ATTR_UNUSABLE_VALUES: self.unusable,
+            ATTR_UNUSABLE_TIMESTAMPS: self.unusable_timestamps,
+            ATTR_REPLACED_TEXT: self.replaced,
+            **({} if self.project_from is None else {ATTR_PROJECT_FROM: self.project_from}),
         }
         return AgentRecord(
             source_id=SOURCE_ID,
@@ -559,6 +597,18 @@ class _Builder:
             source_files=source_files,
             attributes=attributes,
         )
+
+
+def _is_timestamp(value: Optional[str]) -> bool:
+    """Whether ``value`` is ISO-8601 with a time of day (a date alone, or
+    any other text, is not a moment)."""
+    if value is None or not any(sep in value for sep in "T t"):
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _usage(entries: list[tuple[float, Optional[str]]]) -> Usage:
@@ -632,15 +682,17 @@ class KiroStreamJsonSource:
         """The record of one session. Never raises on a bad line; a file
         that cannot be read is counted and skipped."""
         builder = _Builder(ref.native_id)
+        tally = scrub.Tally()
         for path in sorted(Path(p) for p in ref.source_files):
             try:
-                objects = _read_objects(path)
+                objects = _read_objects(path, tally)
             except OSError:
                 builder.unreadable += 1
                 continue
             for sid, obj in _attributed(objects):
                 if sid == ref.native_id:
                     builder.feed(obj)
+        builder.replaced = tally.surrogates
         return [builder.record(tuple(str(p) for p in sorted(Path(p) for p in ref.source_files)))]
 
     @staticmethod

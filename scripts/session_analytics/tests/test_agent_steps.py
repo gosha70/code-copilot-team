@@ -40,6 +40,7 @@ from agentic_records.protocols import RecordRef
 from session_analytics import _register
 from session_analytics import cli
 from session_analytics import constants as C
+from session_analytics.config import ProjectIdRule, ProjectOverride
 from session_analytics.ingest import redaction
 from session_analytics.ingest.pipeline import ingest
 from session_analytics.mcp import tools
@@ -519,6 +520,168 @@ class TestToolResultFields(StepCase):
                          (None, None, None))
 
 
+WINDOWS_EXIT_CODE = 3221225786          # 0xC000013A, more than 32 bits
+FORTY_BITS = 2 ** 40
+DDL_DIR = Path(dbmod.__file__).resolve().parents[1] / "config_data" / "ddl" / "postgres"
+#: Integer columns of the files schema 15 added that no source supplies
+#: (a position the pipeline counts itself).
+DERIVED_INTEGER_COLUMNS = {"observation.ordinal"}
+CREATE_TABLE_RE = re.compile(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\n\);", re.DOTALL)
+COLUMN_RE = re.compile(r"^\s+(\w+)\s+(\w+)", re.MULTILINE)
+
+
+class TestWideIntegers(StepCase):
+    """A value a source supplies that passes 32 bits (a Windows exit code, a
+    duration over 24 days in ms) must not abort the ingest on Postgres, and a
+    value beyond 64 bits must not abort it on either dialect."""
+
+    def _steps(self, *, exit_status: int, duration_ms: int, seq: int = 2) -> tuple[Step, ...]:
+        return (
+            Step(0, StepType.MESSAGE, ActorType.AGENT, text="Running."),
+            Step(1, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="execute_bash", call_id="a",
+                 input={"command": "x"}, parent_seq=0),
+            Step(seq, StepType.TOOL_RESULT, ActorType.AGENT, call_id="a", output="",
+                 exit_status=exit_status, is_error=True, duration_ms=duration_ms, parent_seq=1),
+        )
+
+    def test_values_wider_than_32_bits_round_trip(self) -> None:
+        sid = self.ingest_steps(self._steps(exit_status=WINDOWS_EXIT_CODE, duration_ms=FORTY_BITS))
+        self.assertEqual(
+            self.query("SELECT exit_status, duration_ms FROM agent_step WHERE session_ref = ? "
+                       "AND step_type = 'tool_result'", (sid,)),
+            [(WINDOWS_EXIT_CODE, FORTY_BITS)])
+        loaded = self.with_db(lambda db: load_agent_record(db, sid))
+        self.assertEqual([(s.exit_status, s.duration_ms) for s in loaded.steps
+                          if s.type is StepType.TOOL_RESULT], [(WINDOWS_EXIT_CODE, FORTY_BITS)])
+
+    def test_the_run_slot_seq_column_is_wide_too(self) -> None:
+        db = Database.connect(self.dsn)
+        try:
+            dbmod.apply_ddl(db)
+            self.assertEqual(
+                [r[0] for r in db.query("SELECT type FROM pragma_table_info('run_agent') "
+                                        "WHERE name = 'seq'")], ["BIGINT"])
+        finally:
+            db.close()
+
+    def test_a_value_beyond_64_bits_is_dropped_and_counted_not_fatal(self) -> None:
+        source = self.register(self._steps(exit_status=2 ** 70, duration_ms=-(2 ** 70)))
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING") as logs:
+            stats = ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp, full=True)
+        self.assertEqual((stats.sessions_ingested, stats.values_dropped), (1, 2))
+        self.assertEqual(stats.as_dict()["values_dropped"], 2)
+        self.assertTrue(any("2 integer(s) beyond 64 bits dropped" in line for line in logs.output))
+        self.assertEqual(
+            self.query("SELECT exit_status, duration_ms FROM agent_step "
+                       "WHERE step_type = 'tool_result'"), [(None, None)])
+
+    def test_a_token_count_beyond_64_bits_is_dropped_and_counted(self) -> None:
+        steps = (Step(0, StepType.USAGE, ActorType.SCRIPT,
+                      usage=Usage(tokens_input=2 ** 70, tokens_output=7)),)
+        source = self.register(steps)
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING"):
+            stats = ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp, full=True)
+        self.assertEqual((stats.sessions_ingested, stats.values_dropped), (1, 1))
+        usage = json.loads(self.query("SELECT usage_json FROM agent_step")[0][0])
+        self.assertEqual((usage["tokens_input"], usage["tokens_output"]), (None, 7))
+
+    def test_a_step_seq_beyond_64_bits_refuses_the_record_not_the_ingest(self) -> None:
+        source = self.register(self._steps(exit_status=1, duration_ms=1, seq=2 ** 70))
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING") as logs:
+            stats = ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp, full=True)
+        self.assertEqual((stats.sessions_ingested, stats.records_refused), (0, 1))
+        self.assertTrue(any("1 record(s) refused" in line for line in logs.output))
+        self.assertEqual(self.query("SELECT COUNT(*) FROM copilot_session"), [(0,)])
+
+
+class TestSourceFedIntegerColumnsAreBigint(unittest.TestCase):
+    def _columns(self) -> list[tuple[str, str, str]]:
+        found = []
+        for name in ("015_agent_record.sql", "016_run.sql", "017_evaluation.sql"):
+            for table, body in CREATE_TABLE_RE.findall((DDL_DIR / name).read_text(encoding="utf-8")):
+                found.extend((table, column, kind.upper()) for column, kind in COLUMN_RE.findall(body))
+        return found
+
+    def test_the_files_are_read(self) -> None:
+        columns = {(t, c) for t, c, _ in self._columns()}
+        self.assertTrue({("agent_step", "exit_status"), ("agent_step", "duration_ms"),
+                         ("run_agent", "seq"), ("observation", "ordinal")} <= columns)
+
+    def test_no_source_fed_integer_column_is_32_bit(self) -> None:
+        narrow = [f"{t}.{c}" for t, c, kind in self._columns()
+                  if kind in ("INTEGER", "INT") and f"{t}.{c}" not in DERIVED_INTEGER_COLUMNS]
+        self.assertEqual(narrow, [])
+
+    def test_the_named_columns_are_bigint(self) -> None:
+        kinds = {f"{t}.{c}": kind for t, c, kind in self._columns()}
+        for column in ("agent_step.seq", "agent_step.exit_status", "agent_step.duration_ms",
+                       "agent_step.parent_seq", "run_agent.seq"):
+            self.assertEqual(kinds[column], "BIGINT", column)
+
+    def test_the_feedback_target_columns_hold_no_integer(self) -> None:
+        text = (DDL_DIR / "010_feedback.sql").read_text(encoding="utf-8")
+        for column in ("target_type", "target_source_id", "target_key"):
+            self.assertRegex(text, rf"{column}\s+VARCHAR")
+
+
+LONE_SURROGATE = "\ud800"
+SURROGATE_STEPS = (
+    Step(0, StepType.PROMPT, ActorType.HUMAN, text=f"Show{LONE_SURROGATE} me."),
+    Step(1, StepType.MESSAGE, ActorType.AGENT, text=f"Here{LONE_SURROGATE}",
+         attributes={f"k{LONE_SURROGATE}": f"v{LONE_SURROGATE}"}),
+    Step(2, StepType.TOOL_CALL, ActorType.AGENT, tool_name_raw="execute_bash", call_id="c",
+         input={"command": f"echo{LONE_SURROGATE}", f"key{LONE_SURROGATE}": [f"x{LONE_SURROGATE}"]},
+         parent_seq=1),
+    Step(3, StepType.TOOL_RESULT, ActorType.AGENT, call_id="c", output=f"out{LONE_SURROGATE}\n",
+         exit_status=0, is_error=False, parent_seq=2),
+)
+
+
+class TestUnstorableText(StepCase):
+    """SYNTHETIC native source whose record holds a lone surrogate in a step
+    text, an attribute, a tool input and a tool output."""
+
+    def _ingest(self, mode: str) -> Any:
+        source = self.register(SURROGATE_STEPS, agent=f"agent{LONE_SURROGATE}",
+                               attributes={"note": f"n{LONE_SURROGATE}"})
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING") as logs:
+            stats = ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp,
+                           redaction_mode=mode, full=True)
+        self.assertTrue(any("lone surrogate(s) replaced" in line for line in logs.output))
+        return stats
+
+    def _every_cell(self) -> list[str]:
+        tables = [r[0] for r in self.query(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+        return [str(v) for t in tables for row in self.query(f'SELECT * FROM "{t}"')
+                for v in row if v is not None]
+
+    def test_nothing_aborts_under_any_mode_and_every_cell_is_encodable(self) -> None:
+        for mode in C.REDACTION_MODES:
+            with self.subTest(mode=mode):
+                stats = self._ingest(mode)
+                self.assertEqual(stats.sessions_ingested, 1)
+                self.assertGreaterEqual(stats.text_replaced, 7)
+                for cell in self._every_cell():
+                    cell.encode("utf-8")
+
+    def test_the_text_is_kept_with_the_replacement_character_where_content_is_kept(self) -> None:
+        self._ingest(C.REDACT_NONE)
+        text = "\n".join(self._every_cell())
+        self.assertIn("out\ufffd", text)
+        self.assertIn("echo\ufffd", text)
+        self.assertNotIn(LONE_SURROGATE, text)
+
+    def test_evaluate_and_eventlog_outputs_are_written(self) -> None:
+        self._ingest(C.REDACT_NONE)
+        for command in ("evaluate", "eventlog"):
+            out = self.tmp / f"{command}.out"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main([command, "--db", self.dsn, "--out", str(out)]), C.EXIT_OK)
+            out.read_bytes().decode("utf-8")
+            self.assertGreater(out.stat().st_size, 2)
+
+
 CANARY_FENCE = "CANARY-FENCE-6d1c"
 CANARY_INPUT = "CANARY-INPUT-91fe"
 CANARY_OUTPUT = "CANARY-OUTPUT-a07b"
@@ -561,6 +724,42 @@ class TestRedactedSteps(StepCase):
         for canary in CANARIES:
             self.assertNotIn(canary, stored)
         self.assertNotIn("Here it is:", stored)
+
+    def test_steps_are_redacted_under_the_sessions_effective_mode_not_the_global_one(self) -> None:
+        """The global mode keeps everything; the session's project asks for
+        metadata only: the project's mode is the one the steps are stored under."""
+        source = self.register(CANARY_STEPS)
+        ingest(dsn=self.dsn, copilots=[source.source_id], root=self.tmp, full=True,
+               redaction_mode=C.REDACT_NONE,
+               project_id_rules=(ProjectIdRule(match=str(self.tmp), id="strict"),),
+               projects={"strict": ProjectOverride(redaction_mode=C.REDACT_METADATA_ONLY)})
+        sid = int(self.query("SELECT id FROM copilot_session WHERE copilot = ?",
+                             (source.source_id,))[0][0])
+        stored = self._stored_text(sid)
+        for canary in CANARIES:
+            self.assertNotIn(canary, stored)
+        capabilities = json.loads(self.query("SELECT capabilities_json FROM agent_record")[0][0])
+        self.assertIs(capabilities["prompt"], False)
+        self.assertIs(capabilities["tool_input"], False)
+
+    def test_the_text_of_error_delegation_and_lifecycle_steps_is_redacted_like_a_result(self) -> None:
+        text = {StepType.ERROR: "ERRORTEXTCANARY", StepType.DELEGATION: "DELEGATIONTEXTCANARY",
+                StepType.LIFECYCLE: "LIFECYCLETEXTCANARY"}
+        steps = tuple(Step(seq, step_type, ActorType.SCRIPT, text=canary)
+                      for seq, (step_type, canary) in enumerate(text.items()))
+        for mode in (C.REDACT_CODE, C.REDACT_METADATA_ONLY):
+            with self.subTest(mode=mode):
+                sid = self.ingest_steps(steps, mode)
+                stored = self._stored_text(sid)
+                for canary in text.values():
+                    self.assertNotIn(canary, stored, f"{mode}: {canary}")
+                self.assertEqual(
+                    [row[0] for row in self.query(
+                        "SELECT text FROM agent_step WHERE session_ref = ? ORDER BY seq", (sid,))],
+                    [redaction.redact_result(canary, mode) for canary in text.values()])
+        control = self.ingest_steps(steps, C.REDACT_NONE)
+        for canary in text.values():
+            self.assertIn(canary, self._stored_text(control))
 
     def test_string_attributes_are_redacted(self) -> None:
         steps = (Step(0, StepType.LIFECYCLE, ActorType.SCRIPT,

@@ -169,7 +169,11 @@ _DDL_FILES = (
 #    - adds evaluation (FR-24): the current Evaluation of one target by
 #      one evaluator, written by `session-analytics evaluate`;
 #    - makes copilot_tool_result.is_error NULLABLE: NULL is a tool result
-#      whose outcome was not reported (defect 2), never stored as FALSE.
+#      whose outcome was not reported (defect 2), never stored as FALSE;
+#    - declares every integer a source can supply (agent_step.seq,
+#      exit_status, duration_ms, parent_seq; run_agent.seq) BIGINT: a
+#      Windows exit code or a long duration in ms aborted the ingest on
+#      Postgres as INTEGER. The pipeline refuses a value beyond 64 bits.
 #    Nullability is a property create-if-absent cannot change, so a
 #    pre-15 store is refused (_NULLABLE_COLUMNS) and must be recreated,
 #    then `session-analytics ingest --full`. No migration, by the owner's

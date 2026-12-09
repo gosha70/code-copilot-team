@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, Optional
+from unittest import mock
 
 from agentic_records import compat
 from agentic_records.model import (
@@ -27,9 +29,9 @@ from session_analytics import _register
 from session_analytics import constants as C
 from session_analytics.adapters import kiro_stream_json as kiro
 from session_analytics.cli import main
-from session_analytics.config import ENV_HARNESS_STAMPS
+from session_analytics.config import ENV_HARNESS_STAMPS, ProjectOverride
 from session_analytics.ingest.pipeline import ingest
-from session_analytics.registry import get_source, register_source
+from session_analytics.registry import get_source, register_adapter, register_source
 from session_analytics.relational.db import Database
 from session_analytics.tests.support import FIXTURES, RegistryResetTestCase, packaged_config
 
@@ -439,6 +441,69 @@ class TestKiroRobustness(KiroTempCase):
         self.assertIsNone(self._record().started_at)
         self.assertIsNone(self._record().ended_at)
 
+    def _surrogate_lines(self) -> list[str]:
+        """Raw lines holding the JSON escape of a lone surrogate (written as
+        the six characters, which json.loads decodes to the str)."""
+        escape = "\\ud800"
+        return [
+            '{"type": "sessionUpdate", "data": {"sessionId": "%s", "update": {"sessionUpdate": '
+            '"tool_call", "toolCallId": "s-1", "kind": "execute", "title": "Run%s", '
+            '"rawInput": {"command": "echo%s", "key%s": "v%s"}}}}' % ((NATIVE_ID,) + (escape,) * 4),
+            '{"type": "sessionUpdate", "data": {"sessionId": "%s", "update": {"sessionUpdate": '
+            '"tool_call_update", "toolCallId": "s-1", "status": "completed", '
+            '"rawOutput": {"output": "out%s", "exitCode": 0}}}}' % (NATIVE_ID, escape),
+            '{"type": "sessionUpdate", "data": {"sessionId": "%s", "update": {"sessionUpdate": '
+            '"agent_message_chunk", "content": {"type": "text", "text": "said%s"}}}}' % (NATIVE_ID, escape),
+        ]
+
+    def test_a_lone_surrogate_is_replaced_counted_and_never_raised(self) -> None:
+        self._copy(self._surrogate_lines(), keep=2)
+        record = self._record()
+        text = json.dumps([dataclasses.asdict(step) for step in record.steps], default=str,
+                          ensure_ascii=False)
+        text.encode("utf-8")
+        call = next(st for st in record.steps if st.call_id == "s-1" and st.type is StepType.TOOL_CALL)
+        result = next(st for st in record.steps if st.call_id == "s-1" and st.type is StepType.TOOL_RESULT)
+        self.assertEqual(call.text, "Run\ufffd")
+        self.assertEqual(call.input, {"command": "echo\ufffd", "key\ufffd": "v\ufffd"})
+        self.assertEqual(result.output, "out\ufffd")
+        self.assertEqual(record.attributes["kiro.replaced_unstorable_text"], 6)
+
+    def test_a_lone_surrogate_in_the_session_id_is_replaced_in_the_ref_too(self) -> None:
+        escape = "\\ud800"
+        self.write("run.jsonl", [
+            '{"type": "runStarted", "data": {}}',
+            '{"type": "sandboxStatus", "data": {"sessionId": "sess%s", "status": "disabled"}}' % escape,
+        ])
+        (ref,) = kiro.KiroStreamJsonSource().discover(self.tmp)
+        self.assertEqual(ref.native_id, "sess\ufffd")
+        ref.native_id.encode("utf-8")
+        self.assertEqual(self._record().native_id, "sess\ufffd")
+
+    def test_a_stream_with_no_surrogate_counts_none(self) -> None:
+        self._copy([])
+        self.assertEqual(self._record().attributes["kiro.replaced_unstorable_text"], 0)
+
+    def _boundary(self, stamp: Any) -> str:
+        return json.dumps({"type": "sessionUpdate", "data": {"sessionId": OTHER_ID, "update": {
+            "sessionUpdate": "session_info_update",
+            "_meta": {"kiro": {"kind": "turn_start", "timestamp": stamp}}}}})
+
+    def test_a_timestamp_that_is_not_a_moment_is_order_only_and_counted(self) -> None:
+        stamps = ["not-a-time", "2026-12-08", "2026-12-08T", "", 1765160949, ["2026-12-08T02:29:09Z"]]
+        self.write("run.jsonl", [json.dumps({"type": "runStarted", "data": {}})]
+                   + [self._boundary(stamp) for stamp in stamps]
+                   + [self._boundary("2026-12-08T02:29:09.378Z")])
+        record = self._record()
+        boundaries = [st for st in record.steps if st.attributes.get("event") == "turn_start"]
+        self.assertEqual(len(boundaries), len(stamps) + 1)
+        for step in boundaries[:-1]:
+            self.assertIsNone(step.ts)
+            self.assertIs(step.ts_basis, TimeBasis.ORDER_ONLY)
+        self.assertEqual((boundaries[-1].ts, boundaries[-1].ts_basis),
+                         ("2026-12-08T02:29:09.378Z", TimeBasis.OBSERVED))
+        self.assertEqual(record.attributes["kiro.unusable_timestamps"], len(stamps))
+
     def test_an_empty_file_and_files_that_are_not_streams_yield_nothing(self) -> None:
         self.write("empty.jsonl", [])
         (self.tmp / "blank.jsonl").write_text("\n\n", encoding="utf-8")
@@ -453,11 +518,15 @@ class TestKiroRobustness(KiroTempCase):
     def test_a_file_that_cannot_be_read_is_skipped(self) -> None:
         good = self._copy([], name="good.jsonl")
         bad = self._copy([], name="bad.jsonl")
-        bad.chmod(0)
-        self.addCleanup(bad.chmod, 0o600)
-        if os.access(bad, os.R_OK):
-            self.skipTest("permissions are not enforced for this user")
-        refs = kiro.KiroStreamJsonSource().discover(self.tmp)
+        real_open = Path.open
+
+        def deny(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if path == bad:
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", deny):
+            refs = kiro.KiroStreamJsonSource().discover(self.tmp)
         self.assertEqual([r.source_files for r in refs], [(good,)])
 
     def test_a_file_unreadable_at_load_is_counted(self) -> None:
@@ -576,9 +645,9 @@ class _ReservedKeySource:
                         "note": CANARY_RESERVED_ATTR})]
 
 
-class TestKiroRedaction(KiroTempCase):
-    """Nothing a source copies from an event is stored readable in a mode
-    that redacts it, in any column of any table (rule 7, FR-15)."""
+class KiroStoreCase(KiroTempCase):
+    """A registered store the canary stream is ingested into, and every cell
+    of every table read back as text."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -609,6 +678,11 @@ class TestKiroRedaction(KiroTempCase):
             ingest(copilots=[C.SOURCE_KIRO_STREAM_JSON], root=self.tmp / "canary",
                    dsn=self.dsn, redaction_mode=mode)
         return self._store_text()
+
+
+class TestKiroRedaction(KiroStoreCase):
+    """Nothing a source copies from an event is stored readable in a mode
+    that redacts it, in any column of any table (rule 7, FR-15)."""
 
     def test_the_canary_stream_loads_whole(self) -> None:
         record = _load(self.tmp / "canary")[0]
@@ -675,6 +749,153 @@ class TestKiroRedaction(KiroTempCase):
             self.assertGreater(len(text), 10)
             for canary in UNDER_CODE_ABSENT:
                 self.assertNotIn(canary, text, f"{canary} in {path.name}")
+
+
+def _info(session_id: str, **kiro_fields: Any) -> str:
+    return json.dumps({"type": "sessionUpdate", "data": {"sessionId": session_id, "update": {
+        "sessionUpdate": "session_info_update", "_meta": {"kiro": kiro_fields}}}})
+
+
+class TestKiroProject(KiroTempCase):
+    """Which field of the stream names the workspace (the record's project).
+    SYNTHETIC streams except the capture's own record."""
+
+    def _project_of(self, lines: list[str]) -> Any:
+        self.write("run.jsonl", lines)
+        return _load(self.tmp)[0]
+
+    def test_the_capture_names_its_workspace_and_says_which_field(self) -> None:
+        record = _load(FIXTURE_ROOT)[0]
+        self.assertEqual(record.project, "/workspace")
+        self.assertEqual(record.attributes["kiro.project_from"],
+                         "pendingInteraction._meta.kiro.consent.workspaceRoot")
+
+    def test_the_copy_of_the_consent_on_the_update_itself_names_it_too(self) -> None:
+        record = self._project_of([
+            json.dumps({"type": "runStarted", "data": {}}),
+            _info(NATIVE_ID, kind="pending_interaction", toolCallId="c-1",
+                  pendingInteraction={"toolCallId": "c-1"},
+                  _meta={"kiro": {"consent": {"workspaceRoot": "/outer-only"}}}),
+        ])
+        self.assertEqual(record.project, "/outer-only")
+        self.assertEqual(record.attributes["kiro.project_from"], "_meta.kiro.consent.workspaceRoot")
+
+    def test_a_file_path_is_never_taken_for_the_workspace(self) -> None:
+        record = self._project_of([
+            json.dumps({"type": "runStarted", "data": {}}),
+            json.dumps({"type": "sessionUpdate", "data": {"sessionId": NATIVE_ID, "update": {
+                "sessionUpdate": "tool_call", "toolCallId": "c-1", "kind": "read",
+                "locations": [{"path": "/somewhere/else/notes.txt"}],
+                "rawInput": {"path": "/somewhere/else/notes.txt", "cwd": "/somewhere/else"}}}}),
+        ])
+        self.assertIsNone(record.project)
+        self.assertNotIn("kiro.project_from", record.attributes)
+
+
+CANARY_LEGACY_TEXT = "LEGACYNOPROJECTCANARY"
+
+
+class _NoProjectLegacy:
+    """SYNTHETIC legacy session adapter whose one session has no project."""
+
+    copilot_id = "legacy-no-project"
+    capabilities = kiro.CAPABILITIES
+
+    def discover(self, root: Any) -> list[compat.SessionRef]:
+        path = Path(root) / "one.txt"
+        return [compat.SessionRef(self.copilot_id, "one", (path,), path.stat().st_mtime)]
+
+    def load(self, ref: compat.SessionRef) -> compat.RawSession:
+        turn = compat.RawTurn(sequence_num=0, role="user", text=CANARY_LEGACY_TEXT,
+                              content_length=len(CANARY_LEGACY_TEXT))
+        return compat.RawSession(self.copilot_id, "one", (turn,), tuple(ref.source_files))
+
+
+class TestKiroUnplacedProject(KiroStoreCase):
+    """A Kiro session with no permission prompt names no workspace, so no
+    project's opt-out or redaction can be applied to it by name: it is held
+    to the strictest of them (FAIL CLOSED). SYNTHETIC canary stream (it has
+    no workspaceRoot); the existing store checks read every table."""
+
+    OTHER_PROJECT = "some-other-project"
+
+    def _run(self, **options: Any) -> Any:
+        return ingest(copilots=[C.SOURCE_KIRO_STREAM_JSON], root=self.tmp / "canary",
+                      dsn=self.dsn, **options)
+
+    def _count(self, table: str) -> int:
+        db = Database.connect(self.dsn)
+        try:
+            return int(db.query_one(f"SELECT COUNT(*) FROM {table}")[0])
+        finally:
+            db.close()
+
+    def test_the_record_has_no_project(self) -> None:
+        self.assertIsNone(_load(self.tmp / "canary")[0].project)
+
+    def test_with_a_project_ingest_off_nothing_is_stored_and_it_is_counted(self) -> None:
+        with self.assertLogs("session_analytics.ingest.pipeline", level="WARNING") as logs:
+            stats = self._run(redaction_mode=C.REDACT_NONE, projects={
+                self.OTHER_PROJECT: ProjectOverride(ingest=C.INGEST_OFF)})
+        self.assertEqual(stats.sessions_unplaced_withheld, 1)
+        self.assertEqual(stats.as_dict()["sessions_unplaced_withheld"], 1)
+        self.assertEqual(stats.as_dict()["per_unplaced_source"], {C.SOURCE_KIRO_STREAM_JSON: 1})
+        self.assertEqual((stats.sessions_ingested, stats.sessions_opted_out), (0, 0))
+        for table in ("copilot_session", "agent_record", "agent_step", "copilot_turn",
+                      "copilot_tool_call", "copilot_session_metadata", "ingest_state"):
+            self.assertEqual(self._count(table), 0, table)
+        lines = [line for line in logs.output if C.SOURCE_KIRO_STREAM_JSON in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("1 record(s)", lines[0])
+        for canary in ALL_CANARIES:
+            self.assertNotIn(canary, "\n".join(logs.output))
+            self.assertNotIn(canary, self._store_text_unchecked())
+
+    def test_with_a_stricter_project_override_it_is_stored_under_the_stricter_mode(self) -> None:
+        stats = self._run(redaction_mode=C.REDACT_NONE, projects={
+            self.OTHER_PROJECT: ProjectOverride(redaction_mode=C.REDACT_METADATA_ONLY)})
+        self.assertEqual((stats.sessions_ingested, stats.sessions_unplaced_withheld), (1, 0))
+        text = self._store_text()
+        for canary in ALL_CANARIES:
+            self.assertNotIn(canary, text, canary)
+
+    def test_with_no_overrides_it_is_stored_under_the_global_mode_as_before(self) -> None:
+        stats = self._run(redaction_mode=C.REDACT_NONE)
+        self.assertEqual((stats.sessions_ingested, stats.sessions_unplaced_withheld), (1, 0))
+        text = self._store_text()
+        for canary in ALL_CANARIES:
+            self.assertIn(canary, text, canary)
+
+    def test_an_override_with_no_mode_of_its_own_changes_nothing(self) -> None:
+        stats = self._run(redaction_mode=C.REDACT_NONE, projects={
+            self.OTHER_PROJECT: ProjectOverride(ingest=C.INGEST_ON)})
+        self.assertEqual(stats.sessions_ingested, 1)
+        self.assertIn(CANARY_INPUT, self._store_text())
+
+    def test_an_explicit_cli_mode_wins_as_it_does_for_a_known_project(self) -> None:
+        self._run(redaction_mode=C.REDACT_METADATA_ONLY, cli_redaction_override=C.REDACT_NONE,
+                  projects={self.OTHER_PROJECT: ProjectOverride(redaction_mode=C.REDACT_METADATA_ONLY)})
+        self.assertIn(CANARY_INPUT, self._store_text())
+
+    def test_a_legacy_adapter_session_with_no_project_keeps_the_global_mode(self) -> None:
+        register_adapter(_NoProjectLegacy.copilot_id, _NoProjectLegacy)
+        (self.tmp / "legacy").mkdir()
+        (self.tmp / "legacy" / "one.txt").write_text("x", encoding="utf-8")
+        stats = ingest(copilots=[_NoProjectLegacy.copilot_id], root=self.tmp / "legacy",
+                       dsn=self.dsn, redaction_mode=C.REDACT_NONE, projects={
+                           self.OTHER_PROJECT: ProjectOverride(ingest=C.INGEST_OFF)})
+        self.assertEqual((stats.sessions_ingested, stats.sessions_unplaced_withheld), (1, 0))
+        self.assertIn(CANARY_LEGACY_TEXT, self._store_text_unchecked())
+
+    def _store_text_unchecked(self) -> str:
+        db = Database.connect(self.dsn)
+        try:
+            tables = [r[0] for r in db.query(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+            return "\n".join(str(v) for table in tables for row in db.query(f'SELECT * FROM "{table}"')
+                             for v in row if v is not None)
+        finally:
+            db.close()
 
 
 class TestKiroIngest(RegistryResetTestCase):

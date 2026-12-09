@@ -221,6 +221,15 @@ start and end, so only those two steps have one. A line that is not a JSON
 object is skipped and counted (`kiro.skipped_lines`), as is an event this
 version does not know (`kiro.unrecognized_events`).
 
+A Kiro session names its project only in a permission prompt (the workspace
+root, recorded as `kiro.project_from`); one with no prompt has none, and is
+treated as the strictest project: it is stored under the strictest redaction
+mode among the global mode and every project override, and is not stored at
+all, and is counted as `sessions_unplaced_withheld` in the ingest summary, when
+any project is configured `ingest: off`. A file holding several sessions is
+gated per session, so a session appended to it is ingested by the next
+incremental run (the sessions already in that file are re-read with it).
+
 **This source rests on ONE recorded capture** of `kiro-cli 3.8.1`. It may
 need a second pass against other versions' event files, or against files from
 CI jobs, before it is relied on beyond that format.

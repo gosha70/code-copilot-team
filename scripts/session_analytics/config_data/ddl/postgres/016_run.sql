@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS run (
 CREATE TABLE IF NOT EXISTS run_agent (
     id               {PK},
     run_ref          BIGINT NOT NULL REFERENCES run(id),
-    seq              INTEGER NOT NULL,
+    seq              BIGINT NOT NULL,
     role             TEXT,
     record_type      VARCHAR(30) NOT NULL,
     record_source_id TEXT NOT NULL,

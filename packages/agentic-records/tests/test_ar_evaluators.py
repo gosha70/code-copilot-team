@@ -5,12 +5,17 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from agentic_records import model as m
 from agentic_records import protocols as p
 from agentic_records import registry
 from agentic_records.builtin import BUILTIN_EVALUATORS, register_builtins
+from agentic_records.builtin import evaluators as evaluators_module
 from agentic_records.builtin.evaluators import (
     HeadlessEfficiency,
     HeadlessTrajectory,
@@ -270,6 +275,18 @@ class TestHeadlessTrajectory(unittest.TestCase):
             m.Finding("TOOL_FAILURE", m.SEVERITY_MEDIUM, evidence=(step_ref(4),), count=1),
         ))
 
+    def test_one_result_with_no_outcome_makes_zero_failures_a_lower_bound_not_a_measured_zero(self) -> None:
+        evaluation = self.run_it([
+            call(0, "Bash", {"command": "ls"}),
+            result(1, 0),                                    # no outcome reported
+            call(2, "Bash", {"command": "pwd"}),
+            result(3, 2, is_error=False, exit_status=0),
+        ])
+        failures = metrics_of(evaluation)["failures_observed"]
+        self.assertEqual((failures.value, failures.measurable), (0, m.MEASURABLE_LOWER_BOUND))
+        self.assertEqual(failures.reason, "1 of 2 tool results report no outcome")
+        self.assertEqual(evaluation.findings, ())
+
     def test_every_outcome_reported_measures_failures_as_yes(self) -> None:
         steps = [s for s in self.messy()]
         steps[6] = result(6, 5, is_error=False)
@@ -352,6 +369,20 @@ class TestHeadlessEfficiency(unittest.TestCase):
         self.assertEqual(evaluation.inputs_seen, {
             "idle_wait_seconds": 60, "stamped_steps": 3, "bracketed_steps_not_used": 0,
             "out_of_order_gaps": 0})
+
+    def test_the_default_threshold_is_read_from_the_defaults_data(self) -> None:
+        steps = [stamped(0, T0), stamped(1, T30), stamped(2, T130)]   # gaps of 30 s and 100 s
+        self.assertEqual(metrics_of(self.run_it(steps))["idle_waits"].value, 1)       # packaged: 60
+        with tempfile.TemporaryDirectory() as tmp:
+            for threshold, expected in ((20, 2), (200, 0)):
+                with self.subTest(idle_wait_seconds=threshold):
+                    (Path(tmp) / evaluators_module.DEFAULTS_FILE).write_text(
+                        json.dumps({"headless.efficiency": {"idle_wait_seconds": threshold}}),
+                        encoding="utf-8")
+                    with mock.patch.object(evaluators_module.resources, "files", return_value=Path(tmp)):
+                        evaluation = self.run_it(steps)
+                    self.assertEqual(metrics_of(evaluation)["idle_waits"].value, expected)
+                    self.assertEqual(evaluation.inputs_seen["idle_wait_seconds"], threshold)
 
     def test_the_threshold_can_be_overridden_by_the_context_config(self) -> None:
         steps = [stamped(0, T0), stamped(1, T30), stamped(2, T130)]

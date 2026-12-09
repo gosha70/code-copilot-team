@@ -38,11 +38,13 @@ CREATE TABLE IF NOT EXISTS agent_record (
 -- copilot_tool_result (plan D20). is_error NULL means the outcome was not
 -- reported. turn_seq is the sequence_num of the copilot_turn the step
 -- belongs to under the Studio rule, NULL for a step that is not part of
--- a turn.
+-- a turn. Every integer a source can supply (seq, exit_status, duration_ms,
+-- parent_seq) is BIGINT: a Windows exit code or a duration in ms passes
+-- 32 bits. The pipeline refuses a value beyond 64 bits before the store.
 CREATE TABLE IF NOT EXISTS agent_step (
     id              {PK},
     session_ref     BIGINT NOT NULL REFERENCES copilot_session(id),
-    seq             INTEGER NOT NULL,
+    seq             BIGINT NOT NULL,
     step_type       VARCHAR(20) NOT NULL,
     actor           VARCHAR(20) NOT NULL,
     ts              TEXT,
@@ -53,11 +55,11 @@ CREATE TABLE IF NOT EXISTS agent_step (
     call_id         TEXT,
     input           TEXT,
     output          TEXT,
-    exit_status     INTEGER,
+    exit_status     BIGINT,
     is_error        BOOLEAN,
-    duration_ms     INTEGER,
-    parent_seq      INTEGER,
-    turn_seq        INTEGER,
+    duration_ms     BIGINT,
+    parent_seq      BIGINT,
+    turn_seq        BIGINT,
     usage_json      TEXT,
     attributes_json TEXT,
     UNIQUE (session_ref, seq)
