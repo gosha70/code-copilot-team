@@ -220,6 +220,10 @@ def uuids_from_transcript(path: Path) -> Optional[frozenset[str]]:
                     record = json.loads(line)
                 except ValueError:
                     continue
+                # A line that decodes to a string, number or list is not
+                # a record (defect 1 of #583): skipped, never raised.
+                if not isinstance(record, dict):
+                    continue
                 if record.get("type") not in _TURN_RECORD_TYPES:
                     continue
                 if not isinstance(record.get("message"), dict):
@@ -1385,14 +1389,23 @@ def backfill(db, *, uuid_loader=None, now: Optional[str] = None) -> dict:
 
     Idempotent. A known source missing on disk is recorded
     `source_available = false` and counted as unavailable coverage; no
-    lineage is guessed for it.
+    lineage is guessed for it. A source whose copilot does not declare
+    `turn_identity` True is not a known source here (rule 5).
     """
     loader = uuid_loader or load_source_uuids
     sources: list[SourceRef] = []
     unreadable: list = []
     session_refs: dict = {}
+    support: dict[str, str] = {}
 
     for copilot, source_key, native_session_id, session_ref in known_sources(db):
+        # Rule 5 (#583): only a source that declares a stable per-turn
+        # identity is read as a transcript; another source's files are
+        # not Claude Code transcripts and carry no lineage to rebuild.
+        if copilot not in support:
+            support[copilot] = lineage_support(copilot)
+        if support[copilot] != C.LINEAGE_SUPPORT_NATIVE:
+            continue
         loaded = loader(source_key)
         source = SourceRef(copilot, source_key, native_session_id,
                            frozenset(loaded or ()))
@@ -1576,7 +1589,7 @@ def thread_figures_for_session(db, session_ref: int) -> Optional[dict]:
 def lineage_support(copilot: str) -> str:
     """Whether this source CAN express lineage at all.
 
-    Derived from the adapter's declared capability, never from whether a
+    Derived from the source's declared `turn_identity`, never from whether a
     link happened to be found. The distinction is the whole point: a
     `claude-code` session with no thread is "no ancestor found", an
     `aider` session is "cannot express lineage", and rendering them
@@ -1588,7 +1601,7 @@ def lineage_support(copilot: str) -> str:
     capability.
     """
     from ._register import register_all
-    from .registry import UnknownAdapterError, get_adapter
+    from .registry import UnknownAdapterError, usable_source
 
     # UNCONDITIONALLY, because it is idempotent and because "the
     # registry is non-empty" does not mean "the built-ins are in it":
@@ -1597,16 +1610,19 @@ def lineage_support(copilot: str) -> str:
     # depend on who happened to register what.
     register_all()
     try:
-        adapter = get_adapter(copilot)
+        source = usable_source(copilot)
     except UnknownAdapterError:
         # The ONLY failure that is a real answer. A registration or
-        # constructor defect must surface as itself, not be flattened
-        # into "this source cannot express lineage".
+        # constructor defect (a source declaring no Capabilities is
+        # refused when it is built) must surface as itself, not be
+        # flattened into "this source cannot express lineage".
         return C.LINEAGE_SUPPORT_UNSUPPORTED
-    # Accessed directly: the protocol declares it, so an adapter that
-    # omits it is a defect and should raise rather than default.
+    if source is None:      # a plugin that cannot be used expresses nothing
+        return C.LINEAGE_SUPPORT_UNSUPPORTED
+    # Only a declared True is native: False is "cannot", and None
+    # (unknown) must not be promoted to a capability (rule 5).
     return (
-        C.LINEAGE_SUPPORT_NATIVE if adapter.exposes_turn_identity
+        C.LINEAGE_SUPPORT_NATIVE if source.capabilities.turn_identity is True
         else C.LINEAGE_SUPPORT_UNSUPPORTED
     )
 

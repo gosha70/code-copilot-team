@@ -5,6 +5,7 @@ on:
     paths:
       - 'scripts/session-analytics'
       - 'scripts/session_analytics/**'
+      - 'packages/agentic-records/**'
       - 'studio/**'
       - 'specs/session-analytics/**'
       - '.github/workflows/session-analytics-smoke.yml'
@@ -61,7 +62,7 @@ jobs:
 
       - name: Run unittest suite (graph + API tests included)
         run: |
-          PYTHONPATH=scripts:. python3 -m unittest discover \
+          PYTHONPATH=scripts:packages/agentic-records:. python3 -m unittest discover \
             -s scripts/session_analytics/tests -v
 
       - name: List adapters
@@ -352,6 +353,27 @@ jobs:
           grep -q "runaway-cost: session #" "$RUNNER_TEMP/alerts.txt"
           ./scripts/session-analytics team alerts --dsn "$SA_DSN" --json > "$RUNNER_TEMP/alerts.json" || true
           python3 -c 'import json,os; d=json.load(open(os.environ["RUNNER_TEMP"]+"/alerts.json")); assert d["breaches"] >= 2 and d["derived"], d; print("OK team alerts under Postgres:", d["breaches"], "breaches")'
+
+  agentic-records:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # Build tools of the offline-install test (FR-1), not package
+      # dependencies: agentic-records itself depends on nothing.
+      - name: Install wheel build tools
+        run: python -m pip install setuptools wheel
+
+      - name: Run the agentic-records unittest suite
+        run: |
+          PYTHONPATH=packages/agentic-records python3 -m unittest discover -s packages/agentic-records/tests -v
 
   studio:
     runs-on: ubuntu-latest

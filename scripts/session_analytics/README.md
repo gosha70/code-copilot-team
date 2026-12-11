@@ -69,6 +69,8 @@ The zero-install path still works without `setup` — just pass `--db`:
 | `labels`  | Judge validation: sample turns for human labels, import them, report agreement (#313). |
 | `threads` | Rebuild session lineage from native identifiers (#371 A6). |
 | `expectations` | Store what auto-build runs were required to achieve, and how it came out (#371 A5). |
+| `evaluate` | Run the record contract's evaluators over stored records and runs and print their evaluations (#583). |
+| `eventlog` | Write the stored records and runs as an OCEL 2.0 JSON event log (#583). |
 | `calibrate` | Run the routing held-out evaluation and persist its report (#266). |
 
 The Studio renders both read-only (E2 slice 4, #293) — see *Studio:
@@ -84,6 +86,160 @@ Exit codes: `0` ok, `2` usage or an unknown command, `3` a runtime failure,
 `8` not implemented. `doctor` exits `0` even when no store is configured or
 the store cannot be opened; its JSON then carries the reason, as
 `"store": {"error": "cannot open the store: …"}`.
+
+## Record contract (agentic-records, #583)
+
+Session Analytics reads and writes the record contract of
+[`packages/agentic-records`](../../packages/agentic-records/README.md)
+(contract version 0.1.0, eight rules). **What moved:** an adapter now yields
+an `AgentRecord` (one agent execution as ordered steps) instead of a
+`RawSession`; the auto-build ledgers and the benchmark attempts are read as
+`Run` records; the human verdict on a run, feedback, and the judge's results
+are observations, feedback targets and evaluations of the contract. The
+legacy adapters (Claude Code, Aider, Pi) keep working through
+`agentic_records.compat`. Every API, CLI and MCP response keeps its keys.
+
+### The store is at schema 15: recreate it
+
+**An existing store must be recreated and re-ingested with
+`session-analytics ingest --full`; there is no migration.** A store from an
+earlier schema is refused with the remedy: delete the SQLite file (or drop the
+Postgres schema), then run:
+
+```bash
+./scripts/session-analytics ingest --full
+```
+
+**What recreating loses.** `ingest --full` rebuilds sessions from their
+transcripts and nothing else. Lost with the old store: human feedback and the
+human labels, the verdicts on auto-build runs, the judge's labels and session
+analyses, and any session whose source transcript is no longer on disk (it
+cannot be ingested again). **Keep a copy of the store file first** (for
+Postgres, dump the schema) if you need any of those.
+
+### Sources and what they can show
+
+```bash
+./scripts/session-analytics list
+```
+
+prints every source with its contract version and twelve capabilities
+(`human_turns`, `prompt`, `tool_input`, `tool_output`, `tool_exit_status`,
+`tool_duration`, `thinking`, `tokens`, `cost`, `timestamps`, `turn_identity`,
+`delegation`). `true` and `false` are facts the source establishes; **`null`
+means unknown**, and an evaluator that needs a capability that is not `true`
+reports `not_measurable` rather than a number (rule 2). Lineage detection runs
+only for sources whose `turn_identity` is `true`.
+
+The built-in sources are `claude-code`, `aider`, `pi`, `auto-build`,
+`benchmark` (the last two yield runs and are driven by `expectations` and
+`correlate`) and `kiro-stream-json`. A source shipped by another package
+registers through an `agentic_records.sources` entry point; see the package
+README, including its warning that entry points load third-party code.
+
+**The Studio rule.** A record's steps become the turns the Studio shows:
+`prompt` and `human_input` steps are user turns, `message` steps assistant
+turns; a `tool_call` attaches to the current assistant turn or opens one with
+empty text; a `tool_result` fills its call. `thought`, `delegation`,
+`permission`, `usage`, `lifecycle` and `error` steps are stored in the
+`agent_step` table only, not shown and not counted. A tool result whose source
+reported no outcome is stored with `is_error` NULL (not an error, not a
+success) and served as `is_error: null`.
+
+### Redaction and the stored capabilities
+
+Every step is redacted under the session's mode before the first write
+(rule 7), and the capabilities stored for the record are recomputed after
+redaction: under `code`, `tool_input` and `tool_output` are stored `false`;
+under `metadata-only`, `prompt` and `thinking` as well. Under
+`metadata-only` a step's native `status` string is also stored as a redaction
+marker, so native statuses cannot be read from steps in that mode.
+
+### Evaluate
+
+```bash
+./scripts/session-analytics evaluate --out evaluations.jsonl
+./scripts/session-analytics evaluate --session 1
+./scripts/session-analytics evaluate --run <run key>
+```
+
+Runs the three built-in evaluators (`headless.trajectory`,
+`headless.efficiency`, `run.expectations`) over the stored records and runs,
+stores each evaluation, and writes it as one JSON object per line to `--out`
+(default stdout; the count goes to stderr). `--session` takes a stored
+session's numeric id, `--run` a stored run's key.
+
+Evaluators read what is stored, after redaction. **Under the default `code`
+redaction `headless.trajectory` is `not_measurable`**: it requires
+`tool_input`, which `code` removes (rules 2 and 7 working as designed). It
+measures only a session ingested with `--redact none` while the configured
+mode (`redaction_mode`, `CCT_SA_REDACTION`) is also `none`: a store is never
+read looser than its configuration. `headless.efficiency` needs only
+timestamps and still measures.
+
+### Event log
+
+```bash
+./scripts/session-analytics eventlog --out events.json
+./scripts/session-analytics eventlog --out agent-events.json --process agent
+```
+
+Projects every stored record and run through the default projector and writes
+an OCEL 2.0 JSON document (`objectTypes`, `eventTypes`, `objects`, `events`).
+`--process` keeps one process of the activity vocabulary (`agent` or `run`).
+An event without a timestamp is left out of the file (rule 3). Without
+`--process` the sink counts them: the summary's `events_without_time` and the
+`eventlog:` line report how many were left out. With `--process`, the process
+selection removes the events without a timestamp before the sink sees them, so
+the summary then reports 0 left out. Sessions of a project configured `ingest: off` are left
+out.
+
+**What the file carries:** event, object and record ids, activity names, times,
+and a few status attributes (the canonical tool name, `is_error`,
+`exit_status`, the source's native status). **What it does not carry:** step
+text, tool input, tool output or an observation's value. A benchmark run's key
+is its attempt directory's absolute path, as in the existing export, so the
+file names that path.
+
+### The `kiro-stream-json` source
+
+Reads the event files `kiro-cli chat --no-interactive --output-format
+stream-json` writes. They go to a file of your choosing and have no standard
+location, so the source reads **only a configured root**, and the default is
+none:
+
+```bash
+CCT_SA_SOURCE_KIRO_STREAM_JSON=/path/to/events ./scripts/session-analytics ingest --copilot kiro-stream-json
+./scripts/session-analytics ingest --copilot kiro-stream-json --root /path/to/events
+```
+
+or set `sources."kiro-stream-json"` in `session-analytics.json`. Every
+`*.jsonl` file under the root whose first object is `runStarted` is one stream;
+files of one session are loaded together. Cost is stored in the unit Kiro
+reports (credits), never converted; Kiro's events carry a time only on the turn
+start and end, so only those two steps have one. A line that is not a JSON
+object is skipped and counted (`kiro.skipped_lines`), as is an event this
+version does not know (`kiro.unrecognized_events`).
+
+A Kiro session names its project only in a permission prompt (the workspace
+root, recorded as `kiro.project_from`); one with no prompt has none, and any
+native session with no project is treated as the strictest project. It is
+stored under the strictest redaction mode among the global mode and every
+project override, unless you pass `--redact`, which replaces that mode (the
+CLI wins over a project's mode, as it does for a known project). It is not
+stored at all, and is counted as `sessions_unplaced_withheld` in the ingest
+summary, when any project is configured `ingest: off`; `--redact none` does not
+change that. The same rule applies when a stored session of that kind is read
+out: `evaluate`, `eventlog`, export and the other outbound surfaces skip it when
+any project is `ingest: off` since it was stored, and treat its current mode as
+the strictest configured one. A file holding several sessions is gated per
+session (ingest and `archive` alike), so a session appended to it is picked up
+by the next incremental run (the sessions already in that file are re-read with
+it).
+
+**This source rests on ONE recorded capture** of `kiro-cli 3.8.1`. It may
+need a second pass against other versions' event files, or against files from
+CI jobs, before it is relied on beyond that format.
 
 ## Judge (LLM-as-Judge)
 
@@ -520,7 +676,9 @@ pass/fail/error/timeout, `tests_passed`/`lint_passed`/`typecheck_passed`,
 analytics session. Outcomes are stored for **every** backend (the table is
 analytical record); only session *linking* stays claude-code-scoped. It's a
 new table on purpose: `apply_ddl` re-runs `CREATE TABLE IF NOT EXISTS` on
-every command, so existing databases pick it up with **no migration**.
+every command, so a current store picks it up with no migration. The
+attempts are also stored as runs (#583); a store from before schema 15 is
+recreated, see *Record contract* above.
 
 **Missing vs malformed** (strictness rule): a missing `score.json`, or missing
 keys inside one, are tolerated — absent fields become NULL and the row is
@@ -613,7 +771,7 @@ The declaration already exists: a run is admitted only after
 `specs/<feature>/spec.md` maps to an executable verifier, and the driver
 freezes each requirement's `statement_sha` into the ledger. A5 stores
 that pair so it **outlives the ledger directory**, which is archived and
-pruned — the same reason `auto_build_verdict` exists.
+pruned — the same reason the verdict observation outlives it.
 
 ```bash
 # Read every ledger under a .cct root (live and archive) into the store.
@@ -660,12 +818,22 @@ and with an unchanged spec they share a contract digest too. A
 contract digest tells them apart; a key match with a different
 fingerprint is **reported and skipped**, never upserted over.
 
-**Sessions associate separately**, in `expectation_session`, keyed by
-the identity the ledger recorded (`run_ref, copilot, session_id`) with a
-**nullable** `session_ref`. A session the store does not hold yet is
-recorded with NULL and resolved by a later pass, so a transcript
-ingested after the first scan is not lost — and coverage can tell
-"recorded but not ingested" from "no session recorded".
+**Sessions associate through the run's agent slots** (`run_agent`), one
+per session id the ledger recorded, keyed by the identity the ledger
+gave (`copilot`, `session_id`) and with the phase in the slot's role
+(`phase-<n>`). `session_ref` is not stored: it is resolved against the
+stored sessions each time the run is read, so a transcript ingested
+after the first scan is not lost — and coverage can tell "recorded but
+not ingested" from "no session recorded".
+
+**Stored as runs (#583).** `session-analytics expectations` reads the
+ledgers through the auto-build `RecordSource` and stores each as a `Run`
+(`run_key` `<feature_id>:<attempt_id>`): the requirements are the run's
+expectations, each verifier result an observation named
+`verifier.<kind>`, and the ledger's status, fingerprints and gate time
+its attributes. A waived result is carried as the `waived` state and
+`expectations.list_runs()` still reports it as `unknown` beside
+`waived: true`.
 
 **Read surfaces — one durable, one enrichment:**
 
@@ -677,10 +845,11 @@ ingested after the first scan is not lost — and coverage can tell
   post-pruning fallback: that route finds a run by scanning ledger
   directories, so it is unreachable once the directory is gone.
 
-**Schema 11 adds four tables and refuses nothing.** All of them land in
-place through the create-if-absent DDL, so an existing store keeps
-working and needs no recreate — which matters, because a recreate
-permanently drops any session whose transcript has since been pruned.
+**Schema 11 added four tables, and schema 15 replaces them.** The
+`expectation_run`, `expectation`, `expectation_result` and
+`expectation_session` tables are no longer created; a store that has
+them keeps them unread, and `session-analytics expectations` stores the
+runs again in the run tables.
 
 **Coverage is small and accrues forward.** As measured on 2026-09-25,
 only 3 of 85 spec bundles carried a `verification.yaml`, and only a run
@@ -779,8 +948,10 @@ sources write through the same `feedback.add_feedback` function and name
 themselves; no judge writes feedback yet.
 
 Targets are sequence numbers, not row ids, so feedback survives a
-re-ingest of its session. The table lands on an existing store in place
-(schema 9; a new table needs no recreation). `human_label`, the CSV path
+re-ingest of its session. Since schema 15 (#583) feedback can target any
+record entity (a session, a step, a run), and a store from before schema 15
+is recreated rather than migrated (see *Record contract* above), which drops
+the feedback in it. `human_label`, the CSV path
 and the judge-agreement statistic are untouched: feedback given here is
 not counted in that statistic. **Feedback text is a person's own words
 and is not redacted**; on a shared Postgres store the team sees it, and
@@ -1421,11 +1592,14 @@ since the driver writes state at status transitions and a long build
 phase goes quiet; `policy_decisions` are the journal events in
 `POLICY_EVENTS`.
 
-The one stored fact is the human verdict on the run's PR:
-`auto_build_verdict` (`009_auto_build_verdict.sql`, `run_key` UNIQUE,
-`verdict` in `merged_unmodified | merged_with_fixes | rejected`,
-`note`, `set_at`). Setting one requires the key to exist among the
-ledgers (404 otherwise); the row outlives the ledger and is counted as
+The one stored fact is the human verdict on the run's PR: a
+`change.verdict` observation (`observation` table, `016_run.sql`) with
+authority `human`, targeting the run `auto-build` / `<feature_id>:<attempt_id>`,
+whose value is `merged_unmodified | merged_with_fixes | rejected` and
+whose attributes carry `attempt_id`, `feature_id` and the `note`; its
+`observed_at` is the `set_at`. One current verdict per run. Setting one
+requires the key to exist among the ledgers (404 otherwise); the
+observation outlives the ledger and is counted as
 `verdicts_without_ledger` once the directory is gone. The Studio's
 Runs tab polls while any run has not `concluded` (`lib/runsView.ts`).
 
@@ -1557,8 +1731,10 @@ is reported as a fraction of known sources, never of every transcript
 that ever existed.
 
 **An empty answer is not a finding.** Read three fields in order:
-`lineage_support` (an `aider` or `pi` session carries no per-turn
-identifier, so lineage is unknowable rather than absent), `assessment`
+`lineage_support` (a source whose `turn_identity` capability is `false`, such as `aider` or `pi`, carries no
+per-turn identifier, so lineage is unknowable rather than absent; one
+whose `turn_identity` is unknown, such as `kiro-stream-json`, is
+`unsupported` the same way and is never searched for lineage), `assessment`
 (`unassessed` means no completed assessment is stored — usually a
 pre-A6 session awaiting the backfill, but also a pass that was rolled
 back before committing; `incomplete` means a source could not be read), and only then `no_ancestor_found`, which is true
@@ -1588,7 +1764,7 @@ opened. No rebuild and no re-ingest.
 ## Tests
 
 ```bash
-PYTHONPATH=scripts:. python3 -m unittest discover -s scripts/session_analytics/tests
+PYTHONPATH=scripts:packages/agentic-records:. python3 -m unittest discover -s scripts/session_analytics/tests
 ```
 
 Runs on SQLite with zero third-party dependencies. The CI smoke gate

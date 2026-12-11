@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-records:schemas:evaluation.v1.json",
+  "title": "Evaluation",
+  "description": "agentic-records Evaluation record, contract 0.1.0.",
+  "x-contract-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "evaluator_id": {
+      "type": "string"
+    },
+    "evaluator_version": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "target": {
+      "$ref": "#/$defs/EntityRef"
+    },
+    "status": {
+      "type": "string"
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Metric"
+      },
+      "default": []
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "default": []
+    },
+    "rubric_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "rubric_digest": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "judge_model": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "inputs_seen": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "boolean",
+          "integer",
+          "number",
+          "string",
+          "null"
+        ]
+      },
+      "default": {}
+    },
+    "created_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "evaluator_id",
+    "evaluator_version",
+    "kind",
+    "target",
+    "status"
+  ],
+  "$defs": {
+    "EntityRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "source_id",
+        "key"
+      ]
+    },
+    "Finding": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EntityRef"
+          },
+          "default": []
+        },
+        "count": {
+          "type": "integer",
+          "default": 1
+        }
+      },
+      "required": [
+        "code",
+        "severity"
+      ]
+    },
+    "Metric": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "measurable": {
+          "type": "string",
+          "default": "yes"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ]
+    }
+  }
+}

@@ -28,6 +28,9 @@ import logging
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from agentic_records.compat import METADATA_COST_USD
+from agentic_records.model import Capabilities
+
 from .. import constants as C
 from ..config import load_config
 from ..contracts import RawSession, RawTurn, SessionRef
@@ -52,13 +55,28 @@ ABSENT_FIELDS = (
 
 class PiAdapter:
     copilot_id = COPILOT_ID
-    #: #371 A6 — whether this source exposes a STABLE PER-TURN IDENTITY
-    #: that survives a resume. Claude Code replays the ancestor's
-    #: records and preserves their `uuid`, which is what makes lineage
-    #: provable rather than inferred; Pi carries no such
-    #: identifier, so a thread is not merely absent for it, it is
-    #: unknowable. The two must never render alike.
-    exposes_turn_identity = False
+    #: What this adapter emits (#583). ``turn_identity`` (#371 A6): Claude
+    #: Code replays the ancestor's records and preserves their `uuid`,
+    #: which is what makes lineage provable rather than inferred; Pi
+    #: carries no such identifier, so a thread is not merely absent for
+    #: it, it is unknowable. The two must never render alike. The False
+    #: values are the documented ``ABSENT_FIELDS``; each worker record
+    #: carries its cost (``costUsd``) and time (``at``) and is a
+    #: delegated subagent branch.
+    capabilities = Capabilities(
+        human_turns=False,
+        prompt=False,
+        tool_input=False,
+        tool_output=False,
+        tool_exit_status=False,
+        tool_duration=False,
+        thinking=False,
+        tokens=False,
+        cost=True,
+        timestamps=True,
+        turn_identity=False,
+        delegation=True,
+    )
 
     def __init__(self, default_root: Optional[Path] = None) -> None:
         self._default_root = default_root
@@ -141,7 +159,7 @@ class PiAdapter:
             )
 
         metadata: dict[str, Any] = {
-            "cost_usd": cost_total,
+            METADATA_COST_USD: cost_total,
             "correlation_ids": correlation_ids,
             "worker_outcomes": [_outcome(r) for r in records],
             "final_verdict": _verdict(records),

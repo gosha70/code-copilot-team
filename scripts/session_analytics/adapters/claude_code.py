@@ -23,6 +23,8 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from agentic_records.model import Capabilities
+
 from .. import constants as C
 from ..config import load_config
 from ..contracts import HarnessStamp, RawSession, RawToolCall, RawTurn, SessionRef
@@ -41,13 +43,28 @@ _SLASH_RE = re.compile(r"<command-name>\s*(/?[\w:-]+)\s*</command-name>")
 
 class ClaudeCodeAdapter:
     copilot_id = COPILOT_ID
-    #: #371 A6 — whether this source exposes a STABLE PER-TURN IDENTITY
-    #: that survives a resume. Claude Code replays the ancestor's
-    #: records and preserves their `uuid`, which is what makes lineage
-    #: provable rather than inferred; another source carries no such
-    #: identifier, so a thread is not merely absent for it, it is
-    #: unknowable. The two must never render alike.
-    exposes_turn_identity = True
+    #: What this adapter emits (#583). ``turn_identity`` (#371 A6): Claude
+    #: Code replays the ancestor's records and preserves their `uuid`,
+    #: which is what makes lineage provable rather than inferred; another
+    #: source carries no such identifier, so a thread is not merely
+    #: absent for it, it is unknowable. The two must never render alike.
+    #: ``thinking`` is False because thinking blocks are not kept, and
+    #: ``tool_exit_status`` False because only an ``is_error`` flag is
+    #: read, never an exit code; ``tool_duration`` is not established.
+    capabilities = Capabilities(
+        human_turns=True,
+        prompt=True,
+        tool_input=True,
+        tool_output=True,
+        tool_exit_status=False,
+        tool_duration=None,
+        thinking=False,
+        tokens=True,
+        cost=False,
+        timestamps=True,
+        turn_identity=True,
+        delegation=True,
+    )
 
     def __init__(
         self, default_root: Optional[Path] = None, harness_stamps_path: Optional[str] = None

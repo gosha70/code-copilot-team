@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import re
@@ -74,6 +75,20 @@ def redact_tool_input(input_obj: Mapping[str, Any], mode: str) -> str:
         keys = ",".join(sorted(str(k) for k in input_obj.keys()))
         return f"keys:[{keys}] ({len(raw)} chars sha256:{_digest(raw)})"
     return f"[redacted {len(raw)} chars sha256:{_digest(raw)}]"
+
+
+def capabilities_after(capabilities: Any, mode: str) -> Any:
+    """A source's ``Capabilities`` as they hold for what is STORED under
+    ``mode`` (rule 7: recomputed after redaction). ``none`` keeps them;
+    ``code`` removes tool input and output; ``metadata-only`` also removes
+    the prompt and thinking text. An unknown mode fails closed, as
+    ``metadata-only`` (as ``stricter_mode`` does)."""
+    if mode == C.REDACT_NONE:
+        return capabilities
+    removed = dict.fromkeys(C.CAPABILITIES_REMOVED_UNDER_CODE, False)
+    if mode != C.REDACT_CODE:
+        removed.update(dict.fromkeys(C.CAPABILITIES_REMOVED_UNDER_METADATA_ONLY, False))
+    return dataclasses.replace(capabilities, **removed)
 
 
 def content_is_redacted(mode: str) -> bool:
@@ -154,6 +169,23 @@ def outbound_text(text: Optional[str], recorded: Optional[str], outbound: str) -
     return redact_text(text, C.REDACT_METADATA_ONLY)
 
 
+def unplaced_rule(
+    projects: Mapping[str, Any], global_mode: str, cli_override: Optional[str] = None
+) -> tuple[str, bool]:
+    """``(redaction mode, withhold)`` for a NATIVE session whose project cannot
+    be established: never more lenient than the strictest project (FAIL
+    CLOSED). The mode is the strictest of ``global_mode`` and every project
+    override's mode; an explicit ``cli_override`` (which wins over a project's
+    mode for a known project too) replaces that fold. ``withhold`` is true when
+    any project is configured ``ingest: off``, whatever the mode."""
+    mode = cli_override if cli_override is not None else global_mode
+    if cli_override is None:
+        for override in projects.values():
+            if override.redaction_mode is not None:
+                mode = stricter_mode(mode, override.redaction_mode)
+    return mode, any(o.ingest == C.INGEST_OFF for o in projects.values())
+
+
 def current_mode(cfg: Any, override: Any) -> tuple[str, bool]:
     """(the project's current redaction mode, whether it is opted out),
     from its combined ``override`` (``ProjectKeyResolver.override``), else
@@ -219,9 +251,12 @@ class OutboundPolicy:
     def load(cls, db: Any, cfg: Any = None, *, session_id: Optional[int] = None) -> "OutboundPolicy":
         """The policy for every session, or for ``session_id`` alone."""
         from ..config import load_config
+        from ..registry import ensure_registered, is_legacy
         from .project_key import ProjectKeyResolver
 
         cfg = cfg if cfg is not None else load_config()
+        ensure_registered()
+        unplaced = unplaced_rule(cfg.projects, cfg.redaction_mode)
         resolver = ProjectKeyResolver(cfg.project_id_rules) if cfg.projects else None
         by_path: dict[Optional[str], tuple[str, bool]] = {}
         skip_ids: set[int] = set()
@@ -236,10 +271,15 @@ class OutboundPolicy:
             sql += " WHERE id = ?"
             params = (int(session_id),)
         for sid, copilot, native, path, recorded in db.query(sql, params):
-            if path not in by_path:
-                override = resolver.override(cfg.projects, path) if resolver is not None else None
-                by_path[path] = current_mode(cfg, override)
-            current, ingest_off = by_path[path]
+            if not path and not is_legacy(copilot):
+                # A native session with no project is held to the strictest
+                # project, as ingest holds it (the same rule).
+                current, ingest_off = unplaced
+            else:
+                if path not in by_path:
+                    override = resolver.override(cfg.projects, path) if resolver is not None else None
+                    by_path[path] = current_mode(cfg, override)
+                current, ingest_off = by_path[path]
             mode = outbound_mode(recorded, current, ingest_off)
             if mode is None:
                 skip_ids.add(int(sid))

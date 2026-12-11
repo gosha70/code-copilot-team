@@ -4,8 +4,8 @@
 # (state.json, events.jsonl, termination.json, verification-results.json,
 # phase-N/review/loop-summary.json), derived per request and stored
 # nowhere; plus the one fact the ledger cannot write — the human
-# verdict on the PR a run produced — kept in auto_build_verdict so it
-# outlives the ledger directory.
+# verdict on the PR a run produced — kept as a change.verdict observation
+# so it outlives the ledger directory.
 #
 # The outcome is the driver's word, verbatim: "landed", "terminated_policy",
 # or nothing yet. Nothing here maps it onto pass/fail.
@@ -18,10 +18,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from agentic_records.model import ENTITY_RUN, Authority, EntityRef, Observation
+
 from .. import constants as C
 from ..config import REPO_ROOT, AutoBuildConfig
 from ..mcp.tools import _parse_ts
+from ..relational import runs as runs_store
 from ..relational.db import Database, now_iso
+from ..sources.auto_build import ledger_run_key
 
 
 @dataclass
@@ -495,12 +499,32 @@ def scan_runs(root: Path, *, now: datetime, active_window_seconds: int) -> ScanR
 
 # ── verdicts ───────────────────────────────────────────────────────────
 
+def _verdict_target(run: dict[str, Any], key: str) -> EntityRef:
+    """The run a verdict is about, addressed as the ledger source does."""
+    return EntityRef(
+        ENTITY_RUN, C.SOURCE_AUTO_BUILD,
+        ledger_run_key(run["feature_id"], key, Path(run["ledger"]).name),
+    )
+
+
 def _verdict_rows(db: Database) -> dict[str, dict[str, Any]]:
-    rows = db.query(f"SELECT run_key, feature_id, verdict, note, set_at FROM {C.TBL_AUTO_BUILD_VERDICT}")
-    return {
-        str(r[0]): {"verdict": r[2], "note": r[3], "set_at": r[4], "feature_id": r[1]}
-        for r in rows
-    }
+    """The current verdict of every auto-build run, keyed by attempt id."""
+    rows: dict[str, dict[str, Any]] = {}
+    for obs in runs_store.observations_named(
+        db, ENTITY_RUN, C.SOURCE_AUTO_BUILD, C.OBS_CHANGE_VERDICT, added_only=True
+    ):
+        if obs.authority is not Authority.HUMAN:
+            continue
+        attempt_id = obs.attributes.get(C.OBS_ATTR_ATTEMPT_ID)
+        if attempt_id is None:
+            continue
+        rows[str(attempt_id)] = {
+            "verdict": obs.value,
+            "note": obs.attributes.get(C.OBS_ATTR_NOTE),
+            "set_at": obs.observed_at,
+            "feature_id": obs.attributes.get(C.OBS_ATTR_FEATURE_ID),
+        }
+    return rows
 
 
 def _attach_verdicts(runs: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]]) -> int:
@@ -630,16 +654,15 @@ def set_verdict(
     if run is None:
         raise LookupError(f"no auto-build run {key!r} under the ledger root")
     stamp = now_iso()
-    if db.query_one(f"SELECT 1 FROM {C.TBL_AUTO_BUILD_VERDICT} WHERE run_key = ?", (key,)) is None:
-        db.execute(
-            f"INSERT INTO {C.TBL_AUTO_BUILD_VERDICT} (run_key, feature_id, verdict, note, set_at) VALUES (?, ?, ?, ?, ?)",
-            (key, run["feature_id"], verdict, note, stamp),
-        )
-    else:
-        db.execute(
-            f"UPDATE {C.TBL_AUTO_BUILD_VERDICT} SET feature_id = ?, verdict = ?, note = ?, set_at = ? WHERE run_key = ?",
-            (run["feature_id"], verdict, note, stamp, key),
-        )
+    target = _verdict_target(run, key)
+    attributes: dict[str, Any] = {C.OBS_ATTR_ATTEMPT_ID: key, C.OBS_ATTR_FEATURE_ID: run["feature_id"]}
+    if note:
+        attributes[C.OBS_ATTR_NOTE] = note
+    runs_store.delete_observations(db, target, C.OBS_CHANGE_VERDICT)
+    runs_store.add_observation(db, Observation(
+        target=target, name=C.OBS_CHANGE_VERDICT, value=verdict, authority=Authority.HUMAN,
+        observed_at=stamp, attributes=attributes,
+    ))
     db.commit()
     run["verdict"] = {"verdict": verdict, "note": note, "set_at": stamp}
     return run
@@ -651,7 +674,14 @@ def clear_verdict(db: Database, cfg: AutoBuildConfig, key: str, *, now: Optional
     run = _find_run(db, cfg, key, now)
     if run is None:
         raise LookupError(f"no auto-build run {key!r} under the ledger root")
-    db.execute(f"DELETE FROM {C.TBL_AUTO_BUILD_VERDICT} WHERE run_key = ?", (key,))
+    try:
+        target = _verdict_target(run, key)
+    except ValueError:
+        # An attempt id with the key separator has no run key, so no
+        # verdict can have been stored for it: clearing is a no-op.
+        pass
+    else:
+        runs_store.delete_observations(db, target, C.OBS_CHANGE_VERDICT)
     db.commit()
     run["verdict"] = None
     return run

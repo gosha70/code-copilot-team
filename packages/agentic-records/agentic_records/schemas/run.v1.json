@@ -1,0 +1,484 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentic-records:schemas:run.v1.json",
+  "title": "Run",
+  "description": "agentic-records Run record, contract 0.1.0.",
+  "x-contract-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "source_id": {
+      "type": "string"
+    },
+    "run_key": {
+      "type": "string"
+    },
+    "workflow": {
+      "type": "string"
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AgentSlot"
+      }
+    },
+    "job_type": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "trigger": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "subjects": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Subject"
+      },
+      "default": []
+    },
+    "harness": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HarnessStamp"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "started_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "ended_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "outcome": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "expectations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Expectation"
+      },
+      "default": []
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Observation"
+      },
+      "default": []
+    },
+    "usage": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Usage"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ArtifactRef"
+      },
+      "default": []
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "boolean",
+          "integer",
+          "number",
+          "string",
+          "null"
+        ]
+      },
+      "default": {}
+    }
+  },
+  "required": [
+    "source_id",
+    "run_key",
+    "workflow",
+    "agents"
+  ],
+  "$defs": {
+    "AgentSlot": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/EntityRef"
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "record",
+        "role",
+        "seq"
+      ]
+    },
+    "ArtifactRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "bytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "media_type": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
+    "Authority": {
+      "type": "string",
+      "enum": [
+        "pipeline",
+        "agent",
+        "human",
+        "judge",
+        "code"
+      ]
+    },
+    "EntityRef": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "source_id",
+        "key"
+      ]
+    },
+    "Expectation": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "statement_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "statement": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "authority": {
+          "$ref": "#/$defs/Authority",
+          "default": "human"
+        }
+      },
+      "required": [
+        "id",
+        "source"
+      ]
+    },
+    "ExpectationState": {
+      "type": "string",
+      "enum": [
+        "met",
+        "not_met",
+        "unknown",
+        "waived",
+        "unevaluated"
+      ]
+    },
+    "HarnessStamp": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "harness_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "instructions_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "config_digest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cli": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cli_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "mixed": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": []
+    },
+    "Observation": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/EntityRef"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "boolean",
+            "integer",
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "authority": {
+          "$ref": "#/$defs/Authority"
+        },
+        "observed_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "final": {
+          "type": "boolean",
+          "default": false
+        },
+        "expectation_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExpectationState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ArtifactRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ]
+          },
+          "default": {}
+        }
+      },
+      "required": [
+        "target",
+        "name",
+        "value",
+        "authority"
+      ]
+    },
+    "Subject": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "type",
+        "key"
+      ]
+    },
+    "Usage": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "tokens_input": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "tokens_output": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "cache_read_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "cache_write_tokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "default": null
+        },
+        "cost": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null
+        },
+        "cost_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": []
+    }
+  }
+}

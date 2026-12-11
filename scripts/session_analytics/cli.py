@@ -437,6 +437,46 @@ def _build_parser() -> argparse.ArgumentParser:
         "--db", "--dsn", dest="dsn", default=None, help="Database: sqlite:////abs/path.db or postgresql://… (else .env CCT_SA_DB)."
     )
 
+    p_eval = sub.add_parser(
+        "evaluate",
+        help="Run every registered evaluator over the stored records and runs, "
+             "store the results and write them as JSON Lines (#583).",
+    )
+    p_eval.add_argument(
+        "--db", "--dsn", dest="dsn", default=None,
+        help="Database: sqlite:////abs/path.db or postgresql://… (else .env CCT_SA_DB).",
+    )
+    p_eval.add_argument(
+        "--session", type=int, default=None,
+        help="Evaluate only this stored session (its numeric id).",
+    )
+    p_eval.add_argument(
+        "--run", default=None,
+        help="Evaluate only the stored run with this run key.",
+    )
+    p_eval.add_argument(
+        "--out", type=Path, default=None,
+        help="Write the evaluations here as JSON Lines (default: stdout).",
+    )
+
+    p_evlog = sub.add_parser(
+        "eventlog",
+        help="Project the stored records and runs to an OCEL 2.0 JSON event log (#583).",
+    )
+    p_evlog.add_argument(
+        "--db", "--dsn", dest="dsn", default=None,
+        help="Database: sqlite:////abs/path.db or postgresql://… (else .env CCT_SA_DB).",
+    )
+    p_evlog.add_argument(
+        "--out", type=Path, required=True,
+        help="Write the OCEL 2.0 JSON document here. Events without a timestamp are left out and counted.",
+    )
+    p_evlog.add_argument(
+        "--process", default=None,
+        help="Keep only the events of this process of the activity vocabulary "
+             "(default: every event).",
+    )
+
     p_watch = sub.add_parser(
         "watch", help="Loop incremental ingest() every --interval seconds (E6)."
     )
@@ -468,9 +508,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_list(args: argparse.Namespace) -> int:
+    from agentic_records.registry import list_sources
+
     from .judge.registry import list_judge_ids
 
-    print(json.dumps({"adapters": list_adapter_ids(), "judges": list_judge_ids()}, indent=2))
+    print(json.dumps({
+        "adapters": list_adapter_ids(),
+        "judges": list_judge_ids(),
+        "sources": list_sources(),
+    }, indent=2))
     return C.EXIT_OK
 
 
@@ -1058,6 +1104,121 @@ def _cmd_archive(args: argparse.Namespace) -> int:
     return C.EXIT_OK
 
 
+def _cmd_eventlog(args: argparse.Namespace) -> int:
+    """#583 FR-26: project the stored records and runs through the default
+    projector and write them as an OCEL 2.0 JSON event log."""
+    from . import eventlog as el
+    from .setup_cmd import ensure_initialized
+
+    if args.out.is_dir():
+        print(f"error: --out must be a file path, got a directory: {args.out}", file=sys.stderr)
+        return C.EXIT_USAGE
+    if args.process is not None and args.process not in el.known_processes():
+        print(f"error: unknown --process {args.process!r}; known: {', '.join(el.known_processes())}",
+              file=sys.stderr)
+        return C.EXIT_USAGE
+    if not ensure_initialized(args.dsn):
+        return C.EXIT_USAGE
+    cfg = load_config(dsn=args.dsn)
+    if not cfg.dsn:
+        print(
+            "error: no database configured. Run setup, pass --db, or set CCT_SA_DB.",
+            file=sys.stderr,
+        )
+        return C.EXIT_USAGE
+
+    stats: dict = {}
+    try:
+        summary = el.export_eventlog(cfg.dsn, args.out, process=args.process, cfg=cfg, stats=stats)
+    except LookupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return C.EXIT_USAGE
+    except (SchemaMismatch, StoreUnavailable):
+        raise  # the store predates the schema; main() prints the remedy
+    except Exception as exc:  # noqa: BLE001 — the text of an exception may carry content
+        _log.error("eventlog failed: %s", type(exc).__name__)
+        print(f"error: eventlog failed ({type(exc).__name__})", file=sys.stderr)
+        return C.EXIT_RUNTIME
+
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    print(
+        f"eventlog: {summary['events_written']} events written, {summary['events_without_time']} "
+        f"without a time left out, {stats[C.EVENTLOG_UNREADABLE_RECORDS]} records and "
+        f"{stats[C.EVENTLOG_UNREADABLE_RUNS]} runs unreadable, {stats[C.EVENTLOG_LEFT_OUT_RUNS]} runs "
+        "left out for naming an opted-out project",
+        file=sys.stderr,
+    )
+    return C.EXIT_OK
+
+
+def _can_write(path: Path) -> bool:
+    """Whether a file can be written at ``path``, without creating or
+    changing anything: an existing file must be writable, else the nearest
+    existing ancestor must be a writable directory (the directories between
+    are created when the file is written)."""
+    if path.exists():
+        return os.access(path, os.W_OK)
+    ancestor = path.parent
+    while not ancestor.exists() and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    return ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK)
+
+
+def _cmd_evaluate(args: argparse.Namespace) -> int:
+    """#583 FR-24: evaluate the stored records and runs, store the results,
+    and write them, then the judge evaluations, as JSON Lines."""
+    from agentic_records.model import EVAL_STATUS_FAILED, to_dict
+
+    from . import evaluate as ev
+    from .setup_cmd import ensure_initialized
+
+    if args.out is not None and args.out.is_dir():
+        print(f"error: --out must be a file path, got a directory: {args.out}", file=sys.stderr)
+        return C.EXIT_USAGE
+    if args.out is not None and not _can_write(args.out):
+        print(f"error: --out cannot be written: {args.out}", file=sys.stderr)
+        return C.EXIT_USAGE
+    if not ensure_initialized(args.dsn):
+        return C.EXIT_USAGE
+    cfg = load_config(dsn=args.dsn)
+    if not cfg.dsn:
+        print(
+            "error: no database configured. Run setup, pass --db, or set CCT_SA_DB.",
+            file=sys.stderr,
+        )
+        return C.EXIT_USAGE
+
+    stats: dict = {}
+    try:
+        results = ev.evaluate_store(cfg.dsn, session=args.session, run=args.run, cfg=cfg, stats=stats)
+    except LookupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return C.EXIT_USAGE
+    except (SchemaMismatch, StoreUnavailable):
+        raise  # the store predates the schema; main() prints the remedy
+    except Exception as exc:  # noqa: BLE001
+        _log.exception("evaluate failed")
+        print(f"error: evaluate failed: {exc}", file=sys.stderr)
+        return C.EXIT_RUNTIME
+
+    lines = "".join(json.dumps(to_dict(e), sort_keys=True) + "\n" for e in results)
+    if args.out is None:
+        sys.stdout.write(lines)
+    else:
+        try:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(lines, encoding="utf-8")
+        except OSError as exc:
+            print(f"error: could not write --out {args.out} ({type(exc).__name__}); "
+                  "the evaluations are stored", file=sys.stderr)
+            return C.EXIT_RUNTIME
+    failed = sum(1 for e in results if e.status == EVAL_STATUS_FAILED)
+    unreadable = stats.get(C.EVALUATE_UNREADABLE, 0)
+    print(f"evaluations: {len(results)} written, {failed} failed, {unreadable} unreadable without a reference",
+          file=sys.stderr)
+    return C.EXIT_OK
+
+
 def _cmd_search(args: argparse.Namespace) -> int:
     from . import archive as arch
     from .relational.db import Database, apply_ddl
@@ -1630,6 +1791,8 @@ _HANDLERS = {
     "threads": _cmd_threads,
     "archive": _cmd_archive,
     "search": _cmd_search,
+    "evaluate": _cmd_evaluate,
+    "eventlog": _cmd_eventlog,
     "watch": _cmd_watch,
 }
 

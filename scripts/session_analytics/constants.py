@@ -9,11 +9,33 @@ from __future__ import annotations
 
 # ── Copilot identifiers ────────────────────────────────────────────────
 # Claude Code is the primary analyzer target; Aider is the secondary
-# multi-copilot example. Kiro is intentionally NOT here — Kiro ingestion is
-# owned by the upstream kiro-analyzer this tool mirrors architecturally.
+# multi-copilot example. A generic Kiro stream-json source is registered as
+# SOURCE_KIRO_STREAM_JSON below; harness-specific Kiro sources are not here.
 COPILOT_CLAUDE_CODE = "claude-code"
 COPILOT_AIDER = "aider"
 COPILOT_PI = "pi"
+#: The legacy session adapters this repository ships. A session of one with no
+#: project keeps the global mode; every other source is native and is held to
+#: the strictest-project rule (registry.is_legacy).
+BUILTIN_LEGACY_COPILOTS = (COPILOT_CLAUDE_CODE, COPILOT_AIDER, COPILOT_PI)
+
+# Registered record sources that yield only runs and are driven by their
+# own command (with their own roots) rather than by `ingest` (#583, D22).
+# Every other registered source — entry-point ones included — is listed
+# by `list_adapter_ids()` and ingested. The ids are matched by name, so an
+# id whose source is not registered (yet) excludes nothing.
+SOURCE_AUTO_BUILD = "auto-build"
+SOURCE_BENCHMARK = "benchmark"
+#: The generic stream-json source (``kiro-cli chat --output-format
+#: stream-json`` event files); ingested like a copilot, under a configured root.
+SOURCE_KIRO_STREAM_JSON = "kiro-stream-json"
+#: Each of them and the command that stores its runs, with that command's
+#: own rules: `ingest` refuses to be pointed at one by name.
+DEDICATED_RUN_COMMANDS: dict[str, str] = {
+    SOURCE_AUTO_BUILD: "session-analytics expectations",
+    SOURCE_BENCHMARK: "session-analytics correlate",
+}
+DEDICATED_RUN_SOURCES: tuple[str, ...] = tuple(DEDICATED_RUN_COMMANDS)
 
 # Pi (T11.1) sources CCT's OWN emitted analytics under a project's .cct/, NOT
 # Pi's native session transcript (format unverified). Defined once here.
@@ -34,6 +56,56 @@ ACCESS_DELETE = "delete"
 STATUS_SUCCESS = "success"
 STATUS_ERROR = "error"
 STATUS_TIMEOUT = "timeout"
+#: A tool that completed without reporting its outcome (is_error NULL,
+#: #583 defect 2): neither success nor error is invented.
+STATUS_COMPLETED = "completed"
+
+# ── Record contract tables (#583, schema 15) ───────────────────────────
+TBL_AGENT_RECORD = "agent_record"
+TBL_AGENT_STEP = "agent_step"
+TBL_RUN = "run"
+TBL_RUN_AGENT = "run_agent"
+TBL_RUN_SUBJECT = "run_subject"
+TBL_RUN_EXPECTATION = "run_expectation"
+TBL_OBSERVATION = "observation"
+TBL_EVALUATION = "evaluation"
+#: `session-analytics evaluate` (#583, FR-24): the evaluator id of the
+#: failed evaluation standing for a stored record that could not be read,
+#: and the `inputs_seen` key of a failed evaluation (the exception's class
+#: name only: its text may carry content).
+EVALUATOR_LOAD = "evaluate.load"
+EVALUATE_INPUT_ERROR_TYPE = "error_type"
+#: Key of the stats `evaluate_store` fills: unreadable records with no reference.
+EVALUATE_UNREADABLE = "unreadable"
+#: Keys of the stats `export_eventlog` fills (#583, FR-26): stored records and
+#: runs that could not be read, and runs left out for naming an opted-out project.
+EVENTLOG_UNREADABLE_RECORDS = "unreadable_records"
+EVENTLOG_UNREADABLE_RUNS = "unreadable_runs"
+EVENTLOG_LEFT_OUT_RUNS = "left_out_runs"
+#: Observation names SA itself writes (FR-16, FR-17).
+OBS_CHANGE_VERDICT = "change.verdict"
+OBS_CHANGE_MERGED = "change.merged"
+#: Attribute keys of a ``change.verdict`` observation.
+OBS_ATTR_ATTEMPT_ID = "attempt_id"
+OBS_ATTR_FEATURE_ID = "feature_id"
+OBS_ATTR_NOTE = "note"
+#: ``observation.value_type`` values: how a stored value reads back (rule 1).
+OBS_VALUE_BOOL = "bool"
+OBS_VALUE_INT = "int"
+OBS_VALUE_FLOAT = "float"
+OBS_VALUE_STR = "str"
+OBS_VALUE_NULL = "null"
+#: The largest magnitude of an int a DOUBLE PRECISION column holds exactly;
+#: a larger int is stored in ``value_text`` with ``value_type`` ``int``.
+OBS_INT_EXACT_IN_DOUBLE_MAX = 2 ** 53
+#: The largest integer a BIGINT column (SQLite's INTEGER) holds; an integer a
+#: source supplies beyond it is not storable and never reaches the store.
+INT64_MAX = 2 ** 63 - 1
+#: Capabilities fields a redacting mode makes False on the stored record
+#: (redaction.capabilities_after, plan D24): ``code`` removes these ...
+CAPABILITIES_REMOVED_UNDER_CODE = ("tool_input", "tool_output")
+#: ... and ``metadata-only`` (or an unknown mode) these as well.
+CAPABILITIES_REMOVED_UNDER_METADATA_ONLY = ("prompt", "thinking")
 
 # ── Redaction modes ────────────────────────────────────────────────────
 # ``none``          — store content verbatim.
@@ -274,7 +346,6 @@ VERDICT_MERGED_WITH_FIXES = "merged_with_fixes"
 VERDICT_REJECTED = "rejected"
 VERDICTS = (VERDICT_MERGED_UNMODIFIED, VERDICT_MERGED_WITH_FIXES, VERDICT_REJECTED)
 VERDICT_NOTE_MAX_CHARS = 2000
-TBL_AUTO_BUILD_VERDICT = "auto_build_verdict"
 CFG_SIMILARITY_THRESHOLD = "threshold"
 CFG_SIMILARITY_TOP_K = "top_k"
 
@@ -403,15 +474,84 @@ LABEL_BOOL_NAMES = (
     "rework_detected",
 )
 LABEL_SOURCE_HUMAN = "human"
+#: The metric names of a heuristic label read as an Evaluation: the nine
+#: booleans (LABEL_BOOL_NAMES), then these two.
+LABEL_METRIC_SENTIMENT = "sentiment"
+LABEL_METRIC_QUALITY = "interaction_quality"
+#: Stand-in for a judge id or prompt version a stored row does not name.
+JUDGE_UNKNOWN = "unknown"
+JUDGE_EVALUATOR_PREFIX = "judge:"
+#: `inputs_seen` keys of a session analysis read as an Evaluation.
+JUDGE_INPUT_TRANSCRIPT_SOURCE = "transcript_source"
+JUDGE_INPUT_TRANSCRIPT_CHARS = "transcript_chars"
+JUDGE_INPUT_TRUNCATED = "truncated"
+JUDGE_INPUT_MODE = "mode"
+#: `inputs_seen` key of a label whose turn has no step to target: the turn's
+#: sequence number, the label then targeting the agent_record.
+JUDGE_INPUT_TURN_SEQ = "turn_seq"
 
 # ── Expectations (#371 A5) ─────────────────────────────────────────────
 # What an unattended auto-build run was required to achieve, and how it
 # came out. Every name here crosses the ledger reader, the store and the
 # API, so it lives in one place.
-TBL_EXPECTATION_RUN = "expectation_run"
-TBL_EXPECTATION = "expectation"
-TBL_EXPECTATION_RESULT = "expectation_result"
-TBL_EXPECTATION_SESSION = "expectation_session"
+#
+# Stored as Runs (#583, FR-18): `run` / `run_expectation` / `observation` /
+# `run_agent` hold what the four `expectation_*` tables held, and the names
+# below are how the auto-build source maps a ledger onto them (plan D19).
+RUN_WORKFLOW_AUTO_BUILD = "auto-build"
+SUBJECT_TASK = "task"
+EXPECTATION_SOURCE_SPEC = "spec"
+#: A verifier result is an observation named `verifier.<kind>`.
+OBS_VERIFIER_PREFIX = "verifier."
+#: Attributes of an auto-build Run.
+AB_ATTR_FEATURE_ID = "feature_id"
+AB_ATTR_ATTEMPT_ID = "attempt_id"
+AB_ATTR_STATUS = "status"
+AB_ATTR_RUN_FINGERPRINT = "run_fingerprint"
+AB_ATTR_CONTRACT_FINGERPRINT = "contract_fingerprint"
+AB_ATTR_BRANCH_BASE_REF = "branch_base_ref"
+AB_ATTR_LEDGER_PATH = "ledger_path"
+AB_ATTR_LEDGER_ROOT = "ledger_root"
+AB_ATTR_EVALUATED_AT = "evaluated_at"
+#: Attributes of a verifier-result observation.
+AB_OBS_ATTR_ORDINAL = "ordinal"
+AB_OBS_ATTR_VERIFIER = "verifier"
+#: The attribute keys that, when an observation a run carries has them, are
+#: part of its identity across a re-store (``runs.upsert_run``): the row keeps
+#: its id, and so the feedback on it, only while target, name, expectation id
+#: and these values match. A source whose observations share a name and an
+#: expectation should put what tells them apart in one of these attributes.
+#: Auto-build: the verifier's own command or name. Benchmark facts differ by
+#: name already and need none.
+CARRIED_IDENTITY_ATTRIBUTES = (AB_OBS_ATTR_VERIFIER,)
+AB_OBS_ATTR_WAIVED = "waived"
+AB_OBS_ATTR_DETAIL = "detail"
+AB_OBS_ATTR_EVIDENCE = "evidence"
+# A benchmark attempt as a Run (#583, FR-19, plan Phase 7). The run record and
+# its score.json are mapped onto the run tables by sources/benchmark.py; the
+# `benchmark_result` row stays the projection the dashboard, predict and the
+# export read.
+RUN_WORKFLOW_BENCHMARK = "benchmark"
+RUN_JOB_TYPE_BENCHMARK = "benchmark"
+SUBJECT_BENCHMARK_TASK = "benchmark_task"
+#: Observation names of a benchmark Run: one per score fact present.
+OBS_CHECK_TESTS = "check.tests"
+OBS_CHECK_LINT = "check.lint"
+OBS_CHECK_TYPECHECK = "check.typecheck"
+OBS_BENCHMARK_ELAPSED = "benchmark.elapsed_seconds"
+OBS_CHANGE_FILES_CHANGED = "change.files_changed"
+OBS_CHANGE_LINES_ADDED = "change.lines_added"
+OBS_CHANGE_LINES_REMOVED = "change.lines_removed"
+#: Attributes of a benchmark Run.
+BM_ATTR_RUN_ID = "run_id"
+BM_ATTR_ATTEMPT = "attempt"
+
+#: The artifact kind of a verifier's log.
+ARTIFACT_KIND_LOG = "log"
+#: The `RecordRef.metadata` key carrying the ledger's subdirectory.
+REF_META_LEDGER_ROOT = "ledger_root"
+#: Longest log path kept from a ledger.
+EXPECTATION_LOG_PATH_MAX_CHARS = 1000
 
 #: The three-state normalization of a verifier outcome. `unknown` is
 #: "the outcome establishes neither answer" — a waived entry, a bound

@@ -92,12 +92,13 @@ _DDL_FILES = (
     "ddl/postgres/006_session_analysis.sql",
     "ddl/postgres/007_human_label.sql",
     "ddl/postgres/008_session_flag.sql",
-    "ddl/postgres/009_auto_build_verdict.sql",
     "ddl/postgres/010_feedback.sql",
-    "ddl/postgres/011_expectation.sql",
     "ddl/postgres/012_thread.sql",
     "ddl/postgres/013_session_activity.sql",
     "ddl/postgres/014_session_analysis_mode.sql",
+    "ddl/postgres/015_agent_record.sql",
+    "ddl/postgres/016_run.sql",
+    "ddl/postgres/017_evaluation.sql",
 )
 # 3: + local_heartbeat (Slice B1, #187)
 # 4: + trace search index (E10 Slice B, #65). NOTE that apply_ddl creates
@@ -147,7 +148,47 @@ _DDL_FILES = (
 #    on session_analysis, which would have forced the recreate that 11's
 #    note describes. Analyses stored before it have no row and count as
 #    `none`.
-_SCHEMA_VERSION = 14
+# 15: the record contract (#583). One version for the whole feature;
+#    later phases of #583 extend this block. So far it:
+#    - adds agent_record and agent_step (every step a source yields,
+#      redacted before the write; the Studio rule decides what becomes a
+#      turn, so no page or count changes);
+#    - adds run, run_agent, run_subject, run_expectation and observation
+#      (a home for Runs and Observations independent of any producer), and
+#      removes auto_build_verdict: a human verdict is now a change.verdict
+#      observation on the run (no migration; the table is simply not
+#      created);
+#    - removes expectation_run, expectation, expectation_result and
+#      expectation_session (schema 11, #371 A5): an auto-build ledger is
+#      now a Run (run, run_expectation, observation, run_agent), read by
+#      the auto-build source and stored by `session-analytics
+#      expectations` (no migration; the tables are simply not created);
+#    - lets feedback target any record (FR-20): feedback.target_type,
+#      target_source_id and target_key, and session_ref nullable for a
+#      row whose target is not a session's;
+#    - adds evaluation (FR-24): the current Evaluation of one target by
+#      one evaluator, written by `session-analytics evaluate`;
+#    - makes copilot_tool_result.is_error NULLABLE: NULL is a tool result
+#      whose outcome was not reported (defect 2), never stored as FALSE;
+#    - declares every integer a source can supply (agent_step.seq,
+#      exit_status, duration_ms, parent_seq; run_agent.seq) BIGINT: a
+#      Windows exit code or a long duration in ms aborted the ingest on
+#      Postgres as INTEGER. The pipeline refuses a value beyond 64 bits;
+#    - widens the pre-existing columns a source's values reach through the
+#      compat path to BIGINT (a store is recreated at 15 anyway):
+#      copilot_turn.tokens_input/tokens_output/cache_read_tokens/
+#      cache_write_tokens (token counts), copilot_session.duration_seconds
+#      (timestamps 0001..9999 span 3.2e11 s: always inside int64),
+#      benchmark_result.attempt/files_changed/lines_added/lines_removed
+#      (result files) and feedback.sequence_num/tool_sequence_num (API
+#      input). The integer columns left INTEGER are row counts, positions
+#      and small enumerations derived by the pipeline: the allow-list in
+#      test_agent_steps names each.
+#    Nullability is a property create-if-absent cannot change, so a
+#    pre-15 store is refused (_NULLABLE_COLUMNS) and must be recreated,
+#    then `session-analytics ingest --full`. No migration, by the owner's
+#    ruling on #371.
+_SCHEMA_VERSION = 15
 
 _PK_SQL = {
     DIALECT_POSTGRES: "BIGSERIAL PRIMARY KEY",
@@ -329,6 +370,17 @@ _REQUIRED_COLUMNS = (
     ("copilot_session", "instructions_digest"),
     ("copilot_session", "providers_digest"),
     ("copilot_session", "harness_mixed"),
+    ("feedback", "target_type"),
+)
+
+# Columns the current schema declares nullable that an older store
+# declared NOT NULL; create-if-absent cannot relax a constraint either.
+_NULLABLE_COLUMNS = (("copilot_tool_result", "is_error"),)
+
+_RECREATE_REMEDY = (
+    "Session Analytics is unreleased and has no "
+    "migration: recreate the store (delete the SQLite file, or drop the "
+    "Postgres schema), then run `session-analytics ingest --full`."
 )
 
 
@@ -359,25 +411,46 @@ def _has_column(db: Database, table: str, column: str) -> bool:
     return row is not None
 
 
+def _column_not_null(db: Database, table: str, column: str) -> bool:
+    """Whether an existing column is declared NOT NULL."""
+    if db.dialect == DIALECT_SQLITE:
+        return any(r[1] == column and r[3] for r in db.query(f"PRAGMA table_info({table})"))
+    row = db.query_one(
+        "SELECT is_nullable FROM information_schema.columns "
+        "WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?",
+        (table, column),
+    )
+    return row is not None and str(row[0]).upper() == "NO"
+
+
+def _found_version(db: Database) -> Any:
+    # A store can have the table and no version row at all (a partial
+    # creation); the refusal must still be the same one.
+    found = (
+        db.query_one("SELECT MAX(version) FROM schema_version")
+        if _has_table(db, "schema_version")
+        else None
+    )
+    return found[0] if found and found[0] is not None else "unknown"
+
+
 def check_schema(db: Database) -> None:
     """Refuse a store whose existing tables lack a column the current
-    schema needs. Raises SchemaMismatch; a fresh store passes."""
+    schema needs, or declare NOT NULL a column it makes nullable. Raises
+    SchemaMismatch; a fresh store passes."""
     for table, column in _REQUIRED_COLUMNS:
         if _has_table(db, table) and not _has_column(db, table, column):
-            # A store can have the table and no version row at all (a
-            # partial creation); the refusal must still be this one.
-            found = (
-                db.query_one("SELECT MAX(version) FROM schema_version")
-                if _has_table(db, "schema_version")
-                else None
-            )
-            found_version = found[0] if found and found[0] is not None else "unknown"
             raise SchemaMismatch(
-                f"this store was created with schema version {found_version}; "
+                f"this store was created with schema version {_found_version(db)}; "
                 f"version {_SCHEMA_VERSION} adds {table}.{column}, which cannot be "
-                "added in place. Session Analytics is unreleased and has no "
-                "migration: recreate the store (delete the SQLite file, or drop the "
-                "Postgres schema), then run `session-analytics ingest --full`."
+                f"added in place. {_RECREATE_REMEDY}"
+            )
+    for table, column in _NULLABLE_COLUMNS:
+        if _has_table(db, table) and _column_not_null(db, table, column):
+            raise SchemaMismatch(
+                f"this store was created with schema version {_found_version(db)}; "
+                f"version {_SCHEMA_VERSION} makes {table}.{column} nullable, which "
+                f"cannot be changed in place. {_RECREATE_REMEDY}"
             )
 
 

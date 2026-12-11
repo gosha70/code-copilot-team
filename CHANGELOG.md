@@ -245,6 +245,49 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   so the first `--llm` launch after upgrading is refused, naming `cct llm
   test` and `--allow-unverified`. Part of #400.
 
+- **A record contract for agent harnesses, and Session Analytics on it
+  (issue #583).** The new package `packages/agentic-records` (contract
+  version 0.1.0, standard library only, installable offline) defines agent
+  records and their steps, runs, expectations, observations, feedback,
+  evaluations and event-log events, eight rules (a missing fact is `None`,
+  never zero; every source declares what it can show; no timestamp is
+  invented; native statuses are kept verbatim; lineage comes only from native
+  identifiers; tool names and activities are data; redaction comes before the
+  first write; `kind` and `driver` are separate), JSON Schemas, a registry
+  that also loads sources, evaluators, projectors and sinks from
+  `agentic_records.*` entry points, and a conformance kit. Session Analytics
+  now stores records: the Claude Code, Aider and Pi adapters keep working
+  through a compatibility layer, the auto-build ledgers and the benchmark
+  attempts are read as runs, and `session-analytics list` shows each source's
+  capabilities. New sources: **`kiro-stream-json`**, read from a root you
+  configure (`sources."kiro-stream-json"`, default none) and derived from one
+  recorded capture of `kiro-cli 3.8.1`, which may need a second pass against
+  other versions. New commands: **`session-analytics evaluate`** runs the
+  built-in evaluators (`headless.trajectory`, `headless.efficiency`,
+  `run.expectations`) and stores their evaluations, and **`session-analytics
+  eventlog`** writes an OCEL 2.0 JSON event log, with ids, activities, times
+  and a few status attributes and no step text, tool input or output. Under the
+  default `code` redaction `headless.trajectory` is `not_measurable`, because
+  it needs tool input. Two defects are corrected: lineage detection no longer runs
+  on a source that does not declare native turn identifiers, so another
+  source's file is never read as a Claude Code transcript, and a tool result
+  that completed with no reported outcome is stored with `is_error` NULL
+  instead of "not an error". A native session whose project cannot be
+  established (a Kiro session with no permission prompt names none) is held to
+  the strictest project setting: stored under the strictest redaction mode
+  configured, and not stored at all when any project is `ingest: off`; it is
+  counted as `sessions_unplaced_withheld`. A file holding several sessions is
+  gated per session (ingest and `archive`), so one appended to it is ingested
+  without `--full`. A plugin source that cannot be instantiated (its factory
+  raises, even `SystemExit`) is skipped and logged by every command that runs
+  every source, and shown by `list` as unavailable; one you name with
+  `--copilot` is an error naming only the exception class; a built-in that
+  cannot still fails. Integer columns a source's values can reach are `BIGINT`
+  (step, token, duration and benchmark-result columns), and the same project
+  rule holds when a stored session is read out. **Limit:** rule 8 (human-interaction metrics
+  need `driver` human) is enforced for contract evaluators only; Session
+  Analytics' existing judge KPIs are not gated on `driver`.
+
 ### Security
 
 - **A routing probe's backend can run the canary's command and nothing
@@ -288,6 +331,14 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
     from Studio after `archive --full` (#515).
 
 ### Changed
+
+- **The Session Analytics store is schema 15: recreate it.** There is no
+  migration. Delete the SQLite file (or drop the Postgres schema) and run
+  `session-analytics ingest --full`; an older store is refused with that
+  remedy. Recreating loses human feedback and labels, the verdicts on
+  auto-build runs, the judge's labels and analyses, and any session whose
+  source transcript is no longer on disk, so keep a copy of the store file
+  first (issue #583).
 
 - **The LLM rule table is version 5: test your targets again.** The table's
   `codex` row no longer requires `model_identity` or `limit_controls`, which
