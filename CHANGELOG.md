@@ -388,9 +388,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   were tested against Claude Code 2.1.332. Set together on an `api`
   launch they changed neither the request nor its credential. Two of
   them, the custom OAuth endpoint and the OAuth client ID, change where an
-  expired stored login is refreshed, which the launch never selects; the
-  other ten showed no effect a headless run could read, and the record
-  says so. No launch changes. 12 more of #540's 71 variables, from the
+  expired stored login is refreshed, which the launch never selects (an
+  endpoint outside the approved ones leaves such a login unrefreshed on an
+  `api` launch and stops a managed session); the other ten showed no
+  effect a headless run could read, and the record says so. No launch changes. 12 more of #540's 71 variables, from the
   same capture. Part of #540.
 
 ### Fixed

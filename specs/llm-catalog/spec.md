@@ -1475,9 +1475,13 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   `CLAUDE_CODE_OAUTH_CLIENT_ID` (it is in the body of the refresh request).
   Both also act on an api launch whose stored login has expired, where
   Claude Code refreshes that login whatever the launch selected, so they
-  decide where the login is refreshed, not where the request goes. The
-  other ten showed nothing a headless run could read, and the record says
-  so.
+  decide where the login is refreshed, not where the request goes. With
+  such a login, `USE_LOCAL_OAUTH` and the three `CLAUDE_LOCAL_OAUTH_*_BASE`
+  names did not move the refresh (it still went to `platform.claude.com`,
+  on an api and a managed launch), and a value outside the approved
+  endpoints did not stop an api launch: the request went through and no
+  refresh was attempted. The other ten showed nothing a headless run
+  could read, and the record says so.
 
 ## Constraints / What NOT to Build
 

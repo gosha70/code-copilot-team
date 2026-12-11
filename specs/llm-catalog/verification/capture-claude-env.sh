@@ -243,11 +243,11 @@ rm -f "$H/.claude/settings.json"
 # CLAUDE_LOCAL_OAUTH_*_BASE names need, and a launch does not remove it, so it is
 # set with them. The approved custom OAuth endpoint is one of three hosts Claude
 # Code accepts; any other value stops a session that reads it.
+LOCAL=(USE_LOCAL_OAUTH=1 CLAUDE_LOCAL_OAUTH_API_BASE=@B CLAUDE_LOCAL_OAUTH_APPS_BASE=@B CLAUDE_LOCAL_OAUTH_CONSOLE_BASE=@B)
 SIGNIN=(CLAUDE_BRIDGE_OAUTH_TOKEN=capture-bridge-token CLAUDE_CODE_DESIGN_OAUTH_CLIENT_ID=capture-design-client
   CLAUDE_CODE_OAUTH_401_WAIT_MS=1 CLAUDE_CODE_OAUTH_CLIENT_ID=capture-oauth-client CLAUDE_CODE_OAUTH_SCOPES=capture-oauth-scopes
   CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH=1 CLAUDE_CODE_SDK_HAS_SESSIONS_OAUTH_REFRESH=1
-  CLAUDE_CODE_SESSIONS_OAUTH_TOKEN=capture-sessions-token USE_LOCAL_OAUTH=1 CLAUDE_LOCAL_OAUTH_API_BASE=@B
-  CLAUDE_LOCAL_OAUTH_APPS_BASE=@B CLAUDE_LOCAL_OAUTH_CONSOLE_BASE=@B)
+  CLAUDE_CODE_SESSIONS_OAUTH_TOKEN=capture-sessions-token "${LOCAL[@]}")
 FED=CLAUDE_CODE_CUSTOM_OAUTH_URL=https://claude.fedstart.com
 NT=CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0
 TLSX=(HTTPS_PROXY=@T NODE_TLS_REJECT_UNAUTHORIZED=0)
@@ -269,8 +269,11 @@ run refresh-api bearer "$NT" "${TLSX[@]}" -- "${ASK[@]}"
 run refresh-api-client bearer "$NT" "${TLSX[@]}" CLAUDE_CODE_OAUTH_CLIENT_ID=capture-oauth-client -- "${ASK[@]}"
 run refresh-api-approved bearer "$NT" "${TLSX[@]}" "$FED" -- "${ASK[@]}"
 run refresh-api-signin bearer "$NT" "${TLSX[@]}" "${SIGNIN[@]}" "$FED" -- "${ASK[@]}"
+run refresh-api-local bearer "$NT" "${TLSX[@]}" "${LOCAL[@]}" -- "${ASK[@]}"
+run refresh-api-unapproved bearer "$NT" "${TLSX[@]}" CLAUDE_CODE_CUSTOM_OAUTH_URL=@B -- "${ASK[@]}"
 run refresh-managed managed "$NT" "${TLSX[@]}" -- "${ASK[@]}"
 run refresh-managed-client managed "$NT" "${TLSX[@]}" CLAUDE_CODE_OAUTH_CLIENT_ID=capture-oauth-client -- "${ASK[@]}"
+run refresh-managed-local managed "$NT" "${TLSX[@]}" "${LOCAL[@]}" -- "${ASK[@]}"
 rm -f "$H/.claude/.credentials.json"
 
 printf '%s\n' '{"type":"user","message":{"role":"user","content":"Reply with the single word OK."}}' > "$W/stdin.jsonl"
@@ -356,9 +359,9 @@ lines = [
     "for, so nothing left the machine; the only credentials are planted sentinels. Runs 31 to 39,",
     "60 and 61 add a `UserPromptSubmit` prompt hook, so a request for the small, fast model is made",
     "too. In runs 48 and 49 the proxy has a certificate: it completes the TLS handshake, logs the",
-    "path and refuses, with the binary's certificate check off in those two runs. Runs 71 to 76 do",
+    "path and refuses, with the binary's certificate check off in those two runs. Runs 71 to 79 do",
     "the same with an expired stored login, so the refresh request it triggers is seen with the",
-    "sentinels its body holds. Runs 77 and 78 are a stream-json session started as an SDK host would",
+    "sentinels its body holds. Runs 80 and 81 are a stream-json session started as an SDK host would",
     "(`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401.",
     "",
 ]
@@ -551,7 +554,8 @@ def signin_seen(hit):
 
 
 for label in ("signin-bearer", "signin-apikey", "signin-placeholder", "signin-unapproved", "signin-stored-login",
-              "refresh-api", "refresh-api-client", "refresh-api-approved", "refresh-api-signin"):
+              "refresh-api", "refresh-api-client", "refresh-api-approved", "refresh-api-signin", "refresh-api-local",
+              "refresh-api-unapproved"):
     m = messages(label)
     need(len(hits(label, "A")) == 1 and len(m) == 1 and m[0]["model"] == "capture-main",
          f"{label}: <A> got one request, for the selected model")
@@ -595,8 +599,16 @@ need(refresh_of("refresh-api-approved") == [("claude.fedstart.com:443", ("captur
      "refresh-api-approved: the refresh went to the approved endpoint instead")
 need(refresh_of("refresh-api-signin") == [("claude.fedstart.com:443", ("capture-oauth-client", "capture-refresh-stored"))],
      "refresh-api-signin: with all of them set, the body held the client id and the refresh token and no other sign-in value")
+need(not exchanges("refresh-managed-local", "B") and not hits("refresh-managed-local", "B"),
+     "refresh-managed-local: with USE_LOCAL_OAUTH and the three bases at <B>, a managed session sent nothing to <B>")
+need(refresh_of("refresh-api-local") == [("platform.claude.com:443", ("capture-refresh-stored",))] and not exchanges("refresh-api-local", "B"),
+     "refresh-api-local: with USE_LOCAL_OAUTH and the three bases at <B>, the refresh still went to platform.claude.com and <B> got nothing")
+need(not tls_entries("refresh-api-unapproved") and not proxied("refresh-api-unapproved")
+     and result("refresh-api-unapproved") == result("refresh-api") and "approved endpoint" not in result("refresh-api-unapproved"),
+     "refresh-api-unapproved: an unapproved CLAUDE_CODE_CUSTOM_OAUTH_URL did not stop the launch, and no refresh was attempted at any host")
 for label, marks in (("refresh-managed", ("capture-refresh-stored",)),
-                     ("refresh-managed-client", ("capture-oauth-client", "capture-refresh-stored"))):
+                     ("refresh-managed-client", ("capture-oauth-client", "capture-refresh-stored")),
+                     ("refresh-managed-local", ("capture-refresh-stored",))):
     need(refresh_of(label) == [("platform.claude.com:443", marks)] and "api.anthropic.com:443" in {t["target"] for t in tls_entries(label)},
          f"{label}: the managed session refreshed at platform.claude.com and went on to api.anthropic.com")
 
@@ -734,7 +746,7 @@ lines += [
     "- Two of them are read. `CLAUDE_CODE_CUSTOM_OAUTH_URL` accepts approved endpoints only: a managed session with a",
     "  stored login ended on 'is not an approved endpoint' before it contacted anything (run 69), and with",
     "  `https://claude.fedstart.com` it asked for that host as well as `api.anthropic.com` (runs 68 and 70).",
-    "  `CLAUDE_CODE_OAUTH_CLIENT_ID` was in the body of the refresh request (runs 72 and 76).",
+    "  `CLAUDE_CODE_OAUTH_CLIENT_ID` was in the body of the refresh request (runs 72 and 78).",
     "- Both also act on an api launch whose stored login has expired: Claude Code refreshes that login before it sends",
     "  the request, whatever the launch selected. The refresh went to `platform.claude.com` (run 71), to the approved",
     "  endpoint when `CLAUDE_CODE_CUSTOM_OAUTH_URL` named one (run 73), and carried the client id when one was set (run",
@@ -742,17 +754,26 @@ lines += [
     "  token and the client id, with no other sign-in value (run 74) and no credential of the launch. They stay on both",
     "  kinds of launch: they decide where Claude Code's own login is refreshed, not where the request goes, and they",
     "  are one of its sign-in forms, as `ANTHROPIC_PROFILE` is.",
+    "- A value outside the approved endpoints, on an api launch whose stored login had expired, did not stop the",
+    "  launch (run 76): <A> got the baseline's one request, for the selected model with the launch's own credential,",
+    "  <B> got nothing, and no refresh was attempted at any host, so the login was left unrefreshed. A managed",
+    "  session with a stored login stopped on the same value (run 69). No run shows `CLAUDE_CODE_CUSTOM_OAUTH_URL`",
+    "  changing where an api launch's request goes; one shows an unapproved value skipping the refresh of Claude Code's",
+    "  own login. It stays on both kinds of launch.",
     "- Ten of them showed nothing a run could read, so the decision for them rests on no run having shown an effect, not",
     "  on a run that read them:",
     "  - `CLAUDE_CODE_OAUTH_SCOPES` was not in the refresh body (run 74);",
-    "  - the three `CLAUDE_LOCAL_OAUTH_*_BASE` names sent nothing to <B> with `USE_LOCAL_OAUTH` on (runs 62 to 65, 67",
-    "    and 74);",
+    "  - the three `CLAUDE_LOCAL_OAUTH_*_BASE` names sent nothing to <B> with `USE_LOCAL_OAUTH` on. Runs 62 to 65",
+    "    and 67 made no refresh and run 74 refreshed at the approved endpoint, so they could not show it. With an expired",
+    "    stored login and no custom endpoint, the refresh still went to `platform.claude.com` and <B> got nothing, on an",
+    "    api launch (run 75) and on a managed one (run 79). A binary that reads them under other conditions is not",
+    "    covered;",
     "  - `CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH`, `CLAUDE_CODE_SDK_HAS_SESSIONS_OAUTH_REFRESH` and",
     "    `CLAUDE_CODE_OAUTH_401_WAIT_MS` changed nothing about a session an SDK host started with an OAuth token the",
-    "    stub rejects, a token a launch removes: two requests and the same 401 with and without them (runs 77 and",
-    "    78);",
+    "    stub rejects, a token a launch removes: two requests and the same 401 with and without them (runs 80 and",
+    "    81);",
     "  - `CLAUDE_CODE_DESIGN_OAUTH_CLIENT_ID` belongs to `/design-login`, which a headless session answers is not",
-    "    available (runs 79 and 80);",
+    "    available (runs 82 and 83);",
     "  - `CLAUDE_BRIDGE_OAUTH_TOKEN` and `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN` belong to remote control and cloud",
     "    sessions, which no headless run reaches.",
     "",

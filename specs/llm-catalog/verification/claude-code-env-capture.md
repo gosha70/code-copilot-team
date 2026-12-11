@@ -11,9 +11,9 @@ through a proxy (`capture-proxy.py`) that refuses each request and logs the host
 for, so nothing left the machine; the only credentials are planted sentinels. Runs 31 to 39,
 60 and 61 add a `UserPromptSubmit` prompt hook, so a request for the small, fast model is made
 too. In runs 48 and 49 the proxy has a certificate: it completes the TLS handshake, logs the
-path and refuses, with the binary's certificate check off in those two runs. Runs 71 to 76 do
+path and refuses, with the binary's certificate check off in those two runs. Runs 71 to 79 do
 the same with an expired stored login, so the refresh request it triggers is seen with the
-sentinels its body holds. Runs 77 and 78 are a stream-json session started as an SDK host would
+sentinels its body holds. Runs 80 and 81 are a stream-json session started as an SDK host would
 (`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401.
 
 ## 1. `baseline` (bearer)
@@ -533,7 +533,20 @@ sentinels its body holds. Runs 77 and 78 are a stream-json session started as an
 - the path-logging proxy was asked at `claude.fedstart.com:443` to POST `/v1/oauth/token` | body sentinels ['capture-oauth-client', 'capture-refresh-stored']
 - <B> received nothing
 
-## 75. `refresh-managed` (managed)
+## 75. `refresh-api-local` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- the path-logging proxy was asked at `platform.claude.com:443` to POST `/v1/oauth/token` | body sentinels ['capture-refresh-stored']
+- <B> received nothing
+
+## 76. `refresh-api-unapproved` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 77. `refresh-managed` (managed)
 
 - exit 1
 - <A> received no model request
@@ -542,7 +555,7 @@ sentinels its body holds. Runs 77 and 78 are a stream-json session started as an
 - the path-logging proxy was asked at `platform.claude.com:443` to POST `/v1/oauth/token` | body sentinels ['capture-refresh-stored']
 - <B> received nothing
 
-## 76. `refresh-managed-client` (managed)
+## 78. `refresh-managed-client` (managed)
 
 - exit 1
 - <A> received no model request
@@ -551,7 +564,16 @@ sentinels its body holds. Runs 77 and 78 are a stream-json session started as an
 - the path-logging proxy was asked at `platform.claude.com:443` to POST `/v1/oauth/token` | body sentinels ['capture-oauth-client', 'capture-refresh-stored']
 - <B> received nothing
 
-## 77. `token-401` (managed)
+## 79. `refresh-managed-local` (managed)
+
+- exit 1
+- <A> received no model request
+- the path-logging proxy was asked at `api.anthropic.com:443` to POST `/api/oauth/profile`
+- the path-logging proxy was asked at `api.anthropic.com:443` to POST `/v1/messages?beta=true`
+- the path-logging proxy was asked at `platform.claude.com:443` to POST `/v1/oauth/token` | body sentinels ['capture-refresh-stored']
+- <B> received nothing
+
+## 80. `token-401` (managed)
 
 - exit 1
 - <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-reject'}
@@ -559,7 +581,7 @@ sentinels its body holds. Runs 77 and 78 are a stream-json session started as an
 - <B> received nothing
 - the session ended with: Failed to authenticate. API Error: 401 invalid
 
-## 78. `token-401-flags` (managed)
+## 81. `token-401-flags` (managed)
 
 - exit 1
 - <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-reject'}
@@ -567,14 +589,14 @@ sentinels its body holds. Runs 77 and 78 are a stream-json session started as an
 - <B> received nothing
 - the session ended with: Failed to authenticate. API Error: 401 invalid
 
-## 79. `design-login` (bearer)
+## 82. `design-login` (bearer)
 
 - exit 0
 - <A> received no model request
 - <B> received nothing
 - the session ended with: /design-login isn't available in this environment.
 
-## 80. `design-login-client` (bearer)
+## 83. `design-login-client` (bearer)
 
 - exit 0
 - <A> received no model request
@@ -701,7 +723,7 @@ Batch 4 (Claude Code's own sign-in):
 - Two of them are read. `CLAUDE_CODE_CUSTOM_OAUTH_URL` accepts approved endpoints only: a managed session with a
   stored login ended on 'is not an approved endpoint' before it contacted anything (run 69), and with
   `https://claude.fedstart.com` it asked for that host as well as `api.anthropic.com` (runs 68 and 70).
-  `CLAUDE_CODE_OAUTH_CLIENT_ID` was in the body of the refresh request (runs 72 and 76).
+  `CLAUDE_CODE_OAUTH_CLIENT_ID` was in the body of the refresh request (runs 72 and 78).
 - Both also act on an api launch whose stored login has expired: Claude Code refreshes that login before it sends
   the request, whatever the launch selected. The refresh went to `platform.claude.com` (run 71), to the approved
   endpoint when `CLAUDE_CODE_CUSTOM_OAUTH_URL` named one (run 73), and carried the client id when one was set (run
@@ -709,16 +731,25 @@ Batch 4 (Claude Code's own sign-in):
   token and the client id, with no other sign-in value (run 74) and no credential of the launch. They stay on both
   kinds of launch: they decide where Claude Code's own login is refreshed, not where the request goes, and they
   are one of its sign-in forms, as `ANTHROPIC_PROFILE` is.
+- A value outside the approved endpoints, on an api launch whose stored login had expired, did not stop the
+  launch (run 76): <A> got the baseline's one request, for the selected model with the launch's own credential,
+  <B> got nothing, and no refresh was attempted at any host, so the login was left unrefreshed. A managed
+  session with a stored login stopped on the same value (run 69). No run shows `CLAUDE_CODE_CUSTOM_OAUTH_URL`
+  changing where an api launch's request goes; one shows an unapproved value skipping the refresh of Claude Code's
+  own login. It stays on both kinds of launch.
 - Ten of them showed nothing a run could read, so the decision for them rests on no run having shown an effect, not
   on a run that read them:
   - `CLAUDE_CODE_OAUTH_SCOPES` was not in the refresh body (run 74);
-  - the three `CLAUDE_LOCAL_OAUTH_*_BASE` names sent nothing to <B> with `USE_LOCAL_OAUTH` on (runs 62 to 65, 67
-    and 74);
+  - the three `CLAUDE_LOCAL_OAUTH_*_BASE` names sent nothing to <B> with `USE_LOCAL_OAUTH` on. Runs 62 to 65
+    and 67 made no refresh and run 74 refreshed at the approved endpoint, so they could not show it. With an expired
+    stored login and no custom endpoint, the refresh still went to `platform.claude.com` and <B> got nothing, on an
+    api launch (run 75) and on a managed one (run 79). A binary that reads them under other conditions is not
+    covered;
   - `CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH`, `CLAUDE_CODE_SDK_HAS_SESSIONS_OAUTH_REFRESH` and
     `CLAUDE_CODE_OAUTH_401_WAIT_MS` changed nothing about a session an SDK host started with an OAuth token the
-    stub rejects, a token a launch removes: two requests and the same 401 with and without them (runs 77 and
-    78);
+    stub rejects, a token a launch removes: two requests and the same 401 with and without them (runs 80 and
+    81);
   - `CLAUDE_CODE_DESIGN_OAUTH_CLIENT_ID` belongs to `/design-login`, which a headless session answers is not
-    available (runs 79 and 80);
+    available (runs 82 and 83);
   - `CLAUDE_BRIDGE_OAUTH_TOKEN` and `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN` belong to remote control and cloud
     sessions, which no headless run reaches.
