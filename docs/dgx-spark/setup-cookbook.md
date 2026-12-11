@@ -553,7 +553,7 @@ curl -s http://<dgx-spark-ip>:8001/v1/responses -H 'Content-Type: application/js
 - Ollama FAQ — https://docs.ollama.com/faq
 - Open WebUI quick start — https://docs.openwebui.com/getting-started/quick-start/
 - Open WebUI env config — https://docs.openwebui.com/reference/env-configuration/
-- Open WebUI API docs — https://docs.openwebui.com/reference/api-endpoints/
+- Open WebUI API docs — https://docs.openwebui.com/reference/api/
 
 ## Appendix — vLLM source build (last resort)
 
