@@ -74,6 +74,12 @@ assert_eq() {
 #   MOCK_CLAUDE_SCRIPT  — scriptlet sourced in the project dir (writes files)
 #   MOCK_CLAUDE_SUBTYPE — result subtype (default success)
 #   MOCK_CLAUDE_COST    — total_cost_usd per session (default 0.01)
+#   MOCK_CLAUDE_IS_ERROR — the result's is_error (default false)
+#   MOCK_CLAUDE_RESULT  — the result text (default done; no double quotes)
+#   MOCK_CLAUDE_RESULT_FIELDS — raw JSON members appended to the result,
+#                         each with its leading comma
+#   MOCK_CLAUDE_STREAM  — raw JSON elements placed before the result in
+#                         the array, each with its leading comma
 # A counter file lets scriptlets vary behavior across sessions.
 
 MOCK_BIN=$(mktemp -d)
@@ -105,8 +111,9 @@ fi
 # whole suite exercises reality. MOCK_CLAUDE_LEGACY=1 emits the old
 # single-object form; MOCK_CLAUDE_ARRAY_N pads the array with N filler
 # assistant messages (captured real runs are 300+ elements).
-RESULT_OBJ=$(printf '{"type":"result","subtype":"%s","session_id":"mock-session-%s","total_cost_usd":%s,"num_turns":3,"is_error":false,"result":"done"}' \
-    "${MOCK_CLAUDE_SUBTYPE:-success}" "$COUNT" "${MOCK_CLAUDE_COST:-0.01}")
+RESULT_OBJ=$(printf '{"type":"result","subtype":"%s","session_id":"mock-session-%s","total_cost_usd":%s,"num_turns":3,"is_error":%s,"result":"%s"%s}' \
+    "${MOCK_CLAUDE_SUBTYPE:-success}" "$COUNT" "${MOCK_CLAUDE_COST:-0.01}" \
+    "${MOCK_CLAUDE_IS_ERROR:-false}" "${MOCK_CLAUDE_RESULT:-done}" "${MOCK_CLAUDE_RESULT_FIELDS:-}")
 if [[ "${MOCK_CLAUDE_LEGACY:-0}" == "1" ]]; then
     printf '%s\n' "$RESULT_OBJ"
 else
@@ -115,6 +122,7 @@ else
     for ((i = 0; i < N; i++)); do
         printf ',{"type":"assistant","message":{"content":[{"type":"text","text":"step %s"}]}}' "$i"
     done
+    printf '%s' "${MOCK_CLAUDE_STREAM:-}"
     printf ',%s]\n' "$RESULT_OBJ"
 fi
 MOCK
@@ -9724,6 +9732,159 @@ assert_eq "#405: ...no hill.json created, no hill commit" "absent 0" \
     "$([[ -f "$P/specs/demo-feat/hill.json" ]] && echo present || echo absent) $(git -C "$P" log --format=%s | grep -c 'hill chart')"
 assert_eq "#405: ...no hill line in its summary" "0" "$(grep -c 'Hill chart:' "$P/specs/demo-feat/automation-summary.md")"
 rm -rf "$P"
+
+# ══════════════════════════════════════════════════════════════
+echo "=== #586: a session cut off by a usage limit is not a finished phase ==="
+# ══════════════════════════════════════════════════════════════
+# The unattended run of 2026-12-08 ended git_anomaly in phase 5. Its build
+# session had been cut off by the account's usage limit with 122 lines
+# written, and its result read subtype "success"; the driver committed
+# and reviewed that as the phase. The fix session that followed returned
+# only the limit message, is_error true, under the same subtype. The
+# fixtures below are those two results, reduced to the fields the driver
+# reads: the values are the recorded ones.
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/../scripts/lib/supervisor-defaults.sh"
+# The limit is reached and a grace allowance is running (build session).
+export LIMIT_GRACE_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.99,"isUsingOverage":false,"surpassedThreshold":0.9,"rateLimitGraceActive":true}}'
+# The request is refused (fix session).
+export LIMIT_REJECTED_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false}}'
+# Near the limit, not at it: phase 4's build session of that run finished
+# under these.
+export LIMIT_WARNING_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.94,"isUsingOverage":false,"surpassedThreshold":0.9}}'
+
+echo "--- #586: a build session cut off mid-phase parks before the phase commit"
+CUT_BUILD_SCRIPT=$(mktemp)
+cat > "$CUT_BUILD_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f partial.txt ]]; then
+    # Part of the phase, then the limit.
+    echo "half of the phase" > partial.txt
+    export MOCK_CLAUDE_STREAM="$LIMIT_GRACE_EVENT"
+    export MOCK_CLAUDE_RESULT='Your usage limit was reached, so phase 1 is only partly done. None of the checkpoint criteria hold yet, and I ran no tests.\n\n**Done:** half of it.'
+else
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+fi
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_SCRIPT="$CUT_BUILD_SCRIPT" run_driver "$P"
+assert_exit "#586: a build session cut off by a usage limit parks (exit 4)" 4 "$RC"
+LEDGER="$P/.cct/auto-build/demo-feat"
+ESC=$(ls "$LEDGER"/escalations/esc-*.json 2>/dev/null | head -1)
+assert_eq "#586: ...as build_session_error" "build_session_error" "$(jq -r '.reason' "$ESC" 2>/dev/null)"
+DETAIL=$(jq -r '.detail' "$ESC" 2>/dev/null)
+assert_contains "#586: ...whose detail names the usage limit" "$DETAIL" "hit the usage limit before it ended, so its result is not taken as finished work (phase 1)"
+assert_contains "#586: ...and quotes the session's own line, the first only" "$DETAIL" \
+    '"Your usage limit was reached, so phase 1 is only partly done. None of the checkpoint criteria hold yet, and I ran no tests." — its result reads subtype=success, is_error=false'
+assert_eq "#586: ...in words the supervisor's usage pattern matches" "yes" \
+    "$(grep -qiE "$CCT_SUPERVISOR_DEFAULT_USAGE_PATTERN" <<< "$DETAIL" && echo yes || echo no)"
+assert_eq "#586: ...and names the result file" "$LEDGER/phase-1/build-result-1.json" "$(jq -r '.history.result_file' "$ESC" 2>/dev/null)"
+assert_eq "#586: no phase commit was made from the partial work" "0" \
+    "$(git -C "$P" log --format=%s feature/demo-feat | grep -c 'phase 1' | tr -d ' ')"
+assert_eq "#586: ...the ledger records no build commit" "" "$(jq -r '.phases["1"].build_commit // empty' "$LEDGER/state.json")"
+assert_eq "#586: ...the partial work is still in the working tree, uncommitted" "?? partial.txt" \
+    "$(git -C "$P" status --porcelain | grep -v '^?? \.cct/')"
+assert_eq "#586: ...the tests never ran on it" "0" "$(grep -c '"event":"phase_tests"' "$LEDGER/events.jsonl" | tr -d ' ')"
+assert_eq "#586: ...and no review was paid for" "absent" "$([[ -d "$P/.cct/review" || -d "$LEDGER/phase-1/review" ]] && echo present || echo absent)"
+assert_eq "#586: the cut-off session is still debited" "0.01" "$(jq -r '.totals.cost_usd' "$LEDGER/state.json")"
+# Recovery is build_session_error's own: commit what the session left,
+# resume, and the phase's session runs again over it.
+git -C "$P" add partial.txt && git -C "$P" commit -q -m "keep the partial phase"
+MOCK_CLAUDE_SCRIPT="$CUT_BUILD_SCRIPT" run_driver "$P" --resume
+assert_exit "#586: after the limit resets, --resume builds the phase and completes" 0 "$RC"
+assert_eq "#586: ...the phase commit carries the finished work" "1" \
+    "$(git -C "$P" ls-tree -r --name-only feature/demo-feat | grep -c '^demo.sh$' | tr -d ' ')"
+assert_eq "#586: ...and the escalation is resolved" "true" "$(jq -r '.resolved' "$ESC")"
+rm -rf "$P"; rm -f "$CUT_BUILD_SCRIPT"
+
+echo "--- #586: a fix session that returns only the limit message terminates as what it is"
+CUT_FIX_SCRIPT=$(mktemp)
+cat > "$CUT_FIX_SCRIPT" << 'SCRIPTLET'
+if [[ "$MOCK_SESSION_N" == "1" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+else
+    # One turn, no cost, nothing changed.
+    export MOCK_CLAUDE_IS_ERROR=true MOCK_CLAUDE_COST=0
+    export MOCK_CLAUDE_STREAM="$LIMIT_REJECTED_EVENT"
+    export MOCK_CLAUDE_RESULT="You've hit your 5-hour limit · resets 2:10am (America/New_York)"
+    export MOCK_CLAUDE_RESULT_FIELDS=',"terminal_reason":"api_error","api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached"'
+fi
+SCRIPTLET
+P=$(setup_project); single_phase "$P"; unattended_cfg "$P"; admit_project "$P"
+BARE=$(add_remote "$P")
+MOCK_CLAUDE_SCRIPT="$CUT_FIX_SCRIPT" REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P"
+assert_exit "#586: a fix session that hit the usage limit terminates (exit 6)" 6 "$RC"
+LEDGER="$P/.cct/auto-build/demo-feat"
+assert_eq "#586: ...as build_session_error, not git_anomaly" "build_session_error" "$(jq -r '.reason' "$LEDGER/termination.json" 2>/dev/null)"
+DETAIL=$(jq -r '.detail' "$LEDGER/termination.json" 2>/dev/null)
+assert_contains "#586: ...whose detail names the usage limit" "$DETAIL" "ended on a usage limit and did not complete (phase 1)"
+assert_contains "#586: ...quotes the limit message with its reset time" "$DETAIL" "You've hit your 5-hour limit · resets 2:10am (America/New_York)"
+assert_contains "#586: ...and the error it came with" "$DETAIL" "subtype=success, is_error=true, api_error_status=429"
+assert_eq "#586: ...the result file is the fix session's" "$LEDGER/phase-1/fix-result-1.json" "$(jq -r '.history.result_file' "$LEDGER/termination.json" 2>/dev/null)"
+assert_eq "#586: the branch head is still the phase's build commit" "$(jq -r '.phases["1"].build_commit' "$LEDGER/state.json")" \
+    "$(git -C "$P" rev-parse feature/demo-feat)"
+rm -rf "$P" "$BARE"; rm -f "$CUT_FIX_SCRIPT"
+
+echo "--- #586: an error result that is no usage limit stops too, and is not called one"
+ERR_RESULT_SCRIPT=$(mktemp)
+cat > "$ERR_RESULT_SCRIPT" << 'SCRIPTLET'
+echo "half of the phase" > partial.txt
+export MOCK_CLAUDE_IS_ERROR=true
+export MOCK_CLAUDE_RESULT='API Error: 500 Internal server error'
+export MOCK_CLAUDE_RESULT_FIELDS=',"terminal_reason":"api_error","api_error_status":500'
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_SCRIPT="$ERR_RESULT_SCRIPT" run_driver "$P"
+assert_exit "#586: a success subtype over is_error true parks (exit 4)" 4 "$RC"
+ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_eq "#586: ...as build_session_error" "build_session_error" "$(jq -r '.reason' "$ESC" 2>/dev/null)"
+DETAIL=$(jq -r '.detail' "$ESC" 2>/dev/null)
+assert_contains "#586: ...whose detail says an error result" "$DETAIL" \
+    'ended with an error result and did not complete (phase 1): "API Error: 500 Internal server error"'
+assert_eq "#586: ...and does not call it a usage limit" "0" "$(grep -c 'usage limit' <<< "$DETAIL" | tr -d ' ')"
+rm -rf "$P"
+# The envelope decides, not the stream: the single-object form stops too.
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_LEGACY=1 MOCK_CLAUDE_SCRIPT="$ERR_RESULT_SCRIPT" run_driver "$P"
+assert_exit "#586: ...the single-object result form parks the same way" 4 "$RC"
+assert_eq "#586: ...as build_session_error" "build_session_error" \
+    "$(jq -r '.reason' "$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)" 2>/dev/null)"
+rm -rf "$P"; rm -f "$ERR_RESULT_SCRIPT"
+
+echo "--- #586: the session's words decide nothing; the harness's limit event does"
+# The pattern is the supervisor's, written for process output: it holds
+# "rate limit", "capacity" and "429". A healthy summary may use all
+# three, and near the limit is not at it.
+WORDS_SCRIPT=$(mktemp)
+cat > "$WORDS_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+export MOCK_CLAUDE_STREAM="$LIMIT_WARNING_EVENT"
+export MOCK_CLAUDE_RESULT='Phase 1 is finished: the retry backs off on a rate limit at full capacity, and 1429 assertions pass.'
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_SCRIPT="$WORDS_SCRIPT" run_driver "$P"
+assert_exit "#586: a summary that uses the pattern's words, near the limit, still completes" 0 "$RC"
+assert_eq "#586: ...with its phase committed" "1" \
+    "$(git -C "$P" log --format=%s feature/demo-feat | grep -c '^feat(demo-feat): phase 1' | tr -d ' ')"
+rm -rf "$P"; rm -f "$WORDS_SCRIPT"
+# The harness asks a session in its grace allowance to END by saying the
+# limit was reached, whether it finished or not. So neither where the
+# words stand nor what they claim tells a finished session from a cut-off
+# one: with the limit reached, the result is not taken either way.
+GRACE_DONE_SCRIPT=$(mktemp)
+cat > "$GRACE_DONE_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+export MOCK_CLAUDE_STREAM="$LIMIT_GRACE_EVENT"
+export MOCK_CLAUDE_RESULT='Phase 1 is finished and every checkpoint passes.\n\nYour usage limit was reached during the last step; nothing is left.'
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_SCRIPT="$GRACE_DONE_SCRIPT" run_driver "$P"
+assert_exit "#586: a session that says it finished inside the grace allowance parks too (exit 4)" 4 "$RC"
+ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_eq "#586: ...as build_session_error" "build_session_error" "$(jq -r '.reason' "$ESC" 2>/dev/null)"
+assert_contains "#586: ...on the limit event, whatever its first line says" "$(jq -r '.detail' "$ESC" 2>/dev/null)" \
+    'hit the usage limit before it ended, so its result is not taken as finished work (phase 1): "Phase 1 is finished and every checkpoint passes."'
+rm -rf "$P"; rm -f "$GRACE_DONE_SCRIPT"
+unset LIMIT_GRACE_EVENT LIMIT_REJECTED_EVENT LIMIT_WARNING_EVENT
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed"
