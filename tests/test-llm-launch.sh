@@ -287,6 +287,8 @@ DIRTY=(
 )
 PROVIDER_SETTINGS="ANTHROPIC_AWS_API_KEY ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_BEDROCK_REGION_PREFIX ANTHROPIC_FOUNDRY_API_KEY ANTHROPIC_FOUNDRY_AUTH_TOKEN ANTHROPIC_FOUNDRY_RESOURCE ANTHROPIC_GOOGLE_CLOUD_LOCATION ANTHROPIC_GOOGLE_CLOUD_PROJECT ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION ANTHROPIC_VERTEX_PROJECT_ID CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH CLAUDE_CODE_SKIP_BEDROCK_AUTH CLAUDE_CODE_SKIP_FOUNDRY_AUTH CLAUDE_CODE_SKIP_MANTLE_AUTH CLAUDE_CODE_SKIP_VERTEX_AUTH"
 for _v in $PROVIDER_SETTINGS; do DIRTY+=("$_v=ambient-$_v"); done
+SIGNIN_SETTINGS="CLAUDE_BRIDGE_OAUTH_TOKEN CLAUDE_CODE_CUSTOM_OAUTH_URL CLAUDE_CODE_DESIGN_OAUTH_CLIENT_ID CLAUDE_CODE_OAUTH_401_WAIT_MS CLAUDE_CODE_OAUTH_CLIENT_ID CLAUDE_CODE_OAUTH_SCOPES CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH CLAUDE_CODE_SDK_HAS_SESSIONS_OAUTH_REFRESH CLAUDE_CODE_SESSIONS_OAUTH_TOKEN CLAUDE_LOCAL_OAUTH_API_BASE CLAUDE_LOCAL_OAUTH_APPS_BASE CLAUDE_LOCAL_OAUTH_CONSOLE_BASE"
+for _v in $SIGNIN_SETTINGS; do DIRTY+=("$_v=ambient-$_v"); done
 # The other forms of Claude Code's own credentials, and what DIRTY gives each.
 OWN_CREDENTIAL_FORMS="CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_GATEWAY_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE"
 ambient_value() {
@@ -325,6 +327,7 @@ assert_eq "native: the ambient config directory and identity settings are untouc
     "/tmp/ambient-anthropic-config ambient-federation-rule ambient-organization ambient-workspace ambient-service-account ambient-scope /tmp/ambient-federation-cache" \
     "$(claude_env ANTHROPIC_CONFIG_DIR) $(claude_env ANTHROPIC_FEDERATION_RULE_ID) $(claude_env ANTHROPIC_ORGANIZATION_ID) $(claude_env ANTHROPIC_WORKSPACE_ID) $(claude_env ANTHROPIC_SERVICE_ACCOUNT_ID) $(claude_env ANTHROPIC_SCOPE) $(claude_env CLAUDE_CODE_FEDERATION_CACHE_DIR)"
 assert_eq "native: the ambient provider settings are untouched"     "$(for _v in $PROVIDER_SETTINGS; do printf 'ambient-%s ' "$_v"; done)"     "$(for _v in $PROVIDER_SETTINGS; do printf '%s ' "$(claude_env "$_v")"; done)"
+assert_eq "native: the ambient sign-in settings are untouched"     "$(for _v in $SIGNIN_SETTINGS; do printf 'ambient-%s ' "$_v"; done)"     "$(for _v in $SIGNIN_SETTINGS; do printf '%s ' "$(claude_env "$_v")"; done)"
 assert_not_contains "native: no selection notice" "$OUTPUT" "--llm"
 # The assertions above have teeth: a launcher whose default target is
 # set (the guard removed) fails them.
@@ -413,8 +416,8 @@ assert_contains "managed: the notice says how it signs in" "$OUTPUT" "Anthropic 
 
 # ── The variables #540 decided, each by the capture's own decision line ──
 ENV_REC="$REPO_DIR/specs/llm-catalog/verification/claude-code-env-capture.md"
-ENV_DECISIONS=$(sed -n 's/^- `\([A-Z_]*\)`: api=\([a-z]*\) managed=\([a-z]*\)$/\1 \2 \3/p' "$ENV_REC")
-assert_eq "env decisions: the capture records one for each variable decided so far" "27" "$(grep -c . <<< "$ENV_DECISIONS")"
+ENV_DECISIONS=$(sed -n 's/^- `\([A-Z0-9_]*\)`: api=\([a-z]*\) managed=\([a-z]*\)$/\1 \2 \3/p' "$ENV_REC")
+assert_eq "env decisions: the capture records one for each variable decided so far" "39" "$(grep -c . <<< "$ENV_DECISIONS")"
 ambient_of() {
     local d
     for d in "${DIRTY[@]}"; do

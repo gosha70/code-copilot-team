@@ -382,6 +382,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `api` launch, and nothing at a managed launch's first connection. No
   launch changes. 17 more of #540's 71 variables, from the same capture.
   Part of #540.
+- **Claude Code's own sign-in settings stay on a `--llm` launch.** The 12
+  that belong to its sign-in, such as `CLAUDE_CODE_CUSTOM_OAUTH_URL`,
+  `CLAUDE_CODE_OAUTH_CLIENT_ID` and `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN`,
+  were tested against Claude Code 2.1.332. Set together on an `api`
+  launch they changed neither the request nor its credential. Two of
+  them, the custom OAuth endpoint and the OAuth client ID, change where an
+  expired stored login is refreshed, which the launch never selects; the
+  other ten showed no effect a headless run could read, and the record
+  says so. No launch changes. 12 more of #540's 71 variables, from the
+  same capture. Part of #540.
 
 ### Fixed
 

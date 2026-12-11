@@ -10,7 +10,8 @@ any other header whose value holds a capture-* sentinel, any capture-*
 sentinel anywhere in the body, and how it authenticated. An authentication
 value is logged only when it is one of the capture's planted sentinels;
 anything else is logged as "<other>", so a real credential can never reach
-the log.
+the log. A Messages request whose bearer token is capture-reject is answered
+401, for a run that needs a rejected credential.
 
 Usage: capture-stub.py <log.jsonl> <port-file>
 The port is chosen by the system and written to <port-file>.
@@ -27,7 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 REPLY = "stub-ok"
 AUTH_HEADERS = {"authorization", "x-api-key", "api-key"}
 SENTINELS = {"capture-planted-credential", "capture-ambient-credential", "capture-stored-login", "none",
-             "capture-aws-key", "capture-foundry-key", "capture-foundry-token"}
+             "capture-aws-key", "capture-foundry-key", "capture-foundry-token", "capture-reject"}
 
 
 def _auth_seen(headers) -> dict:
@@ -151,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path.endswith("/messages"):
             self._record("anthropic-messages", body)
+            if self.headers.get("authorization", "") == "Bearer capture-reject":
+                self._send(401, {"type": "error", "error": {"type": "authentication_error", "message": "invalid"}})
+                return
             message = {"id": "msg_1", "type": "message", "role": "assistant", "model": model,
                        "content": [{"type": "text", "text": REPLY}], "stop_reason": "end_turn",
                        "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}}
