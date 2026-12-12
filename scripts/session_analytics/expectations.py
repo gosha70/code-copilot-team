@@ -702,6 +702,9 @@ def list_runs(
     when it was ingested), the newest stored first among equals. The
     order is applied here because `evaluated_at` is an attribute of the
     stored run, not a column.
+
+    A stored run this module did not write is not listed and is not an
+    error: each one is logged once per call, by row id and reason only.
     """
     candidates = []
     for run_id, attributes_json, ingested_at in db.query(
@@ -709,8 +712,11 @@ def list_runs(
         (C.SOURCE_AUTO_BUILD,),
     ):
         attributes = json.loads(attributes_json)
-        if not all(key in attributes for key in _RUN_ATTRIBUTES):
-            continue  # a stored run this module did not write: not listed, not an error
+        missing = [key for key in _RUN_ATTRIBUTES if key not in attributes]
+        if missing:
+            _log.warning("expectations: the run row %s is not listed (missing attributes: %s)",
+                         run_id, ", ".join(missing))
+            continue
         if feature_id and attributes.get(C.AB_ATTR_FEATURE_ID) != feature_id:
             continue
         if attempt_id and attributes.get(C.AB_ATTR_ATTEMPT_ID) != attempt_id:
@@ -727,8 +733,10 @@ def list_runs(
         run = runs.load_run(db, run_id)
         try:
             expectations = _expectations_for_run(run)
-        except (KeyError, AttributeError):
-            continue  # an observation this module did not write
+        except (KeyError, AttributeError) as exc:  # an observation this module did not write
+            _log.warning("expectations: the run row %s is not listed (unreadable observation: %s)",
+                         run_id, type(exc).__name__)
+            continue
         out.append({
             "feature_id": run.attributes[C.AB_ATTR_FEATURE_ID],
             "attempt_id": run.attributes[C.AB_ATTR_ATTEMPT_ID],
