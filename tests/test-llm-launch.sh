@@ -289,6 +289,9 @@ PROVIDER_SETTINGS="ANTHROPIC_AWS_API_KEY ANTHROPIC_AWS_WORKSPACE_ID ANTHROPIC_BE
 for _v in $PROVIDER_SETTINGS; do DIRTY+=("$_v=ambient-$_v"); done
 SIGNIN_SETTINGS="CLAUDE_BRIDGE_OAUTH_TOKEN CLAUDE_CODE_CUSTOM_OAUTH_URL CLAUDE_CODE_DESIGN_OAUTH_CLIENT_ID CLAUDE_CODE_OAUTH_401_WAIT_MS CLAUDE_CODE_OAUTH_CLIENT_ID CLAUDE_CODE_OAUTH_SCOPES CLAUDE_CODE_SDK_HAS_OAUTH_REFRESH CLAUDE_CODE_SDK_HAS_SESSIONS_OAUTH_REFRESH CLAUDE_CODE_SESSIONS_OAUTH_TOKEN CLAUDE_LOCAL_OAUTH_API_BASE CLAUDE_LOCAL_OAUTH_APPS_BASE CLAUDE_LOCAL_OAUTH_CONSOLE_BASE"
 for _v in $SIGNIN_SETTINGS; do DIRTY+=("$_v=ambient-$_v"); done
+REST_SETTINGS="CLAUDE_CODE_API_KEY_HELPER_TTL_MS CLAUDE_CODE_FORCE_WINDOWS_CREDMAN CLAUDE_CODE_HOST_AUTH_ASK_AT_START CLAUDE_CODE_HOST_AUTH_ENV_VAR CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH CLAUDE_BRIDGE_BASE_URL CLAUDE_BRIDGE_SESSION_INGRESS_URL CLAUDE_CODE_ARTIFACTS_API_BASE_URL CLAUDE_CODE_ARTIFACT_ASSET_BASE_URL CLAUDE_CODE_ARTIFACT_LIVE_BASE_URL CLAUDE_CODE_ARTIFACT_SYNC_BASE_URL CLAUDE_CODE_ARTIFACT_VIEWER_BASE_URL CLAUDE_CODE_GB_BASE_URL CLAUDE_CODE_MEMORY_API_BASE_URL CLAUDE_REMOTE_TOOLS_BRIDGE_URL CLAUDE_CODE_EXTRA_METADATA CLAUDE_CODE_SIMPLE HOSTALIASES LOCALDOMAIN RES_OPTIONS"
+PROXY_TLS_SETTINGS="CLAUDE_CODE_CERT_STORE CLAUDE_CODE_CLIENT_CERT CLAUDE_CODE_CLIENT_KEY CLAUDE_CODE_CLIENT_KEY_PASSPHRASE CLAUDE_CODE_DISABLE_HTTPS_AGENT_KEEPING CLAUDE_CODE_DISABLE_LOOPED_CROSS_CERT_DROP CLAUDE_CODE_DISABLE_PROXY_SCHEME_REPAIR CLAUDE_CODE_DISABLE_SELF_NAMED_CERT_DROP CLAUDE_CODE_ENABLE_PROXY_AUTH_HELPER CLAUDE_CODE_PROXY_AUTHENTICATE CLAUDE_CODE_PROXY_AUTH_HELPER_TTL_MS CLAUDE_CODE_PROXY_HOST CLAUDE_CODE_PROXY_RESOLVES_HOSTS CLAUDE_CODE_PROXY_URL"
+for _v in $REST_SETTINGS $PROXY_TLS_SETTINGS; do DIRTY+=("$_v=ambient-$_v"); done
 # The other forms of Claude Code's own credentials, and what DIRTY gives each.
 OWN_CREDENTIAL_FORMS="CLAUDE_CODE_OAUTH_REFRESH_TOKEN CLAUDE_CODE_GATEWAY_TOKEN CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR ANTHROPIC_IDENTITY_TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE"
 ambient_value() {
@@ -328,6 +331,7 @@ assert_eq "native: the ambient config directory and identity settings are untouc
     "$(claude_env ANTHROPIC_CONFIG_DIR) $(claude_env ANTHROPIC_FEDERATION_RULE_ID) $(claude_env ANTHROPIC_ORGANIZATION_ID) $(claude_env ANTHROPIC_WORKSPACE_ID) $(claude_env ANTHROPIC_SERVICE_ACCOUNT_ID) $(claude_env ANTHROPIC_SCOPE) $(claude_env CLAUDE_CODE_FEDERATION_CACHE_DIR)"
 assert_eq "native: the ambient provider settings are untouched"     "$(for _v in $PROVIDER_SETTINGS; do printf 'ambient-%s ' "$_v"; done)"     "$(for _v in $PROVIDER_SETTINGS; do printf '%s ' "$(claude_env "$_v")"; done)"
 assert_eq "native: the ambient sign-in settings are untouched"     "$(for _v in $SIGNIN_SETTINGS; do printf 'ambient-%s ' "$_v"; done)"     "$(for _v in $SIGNIN_SETTINGS; do printf '%s ' "$(claude_env "$_v")"; done)"
+assert_eq "native: the ambient host, service, request and DNS settings are untouched"     "$(for _v in $REST_SETTINGS; do printf 'ambient-%s ' "$_v"; done)"     "$(for _v in $REST_SETTINGS; do printf '%s ' "$(claude_env "$_v")"; done)"
 assert_not_contains "native: no selection notice" "$OUTPUT" "--llm"
 # The assertions above have teeth: a launcher whose default target is
 # set (the guard removed) fails them.
@@ -417,7 +421,7 @@ assert_contains "managed: the notice says how it signs in" "$OUTPUT" "Anthropic 
 # ── The variables #540 decided, each by the capture's own decision line ──
 ENV_REC="$REPO_DIR/specs/llm-catalog/verification/claude-code-env-capture.md"
 ENV_DECISIONS=$(sed -n 's/^- `\([A-Z0-9_]*\)`: api=\([a-z]*\) managed=\([a-z]*\)$/\1 \2 \3/p' "$ENV_REC")
-assert_eq "env decisions: the capture records one for each variable decided so far" "39" "$(grep -c . <<< "$ENV_DECISIONS")"
+assert_eq "env decisions: the capture records one for each variable decided so far" "60" "$(grep -c . <<< "$ENV_DECISIONS")"
 ambient_of() {
     local d
     for d in "${DIRTY[@]}"; do
@@ -439,6 +443,13 @@ while read -r _n _a _m; do
     if [[ "$_m" == clear ]]; then _want="<unset>"; else _want="$(ambient_of "$_n")"; fi
     assert_eq "env decisions: $_n on a managed launch follows the capture ($_m)" "$_n=$_want" "$(grep "^$_n=" <<< "$MANAGED_ENV")"
 done <<< "$ENV_DECISIONS"
+for _shape in deepseek opus; do
+    new_logs
+    run_launcher "${DIRTY[@]}" -- --llm "$_shape" -p x
+    assert_eq "env decisions: --llm $_shape leaves the proxy and TLS settings alone" \
+        "$(for _v in $PROXY_TLS_SETTINGS; do printf 'ambient-%s ' "$_v"; done)" \
+        "$(for _v in $PROXY_TLS_SETTINGS; do printf '%s ' "$(claude_env "$_v")"; done)"
+done
 
 # ── Refusals: before claude runs, exit 3, with the reason ──
 refused() {  # <name> <expected text> [VAR=value ...] -- <launcher args>
@@ -508,6 +519,11 @@ assert_contains "settings: ...by file and name" "$OUTPUT" "note: $SETTINGS sets 
 printf '{"env": {"CLAUDE_CODE_EFFORT_LEVEL": "high", "ANTHROPIC_MODEL": "another-model"}}\n' > "$SETTINGS"
 refused "settings: tuning beside a model variable is still refused" "$SETTINGS: ANTHROPIC_MODEL" -- --llm opus -p x
 assert_not_contains "settings: ...and the tuning variable is not among the refused" "$(echo "$OUTPUT" | grep '^    ')" "CLAUDE_CODE_EFFORT_LEVEL"
+printf '{"env": {"CLAUDE_CODE_SIMPLE": "1"}}\n' > "$SETTINGS"
+refused "settings: CLAUDE_CODE_SIMPLE in an env block refuses a managed launch" "$SETTINGS: CLAUDE_CODE_SIMPLE" -- --llm opus -p x
+new_logs
+run_launcher -- --llm deepseek -p x
+assert_exit "settings: ...and not an api launch" 0 "$RC"
 # Credential and transport variables are refused like routing ones.
 printf '{"env": {"CLAUDE_CODE_OAUTH_TOKEN": "settings-login-token"}}\n' > "$SETTINGS"
 refused "settings: a login token in an env block is refused for an endpoint target" "$SETTINGS: CLAUDE_CODE_OAUTH_TOKEN" -- --llm deepseek -p x

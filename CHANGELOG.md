@@ -444,6 +444,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `api` launch and stops a managed session); the other ten showed no
   effect a headless run could read, and the record says so. No launch changes. 12 more of #540's 71 variables, from the
   same capture. Part of #540.
+- **A managed `--llm` launch clears `CLAUDE_CODE_SIMPLE`.** Inherited from
+  a shell or a parent session, it puts Claude Code in its bare mode, which
+  left a stored login, an OAuth token and a settings file's `apiKeyHelper`
+  unused, so a managed launch was not logged in. It is removed there and
+  kept on an `api` launch. A settings `env` block that sets it now refuses
+  a managed `--llm` launch, as for any variable the launch removes. Anyone
+  who relied on it with an API key passes `--bare` instead. The rest of
+  #540's variables stay: credentials a host supplies, other services'
+  endpoints, `CLAUDE_CODE_EXTRA_METADATA`, and the resolver settings
+  `HOSTALIASES`, `LOCALDOMAIN` and `RES_OPTIONS`. Closes #540.
 
 ### Fixed
 
