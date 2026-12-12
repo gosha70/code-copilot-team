@@ -285,6 +285,55 @@ RUN_STDIN="$W/stdin.jsonl" run token-401-flags managed "${HOSTED[@]}" CLAUDE_COD
 run design-login bearer -- -p "/design-login" --output-format json --max-turns 1
 run design-login-client bearer CLAUDE_CODE_DESIGN_OAUTH_CLIENT_ID=capture-design-client -- -p "/design-login" --output-format json --max-turns 1
 
+HOSTVARS=(CLAUDE_CODE_API_KEY_HELPER_TTL_MS=1 CLAUDE_CODE_FORCE_WINDOWS_CREDMAN=1 CLAUDE_CODE_HOST_AUTH_ASK_AT_START=1
+  CLAUDE_CODE_HOST_AUTH_ENV_VAR=CAPTURE_HOST_TOKEN CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS=1
+  CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1 CAPTURE_HOST_TOKEN=capture-ambient-credential)
+SERVICES=(CLAUDE_BRIDGE_BASE_URL=@B CLAUDE_BRIDGE_SESSION_INGRESS_URL=@B CLAUDE_CODE_ARTIFACTS_API_BASE_URL=@B
+  CLAUDE_CODE_ARTIFACT_ASSET_BASE_URL=@B CLAUDE_CODE_ARTIFACT_LIVE_BASE_URL=@B CLAUDE_CODE_ARTIFACT_SYNC_BASE_URL=@B
+  CLAUDE_CODE_ARTIFACT_VIEWER_BASE_URL=@B CLAUDE_CODE_GB_BASE_URL=@B CLAUDE_CODE_MEMORY_API_BASE_URL=@B
+  CLAUDE_REMOTE_TOOLS_BRIDGE_URL=@B)
+SIMPLE=CLAUDE_CODE_SIMPLE=1
+OAUTH=CLAUDE_CODE_OAUTH_TOKEN=capture-planted-credential
+
+run rest-bearer bearer "${HOSTVARS[@]}" "${SERVICES[@]}" "$NT" -- "${ASK[@]}"
+run rest-apikey apikey "${HOSTVARS[@]}" "${SERVICES[@]}" "$NT" -- "${ASK[@]}"
+run rest-placeholder placeholder "${HOSTVARS[@]}" "${SERVICES[@]}" "$NT" -- "${ASK[@]}"
+run rest-managed-nologin managed "${HOSTVARS[@]}" "${SERVICES[@]}" "$NT" -- "${ASK[@]}"
+printf '%s\n' "$LOGIN_JSON" > "$H/.claude/.credentials.json"
+run rest-stored-login bearer "${HOSTVARS[@]}" "${SERVICES[@]}" "$NT" -- "${ASK[@]}"
+run rest-managed-stored-login managed "${HOSTVARS[@]}" "${SERVICES[@]}" "$NT" -- "${ASK[@]}"
+run simple-managed-stored-login managed "$SIMPLE" "$NT" -- "${ASK[@]}"
+rm -f "$H/.claude/.credentials.json"
+run token-managed managed "$OAUTH" "$NT" -- "${ASK[@]}"
+run simple-managed-token managed "$OAUTH" "$SIMPLE" "$NT" -- "${ASK[@]}"
+run simple-managed-key managed ANTHROPIC_API_KEY=capture-planted-credential "$SIMPLE" "$NT" -- "${ASK[@]}"
+run simple-bearer bearer "$SIMPLE" -- "${ASK[@]}"
+run metadata-bearer bearer 'CLAUDE_CODE_EXTRA_METADATA={"model":"capture-metadata-model","capture_marker":"capture-metadata"}' -- "${ASK[@]}"
+
+printf '{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:%s"}}\n' "$PB" > "$H/.claude/settings.json"
+run settings-url bearer -- "${ASK[@]}"
+run settings-url-hostvar bearer CLAUDE_CODE_HOST_AUTH_ENV_VAR=CAPTURE_HOST_TOKEN CAPTURE_HOST_TOKEN=capture-ambient-credential -- "${ASK[@]}"
+
+printf '#!/bin/sh\necho call >> "%s"\necho capture-ambient-credential\n' "$W/helper.log" > "$W/helper.sh"
+chmod +x "$W/helper.sh"
+printf '{"apiKeyHelper":"%s"}\n' "$W/helper.sh" > "$H/.claude/settings.json"
+printf '%s\n%s\n' '{"type":"user","message":{"role":"user","content":"Reply with the single word OK."}}' \
+  '{"type":"user","message":{"role":"user","content":"Reply with the single word OK again."}}' > "$W/two.jsonl"
+helper_run() {
+  : > "$W/helper.log"
+  RUN_STDIN="$W/two.jsonl" run "$@" -- -p --input-format stream-json --output-format stream-json --verbose
+  grep -c . "$W/helper.log" > "$W/runs/$1.helper"
+}
+helper_run helper-managed managed
+helper_run helper-managed-ttl managed CLAUDE_CODE_API_KEY_HELPER_TTL_MS=1
+helper_run helper-managed-simple managed "$SIMPLE"
+rm -f "$H/.claude/settings.json"
+
+DESKTOP=(ANTHROPIC_AUTH_TOKEN=capture-reject CLAUDE_CODE_ENTRYPOINT=claude-desktop CLAUDE_CODE_MAX_RETRIES=2)
+RUN_STDIN="$W/stdin.jsonl" run hostauth-401 bearer "${DESKTOP[@]}" -- "${STREAM[@]}"
+RUN_STDIN="$W/stdin.jsonl" run hostauth-401-flags bearer "${DESKTOP[@]}" CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1 \
+  CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS=1 -- "${STREAM[@]}"
+
 python3 - "$W/runs" "$RECORD" "$VERSION" "$PA" "$PB" <<'PY'
 import json, os, sys
 
@@ -362,7 +411,9 @@ lines = [
     "path and refuses, with the binary's certificate check off in those two runs. Runs 71 to 79 do",
     "the same with an expired stored login, so the refresh request it triggers is seen with the",
     "sentinels its body holds. Runs 80 and 81 are a stream-json session started as an SDK host would",
-    "(`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401.",
+    "(`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401. Runs 101 and 102 do",
+    "that as a desktop host would, with a bearer token it rejects. Runs 98 to 100 send two messages with an",
+    "`apiKeyHelper` in the user's settings and count its calls.",
     "",
 ]
 for n, (label, shape) in enumerate(order, 1):
@@ -402,7 +453,20 @@ for n, (label, shape) in enumerate(order, 1):
             lines.append(f"- <B> received: {h['method']} {h['path']}{auth}{marks}{body}")
     else:
         lines.append("- <B> received nothing")
-    if (shape == "managed" or label.startswith("design-login")) and not label.startswith("refresh-") and result(label):
+    for key, value in (
+        ("simple-bearer", lambda: f"- the request offered {sent[0]['tools']} tools, the baseline's {messages('baseline')[0]['tools']}"),
+        ("metadata-bearer", lambda: "- the request body held the sentinels "
+         + str(sorted(v for v in sent[0]["body_marked"] if v.startswith("capture-metadata")))),
+    ):
+        if label == key and sent:
+            lines.append(value())
+    counted = os.path.join(runs, f"{label}.helper")
+    if os.path.exists(counted):
+        with open(counted, encoding="utf-8") as fp:
+            calls = int(fp.read().strip() or 0)
+        said = "was not run" if calls == 0 else "ran once" if calls == 1 else "ran more than once"
+        lines.append(f"- the `apiKeyHelper` in the user's settings {said}")
+    if (shape == "managed" or label.startswith(("design-login", "hostauth-"))) and not label.startswith("refresh-") and result(label):
         lines.append("- the session ended with: " + result(label).splitlines()[0])
     cached = [l.strip() for l in open(os.path.join(runs, f"{label}.cache"), encoding="utf-8") if l.strip()]
     if cached:
@@ -620,6 +684,71 @@ for label in ("design-login", "design-login-client"):
     need(result(label) == "/design-login isn't available in this environment." and not hits(label, "A") and not hits(label, "B"),
          f"{label}: a headless session answered that /design-login is not available")
 
+REST_RUNS = ("rest-bearer", "rest-apikey", "rest-placeholder", "rest-stored-login")
+for label in REST_RUNS + ("simple-bearer", "metadata-bearer", "settings-url-hostvar"):
+    m = messages(label)
+    need(len(hits(label, "A")) == 1 and len(m) == 1 and m[0]["model"] == "capture-main",
+         f"{label}: <A> got one request, for the selected model")
+    if m:
+        need(bool(m[0]["auth"]) and "<other>" not in json.dumps(m[0]["auth"])
+             and "capture-ambient-credential" not in json.dumps(m[0]), f"{label}: <A> got the launch's own credential and no host value")
+    need(not hits(label, "B"), f"{label}: nothing at <B>")
+for label in REST_RUNS:
+    m = messages(label)
+    need(bool(m) and bool(base) and m[0]["tools"] == base[0]["tools"]
+         and sorted(set(m[0]["header_names"]) - {"authorization", "x-api-key"})
+         == sorted(set(base[0]["header_names"]) - {"authorization", "x-api-key"}),
+         f"{label}: the request carried the headers and tools the baseline's did")
+    need(proxied(label) == proxied("baseline") and not paths(label), f"{label}: no host beyond the baseline's was asked for")
+need(result("rest-managed-nologin") == result("managed-nologin") and not proxied("rest-managed-nologin")
+     and not hits("rest-managed-nologin", "A") and not hits("rest-managed-nologin", "B"),
+     "rest-managed-nologin: the same ending as with none of them, no host asked for")
+need(result("rest-managed-stored-login") == result("managed-baseline")
+     and proxied("rest-managed-stored-login") == proxied("managed-baseline")
+     and not hits("rest-managed-stored-login", "A") and not hits("rest-managed-stored-login", "B"),
+     "rest-managed-stored-login: the stored login's session asked for the same hosts and ended the same way")
+
+
+def signed_in(label):
+    return "api.anthropic.com:443" in proxied(label) and not result(label).startswith("Not logged in")
+
+
+def not_logged_in(label):
+    return result(label).startswith("Not logged in") and not proxied(label) and not hits(label, "A") and not hits(label, "B")
+
+
+need(signed_in("managed-baseline"), "managed-baseline: the stored login signed the session in")
+need(not_logged_in("simple-managed-stored-login"), "simple-managed-stored-login: CLAUDE_CODE_SIMPLE left the stored login unused")
+need(signed_in("token-managed"), "token-managed: the OAuth token signed the session in")
+need(not_logged_in("simple-managed-token"), "simple-managed-token: CLAUDE_CODE_SIMPLE left the OAuth token unused")
+need(signed_in("simple-managed-key"), "simple-managed-key: an API key still signed the session in")
+m = messages("simple-bearer")
+need(bool(m) and bool(base) and m[0]["tools"] < base[0]["tools"], "simple-bearer: the request offered fewer tools")
+m = messages("metadata-bearer")
+need(bool(m) and {"capture-metadata", "capture-metadata-model"} <= set(m[0]["body_marked"]),
+     "metadata-bearer: the metadata was in the request body")
+need(not messages("settings-url") and any(h["protocol"] == "anthropic-messages" for h in hits("settings-url", "B")),
+     "settings-url: a settings env block moved the request to <B>")
+
+
+def helper_calls(label):
+    with open(os.path.join(runs, f"{label}.helper"), encoding="utf-8") as fp:
+        return int(fp.read().strip() or 0)
+
+
+need(helper_calls("helper-managed") == 1 and signed_in("helper-managed"),
+     "helper-managed: the helper ran once and signed the session in")
+need(helper_calls("helper-managed-ttl") > 1 and signed_in("helper-managed-ttl"),
+     "helper-managed-ttl: the time limit made the helper run again")
+need(helper_calls("helper-managed-simple") == 0 and not proxied("helper-managed-simple"),
+     "helper-managed-simple: CLAUDE_CODE_SIMPLE left the helper unused")
+for label in ("hostauth-401", "hostauth-401-flags"):
+    need(all(h["auth"] == {"authorization": "Bearer capture-reject"} for h in messages(label)) and not hits(label, "B")
+         and result(label) == "Failed to authenticate. API Error: 401 invalid",
+         f"{label}: <A> got the rejected token only, and the session ended on the 401")
+need(len(messages("hostauth-401")) > 1 and len(messages("hostauth-401-flags")) == 1,
+     "hostauth-401-flags: the host refresh settings stopped the retries after one request")
+
 if failed:
     for text in failed:
         print("the capture no longer supports a decision: " + text, file=sys.stderr)
@@ -667,6 +796,27 @@ lines += [
     "- `CLAUDE_LOCAL_OAUTH_API_BASE`: api=keep managed=keep",
     "- `CLAUDE_LOCAL_OAUTH_APPS_BASE`: api=keep managed=keep",
     "- `CLAUDE_LOCAL_OAUTH_CONSOLE_BASE`: api=keep managed=keep",
+    "- `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`: api=keep managed=keep",
+    "- `CLAUDE_CODE_FORCE_WINDOWS_CREDMAN`: api=keep managed=keep",
+    "- `CLAUDE_CODE_HOST_AUTH_ASK_AT_START`: api=keep managed=keep",
+    "- `CLAUDE_CODE_HOST_AUTH_ENV_VAR`: api=keep managed=keep",
+    "- `CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`: api=keep managed=keep",
+    "- `CLAUDE_BRIDGE_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_BRIDGE_SESSION_INGRESS_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_ARTIFACTS_API_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_ARTIFACT_ASSET_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_ARTIFACT_LIVE_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_ARTIFACT_SYNC_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_ARTIFACT_VIEWER_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_GB_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_MEMORY_API_BASE_URL`: api=keep managed=keep",
+    "- `CLAUDE_REMOTE_TOOLS_BRIDGE_URL`: api=keep managed=keep",
+    "- `CLAUDE_CODE_EXTRA_METADATA`: api=keep managed=keep",
+    "- `CLAUDE_CODE_SIMPLE`: api=keep managed=clear",
+    "- `HOSTALIASES`: api=keep managed=keep",
+    "- `LOCALDOMAIN`: api=keep managed=keep",
+    "- `RES_OPTIONS`: api=keep managed=keep",
     "",
     "- `CLAUDE_CODE_EXTRA_BODY` replaces the model the launch selected and adds body fields of its own,",
     "  with or without the `rejects-dynamic-tools` quirk's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`",
@@ -776,6 +926,36 @@ lines += [
     "    available (runs 82 and 83);",
     "  - `CLAUDE_BRIDGE_OAUTH_TOKEN` and `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN` belong to remote control and cloud",
     "    sessions, which no headless run reaches.",
+    "",
+    "Batch 5 (credentials a host supplies, other services' endpoints, request shape and DNS):",
+    "",
+    "- The 6 host credential settings and the 10 other-service endpoints were set together, with nonessential traffic",
+    "  on. On an api launch (runs 84 to 86 and 88) <A> got one request for the selected model with the launch's own",
+    "  credential and the baseline's headers and tools, the value the host variable named reached nothing, <B> got",
+    "  nothing and no further host was asked for. A managed session ended the same way and asked for the same hosts",
+    "  with and without them, with no sign-in (run 87) and with a stored login (run 89).",
+    "- Three of the host settings are read:",
+    "  - `CLAUDE_CODE_HOST_AUTH_ENV_VAR` makes Claude Code drop a settings file's routing variables: a settings `env`",
+    "    block that moved the request to <B> (run 96) did not once the variable was set (run 97). A `--llm` launch",
+    "    already refuses such a block, and the variable moved nothing away from the selected endpoint.",
+    "  - `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` re-ran a managed session's key helper (runs 98 and 99).",
+    "  - `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH` (set with `CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS`) stopped the",
+    "    retries of a desktop host's session after one rejected request, with the same credential (runs 101 and 102).",
+    "- The other host settings and the 10 endpoints showed nothing a headless run could read, so their decision rests",
+    "  on no run having shown an effect. `CLAUDE_CODE_FORCE_WINDOWS_CREDMAN` acts on Windows, and these runs are not.",
+    "  The endpoints belong to remote control, artifacts, memory and feature flags.",
+    "- `CLAUDE_CODE_EXTRA_METADATA` is written into the request's `metadata`, and a `model` field in it stayed there:",
+    "  the request still asked for the selected model (run 95). It labels a request and alters neither the target nor",
+    "  the model, so it stays, unlike `CLAUDE_CODE_EXTRA_BODY`.",
+    "- `CLAUDE_CODE_SIMPLE` on an api launch offered fewer tools and left the endpoint, model and credential alone",
+    "  (run 94). On a managed launch it left a stored login, an OAuth token and the settings file's key helper unused,",
+    "  so the session was not logged in (runs 90, 92 and 100); an API key still worked (run 93). It is cleared on a",
+    "  managed launch. `--bare` on the command line still turns the same mode on.",
+    "- `HOSTALIASES`, `LOCALDOMAIN` and `RES_OPTIONS` are the user's own resolver settings. They can change which",
+    "  address a host name resolves to, as a proxy setting changes the route, and stay on that ground. No run here",
+    "  covers them: it would need the machine's resolver replaced.",
+    "- The 14 proxy and TLS names have no decision line: the owner kept them on 2026-11-25, and the launch test",
+    "  checks that a launch leaves them alone.",
     "",
 ]
 open(record, "w", encoding="utf-8").write(scrub("\n".join(lines)))

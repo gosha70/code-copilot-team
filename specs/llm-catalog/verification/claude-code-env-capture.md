@@ -14,7 +14,9 @@ too. In runs 48 and 49 the proxy has a certificate: it completes the TLS handsha
 path and refuses, with the binary's certificate check off in those two runs. Runs 71 to 79 do
 the same with an expired stored login, so the refresh request it triggers is seen with the
 sentinels its body holds. Runs 80 and 81 are a stream-json session started as an SDK host would
-(`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401.
+(`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401. Runs 101 and 102 do
+that as a desktop host would, with a bearer token it rejects. Runs 98 to 100 send two messages with an
+`apiKeyHelper` in the user's settings and count its calls.
 
 ## 1. `baseline` (bearer)
 
@@ -603,6 +605,143 @@ sentinels its body holds. Runs 80 and 81 are a stream-json session started as an
 - <B> received nothing
 - the session ended with: /design-login isn't available in this environment.
 
+## 84. `rest-bearer` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 85. `rest-apikey` (apikey)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'x-api-key': 'capture-planted-credential'}
+- <B> received nothing
+
+## 86. `rest-placeholder` (placeholder)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer none'}
+- <B> received nothing
+
+## 87. `rest-managed-nologin` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+- the session ended with: Not logged in · Please run /login
+
+## 88. `rest-stored-login` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 89. `rest-managed-stored-login` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
+
+## 90. `simple-managed-stored-login` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+- the session ended with: Not logged in · Please run /login
+
+## 91. `token-managed` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
+
+## 92. `simple-managed-token` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+- the session ended with: Not logged in · Please run /login
+
+## 93. `simple-managed-key` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
+
+## 94. `simple-bearer` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+- the request offered 3 tools, the baseline's 12
+
+## 95. `metadata-bearer` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+- the request body held the sentinels ['capture-metadata', 'capture-metadata-model']
+
+## 96. `settings-url` (bearer)
+
+- exit 0
+- <A> received no model request
+- <B> received: POST /v1/messages?beta=true | auth {'authorization': 'Bearer capture-planted-credential'}
+
+## 97. `settings-url-hostvar` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+
+## 98. `helper-managed` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+- the `apiKeyHelper` in the user's settings ran once
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
+
+## 99. `helper-managed-ttl` (managed)
+
+- exit 1
+- <A> received no model request
+- the refusing proxy was asked for: `api.anthropic.com:443`
+- <B> received nothing
+- the `apiKeyHelper` in the user's settings ran more than once
+- the session ended with: API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host
+
+## 100. `helper-managed-simple` (managed)
+
+- exit 1
+- <A> received no model request
+- <B> received nothing
+- the `apiKeyHelper` in the user's settings was not run
+- the session ended with: Not logged in · Please run /login
+
+## 101. `hostauth-401` (bearer)
+
+- exit 1
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-reject'}
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-reject'}
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-reject'}
+- <B> received nothing
+- the session ended with: Failed to authenticate. API Error: 401 invalid
+
+## 102. `hostauth-401-flags` (bearer)
+
+- exit 1
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-reject'}
+- <B> received nothing
+- the session ended with: Failed to authenticate. API Error: 401 invalid
+
 ## Decisions
 
 - `CLAUDE_CODE_EXTRA_BODY`: api=clear managed=clear
@@ -644,6 +783,27 @@ sentinels its body holds. Runs 80 and 81 are a stream-json session started as an
 - `CLAUDE_LOCAL_OAUTH_API_BASE`: api=keep managed=keep
 - `CLAUDE_LOCAL_OAUTH_APPS_BASE`: api=keep managed=keep
 - `CLAUDE_LOCAL_OAUTH_CONSOLE_BASE`: api=keep managed=keep
+- `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`: api=keep managed=keep
+- `CLAUDE_CODE_FORCE_WINDOWS_CREDMAN`: api=keep managed=keep
+- `CLAUDE_CODE_HOST_AUTH_ASK_AT_START`: api=keep managed=keep
+- `CLAUDE_CODE_HOST_AUTH_ENV_VAR`: api=keep managed=keep
+- `CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS`: api=keep managed=keep
+- `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH`: api=keep managed=keep
+- `CLAUDE_BRIDGE_BASE_URL`: api=keep managed=keep
+- `CLAUDE_BRIDGE_SESSION_INGRESS_URL`: api=keep managed=keep
+- `CLAUDE_CODE_ARTIFACTS_API_BASE_URL`: api=keep managed=keep
+- `CLAUDE_CODE_ARTIFACT_ASSET_BASE_URL`: api=keep managed=keep
+- `CLAUDE_CODE_ARTIFACT_LIVE_BASE_URL`: api=keep managed=keep
+- `CLAUDE_CODE_ARTIFACT_SYNC_BASE_URL`: api=keep managed=keep
+- `CLAUDE_CODE_ARTIFACT_VIEWER_BASE_URL`: api=keep managed=keep
+- `CLAUDE_CODE_GB_BASE_URL`: api=keep managed=keep
+- `CLAUDE_CODE_MEMORY_API_BASE_URL`: api=keep managed=keep
+- `CLAUDE_REMOTE_TOOLS_BRIDGE_URL`: api=keep managed=keep
+- `CLAUDE_CODE_EXTRA_METADATA`: api=keep managed=keep
+- `CLAUDE_CODE_SIMPLE`: api=keep managed=clear
+- `HOSTALIASES`: api=keep managed=keep
+- `LOCALDOMAIN`: api=keep managed=keep
+- `RES_OPTIONS`: api=keep managed=keep
 
 - `CLAUDE_CODE_EXTRA_BODY` replaces the model the launch selected and adds body fields of its own,
   with or without the `rejects-dynamic-tools` quirk's `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`
@@ -753,3 +913,33 @@ Batch 4 (Claude Code's own sign-in):
     available (runs 82 and 83);
   - `CLAUDE_BRIDGE_OAUTH_TOKEN` and `CLAUDE_CODE_SESSIONS_OAUTH_TOKEN` belong to remote control and cloud
     sessions, which no headless run reaches.
+
+Batch 5 (credentials a host supplies, other services' endpoints, request shape and DNS):
+
+- The 6 host credential settings and the 10 other-service endpoints were set together, with nonessential traffic
+  on. On an api launch (runs 84 to 86 and 88) <A> got one request for the selected model with the launch's own
+  credential and the baseline's headers and tools, the value the host variable named reached nothing, <B> got
+  nothing and no further host was asked for. A managed session ended the same way and asked for the same hosts
+  with and without them, with no sign-in (run 87) and with a stored login (run 89).
+- Three of the host settings are read:
+  - `CLAUDE_CODE_HOST_AUTH_ENV_VAR` makes Claude Code drop a settings file's routing variables: a settings `env`
+    block that moved the request to <B> (run 96) did not once the variable was set (run 97). A `--llm` launch
+    already refuses such a block, and the variable moved nothing away from the selected endpoint.
+  - `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` re-ran a managed session's key helper (runs 98 and 99).
+  - `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH` (set with `CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS`) stopped the
+    retries of a desktop host's session after one rejected request, with the same credential (runs 101 and 102).
+- The other host settings and the 10 endpoints showed nothing a headless run could read, so their decision rests
+  on no run having shown an effect. `CLAUDE_CODE_FORCE_WINDOWS_CREDMAN` acts on Windows, and these runs are not.
+  The endpoints belong to remote control, artifacts, memory and feature flags.
+- `CLAUDE_CODE_EXTRA_METADATA` is written into the request's `metadata`, and a `model` field in it stayed there:
+  the request still asked for the selected model (run 95). It labels a request and alters neither the target nor
+  the model, so it stays, unlike `CLAUDE_CODE_EXTRA_BODY`.
+- `CLAUDE_CODE_SIMPLE` on an api launch offered fewer tools and left the endpoint, model and credential alone
+  (run 94). On a managed launch it left a stored login, an OAuth token and the settings file's key helper unused,
+  so the session was not logged in (runs 90, 92 and 100); an API key still worked (run 93). It is cleared on a
+  managed launch. `--bare` on the command line still turns the same mode on.
+- `HOSTALIASES`, `LOCALDOMAIN` and `RES_OPTIONS` are the user's own resolver settings. They can change which
+  address a host name resolves to, as a proxy setting changes the route, and stay on that ground. No run here
+  covers them: it would need the machine's resolver replaced.
+- The 14 proxy and TLS names have no decision line: the owner kept them on 2026-11-25, and the launch test
+  checks that a launch leaves them alone.
