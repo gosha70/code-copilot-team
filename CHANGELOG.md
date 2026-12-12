@@ -288,6 +288,20 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   need `driver` human) is enforced for contract evaluators only; Session
   Analytics' existing judge KPIs are not gated on `driver`.
 
+- **A worked `agentic-records` source, and three fixes from its review
+  (issue #592).** `packages/agentic-records/examples/acme_ci_records.py` is a
+  source for an invented CI harness that depends on `agentic-records` only; a
+  test runs it through the conformance kit, the built-in evaluators and the
+  event log, and "Writing a source for your harness" in the package README
+  explains it. The conformance kit now refuses a step that claims a stamped
+  `ts_basis` with a `ts` that is not an ISO-8601 time with a time of day, so a
+  source that passed with an empty or date-only `ts` no longer does. A stored
+  auto-build run that cannot be listed is logged, by row id and reason, instead
+  of being skipped silently. `session-analytics evaluate --out` writes a
+  temporary file and renames it into place, so a failed write keeps the
+  previous file; it therefore needs a directory it can write to, and checks
+  that before anything is stored.
+
 ### Security
 
 - **A routing probe's backend can run the canary's command and nothing
