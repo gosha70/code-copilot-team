@@ -7,8 +7,9 @@ shows where a session that names no endpoint of its own was heading.
 
 Given a certificate and a key, it also answers a CONNECT, completes the TLS
 handshake itself and logs the request's path before the same 403, for a run
-that has to show what a URL it cannot name carries. Nothing is forwarded in
-either mode.
+that has to show what a URL it cannot name carries. For a token request
+(/v1/oauth/token) it reads the whole body first and logs the capture-*
+sentinels in it. Nothing is forwarded in either mode.
 
 Usage: capture-proxy.py <log.jsonl> <port-file> [<cert.pem> <key.pem>]
 The port is chosen by the system and written to <port-file>.
@@ -17,6 +18,7 @@ The port is chosen by the system and written to <port-file>.
 from __future__ import annotations
 
 import json
+import re
 import socketserver
 import ssl
 import sys
@@ -43,8 +45,23 @@ class Handler(socketserver.StreamRequestHandler):
             pass
         self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
         with self.tls.wrap_socket(self.connection, server_side=True) as secure:
-            request = secure.recv(4096).decode("latin-1", "replace").split("\r\n")[0].split()
-            self._log(dict(entry, path=request[1] if len(request) > 1 else ""))
+            data = secure.recv(4096)
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                chunk = secure.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            head, _, body = data.partition(b"\r\n\r\n")
+            request = head.decode("latin-1", "replace").split("\r\n")[0].split()
+            path = request[1] if len(request) > 1 else ""
+            length = re.search(rb"(?i)content-length:\s*(\d+)", head)
+            while path.startswith("/v1/oauth/token") and length and len(body) < int(length.group(1)) and len(body) < 65536:
+                chunk = secure.recv(4096)
+                if not chunk:
+                    break
+                body += chunk
+            marked = sorted(set(re.findall(r"capture-[A-Za-z0-9_-]+", body.decode("latin-1", "replace"))))
+            self._log(dict(entry, path=path, body_marked=marked))
             secure.sendall(refusal)
 
     def _log(self, entry: dict) -> None:
