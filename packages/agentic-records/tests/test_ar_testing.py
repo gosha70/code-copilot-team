@@ -119,6 +119,20 @@ class TestConformanceKit(unittest.TestCase):
                 record = _with_steps(Step(0, StepType.MESSAGE, ActorType.AGENT, ts_basis=basis))
                 self._assert_violates(self._source([record]), kit.RULE_TIMESTAMP_BASIS)
 
+    def test_stamped_basis_with_an_unusable_time(self) -> None:
+        unusable = ("", " ", "yesterday", "2026-12-07", "20261207", "2026-12-07T", "2026-13-07T10:00:00Z", 1765101600)
+        for basis in (TimeBasis.OBSERVED, TimeBasis.RUNNER, TimeBasis.BRACKETED):
+            for ts in unusable:
+                with self.subTest(basis=basis, ts=ts):
+                    record = _with_steps(Step(0, StepType.MESSAGE, ActorType.AGENT, ts=ts, ts_basis=basis))
+                    self._assert_violates(self._source([record]), kit.RULE_TIMESTAMP_TIME)
+
+    def test_stamped_basis_with_an_iso_time_passes(self) -> None:
+        for ts in (_T, "2026-12-07T10:00:00", "2026-12-07 10:00:00.123456", "2026-12-07T12:00:00+02:00"):
+            with self.subTest(ts=ts):
+                record = _with_steps(Step(0, StepType.MESSAGE, ActorType.AGENT, ts=ts, ts_basis=TimeBasis.OBSERVED))
+                kit.assert_source_conforms(self._source([record]), self.root)
+
     def test_repeated_seq(self) -> None:
         record = _with_steps(Step(0, StepType.PROMPT, ActorType.HUMAN),
                              Step(0, StepType.MESSAGE, ActorType.AGENT))
