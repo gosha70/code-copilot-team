@@ -166,7 +166,8 @@ marker, so native statuses cannot be read from steps in that mode.
 Runs the three built-in evaluators (`headless.trajectory`,
 `headless.efficiency`, `run.expectations`) over the stored records and runs,
 stores each evaluation, and writes it as one JSON object per line to `--out`
-(default stdout; the count goes to stderr). `--session` takes a stored
+(default stdout; the count goes to stderr). An existing `--out` file is
+replaced only once the new one is complete. `--session` takes a stored
 session's numeric id, `--run` a stored run's key.
 
 Evaluators read what is stored, after redaction. **Under the default `code`

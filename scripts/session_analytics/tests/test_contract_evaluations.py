@@ -9,12 +9,16 @@ from __future__ import annotations
 import io
 import datetime
 import json
+import os
+import resource
 import shutil
 import sqlite3
+import stat
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from agentic_records import registry
 from agentic_records.compat import from_raw_session
@@ -553,6 +557,67 @@ class TestEvaluateCommand(_EvaluateCase):
             code, _, _ = _cli(["evaluate", "--db", self.dsn, "--session", "9999", "--out", str(out)])
         self.assertEqual(code, C.EXIT_USAGE)
         self.assertFalse(out.exists())
+
+    def _run_with_a_full_disk(self, out: Path) -> tuple[int, str]:
+        """`evaluate --out`, with every file capped at a few bytes once the
+        results are stored: the write of the output fails partway."""
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+        def store_then_cap(*args, **kwargs):
+            results = evaluate_store(*args, **kwargs)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (16, hard))
+            return results
+
+        try:
+            with self.config(), mock.patch("session_analytics.evaluate.evaluate_store", store_then_cap):
+                code, _, err = _cli(["evaluate", "--db", self.dsn, "--out", str(out)])
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        return code, err
+
+    def test_a_write_that_fails_midway_leaves_no_partial_and_no_temporary_file(self) -> None:
+        out = self.tmp / "out.jsonl"
+        for before in (None, "the previous output\n"):
+            with self.subTest(before=before):
+                if before is not None:
+                    out.write_text(before, encoding="utf-8")
+                code, err = self._run_with_a_full_disk(out)
+                self.assertEqual(code, C.EXIT_RUNTIME)
+                self.assertIn("could not write --out", err)
+                self.assertEqual({p.name: p.read_text(encoding="utf-8") for p in self.tmp.iterdir()},
+                                 {} if before is None else {"out.jsonl": before})
+
+    def test_replacing_an_out_keeps_its_permissions_and_a_link_to_it(self) -> None:
+        real, link = self.tmp / "real.jsonl", self.tmp / "out.jsonl"
+        real.write_text("the previous output\n", encoding="utf-8")
+        real.chmod(0o640)
+        link.symlink_to(real)
+        code, evaluations, err = self.run_command()
+        self.assertEqual((code, len(evaluations)), (C.EXIT_OK, 4), err)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o640)
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["out.jsonl", "real.jsonl"])
+
+    def test_an_out_that_is_a_device_is_written_not_replaced(self) -> None:
+        with self.config():
+            code, _, err = _cli(["evaluate", "--db", self.dsn, "--out", os.devnull])
+        self.assertEqual(code, C.EXIT_OK, err)
+        self.assertFalse(Path(os.devnull).is_file())
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes anywhere")
+    def test_an_out_whose_directory_takes_no_new_file_is_refused_before_anything_is_stored(self) -> None:
+        folder = self.tmp / "fixed"
+        folder.mkdir()
+        out = folder / "out.jsonl"
+        out.write_text("the previous output\n", encoding="utf-8")
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        with self.config():
+            code, _, err = _cli(["evaluate", "--db", self.dsn, "--out", str(out)])
+        self.assertEqual(code, C.EXIT_USAGE)
+        self.assertIn("--out cannot be written", err)
+        self.assertEqual(out.read_text(encoding="utf-8"), "the previous output\n")
+        self.assertEqual(self.db.query_one(f"SELECT COUNT(*) FROM {C.TBL_EVALUATION}")[0], 0)
 
     def test_no_text_the_store_holds_reaches_the_output(self) -> None:
         self.db.execute(f"UPDATE {C.TBL_AGENT_STEP} SET text = ?, output = ?", (RESULT_TEXT, RESULT_TEXT))

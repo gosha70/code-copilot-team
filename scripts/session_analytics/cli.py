@@ -10,8 +10,10 @@ import argparse
 import json
 import logging
 import os
+import shutil
 import signal
 import sys
+import uuid
 from pathlib import Path
 from typing import Sequence
 
@@ -1152,16 +1154,40 @@ def _cmd_eventlog(args: argparse.Namespace) -> int:
 
 
 def _can_write(path: Path) -> bool:
-    """Whether a file can be written at ``path``, without creating or
-    changing anything: an existing file must be writable, else the nearest
+    """Whether ``_write_whole`` can write ``path``, without creating or
+    changing anything: an existing file must be writable, and the nearest
     existing ancestor must be a writable directory (the directories between
-    are created when the file is written)."""
-    if path.exists():
-        return os.access(path, os.W_OK)
-    ancestor = path.parent
+    are created when the file is written). A device needs only the first."""
+    if path.exists() and not os.access(path, os.W_OK):
+        return False
+    if path.exists() and not path.is_file():
+        return True
+    ancestor = path.resolve().parent
     while not ancestor.exists() and ancestor != ancestor.parent:
         ancestor = ancestor.parent
     return ancestor.is_dir() and os.access(ancestor, os.W_OK | os.X_OK)
+
+
+def _write_whole(path: Path, text: str) -> None:
+    """Write ``text`` at ``path`` through a temporary file beside it, renamed
+    into place: a failure leaves what was there, and no temporary file. A
+    link keeps pointing at its file, a replaced file keeps its permissions,
+    and a device (``/dev/null``) is written directly, never replaced."""
+    if path.exists() and not path.is_file():
+        path.write_text(text, encoding="utf-8")
+        return
+    target = path.resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f"{target.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with open(tmp, "x", encoding="utf-8") as handle:
+            handle.write(text)
+        if target.exists():
+            shutil.copymode(target, tmp)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _cmd_evaluate(args: argparse.Namespace) -> int:
@@ -1206,8 +1232,7 @@ def _cmd_evaluate(args: argparse.Namespace) -> int:
         sys.stdout.write(lines)
     else:
         try:
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            args.out.write_text(lines, encoding="utf-8")
+            _write_whole(args.out, lines)
         except OSError as exc:
             print(f"error: could not write --out {args.out} ({type(exc).__name__}); "
                   "the evaluations are stored", file=sys.stderr)
