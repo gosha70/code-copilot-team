@@ -1106,6 +1106,31 @@ class TestListRunsToleratesWhatItDidNotWrite(LedgerFixture):
         self.assertEqual([r["attempt_id"] for r in E.list_runs(self.db)], ["a"])
         self.assertEqual(len(E.list_runs(self.db, limit=None)), 1)
 
+    def test_each_skipped_run_is_warned_about_once_by_row_id_and_reason_only(self) -> None:
+        self._written()
+        private = "PRIVATE-CONTENT"
+        attributes = {key: private for key in E._RUN_ATTRIBUTES}
+        partial = {k: v for k, v in attributes.items() if k != C.AB_ATTR_STATUS}
+        target = EntityRef(ENTITY_RUN, C.SOURCE_AUTO_BUILD, private + "-2")
+        run_store.upsert_run(self.db, Run(C.SOURCE_AUTO_BUILD, private + "-1", private, (),
+                                          attributes=partial))
+        run_store.upsert_run(self.db, Run(
+            C.SOURCE_AUTO_BUILD, private + "-2", private, (), attributes=attributes,
+            expectations=(Expectation(private, "spec"),),
+            observations=(Observation(target, C.OBS_VERIFIER_PREFIX + private, True,
+                                      Authority.PIPELINE, expectation_id=private),)))
+        self.db.commit()
+        row = {key: run_id for run_id, key in self.db.query(f"SELECT id, run_key FROM {C.TBL_RUN}")}
+        with self.assertLogs("session_analytics.expectations", level="WARNING") as logs:
+            listed = E.list_runs(self.db)
+        self.assertEqual([r["attempt_id"] for r in listed], ["a"])
+        self.assertEqual([r.getMessage() for r in logs.records], [
+            f"expectations: the run row {row[private + '-1']} is not listed "
+            "(missing attributes: status)",
+            f"expectations: the run row {row[private + '-2']} is not listed "
+            "(unreadable observation: KeyError)",
+        ])
+
     def test_a_run_whose_observation_lacks_the_attributes_is_not_listed(self) -> None:
         self._written()
         attributes = {key: "x" for key in E._RUN_ATTRIBUTES}

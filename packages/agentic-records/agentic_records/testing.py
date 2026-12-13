@@ -61,6 +61,7 @@ from .model import (
     step_key,
     to_dict,
 )
+from .builtin.ocel import _iso_utc
 from .protocols import RecordRef, RecordSource
 
 # ── rule names (the bracketed prefix of every failure message) ─────────
@@ -79,6 +80,8 @@ RULE_STEP_SEQ_REPEATED = "step seq not repeated"
 RULE_STEP_SEQ_ORDER = "step seq strictly increasing"
 RULE_PARENT_SEQ = "parent_seq names an earlier step"
 RULE_TIMESTAMP_BASIS = "timestamp matches ts_basis"
+#: The same reading as the OCEL sink's, which can write no other time.
+RULE_TIMESTAMP_TIME = "timestamp is an ISO-8601 time with a time of day"
 RULE_TOOL_RESULT_PAIRED = "tool_result has a matching tool_call"
 #: A CONFORMING source yields at most one ``tool_result`` per ``tool_call``. A
 #: consumer tolerates a second (``compat.group_turns`` pairs the first and
@@ -186,6 +189,8 @@ def _check_steps(record: AgentRecord, where: str) -> None:
                f"{here} parent_seq {step.parent_seq} names no earlier step")
         order_only = step.ts_basis is TimeBasis.ORDER_ONLY
         _check(order_only == (step.ts is None), RULE_TIMESTAMP_BASIS,
+               f"{here} has ts={step.ts!r} with ts_basis {step.ts_basis.value}")
+        _check(order_only or _iso_utc(step.ts) is not None, RULE_TIMESTAMP_TIME,
                f"{here} has ts={step.ts!r} with ts_basis {step.ts_basis.value}")
         if step.type is StepType.TOOL_RESULT:
             parent = seen.get(step.parent_seq) if step.parent_seq is not None else None

@@ -57,6 +57,7 @@ contract evaluators only until those KPIs are moved onto the contract.
 | `agentic_records/vocab/` | `tool-names.json` and `activities.json`, data files (only `activities.json` carries a `version`). |
 | `agentic_records/schemas/` | JSON Schemas (`*.v1.json`) of the record types. |
 | `agentic_records/builtin/` | The default evaluators, the `default` projector and the OCEL 2.0 JSON sink. |
+| `examples/` | A worked source for a harness outside this repository; not in the wheel. |
 | `tests/` | The package's own tests (`tests/test_ar_*.py`). |
 
 ## Install, offline
@@ -79,6 +80,56 @@ The last line prints `0.1.0`. This is what the package's install test does
 (`tests/test_ar_install.py`). Inside this repository nothing needs installing:
 Session Analytics puts `packages/agentic-records` on its import path when the
 package is not installed.
+
+## Writing a source for your harness
+
+`examples/acme_ci_records.py` is a complete source for an invented CI harness:
+it turns one JSON file per job into a `Run` (the job, its ticket and its check
+results) and one `AgentRecord` per agent. It depends on `agentic-records` and
+the standard library only. `tests/test_ar_example.py` runs it through the
+conformance kit, the built-in evaluators and the event log, and is the shape to
+copy for your own source's test.
+
+1. Install `agentic-records` from the wheel, as above.
+2. Write the class: `discover(root)` finds your files, `load(ref)` turns one
+   into records. Declare in `Capabilities` only what your files show, and give a
+   step a time only when they hold one.
+3. Check it with the conformance kit (below).
+4. Declare it in your own distribution's `pyproject.toml`:
+
+```toml
+[project.entry-points."agentic_records.sources"]
+acme-ci = "acme_ci_records:AcmeCiSource"
+```
+
+Install your distribution in the interpreter that runs Session Analytics: the
+launcher takes `scripts/session_analytics/.venv`, else the repository's `.venv`,
+else `python3`. `session-analytics list` then shows the source, and this ingests
+your files:
+
+```bash
+./scripts/session-analytics ingest --copilot acme-ci --root path/to/jobs
+```
+
+You do not need Session Analytics to use the records. The built-in evaluators,
+the default projector and the OCEL 2.0 sink are in this package:
+
+```python
+from pathlib import Path
+from acme_ci_records import AcmeCiSource
+from agentic_records.builtin.ocel import Ocel2JsonSink
+from agentic_records.builtin.projector import DefaultProjector
+
+source, root = AcmeCiSource(), Path("path/to/jobs")
+items = [item for ref in source.discover(root) for item in source.load(ref)]
+Ocel2JsonSink(Path("events.ocel.json")).write(DefaultProjector().project(items), provenance={})
+```
+
+An event log holds only events with a time. **An observation reaches the OCEL
+file only with an `observed_at` time**, and a step only with a `ts`: one without
+is left out, by design (rule 3), and counted in the `events_without_time` that
+`write()` returns. If your check results are missing from the file, give them
+the time they were observed.
 
 ## Registering a source from another package
 
@@ -121,7 +172,7 @@ source yields under `root` and checks it against the contract: the protocol
 members, a compatible `contract_version`, declared capabilities (each `True`,
 `False` or `None`, and no record claiming more than its source), strictly
 increasing step numbers, a timestamp exactly when `ts_basis` is not
-`order_only`, every tool result paired with a call and no call resulted twice (a conforming
+`order_only` and then an ISO-8601 time with a time of day, every tool result paired with a call and no call resulted twice (a conforming
 source yields at most one `tool_result` per `tool_call`; a consumer tolerates a
 second, `compat.group_turns` pairing only the first),
 enum fields holding enum members (not their string values), scalar attributes, and a
