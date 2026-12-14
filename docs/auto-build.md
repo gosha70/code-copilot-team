@@ -356,10 +356,13 @@ things in the result (#586):
   a short grace allowance and cuts it off; the result is not an error. The
   driver goes by the harness's own record: a `rate_limit_event` in the
   session's stream with `rateLimitGraceActive: true` or `status: "rejected"`.
+  Neither stops a session that extra usage carries on, since nothing is cut
+  off there: `overageStatus` reads `allowed` or `allowed_warning` beside the
+  grace flag, or `isUsingOverage` is true beside `rejected`.
   The session's text decides nothing. The harness asks a session in its
   allowance to say the limit was reached whether it finished or not, so a
   session that reports finishing there is stopped as well; the next session
-  would meet the limit in any case. A session that ran near the limit without
+  would normally meet the limit in any case. A session that ran near the limit without
   reaching it (`status: "allowed_warning"`) is not affected.
 
 Either one stops the run as `build_session_error`, a park on the attended
@@ -395,9 +398,9 @@ refused on its first request does, and stops at the same refusal otherwise. Unde
 supervisor's default `unattended` profile the driver exits 6, which the
 supervisor treats as terminal.
 
-The mid-session rule needs the claude backend's array result. The pi backend
-and the single-object result form carry no `rate_limit_event`, so only an
-error result stops a session there. Codex results are read by their own rule:
+The mid-session rule needs the claude backend's array result, which the CLI
+prints only with `--verbose`, so the driver passes it. The pi backend carries
+no `rate_limit_event`, so only an error result stops a session there. Codex results are read by their own rule:
 any error event already fails the session.
 
 ## Landing Test Gate

@@ -4211,13 +4211,13 @@ check_caps() {
 # ── Headless sessions (FR-5, FR-6) ───────────────────────────
 
 # #197: backend result files come in THREE shapes — the current claude
-# CLI's `-p --output-format json` emits a JSON ARRAY of messages
+# CLI's `-p --output-format json --verbose` emits a JSON ARRAY of messages
 # ([{type:"system",subtype:"init"}, ..., {type:"result",
 # subtype:"success", total_cost_usd, session_id}]); pi's `--mode json`
 # emits JSON LINES with the result envelope last (documented in
-# adapters/pi/docs/headless-harness.md); older CLIs emitted the single
-# result object. Slurp-normalize ALL of them to the result object before
-# extracting — reading .subtype on the raw stream yielded "unknown" (or
+# adapters/pi/docs/headless-harness.md); older CLIs, and the current one
+# without --verbose, emit the single result object. Slurp-normalize ALL
+# of them to the result object before extracting — reading .subtype on the raw stream yielded "unknown" (or
 # a multi-line string for NDJSON) and parked every successful phase,
 # cost read 0 (caps never accrued), and session_id read empty (breaking
 # --resume chaining). The `.[-1]` fallback (no explicit type=="result"
@@ -4275,7 +4275,9 @@ run_claude_session() {
     # The prompt goes in on stdin, never argv: a fix prompt carrying a large
     # findings file exceeds ARG_MAX and env fails E2BIG (exit 126) before the
     # session starts. `claude -p` with no positional prompt reads stdin.
-    local args=(-p --output-format json --permission-mode acceptEdits --max-turns "$BUILD_MAX_TURNS")
+    # --verbose: without it the CLI prints the result object alone, and
+    # session_cutoff_guard's rate_limit_event is only in the array form.
+    local args=(-p --output-format json --verbose --permission-mode acceptEdits --max-turns "$BUILD_MAX_TURNS")
     [[ -n "$resume_id" ]] && args=(--resume "$resume_id" "${args[@]}")
     # A routed llm profile (S10): the launcher resolves, gates and stamps
     # the session; a resume of it keeps the target its stamp names.
@@ -4503,12 +4505,16 @@ publish_routed_usage() {
 #   An error result is never complete, whatever it says.
 #   A non-error result is stopped on the harness's own event alone: the
 #   limit was reached (a grace allowance running, or the request
-#   rejected). Its text decides nothing. The harness asks a session in
+#   rejected) with no extra usage to carry on. With it, nothing is cut
+#   off: `overageStatus` reads allowed beside the grace flag, and
+#   `isUsingOverage` is true beside `rejected`. The session's text
+#   decides nothing. The harness asks a session in
 #   its grace allowance to say the limit was reached whether it finished
 #   or not, so the words cannot tell the two apart; and the supervisor's
 #   pattern, written for process output, would stop a healthy phase whose
 #   summary reads "1429 tests pass". A session that finished inside the
-#   allowance is stopped with the rest: the next one would meet the limit.
+#   allowance is stopped with the rest: the next one would normally meet
+#   the limit.
 # The pattern only names an error result a usage limit. Both limit
 # details say "usage limit", so cooldown-supervisor.sh classifies an
 # attended park as one. A codex stream carries neither the field nor the
@@ -4532,8 +4538,10 @@ session_cutoff_guard() {
         fi
     elif jq -e -s 'map(if type == "array" then .[] else . end)
                    | any(.[]; .type? == "rate_limit_event"
-                              and (.rate_limit_info.rateLimitGraceActive? == true
-                                   or .rate_limit_info.status? == "rejected"))' \
+                              and (.rate_limit_info
+                                   | (.rateLimitGraceActive? == true
+                                      and (.overageStatus? | . != "allowed" and . != "allowed_warning"))
+                                     or (.status? == "rejected" and .isUsingOverage? != true)))' \
              "$result_file" >/dev/null 2>&1; then
         what="hit the usage limit before it ended, so its result is not taken as finished work"
     else

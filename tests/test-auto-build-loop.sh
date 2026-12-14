@@ -107,14 +107,16 @@ if [[ -n "${MOCK_CLAUDE_SCRIPT:-}" && -f "$MOCK_CLAUDE_SCRIPT" ]]; then
     source "$MOCK_CLAUDE_SCRIPT"
 fi
 # #197: the REAL CLI emits a JSON ARRAY of messages with the result as
-# the type=="result" element — the mock now defaults to that shape so the
-# whole suite exercises reality. MOCK_CLAUDE_LEGACY=1 emits the old
-# single-object form; MOCK_CLAUDE_ARRAY_N pads the array with N filler
+# the type=="result" element when it is given --verbose, and the result
+# object alone when it is not (2.1.339); the mock does the same, so a
+# driver that drops the flag loses the stream here as it would there
+# (#586). MOCK_CLAUDE_LEGACY=1 emits the single object whatever the
+# flags; MOCK_CLAUDE_ARRAY_N pads the array with N filler
 # assistant messages (captured real runs are 300+ elements).
 RESULT_OBJ=$(printf '{"type":"result","subtype":"%s","session_id":"mock-session-%s","total_cost_usd":%s,"num_turns":3,"is_error":%s,"result":"%s"%s}' \
     "${MOCK_CLAUDE_SUBTYPE:-success}" "$COUNT" "${MOCK_CLAUDE_COST:-0.01}" \
     "${MOCK_CLAUDE_IS_ERROR:-false}" "${MOCK_CLAUDE_RESULT:-done}" "${MOCK_CLAUDE_RESULT_FIELDS:-}")
-if [[ "${MOCK_CLAUDE_LEGACY:-0}" == "1" ]]; then
+if [[ "${MOCK_CLAUDE_LEGACY:-0}" == "1" || " $* " != *" --verbose "* ]]; then
     printf '%s\n' "$RESULT_OBJ"
 else
     printf '[{"type":"system","subtype":"init","session_id":"mock-session-%s"}' "$COUNT"
@@ -9749,6 +9751,12 @@ source "$SCRIPT_DIR/../scripts/lib/supervisor-defaults.sh"
 export LIMIT_GRACE_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.99,"isUsingOverage":false,"surpassedThreshold":0.9,"rateLimitGraceActive":true}}'
 # The request is refused (fix session).
 export LIMIT_REJECTED_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","overageStatus":"rejected","isUsingOverage":false}}'
+# The plan limit is spent and extra usage serves the request (2.1.339
+# against a stub answering the unified rate-limit headers).
+export LIMIT_OVERAGE_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","overageStatus":"allowed","isUsingOverage":true}}'
+# The grace allowance is running and extra usage covers what follows, so
+# nothing is cut off (2.1.339, same stub).
+export LIMIT_GRACE_COVERED_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"five_hour","overageStatus":"allowed","isUsingOverage":false,"rateLimitGraceActive":true}}'
 # Near the limit, not at it: phase 4's build session of that run finished
 # under these.
 export LIMIT_WARNING_EVENT=',{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.94,"isUsingOverage":false,"surpassedThreshold":0.9}}'
@@ -9884,7 +9892,39 @@ assert_eq "#586: ...as build_session_error" "build_session_error" "$(jq -r '.rea
 assert_contains "#586: ...on the limit event, whatever its first line says" "$(jq -r '.detail' "$ESC" 2>/dev/null)" \
     'hit the usage limit before it ended, so its result is not taken as finished work (phase 1): "Phase 1 is finished and every checkpoint passes."'
 rm -rf "$P"; rm -f "$GRACE_DONE_SCRIPT"
-unset LIMIT_GRACE_EVENT LIMIT_REJECTED_EVENT LIMIT_WARNING_EVENT
+
+echo "--- #586: a reached limit stops a session, unless extra usage carries it on"
+DONE_SCRIPT=$(mktemp)
+cat > "$DONE_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+SCRIPTLET
+# is_error is false throughout: only the event tells these apart.
+P=$(setup_project); single_phase "$P"
+REJ_ARGV=$(mktemp)
+MOCK_CLAUDE_STREAM="$LIMIT_REJECTED_EVENT" MOCK_CLAUDE_ARGV_LOG="$REJ_ARGV" \
+    MOCK_CLAUDE_SCRIPT="$DONE_SCRIPT" run_driver "$P"
+assert_exit "#586: a non-error result over a rejected limit parks (exit 4)" 4 "$RC"
+assert_eq "#586: ...as build_session_error" "build_session_error" \
+    "$(jq -r '.reason' "$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)" 2>/dev/null)"
+assert_eq "#586: ...the driver passes --verbose, without which the CLI prints no limit event" "1" \
+    "$(head -1 "$REJ_ARGV" | grep -c -- '-p --output-format json --verbose ' | tr -d ' ')"
+rm -rf "$P"; rm -f "$REJ_ARGV"
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_STREAM="$LIMIT_OVERAGE_EVENT" MOCK_CLAUDE_SCRIPT="$DONE_SCRIPT" run_driver "$P"
+assert_exit "#586: a session served by extra usage completes, though its limit reads rejected" 0 "$RC"
+assert_eq "#586: ...with its phase committed" "1" \
+    "$(git -C "$P" log --format=%s feature/demo-feat | grep -c '^feat(demo-feat): phase 1' | tr -d ' ')"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_STREAM="$LIMIT_GRACE_COVERED_EVENT" MOCK_CLAUDE_SCRIPT="$DONE_SCRIPT" run_driver "$P"
+assert_exit "#586: ...as does one in its grace allowance with extra usage to follow" 0 "$RC"
+rm -rf "$P"
+# Extra usage that runs out part-way is a cut-off again.
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_STREAM="$LIMIT_OVERAGE_EVENT$LIMIT_REJECTED_EVENT" MOCK_CLAUDE_SCRIPT="$DONE_SCRIPT" run_driver "$P"
+assert_exit "#586: ...and one whose extra usage ran out part-way parks (exit 4)" 4 "$RC"
+rm -rf "$P"; rm -f "$DONE_SCRIPT"
+unset LIMIT_GRACE_EVENT LIMIT_GRACE_COVERED_EVENT LIMIT_REJECTED_EVENT LIMIT_OVERAGE_EVENT LIMIT_WARNING_EVENT
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed"

@@ -384,7 +384,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   message, with `is_error: true` under the same subtype, changed nothing, and
   the run ended `git_anomaly`. Now a result with `is_error: true` is never a
   completed session, and neither is a non-error result whose stream has the
-  harness's own `rate_limit_event` saying the limit was reached. Either stops
+  harness's own `rate_limit_event` saying the limit was reached. The driver
+  now passes `--verbose`, without which the CLI leaves that event out, and a
+  session that extra usage carries past the limit is not stopped. Either stops
   the run as `build_session_error` before anything of the session is tested,
   committed as the phase or reviewed, with the first line of the session's
   text in the detail; build, test-fix and review-fix sessions are checked
