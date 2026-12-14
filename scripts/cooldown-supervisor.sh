@@ -180,7 +180,7 @@ WORKTREE="${WORKTREE:-$REPO_DIR}"
 [[ -d "$WORKTREE" ]] || { err "worktree not found: $WORKTREE"; exit 64; }
 
 SLEEP_CMD="${CCT_SUPERVISOR_SLEEP:-sleep}"
-USAGE_PATTERN="${CCT_SUPERVISOR_USAGE_PATTERN:-usage limit|rate limit|rate-limit|quota|too many requests|429|overloaded|capacity|try again later|resets? at}"
+USAGE_PATTERN="${CCT_SUPERVISOR_USAGE_PATTERN:-$CCT_SUPERVISOR_DEFAULT_USAGE_PATTERN}"
 
 now_epoch() { echo "${CCT_SUPERVISOR_NOW:-$(date +%s)}"; }
 now_iso()   { date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "unknown"; }
