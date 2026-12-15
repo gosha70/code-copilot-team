@@ -868,7 +868,9 @@ cmd_test() {  # <target> <harness> <json> <without-guard>
         "$LLM_CX_HARNESS") exe="$LLM_CX_EXECUTABLE" ;;
         "$LLM_PI_HARNESS") exe="$LLM_PI_EXECUTABLE" ;;
         "$LLM_KR_HARNESS") exe="$LLM_KR_EXECUTABLE" ;;
-        *) exe="$LLM_CC_EXECUTABLE"; lp_hooks_off ;;
+        *) exe="$LLM_CC_EXECUTABLE"
+           lr_resolve "$h" "$target" >/dev/null 2>&1 || true
+           lp_hooks_off "$LR_PLAN_CLEAR" ;;
     esac
     if [[ -n "$LP_HOOKS_OFF" && "$without_guard" != 1 ]]; then
         c="hooks are off for this test ($LP_HOOKS_OFF), and with them the guard that stops the endpoint under test from running anything but this test's command"

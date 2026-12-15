@@ -333,6 +333,10 @@ DESKTOP=(ANTHROPIC_AUTH_TOKEN=capture-reject CLAUDE_CODE_ENTRYPOINT=claude-deskt
 RUN_STDIN="$W/stdin.jsonl" run hostauth-401 bearer "${DESKTOP[@]}" -- "${STREAM[@]}"
 RUN_STDIN="$W/stdin.jsonl" run hostauth-401-flags bearer "${DESKTOP[@]}" CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH=1 \
   CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS=1 -- "${STREAM[@]}"
+RUN_STDIN="$W/stdin.jsonl" run hostauth-envvar bearer CLAUDE_CODE_ENTRYPOINT=claude-desktop \
+  CLAUDE_CODE_HOST_AUTH_ENV_VAR=CAPTURE_HOST_TOKEN CAPTURE_HOST_TOKEN=capture-ambient-credential -- "${STREAM[@]}"
+RUN_STDIN="$W/stdin.jsonl" run hostauth-envvar-apikey apikey CLAUDE_CODE_ENTRYPOINT=claude-desktop \
+  CLAUDE_CODE_HOST_AUTH_ENV_VAR=CAPTURE_HOST_TOKEN CAPTURE_HOST_TOKEN=capture-ambient-credential -- "${STREAM[@]}"
 
 python3 - "$W/runs" "$RECORD" "$VERSION" "$PA" "$PB" <<'PY'
 import json, os, sys
@@ -413,7 +417,8 @@ lines = [
     "sentinels its body holds. Runs 80 and 81 are a stream-json session started as an SDK host would",
     "(`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401. Runs 101 and 102 do",
     "that as a desktop host would, with a bearer token it rejects. Runs 98 to 100 send two messages with an",
-    "`apiKeyHelper` in the user's settings and count its calls.",
+    "`apiKeyHelper` in the user's settings and count its calls. Runs 103 and 104 are desktop host sessions with",
+    "a working credential and `CLAUDE_CODE_HOST_AUTH_ENV_VAR` set.",
     "",
 ]
 for n, (label, shape) in enumerate(order, 1):
@@ -748,6 +753,13 @@ for label in ("hostauth-401", "hostauth-401-flags"):
          f"{label}: <A> got the rejected token only, and the session ended on the 401")
 need(len(messages("hostauth-401")) > 1 and len(messages("hostauth-401-flags")) == 1,
      "hostauth-401-flags: the host refresh settings stopped the retries after one request")
+for label, sent in (("hostauth-envvar", {"authorization": "Bearer capture-planted-credential"}),
+                    ("hostauth-envvar-apikey", {"x-api-key": "capture-planted-credential"})):
+    need(len(hits(label, "A")) == 1 and len(messages(label)) == 1 and messages(label)[0]["auth"] == sent
+         and messages(label)[0]["model"] == "capture-main" and not hits(label, "B") and not proxied(label),
+         f"{label}: <A> got one request with the launch's own credential, and nothing went elsewhere")
+    need("capture-ambient-credential" not in json.dumps(hits(label, "A")),
+         f"{label}: the value CLAUDE_CODE_HOST_AUTH_ENV_VAR names was nowhere in the request")
 
 if failed:
     for text in failed:
@@ -937,7 +949,9 @@ lines += [
     "- Three of the host settings are read:",
     "  - `CLAUDE_CODE_HOST_AUTH_ENV_VAR` makes Claude Code drop a settings file's routing variables: a settings `env`",
     "    block that moved the request to <B> (run 96) did not once the variable was set (run 97). A `--llm` launch",
-    "    already refuses such a block, and the variable moved nothing away from the selected endpoint.",
+    "    already refuses such a block, and the variable moved nothing away from the selected endpoint. In a desktop",
+    "    host's session with the variable set and a working launch credential, <A> got the launch's own credential,",
+    "    a bearer token or an api key, and the named variable's value was nowhere in the request (runs 103 and 104).",
     "  - `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` re-ran a managed session's key helper (runs 98 and 99).",
     "  - `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH` (set with `CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS`) stopped the",
     "    retries of a desktop host's session after one rejected request, with the same credential (runs 101 and 102).",

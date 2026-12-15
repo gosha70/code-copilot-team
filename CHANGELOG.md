@@ -450,7 +450,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   unused, so a managed launch was not logged in. It is removed there and
   kept on an `api` launch. A settings `env` block that sets it now refuses
   a managed `--llm` launch, as for any variable the launch removes. Anyone
-  who relied on it with an API key passes `--bare` instead. The rest of
+  who relied on it with an API key passes `--bare` instead. `cct llm test`
+  and the routing probe now judge a managed target by the environment its
+  launch leaves, so the variable in your shell no longer counts as hooks
+  turned off there. The rest of
   #540's variables stay: credentials a host supplies, other services'
   endpoints, `CLAUDE_CODE_EXTRA_METADATA`, and the resolver settings
   `HOSTALIASES`, `LOCALDOMAIN` and `RES_OPTIONS`. Closes #540.

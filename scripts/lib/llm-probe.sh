@@ -145,7 +145,7 @@ _lp_credential_var() {
 # this test, and the guard with them (cct-canary.sh's cn_hooks_off). Empty
 # when none does.
 lp_hooks_off() {
-    cn_hooks_off
+    cn_hooks_off "${1:-}"
     LP_HOOKS_OFF="$CN_HOOKS_OFF"
 }
 

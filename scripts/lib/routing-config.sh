@@ -278,6 +278,13 @@ rc_llm_launch_digest() {
     printf '%s\n' "$LR_DIGEST_LAUNCH"
 }
 
+rc_llm_launch_clears() {
+    rc_llm_catalog_reload || return 1
+    _rc_llm_libs
+    lr_resolve "$1" "$2" >/dev/null 2>&1 || return 1
+    printf '%s\n' "$LR_PLAN_CLEAR"
+}
+
 # _rc_llm_gate <harness> <llm>@<binding> [project-dir]: the target's
 # compatibility state and reason, as a launch's gate computes them (FR-12),
 # with the resolver and the rule table the launchers use. With a project,

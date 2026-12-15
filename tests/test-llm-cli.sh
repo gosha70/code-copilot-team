@@ -770,6 +770,30 @@ ptest "$GM_HOME" CLAUDE_CODE_SIMPLE=1 -- llm test pm
 gateway_stop
 assert_eq "test: ...as do CLAUDE_CODE_SAFE_MODE in a settings file's env block and CLAUDE_CODE_SIMPLE in the environment, which turn hooks off too, each named" "3|1|3|1" \
     "$GM_SAFE_RC|$(grep -c 'refused: hooks are off for this test (.*sets CLAUDE_CODE_SAFE_MODE in its env block)' <<< "$GM_SAFE")|$RC|$(grep -c 'refused: hooks are off for this test (CLAUDE_CODE_SIMPLE is set in this environment)' <<< "$OUT")"
+gateway "$TMP/gw-guard-managed.jsonl"
+MG_HOME=$(probe_home probe-guard-managed "$GW_PORT")
+cat >> "$MG_HOME/llms.toml" <<'EOF'
+
+[providers.native]
+kind = "managed"
+credential_mode = "native"
+
+[llms.own]
+provider = "native"
+model = "opus"
+
+[bindings.own]
+harness = "claude-code"
+llm = "own"
+EOF
+mkdir -p "$TMP/guard-simple"
+printf '%s\n' '{"env":{"CLAUDE_CODE_SIMPLE":"1"}}' > "$TMP/guard-simple/settings.json"
+ptest "$MG_HOME" CLAUDE_CODE_SIMPLE=1 -- llm test own
+MG_ENV="$OUT"
+ptest "$MG_HOME" CLAUDE_CONFIG_DIR="$TMP/guard-simple" -- llm test own
+gateway_stop
+assert_eq "test: a managed launch removes CLAUDE_CODE_SIMPLE, so one in the environment does not refuse its test; one in a settings file's env block still does" "1|0|3|1" \
+    "$(grep -c '^Tested own on claude-code' <<< "$MG_ENV")|$(grep -c 'hooks are off' <<< "$MG_ENV")|$RC|$(grep -c 'refused: hooks are off for this test (.*sets CLAUDE_CODE_SIMPLE in its env block)' <<< "$OUT")"
 # CCT_LLM_PROBE_CMD replaces the harness: said, recorded, never conclusive.
 gateway "$TMP/gw-seam.jsonl"
 SE_HOME=$(probe_home probe-seam "$GW_PORT")

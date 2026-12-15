@@ -74,11 +74,12 @@ CN_HOOKS_OFF_VARS="CLAUDE_CODE_SIMPLE CLAUDE_CODE_SAFE_MODE"
 
 # cn_hooks_off: CN_HOOKS_OFF says what turns Claude Code's hooks off, and the
 # guard with them: the user's settings file setting disableAllHooks, or one
-# of CN_HOOKS_OFF_VARS in its env block or in this environment. Empty when
+# of CN_HOOKS_OFF_VARS in its env block or in this environment, less the
+# names in $1, which the run removes from its environment. Empty when
 # none does. Managed settings are not read. A probe's directory holds no
 # project settings, so the user's file is the one.
 cn_hooks_off() {
-    local f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" v val
+    local f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" v val removed=" ${1:-} "
     CN_HOOKS_OFF=""
     if [[ -f "$f" ]]; then
         if [[ "$(jq -r '.disableAllHooks // false' "$f" 2>/dev/null)" == "true" ]]; then
@@ -90,6 +91,7 @@ cn_hooks_off() {
         done
     fi
     for v in $CN_HOOKS_OFF_VARS; do
+        [[ "$removed" == *" $v "* ]] && continue
         if cn_truthy "${!v:-}"; then CN_HOOKS_OFF="${CN_HOOKS_OFF:+$CN_HOOKS_OFF; }$v is set in this environment"; fi
     done
     return 0

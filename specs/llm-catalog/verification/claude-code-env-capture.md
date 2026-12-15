@@ -16,7 +16,8 @@ the same with an expired stored login, so the refresh request it triggers is see
 sentinels its body holds. Runs 80 and 81 are a stream-json session started as an SDK host would
 (`CLAUDE_CODE_ENTRYPOINT=sdk-ts`), with an OAuth token the stub rejects with a 401. Runs 101 and 102 do
 that as a desktop host would, with a bearer token it rejects. Runs 98 to 100 send two messages with an
-`apiKeyHelper` in the user's settings and count its calls.
+`apiKeyHelper` in the user's settings and count its calls. Runs 103 and 104 are desktop host sessions with
+a working credential and `CLAUDE_CODE_HOST_AUTH_ENV_VAR` set.
 
 ## 1. `baseline` (bearer)
 
@@ -742,6 +743,20 @@ that as a desktop host would, with a bearer token it rejects. Runs 98 to 100 sen
 - <B> received nothing
 - the session ended with: Failed to authenticate. API Error: 401 invalid
 
+## 103. `hostauth-envvar` (bearer)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'authorization': 'Bearer capture-planted-credential'}
+- <B> received nothing
+- the session ended with: stub-ok
+
+## 104. `hostauth-envvar-apikey` (apikey)
+
+- exit 0
+- <A> received: POST /v1/messages?beta=true | model 'capture-main' | auth {'x-api-key': 'capture-planted-credential'}
+- <B> received nothing
+- the session ended with: stub-ok
+
 ## Decisions
 
 - `CLAUDE_CODE_EXTRA_BODY`: api=clear managed=clear
@@ -924,7 +939,9 @@ Batch 5 (credentials a host supplies, other services' endpoints, request shape a
 - Three of the host settings are read:
   - `CLAUDE_CODE_HOST_AUTH_ENV_VAR` makes Claude Code drop a settings file's routing variables: a settings `env`
     block that moved the request to <B> (run 96) did not once the variable was set (run 97). A `--llm` launch
-    already refuses such a block, and the variable moved nothing away from the selected endpoint.
+    already refuses such a block, and the variable moved nothing away from the selected endpoint. In a desktop
+    host's session with the variable set and a working launch credential, <A> got the launch's own credential,
+    a bearer token or an api key, and the named variable's value was nowhere in the request (runs 103 and 104).
   - `CLAUDE_CODE_API_KEY_HELPER_TTL_MS` re-ran a managed session's key helper (runs 98 and 99).
   - `CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH` (set with `CLAUDE_CODE_HOST_AUTH_REFRESH_TIMEOUT_MS`) stopped the
     retries of a desktop host's session after one rejected request, with the same credential (runs 101 and 102).
