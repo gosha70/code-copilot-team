@@ -101,7 +101,7 @@ llm_cc_plan() {
 
     _llm_cc_set "$LLM_CC_VAR_MODEL" lit "$model"
     if [[ "$pkind" == "managed" ]]; then
-        clear="$clear $LLM_CC_VAR_BASE_URL $LLM_CC_VAR_BEARER $LLM_CC_VARS_MAIN_ALIASES $LLM_CC_VARS_SMALL_ALIASES"
+        clear="$clear $LLM_CC_VAR_BASE_URL $LLM_CC_VAR_BEARER $LLM_CC_VARS_MAIN_ALIASES $LLM_CC_VARS_SMALL_ALIASES CLAUDE_CODE_SIMPLE"
         LLM_CC_LABEL="$pname · $model · Claude Code's own login"
     else
         e=$(lc_get "$b" endpoint) || e=""

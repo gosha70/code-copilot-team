@@ -433,7 +433,11 @@ rb_probe() {
         cmd="${CCT_CLAUDE_BIN:-claude-code}$llm_args -p --output-format json --settings $(printf '%q' "$(cn_guard_settings "$RB_CANARY_COMMAND" "$RB_GUARD_MESSAGE")")"
         [[ "$tools" == "1" ]] && cmd="$cmd --allowedTools $(printf '%q' "Bash($RB_CANARY_COMMAND)")"
         turn_args=" --max-turns $RB_MAX_TURNS"
-        cn_hooks_off
+        local removed=""
+        if [[ -n "$llm_t" ]] && declare -F rc_llm_launch_clears >/dev/null 2>&1; then
+            removed=$(rc_llm_launch_clears "$backend" "$llm_t") || removed=""
+        fi
+        cn_hooks_off "$removed"
         if [[ -n "$CN_HOOKS_OFF" ]]; then
             rb_journal "probe_guard_off" "profile '$id': hooks are off ($CN_HOOKS_OFF), and with them the guard that stops the backend from running anything but the canary's command: the user's permission rules alone decide what it may run"
         fi

@@ -1481,7 +1481,18 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   on an api and a managed launch), and a value outside the approved
   endpoints did not stop an api launch: the request went through and no
   refresh was attempted. The other ten showed nothing a headless run
-  could read, and the record says so.
+  could read, and the record says so. *Batch 5 (host credentials, other services' endpoints, request shape
+  and DNS):* `CLAUDE_CODE_SIMPLE` is cleared on a managed launch, where it
+  left the stored login, an OAuth token and the settings file's key helper
+  unused, and kept on an api launch, where it only narrows the tools
+  offered. The 6 host credential settings and the 10 other-service
+  endpoints are kept on both: set together they changed nothing on an api
+  launch, and the record says which three of them a run reads.
+  `CLAUDE_CODE_EXTRA_METADATA` is kept: it is written into the request's
+  `metadata` and altered neither the target nor the model. `HOSTALIASES`,
+  `LOCALDOMAIN` and `RES_OPTIONS` are kept as the user's own resolver
+  settings. With the 14 proxy and TLS names kept by the ruling of
+  2026-11-25, each of the 71 is decided.
 
 ## Constraints / What NOT to Build
 

@@ -465,6 +465,54 @@ PLLM() {  # <profile-json> <generation> <argv-file>: rb_probe through its own co
 PLLM "$PJ_LLM_CC" 63 "$PT/argv-cc" > /dev/null
 assert "llm profile (S10): the probe runs claude-code with --llm <target> ahead of -p" \
     grep -q '^--llm ds-chat@ds-claude -p --output-format json' "$PT/argv-cc"
+mkdir -p "$PT/llm-home"
+cat > "$PT/llm-home/llms.toml" <<'WCAT'
+schema_version = 1
+
+[providers.p]
+display_name = "Provider P"
+kind = "api"
+credential_mode = "env"
+credential_env = "PROBE_KEY"
+
+[providers.native]
+kind = "managed"
+credential_mode = "native"
+
+[endpoints.gw]
+provider = "p"
+protocol = "anthropic-messages"
+base_url = "https://ds.example"
+auth_header = "bearer"
+
+[llms.pm]
+provider = "p"
+model = "ds-chat"
+
+[llms.own]
+provider = "native"
+model = "opus"
+
+[bindings.pt]
+harness = "claude-code"
+llm = "pm"
+endpoint = "gw"
+
+[bindings.own]
+harness = "claude-code"
+llm = "own"
+WCAT
+PGUARD() {  # <target> <generation>: the probe's journal under CLAUDE_CODE_SIMPLE
+    ( set +e
+      unset CCT_ROUTING_PROBE_CMD
+      export CCT_HOME="$PT/llm-home" CCT_ROUTING_PROBE_LEDGER="$L1" CCT_CLAUDE_BIN="$PT/llm-bin" \
+          CLAUDE_CONFIG_DIR="$PT/llm-cfg" LLM_ARGV_FILE="$PT/argv-guard" PROBE_KEY=probe-key-llm \
+          RB_TIMEOUT_SEC=30 CLAUDE_CODE_SIMPLE=1
+      source "$REPO_DIR/scripts/lib/routing-config.sh"; source "$PLIB"
+      rb_probe "$(jq -c --arg t "$1" '.llm_target = $t' <<< "$PJ_LLM_CC")" "$2" 2>&1 )
+}
+assert_eq "llm profile: a managed launch removes CLAUDE_CODE_SIMPLE, so the probe's guard is not journalled off; an api launch keeps it, and is" "0|1" \
+    "$(PGUARD own@own 67 | grep -c probe_guard_off)|$(PGUARD pm@pt 68 | grep -c 'probe_guard_off.*CLAUDE_CODE_SIMPLE is set in this environment')"
 PJ_LLM_PI='{"id":"lp","backend":"pi","model":"ds-chat","tool_profile":"chat-only","credential_ref":"env:PROBE_KEY","endpoint_ref":"url:https://ds.example","llm_target":"ds-chat@ds-pi"}'
 PLLM "$PJ_LLM_PI" 64 "$PT/argv-pi" > /dev/null
 assert "llm profile (S10): ...and pi-code with --llm <target> ahead of --mode json -p" \
