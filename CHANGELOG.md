@@ -343,6 +343,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
     marker until it is run again.
   - Affects 2.1.0; until you upgrade, re-run a tightened project's analyses
     from Studio after `archive --full` (#515).
+- **The Studio's `semver` is 7.8.6.** `semver` 7.8.5, which Next.js loads
+  through `sharp`, has a regular-expression denial of service in range
+  parsing (GHSA-rfgr-cjwv-66j6, moderate). The Studio's lock file now
+  resolves 7.8.6. There `semver` parses the version strings of installed
+  packages, not user input. The Studio installs its dependencies on first
+  run only, so an existing install keeps 7.8.5 until `cd studio && npm
+  install`.
 
 ### Changed
 
