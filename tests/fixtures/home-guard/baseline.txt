@@ -29,7 +29,7 @@ scripts/routing-cli.sh	options: --registry <path> (default ~/.cct/routing.toml)
 scripts/session_analytics/api/server.py	continue          # hidden clutter, but keep ~/.cct
 scripts/session_analytics/config.py	"""~/.cct/session-analytics.json, or the legacy home's copy while the
 scripts/session_analytics/config_data/defaults.json	"block (or override it in ~/.cct/session-analytics.json) as list prices",
-scripts/session_analytics/home.py	The home is ``${CCT_HOME:-~/.cct}``. Through the 2.1.x line a top-level
+scripts/session_analytics/home.py	The home is ``${CCT_HOME:-~/.cct}``. Until #594 removes the fallback, a
 scripts/session_analytics/home.py	``~/.code-copilot-team`` is served from there, reads and writes alike, so a
 scripts/setup.sh	echo "  --pi              Install Pi adapter (pi-code + runtime) to ~/.cct/pi/"
 scripts/validate-automation-config.sh	violation "routing.$k: a repository cannot DEFINE execution profiles — repo configuration narrows user routing authority, never creates it (profiles live in ~/.cct/routing.toml)" ;;

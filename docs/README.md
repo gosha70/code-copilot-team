@@ -51,7 +51,7 @@ editing its source, never the page.
 - [Repo Structure](repo-structure.md) — Where everything lives in this repository, for contributors
 - [Configuration Layers](configuration-layers.md) — Where each rule, skill, agent and hook is installed, and which layer wins when two of them say different things. **More specific always wins:** a project's `CLAUDE.md` overrides the global manifest, and `CLAUDE.local.md` overrides both
 - [Install Options](install.md) — Every install path, for every tool
-- [The CCT home](cct-home.md) — Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, with the legacy `~/.code-copilot-team` read as a fallback through 2.1.x and `cct home migrate` to move what is left there
+- [The CCT home](cct-home.md) — Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, with the legacy `~/.code-copilot-team` read as a fallback until a later release removes it ([#594](https://github.com/gosha70/code-copilot-team/issues/594)), and `cct home migrate` to move what is left there
 
 ### Analytics & benchmarks
 
@@ -77,6 +77,7 @@ editing its source, never the page.
 - [Evidence & Influences](evidence-and-influences.md) — External reviews, scorecards, and the sources that shaped this harness
 - [Case study: an A/B autonomous build of MAP-ATLAS (Claude Code vs pi.dev)](mapatlas-harness-experiment.md) — A hands-off experiment: two AI coding harnesses built the **same** open-source product — **MAP-ATLAS** (repository not yet public), a domain-agnostic TypeScript mapping engine — from an identical, harness-neutral specification, phase by phase, and were scored on a fixed rubric with every claim independently verified
 - [GitHub Hardening Playbook](github-hardening-playbook.md) — This playbook sets repository-level guardrails that complement in-repo checks
+- [Releasing](releasing.md) — How a release of CCT is cut, and how the `agentic-records` package is released on its own
 <!-- generated:end docs-index -->
 
 ## What is not listed here

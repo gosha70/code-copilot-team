@@ -47,7 +47,7 @@ code-copilot-team/
 │   ├── auto-build-loop.sh               Autonomous build driver (advisory|pr|merge; unattended policy core)
 │   ├── providers-health.sh              Peer provider availability diagnostics
 │   ├── cct-home.sh                      `cct home [show|migrate]`: the one mover between the legacy home and ~/.cct (#411)
-│   ├── lib/cct-home.sh                  The CCT home resolver, ${CCT_HOME:-~/.cct} with the 2.1.x legacy fallback (#411)
+│   ├── lib/cct-home.sh                  The CCT home resolver, ${CCT_HOME:-~/.cct} with the legacy fallback (#411, #594)
 │   ├── llm-cli.sh                       `cct llm list|show|validate|compatibility|sessions|test` and `cct harness explain`: the LLM catalog's views and its probe, `--json` (#479, #400)
 │   ├── lib/llm-catalog.sh               The LLM catalog ${CCT_HOME:-~/.cct}/llms.toml: parse, validate, resolve a `--llm` target (#479)
 │   ├── lib/llm-adapters/claude-code.sh  What a catalog binding sets and removes in a Claude Code launch (#479)

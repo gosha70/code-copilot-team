@@ -90,7 +90,7 @@ show() {
       printf '  %-28s conflict: in both homes; the home copy is read, the legacy copy is ignored\n' "$name"
       conflicts=$((conflicts + 1))
     elif $in_legacy; then
-      printf '  %-28s legacy: read from %s (fallback ends in 2.2)\n' "$name" "$LEGACY_DIR"
+      printf '  %-28s legacy: read from %s (fallback to be removed, issue #594)\n' "$name" "$LEGACY_DIR"
       legacy=$((legacy + 1))
     else
       printf '  %-28s home\n' "$name"

@@ -2,11 +2,10 @@
  * The one place in the Pi runtime that knows where CCT keeps a user's files
  * (#411).
  *
- * The home is `${CCT_HOME:-~/.cct}`. Through the 2.1.x line a top-level entry
- * that is absent from the home but present in the legacy home
+ * The home is `${CCT_HOME:-~/.cct}`. Until #594 removes the fallback, a
+ * top-level entry that is absent from the home but present in the legacy home
  * `~/.code-copilot-team` is served from there, reads and writes alike, so a
- * directory is never split between the two; the first 2.2 change removes the
- * fallback. Nothing here moves a file: `cct home migrate` is the only mover.
+ * directory is never split between the two. Nothing here moves a file: `cct home migrate` is the only mover.
  *
  * Mirrors scripts/lib/cct-home.sh (bash) and
  * scripts/session_analytics/home.py (Python) rule for rule.
@@ -18,7 +17,7 @@ import * as path from "node:path";
 
 export const ENV_HOME = "CCT_HOME";
 export const HOME_DEFAULT_REL = ".cct";
-/** Served as a fallback through 2.1.x; removed in 2.2. */
+/** Served as a fallback until #594 removes it. */
 export const HOME_LEGACY_REL = ".code-copilot-team";
 /** An entry `cct home migrate` set aside; reported there, never listed here. */
 export const MIGRATE_ASIDE_PREFIX = ".cct-migrate-aside.";
