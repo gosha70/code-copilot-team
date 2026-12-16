@@ -358,7 +358,7 @@ td.new code { color: var(--ink); }
       <span class="pill"><span class="dot later"></span><span><span class="mono">agentic-records</span> <b>0.1.0</b> · its own tag</span></span>
     </div>
     <!-- FINALIZE-AFTER-TAG: the final-state sentence, with the date and the tagged commit -->
-    <p class="foot">Written on 15 Dec 2026 from master at 9ef01c7, before the release PR. The release steps on this page are the plan; their outcome replaces them once v2.2.0 is tagged. It does not update by itself.</p>
+    <p class="foot">Written on 15 Dec 2026 from master at 9ef01c7, before the release PR, and updated on 16 Dec for #597. The release steps on this page are the plan; their outcome replaces them once v2.2.0 is tagged. It does not update by itself.</p>
   </div>
 </header>
 
@@ -399,7 +399,7 @@ td.new code { color: var(--ink); }
     ["The LLM catalog on four harnesses (#400)", [521, 524, 525, 528, 529, 531, 539, 547, 553, 555, 557, 560, 569, 577, 581, 582]],
     ["What a --llm launch passes on (#540)", [563, 564, 588, 589, 591]],
     ["The record contract (#583)", [585, 593]],
-    ["Session Analytics privacy and the Studio", [512, 513, 516, 517, 537, 544, 551, 554]],
+    ["Session Analytics privacy and the Studio", [512, 513, 516, 517, 537, 544, 551, 554, 597]],
     ["Auto-build", [508, 509, 587]],
     ["Routing, locks and state files", [501, 506, 510, 533, 535, 543, 545, 558, 580]],
     ["Setup, release checks and tests", [500, 502, 520]],
@@ -414,14 +414,14 @@ td.new code { color: var(--ink); }
   ];
 
   var STAGES = [
-    { row: "done", id: "merged", title: "50 pull requests", sub: "merged since v2.1.0, through 9ef01c7", detail: function () {
+    { row: "done", id: "merged", title: "51 pull requests", sub: "merged since v2.1.0, through cb0110b", detail: function () {
         return '<p>Everything merged into master since v2.1.0 (21 Nov) ships in 2.2.0. #492, the 2.1.0 release PR, merged after its own tag and is not counted. Grouped by area:</p>' +
           PR_GROUPS.map(function (g) {
             return '<div class="prgroup"><b>' + esc(g[0]) + ' · ' + g[1].length + '</b><div class="nums">' + g[1].map(pr).join(" ") + '</div></div>';
           }).join("") +
-          '<p class="foot">As of 9ef01c7 on 15 Dec 2026. <!-- FINALIZE-AFTER-TAG: the final count --></p>';
+          '<p class="foot">As of cb0110b on 16 Dec 2026. <!-- FINALIZE-AFTER-TAG: the final count --></p>';
       } },
-    { row: "done", id: "changelog", title: "CHANGELOG [Unreleased]", sub: "13 Added · 3 Security · 12 Changed · 12 Fixed", detail: function () {
+    { row: "done", id: "changelog", title: "CHANGELOG [Unreleased]", sub: "13 Added · 4 Security · 12 Changed · 12 Fixed", detail: function () {
         return '<p>Each pull request added its entry as it merged. The release PR turns the section into [2.2.0], and the release notes are that section.</p>' +
           sec("Upgrade notes in it", ul([
             "The Session Analytics store is schema 15, with no migration: recreate it and run <code>ingest --full</code>.",
@@ -429,7 +429,7 @@ td.new code { color: var(--ink); }
             "No target has a test yet, so the first <code>--llm</code> launch after upgrading is refused, naming <code>cct llm test</code> and <code>--allow-unverified</code>.",
             "<code>session-analytics export</code> applies each project's current settings. This supersedes the 2.1.0 note that export writes what the store holds (" + iss(487) + ")."
           ])) +
-          '<p class="foot">Counts at 9ef01c7. <!-- FINALIZE-AFTER-TAG: counts from the published [2.2.0] section --></p>';
+          '<p class="foot">Counts at cb0110b. <!-- FINALIZE-AFTER-TAG: counts from the published [2.2.0] section --></p>';
       } },
     { row: "plan", state: "plan", id: "pr", title: "Release PR", sub: "version 2.1.0 → 2.2.0 and the CHANGELOG", detail: function () {
         return '<p>Prepared separately. As #492 did for 2.1.0, it changes the version, the files generated from it, and the release notes. It also settles what 2.1.0 promised for 2.2: every message and comment that said 2.2 stops reading the old home now names issue #594, and it adds <code>docs/releasing.md</code>, these release steps written down. <!-- FINALIZE-AFTER-TAG: the PR number, its commits and its merge commit --></p>' +
@@ -581,7 +581,8 @@ td.new code { color: var(--ink); }
   var SECURITY = [
     { id: "sec-probe", title: "A routing probe runs the canary's command and nothing else", refs: [549], text: "A probe of a tool-profiled Claude Code profile pre-approved every shell command, so a hostile endpoint could run a command of its own beside the canary's. The probe now allows that one script, accepts no edits, uses the guard hook <code>cct llm test</code> uses, and ends after four turns." },
     { id: "sec-archive", title: "Archived text follows a project's current settings", refs: [514], text: "After a tightening and <code>ingest --full</code>, archived rows still left as stored through session analysis, Ask and MCP. Archived text is now judged by its row's own recorded mode. Affects 2.1.0; the upgrade alone closes it." },
-    { id: "sec-analysis", title: "A stored session analysis follows them too", refs: [515], text: "Each analysis now records the loosest mode of the text its judge was sent, and Ask judges it against the project's current mode. An analysis stored before this counts as <code>none</code> and leaves as the marker under a stricter project until it is run again." }
+    { id: "sec-analysis", title: "A stored session analysis follows them too", refs: [515], text: "Each analysis now records the loosest mode of the text its judge was sent, and Ask judges it against the project's current mode. An analysis stored before this counts as <code>none</code> and leaves as the marker under a stricter project until it is run again." },
+    { id: "sec-semver", title: "The Studio's semver is 7.8.6", refs: [597], text: "<code>semver</code> 7.8.5, which Next.js loads through <code>sharp</code>, has a regular-expression denial of service in range parsing (GHSA-rfgr-cjwv-66j6, moderate). The Studio's lock file now resolves 7.8.6. An existing Studio keeps 7.8.5 until <code>cd studio &amp;&amp; npm install</code>." }
   ];
 
   /* ── Who does what ────────────────────────────────────────── */
@@ -645,6 +646,8 @@ td.new code { color: var(--ink); }
   var UPGRADE = [
     { who: "everyone", title: "Update the checkout and refresh the install", cmd: "git fetch origin tag v2.2.0\ngit switch --detach v2.2.0\n./scripts/setup.sh --sync --claude-code        # add --pi, --codex or --kiro for those launchers",
       text: "The 2.1 Quick Start cloned <code>--branch v2.1.0</code>, so the checkout is on no branch: <code>git pull</code> fails there and leaves it at 2.1, and a sync would reinstall 2.1. A checkout that follows <code>master</code> runs <code>git pull --ff-only</code> in place of the first two lines. The sync installs the launchers that know <code>cct llm test</code>, stamps and resume, and the <code>cct</code> that knows <code>cct harness</code>." },
+    { who: "analytics", title: "Refresh the Studio's dependencies", cmd: "cd studio && npm install",
+      text: "The Studio installs its dependencies on first run only, so an existing install keeps <code>semver</code> 7.8.5, which a moderate advisory affects, until you run this (" + pr(597) + ")." },
     { who: "analytics", title: "Recreate the Session Analytics store", cmd: "cct home                      # where session-analytics.db is read from\nmv ~/.cct/session-analytics.db ~/.cct/session-analytics-2.1.db   # the copy you keep\n./scripts/session-analytics ingest --full",
       text: "The store is schema 15, and there is no migration: an older store is refused, with this remedy. Stop <code>session-analytics serve</code> first. If you have not moved to <code>~/.cct</code>, <code>cct home</code> shows the store in <code>~/.code-copilot-team</code>: move that file instead. <code>ingest --full</code> rebuilds sessions from their transcripts and nothing else. <b>Lost with the old store:</b> human feedback and labels, the verdicts on auto-build runs, the judge's labels and session analyses, and any session whose transcript is no longer on disk. Keep the copy if you need any of those. For Postgres, dump the schema, then drop it. If <code>CCT_SA_DB</code> names another file, move that one. Then run the judge and the graph again, as you did before (Analysis pipeline › Run all steps)." },
     { who: "llm", title: "Test each LLM target", cmd: "cct llm compatibility\ncct llm test deepseek                     # each target you launch\ncct llm test gpt-coder --harness codex",
@@ -727,8 +730,8 @@ td.new code { color: var(--ink); }
 
   function renderNew() {
     var h = '<div class="view-head"><h2>What 2.2.0 changes for you</h2><p class="note">The main changes, from the highlights in the CHANGELOG, then the fixes and security updates you are most likely to notice.</p>' +
-      '<div class="counts"><span class="pill">13 Added</span><span class="pill">12 Fixed</span><span class="pill">12 Changed</span><span class="pill">3 Security</span></div>' +
-      '<p class="foot">Counts from the [Unreleased] section at 9ef01c7. <!-- FINALIZE-AFTER-TAG: counts and upgrade-note count from the published [2.2.0] section --></p></div>';
+      '<div class="counts"><span class="pill">13 Added</span><span class="pill">12 Fixed</span><span class="pill">12 Changed</span><span class="pill">4 Security</span></div>' +
+      '<p class="foot">Counts from the [Unreleased] section at cb0110b. <!-- FINALIZE-AFTER-TAG: counts and upgrade-note count from the published [2.2.0] section --></p></div>';
     h += '<div class="grid-2">';
     HIGHLIGHTS.forEach(function (x) {
       h += '<button class="box" ' + boxAttrs(x.id) + '><span class="t">' + esc(x.title) + '</span><span class="s">' + esc(x.sub) + '</span>' + refsHtml(x.refs) + '</button>';
