@@ -67,6 +67,9 @@ cut off by a usage limit or a run over its cost cap.
   `./scripts/setup.sh --sync --claude-code`, adding `--pi`, `--codex` or
   `--kiro` for each launcher you use. A clone of `master` updates with
   `git pull --ff-only`.
+- **Refresh the Studio's dependencies:** `cd studio && npm install`. They
+  are installed on first run only, so an existing install keeps `semver`
+  7.8.5, which a moderate advisory affects, until you do (see Security).
 - **Recreate the Session Analytics store.** It is schema 15, with no
   migration, and an older store is refused with this remedy. Copy the store
   file first, then delete it (or drop the Postgres schema) and run
