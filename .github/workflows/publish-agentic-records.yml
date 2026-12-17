@@ -57,4 +57,6 @@ jobs:
           sha256sum dist/*
 
       - name: Upload to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        # Pinned to a commit, not the moving release/v1 branch: this step runs
+        # with the job's id-token, which can publish to PyPI.
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
