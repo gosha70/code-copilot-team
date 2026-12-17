@@ -92,6 +92,13 @@ Publishing the GitHub release in step 4 starts `.github/workflows/publish-agenti
 gh workflow run publish-agentic-records.yml -f tag=agentic-records-vX.Y.Z
 ```
 
-The upload uses PyPI trusted publishing, so no token is stored. It needs a one-time setup on PyPI by the account that owns the project: under *Your account › Publishing*, a trusted publisher (before the first upload, a "pending" one, which creates the project) with owner `gosha70`, repository `code-copilot-team`, workflow `publish-agentic-records.yml` and environment `pypi`. GitHub creates the `pypi` environment the first time the workflow runs.
+The upload uses PyPI trusted publishing, so no token is stored. It needs a one-time setup on PyPI by the account that owns the project: under *Your account › Publishing*, a trusted publisher (before the first upload, a "pending" one, which creates the project) with owner `gosha70`, repository `code-copilot-team`, workflow `publish-agentic-records.yml` and environment `pypi`.
+
+Create the `pypi` environment on GitHub before the workflow first runs, under *Settings › Environments › New environment*:
+
+- **Required reviewers:** the owner, so every upload waits until the owner approves it on the run's page.
+- **Deployment branches and tags:** *Selected branches and tags*, with the branch `master` and the tag pattern `agentic-records-v*`.
+
+Do not let the first run create it: GitHub would create it with no rules. PyPI checks the repository, the workflow file and the environment, not the branch, so without these rules anyone who can push a branch could run an edited copy of the workflow from it and upload any file as `agentic-records`. A PyPI version can never be replaced.
 
 The PyPI page shows the description, links and classifiers of the wheel uploaded last; `pyproject.toml` carries them from 0.1.1 on, so 0.1.0's own page has the summary only.

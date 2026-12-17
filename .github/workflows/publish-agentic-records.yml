@@ -28,6 +28,9 @@ jobs:
   pypi:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'agentic-records-v')
     runs-on: ubuntu-latest
+    # Created by hand with a required reviewer and master /
+    # agentic-records-v* as its only refs (docs/releasing.md). PyPI accepts
+    # an upload only from a job in this environment.
     environment:
       name: pypi
       url: https://pypi.org/project/agentic-records/

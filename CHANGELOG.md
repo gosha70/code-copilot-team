@@ -21,7 +21,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   already published. The package's `pyproject.toml` gains its README as the
   long description, project links, keywords and classifiers, which reach
   PyPI from the next version; 0.1.0 is uploaded as it was released.
-  `docs/releasing.md` gives the one-time PyPI setup.
+  `docs/releasing.md` gives the one-time setup: a trusted publisher on PyPI,
+  and a `pypi` environment on GitHub that only the owner can approve and
+  only `master` or an `agentic-records-v*` tag can use.
 
 ## [2.2.0]
 
