@@ -344,21 +344,19 @@ td.new code { color: var(--ink); }
     <div class="brand">
       <img class="logo" src="cct-logo.png" alt="Code Copilot Team logo: a husky at a ship's wheel" width="68" height="68">
       <div class="brand-text">
-        <!-- FINALIZE-AFTER-TAG: "released <date>" once v2.2.0 is published -->
-        <p class="eyebrow">Code Copilot Team · release in preparation</p>
+        <p class="eyebrow">Code Copilot Team · released 17 Dec 2026</p>
         <h1>CCT <span class="ver">2.2.0</span> release map</h1>
       </div>
     </div>
-    <p class="lede">What 2.2.0 changes for you, how a session goes on it, how to upgrade from 2.1, and how the release is made. Click any box for the details.</p>
-    <!-- FINALIZE-AFTER-TAG: the published state: the tag and its commit, the readiness counts, the release workflow run -->
+    <p class="lede">What 2.2.0 changes for you, how a session goes on it, how to upgrade from 2.1, and how the release was made. Click any box for the details.</p>
     <div class="verdict" aria-label="Release status at a glance">
-      <span class="pill"><span class="dot next"></span><span><b>v2.2.0</b> not tagged yet</span></span>
-      <span class="pill"><span class="dot done"></span><span><b>50</b> pull requests merged since v2.1.0</span></span>
-      <span class="pill"><span class="dot you"></span><span>Release PR · readiness <b>READY</b> required</span></span>
-      <span class="pill"><span class="dot later"></span><span><span class="mono">agentic-records</span> <b>0.1.0</b> · its own tag</span></span>
+      <span class="pill"><span class="dot done"></span><span><b>v2.2.0</b> published · Latest</span></span>
+      <span class="pill"><span class="dot done"></span><span>Tag <span class="mono">v2.2.0 → f55398e</span></span></span>
+      <span class="pill"><span class="dot done"></span><span>Readiness <b>READY</b> · 156 passed · 0 failed</span></span>
+      <span class="pill"><span class="dot done"></span><span>Release workflow <b>passed</b></span></span>
+      <span class="pill"><span class="dot done"></span><span><span class="mono">agentic-records</span> <b>0.1.0</b> · its own tag</span></span>
     </div>
-    <!-- FINALIZE-AFTER-TAG: the final-state sentence, with the date and the tagged commit -->
-    <p class="foot">Written on 15 Dec 2026 from master at 9ef01c7, before the release PR, and updated on 16 Dec for #597. The release steps on this page are the plan; their outcome replaces them once v2.2.0 is tagged. It does not update by itself.</p>
+    <p class="foot">Final state, 17 Dec 2026: v2.2.0 was published from f55398e, the commit the readiness check and the review approved, and agentic-records 0.1.0 from 7ff8417. It does not update by itself.</p>
   </div>
 </header>
 
@@ -394,7 +392,6 @@ td.new code { color: var(--ink); }
   }
 
   /* ── Release status ───────────────────────────────────────── */
-  /* <!-- FINALIZE-AFTER-TAG: add the pull requests merged after 9ef01c7, and the release PR --> */
   var PR_GROUPS = [
     ["The LLM catalog on four harnesses (#400)", [521, 524, 525, 528, 529, 531, 539, 547, 553, 555, 557, 560, 569, 577, 581, 582]],
     ["What a --llm launch passes on (#540)", [563, 564, 588, 589, 591]],
@@ -415,87 +412,83 @@ td.new code { color: var(--ink); }
 
   var STAGES = [
     { row: "done", id: "merged", title: "51 pull requests", sub: "merged since v2.1.0, through cb0110b", detail: function () {
-        return '<p>Everything merged into master since v2.1.0 (21 Nov) ships in 2.2.0. #492, the 2.1.0 release PR, merged after its own tag and is not counted. Grouped by area:</p>' +
+        return '<p>Everything merged into master after v2.1.0 (21 Nov) and before the release PR ships in 2.2.0. #492, the 2.1.0 release PR, merged after its own tag and is not counted. Grouped by area:</p>' +
           PR_GROUPS.map(function (g) {
             return '<div class="prgroup"><b>' + esc(g[0]) + ' · ' + g[1].length + '</b><div class="nums">' + g[1].map(pr).join(" ") + '</div></div>';
           }).join("") +
-          '<p class="foot">As of cb0110b on 16 Dec 2026. <!-- FINALIZE-AFTER-TAG: the final count --></p>';
+          '<p class="foot">' + pr(597) + ', the Studio <code>semver</code> fix, merged on 16 Dec because the first readiness run failed on it.</p>';
       } },
-    { row: "done", id: "changelog", title: "CHANGELOG [Unreleased]", sub: "13 Added · 4 Security · 12 Changed · 12 Fixed", detail: function () {
-        return '<p>Each pull request added its entry as it merged. The release PR turns the section into [2.2.0], and the release notes are that section.</p>' +
-          sec("Upgrade notes in it", ul([
-            "The Session Analytics store is schema 15, with no migration: recreate it and run <code>ingest --full</code>.",
-            "The LLM rule table is version 5: every target needs a passing <code>cct llm test</code>.",
-            "No target has a test yet, so the first <code>--llm</code> launch after upgrading is refused, naming <code>cct llm test</code> and <code>--allow-unverified</code>.",
-            "<code>session-analytics export</code> applies each project's current settings. This supersedes the 2.1.0 note that export writes what the store holds (" + iss(487) + ")."
-          ])) +
-          '<p class="foot">Counts at cb0110b. <!-- FINALIZE-AFTER-TAG: counts from the published [2.2.0] section --></p>';
-      } },
-    { row: "plan", state: "plan", id: "pr", title: "Release PR", sub: "version 2.1.0 → 2.2.0 and the CHANGELOG", detail: function () {
-        return '<p>Prepared separately. As #492 did for 2.1.0, it changes the version, the files generated from it, and the release notes. It also settles what 2.1.0 promised for 2.2: every message and comment that said 2.2 stops reading the old home now names issue #594, and it adds <code>docs/releasing.md</code>, these release steps written down. <!-- FINALIZE-AFTER-TAG: the PR number, its commits and its merge commit --></p>' +
+    { row: "done", id: "pr", title: "Release PR #595", sub: "version 2.1.0 → 2.2.0 and the CHANGELOG · merged", detail: function () {
+        return '<p>Against master it changes 27 files: the version, the files generated from it, the release notes, and what 2.1.0 had promised for 2.2.</p>' +
           sec("Version 2.1.0 → 2.2.0 in five carriers", ul(["<code>package.json</code> and <code>package-lock.json</code>", "<code>adapters/pi/package.json</code>, which the release scripts treat as the authority", "<code>adapters/pi/bin/pi-code</code>", "the Claude Code plugin manifest"])) +
-          sec("Follows from the version", ul(["The SBOM and <code>docs/features.md</code> are regenerated", "The README, the install guide and the Codespace tour name v2.2.0", "<code>[Unreleased]</code> becomes <code>[2.2.0]</code>"]));
+          sec("Follows from the version", ul(["The SBOM is regenerated", "The README, the install guide and the Codespace tour name v2.2.0"])) +
+          sec("CHANGELOG [2.2.0]", '<p>A summary, 10 highlights and 12 upgrade notes, then 13 Added, 4 Security, 12 Changed and 12 Fixed entries.</p>') +
+          sec("Settled for 2.2", ul(["2.1.0 said 2.2 stops reading <code>~/.code-copilot-team</code> and a Pi project\'s <code>.code-copilot-team/config.toml</code>. That was never built, and 2.2.0 keeps both: <code>cct doctor</code>, <code>cct home</code>, the docs and the resolver comments name " + iss(594) + " instead.", "<code>docs/releasing.md</code> writes these release steps down, for CCT and for <code>agentic-records</code>."])) +
+          sec("Commits", ul(['<code>e382928</code> release: 2.2.0', '<code>25a7632</code> merge of master, bringing in ' + pr(597), '<code>1379d9a</code> an upgrade note to refresh the Studio dependencies', '<code>f55398e</code> a test that read <code>[Unreleased]</code> now reads the section that names #583'])) +
+          '<p><a href="' + REPO + '/pull/595" target="_blank" rel="noopener">Open #595 on GitHub</a></p>';
       } },
-    { row: "plan", state: "plan", id: "gate", title: "Readiness check", sub: "READY on the PR's committed head", detail: function () {
+    { row: "done", id: "fixes", title: "Two fixes on the way", sub: "the semver advisory · a test the release broke", detail: function () {
+        return ul(['<b>A runtime advisory.</b> The first readiness run, on <code>e382928</code>, was NOT READY, 155 passed and 1 failed: <code>semver</code> 7.8.5 in the Studio, through <code>next</code> and <code>sharp</code> (GHSA-rfgr-cjwv-66j6, moderate). ' + pr(597) + ' moved the lock file to 7.8.6 in its own PR, as 2.1.0 did for Next.js, and the release branch took it from master.',
+            '<b>A test that read <code>[Unreleased]</code>.</b> CI\'s <code>smoke</code> job failed on <code>e382928</code>: <code>test_contract_docs</code> looked for the #583 entry under <code>[Unreleased]</code>, which the release had moved into <code>[2.2.0]</code>. <code>f55398e</code> makes it read the section that names the issue. The readiness check does not run that suite; <code>smoke</code> does.']);
+      } },
+    { row: "done", id: "gate", title: "READY", sub: "readiness check: 156 passed, 0 failed, 0 warnings", big: true, detail: function () {
         var checks = MANUAL.map(function (m, i) {
           return '<label class="check"><input type="checkbox" id="manual22-' + i + '" data-manual="' + i + '"><span>' + esc(m) + '</span></label>';
         }).join("");
-        return cmd("bash tests/test-release-readiness.sh --version 2.2.0 --require-browser") +
-          '<p>Run on the release PR\'s committed head. It boots its own API, Studio and store, on ports away from 8765 and 3000, so a running Studio is never touched.</p>' +
-          ul(["Exit 0 and <code>READY for the manual items above.</code>: nothing failed, every layer ran, and the tree is clean.",
-              "Exit 1, <code>NOT READY</code>: a check failed.",
-              "Exit 2, <code>INCOMPLETE</code>: nothing failed, but the live stack or the browser layer did not run, or the tree differs from the commit. That is not a release verdict."]) +
-          '<p class="foot">The verdict, its counts and its commit go here once it has run. <!-- FINALIZE-AFTER-TAG: the verdict block (passed, failed, warnings, commit) and the counts by layer --></p>' +
-          sec("Left for a person", checks + '<p class="foot">Ticks are kept in this browser only.</p>');
+        return '<p><code>tests/test-release-readiness.sh --version 2.2.0 --require-browser</code> on the committed tree, with its own API, Studio and store:</p>' +
+          '<div class="verdict-block">passed:   156\nfailed:   0\nwarnings: 0\ncommit:   f55398e565cce1f7470c55c17a3e79c36c544e56\ntree:     clean\n\n<span class="ready">READY for the manual items above.</span></div>' +
+          '<p>The same verdict on <code>1379d9a</code>. The API layer passed 70 of 70 and the browser layer 33 of 33.</p>' +
+          sec("Recorded, not failed", '<p>The Studio scrolls sideways on narrow screens: by 250px at 768px and by 628px at 390px (P1-3, deferred), as in 2.1.0.</p>') +
+          sec("Left for a person", checks + '<p class="foot">For 2.2.0 the plugin was installed into a throwaway Claude configuration and reported <code>cct 2.2.0</code>; a session start and the judge run need the owner\'s accounts and were not done. The layout gaps were judged not to hold the tag. Ticks are kept in this browser only.</p>');
       } },
-    { row: "plan", state: "plan", id: "review", title: "External review", sub: "of the release PR's head", detail: function () {
-        return '<p>A reviewer outside the session reads the release PR. A finding is fixed in a new commit, and the readiness check runs again on the head that results, so the verdict and the review are about the same commit.</p>' +
-          '<p class="foot"><!-- FINALIZE-AFTER-TAG: the reviewed head and what the review found -->What the review found is recorded here after the tag.</p>';
+    { row: "done", id: "ci", title: "CI green on f55398e", sub: "smoke passed on its third attempt", detail: function () {
+        return '<p>Every check on <code>f55398e</code> passed. <code>smoke</code>, the one job that runs the Session Analytics suite and ingests into PostgreSQL, failed twice first because GitHub\'s runner could not pull <code>postgres:16</code> from Docker Hub, and then passed: 1,938 tests and the PostgreSQL checks.</p>';
       } },
-    { row: "plan", state: "you", id: "label", title: "Label reviewed, then merge", sub: "the owner, on the approved head", detail: function () {
-        return '<p>The owner adds the <code>reviewed</code> label once the reviewer has passed the head. The review-gate workflow then sets the commit status <code>External review on record</code> on it. A new commit drops the label, and the status fails again for the new head.</p>' +
-          sec("What master requires", ul(["<code>CodeQL</code>", "<code>External review on record</code>", "<code>pi-tests</code>", "<code>sync-check</code>"])) +
-          '<p class="foot">The required checks of the <code>master-protection</code> ruleset. Merging publishes nothing by itself. <!-- FINALIZE-AFTER-TAG: the merge commit and time --></p>';
+    { row: "you", state: "done", id: "review", title: "Reviewed, labelled", sub: "external review of f55398e", detail: function () {
+        return '<p>An independent review of the drafts found eight items before the PR opened, all fixed. The external review approved <code>1379d9a</code> with no findings, pending CI, and re-approved <code>f55398e</code>, whose only change is the test. The <code>reviewed</code> label then went on that head, and the review gate set <code>External review on record</code>.</p>' +
+          sec("What master requires", ul(["<code>CodeQL</code>", "<code>External review on record</code>", "<code>pi-tests</code>", "<code>sync-check</code>"]));
       } },
-    { row: "next", state: "you", id: "tag", title: "Push v2.2.0", sub: "the owner · a tag on the approved head", detail: function () {
-        return '<p>For 2.1.0 a lightweight tag went on the head the readiness check and the review approved, pushed right after the merge. The same steps, with the release PR\'s number:</p>' +
-          cmd("git fetch origin pull/<release-PR>/head\ngit tag v2.2.0 FETCH_HEAD\ngit rev-parse --short v2.2.0     # must print the approved head\ngit push origin v2.2.0") +
-          '<p><code>prepare-release.sh</code> refuses a tag that disagrees with <code>adapters/pi/package.json</code>, and a tag that would move. <!-- FINALIZE-AFTER-TAG: the tagged commit --></p>';
+    { row: "you", state: "done", id: "merge", title: "Merged #595", sub: "5d0807c · 04:30 UTC, 17 Dec", detail: function () {
+        return '<p>Merged at 04:30:13 UTC on 17 Dec with a merge commit, <code>5d0807c</code>, pinned to the reviewed head, so <code>f55398e</code> stays in master\'s history. The README and the install guide on master now tell new users to clone <code>v2.2.0</code>.</p>';
       } },
-    { row: "next", state: "next", id: "workflow", title: "Release workflow", sub: "release.yml checks, then publishes", detail: function () {
-        return '<p>Pushing a <code>v*.*.*</code> tag starts it, on GitHub\'s runners:</p>' +
-          '<ol><li>Check out with full history and tags, then <code>npm ci</code>.</li>' +
-          '<li>The capability registry and the generated docs are valid and current.</li>' +
-          '<li>The committed SBOM is up to date.</li>' +
-          '<li>The Pi runtime suite and the Pi adapter suite pass.</li>' +
-          '<li><code>prepare-release.sh 2.2.0</code> writes <code>SHA256SUMS</code> and the release notes from the [2.2.0] section.</li>' +
+    { row: "you", state: "done", id: "tag", title: "Tagged v2.2.0", sub: "f55398e · lightweight", detail: function () {
+        return '<p>A lightweight tag on <code>f55398e</code>, the head the readiness check and the review approved, pushed right after the merge. Pushing it started the release workflow. The label, the merge and the tag were done by Claude Code at the owner\'s instruction, from the steps in ' + doc("docs/releasing.md", "docs/releasing.md") + '.</p>' +
+          sec("The steps, for the next release", cmd("git fetch origin pull/595/head\ngit tag v2.2.0 FETCH_HEAD\ngit rev-parse --short v2.2.0     # must print the approved head\ngit push origin v2.2.0"));
+      } },
+    { row: "next", state: "done", id: "workflow", title: "Release workflow passed", sub: "run 49976194864 · 38 s", detail: function () {
+        return '<p>Started by the tag at 04:30:25 UTC on <code>f55398e</code>. Every step passed (<a href="' + REPO + '/actions/runs/49976194864" target="_blank" rel="noopener">run 49976194864</a>):</p>' +
+          '<ol><li>Checked out with full history and tags, then <code>npm ci</code>.</li>' +
+          '<li>Capability registry and generated docs: valid and current.</li>' +
+          '<li>The committed SBOM: up to date.</li>' +
+          '<li>The Pi runtime suite and the Pi adapter suite: passed.</li>' +
+          '<li><code>prepare-release.sh 2.2.0</code>: <code>SHA256SUMS</code> for 103 files, and the release notes from the [2.2.0] section.</li>' +
           '<li><code>gh release create v2.2.0</code> with <code>SHA256SUMS</code> and <code>sbom.cdx.json</code>.</li></ol>' +
-          '<p>There is no registry push. The tag is the install path.</p>' +
-          '<p class="foot"><!-- FINALIZE-AFTER-TAG: the run id and link, its time and duration, the SHA256SUMS file count and the release-notes line count -->The run and its numbers go here after the tag.</p>';
+          '<p>There is no registry push. The tag is the install path.</p>';
       } },
-    { row: "next", state: "next", id: "published", title: "GitHub Release v2.2.0", sub: "notes, checksums, SBOM", detail: function () {
-        return '<p>v2.2.0 appears under Releases with the [2.2.0] section as its notes and two assets, <code>SHA256SUMS</code> and <code>sbom.cdx.json</code>, the same two that v2.1.0 has. <!-- FINALIZE-AFTER-TAG: published time, Latest, asset sizes, and a link to the release page --></p>' +
-          '<p>The Quick Start\'s clone command then works:</p>' + cmd("git clone --branch v2.2.0 https://github.com/gosha70/code-copilot-team.git");
+    { row: "next", state: "done", id: "published", title: "GitHub Release v2.2.0", sub: "published 04:31 UTC, 17 Dec · Latest", detail: function () {
+        return '<p><a href="' + REPO + '/releases/tag/v2.2.0" target="_blank" rel="noopener">v2.2.0</a> is published and marked Latest. Its notes are the [2.2.0] section, and it carries two assets, <code>SHA256SUMS</code> (11,191 bytes) and <code>sbom.cdx.json</code> (2,020 bytes), the same two that v2.1.0 has.</p>' +
+          '<p>The Quick Start\'s clone command now works, and lands on <code>f55398e</code>:</p>' + cmd("git clone --branch v2.2.0 https://github.com/gosha70/code-copilot-team.git");
       } },
-    { row: "later", id: "ar-tag", title: "agentic-records 0.1.0", sub: "its own tag: agentic-records-v0.1.0", detail: function () {
-        return '<p>The record contract in <code>packages/agentic-records</code> is versioned apart from CCT: the contract and the package are 0.1.0, tagged <code>agentic-records-v0.1.0</code> and released on their own.</p>' +
-          '<p><code>release.yml</code> runs only for tags of the form <code>v*.*.*</code>, so this tag does not start it, and the v2.2.0 release does not carry the wheel. Session Analytics needs no install: it puts <code>packages/agentic-records</code> on its import path when the package is not installed.</p>' +
-          sec("Install the wheel offline, from a checkout", cmd('WORK="$(mktemp -d)"\ncp -R packages/agentic-records "$WORK/src"\npython3.11 -m pip wheel --no-index --no-deps --no-build-isolation -w "$WORK/wheels" "$WORK/src"\npython3.11 -m venv "$WORK/venv"\n"$WORK/venv/bin/python" -m pip install --no-index --no-deps "$WORK"/wheels/agentic_records-0.1.0-py3-none-any.whl\n"$WORK/venv/bin/python" -c "import agentic_records; print(agentic_records.CONTRACT_VERSION)"')) +
-          '<p class="foot">From the package README, ' + doc("packages/agentic-records/README.md", "packages/agentic-records/README.md") + '. <!-- FINALIZE-AFTER-TAG: the agentic-records-v0.1.0 tag commit, its release page and the wheel\'s SHA-256 --></p>';
+    { row: "later", state: "done", id: "ar-tag", title: "agentic-records 0.1.0", sub: "its own tag and release · 04:25 UTC", detail: function () {
+        return '<p>The record contract in <code>packages/agentic-records</code> is versioned apart from CCT. <code>agentic-records-v0.1.0</code> is an annotated tag on <code>7ff8417</code>, published as a pre-release, so v2.2.0 stays Latest. <code>release.yml</code> runs only for <code>v*.*.*</code> tags, so this tag started nothing, and v2.2.0 does not carry the wheel. Session Analytics needs no install: it puts <code>packages/agentic-records</code> on its import path when the package is not installed.</p>' +
+          sec("The wheel", '<p><code>agentic_records-0.1.0-py3-none-any.whl</code>, 51,608 bytes, built from <code>7ff8417</code> after its 217 tests passed.</p><p>SHA-256 <code>456f23118e796c8b3b96b9916a9ea8afdd01447805c7a6730ad7aee29f444df5</code></p>') +
+          sec("Install it", cmd('shasum -a 256 agentic_records-0.1.0-py3-none-any.whl   # must match the SHA-256 above\npython -m pip install --no-deps agentic_records-0.1.0-py3-none-any.whl')) +
+          '<p><a href="' + REPO + '/releases/tag/agentic-records-v0.1.0" target="_blank" rel="noopener">The agentic-records 0.1.0 release</a> · ' + doc("packages/agentic-records/README.md", "packages/agentic-records/README.md") + '</p>';
       } },
-    { row: "later", id: "after", title: "Queued for after", sub: "#565 · #576 · #584 · the old-home fallback", detail: function () {
+    { row: "later", id: "after", title: "Queued for after", sub: "#594 · #584 · #565 · #576 · the docs site's alerts", detail: function () {
         return sec("Next", ul([
+          iss(594) + ': stop reading <code>~/.code-copilot-team</code> and a Pi project\'s <code>.code-copilot-team/config.toml</code>, which 2.1.0 had announced for 2.2. Until then, <code>cct home migrate</code> and <code>pi-code migrate</code> move what is left.',
           iss(584) + ': seven pi-retry checks in <code>test-auto-build-loop.sh</code> fail when the caller exports <code>ANTHROPIC_BASE_URL</code> and <code>ANTHROPIC_API_KEY</code>. A test issue; CI does not export them.',
           iss(565) + ': settle a Codex launch stamp once its <code>codex</code> process has exited, a follow-up to #560\'s review.',
           iss(576) + ': generate this page from <code>catalog.yaml</code> and the CHANGELOG, with a drift check.',
-          'The fallback to <code>~/.code-copilot-team</code> and to a Pi project\'s <code>.code-copilot-team/config.toml</code>. The 2.1.0 notes said 2.2 removes it; 2.2.0 still reads both, and a later release removes them (issue #594).'
-        ])) + '<p class="foot">As of 15 Dec 2026. <!-- FINALIZE-AFTER-TAG: recheck the open items --></p>';
+          'Open Dependabot alerts in <code>site/package-lock.json</code>, the docs site\'s build, among them the same <code>semver</code> 7.8.5.'
+        ])) + '<p class="foot">As of 17 Dec 2026.</p>';
       } }
   ];
   var ROWS = [
-    ["done", "Done", "Merged on master"],
-    ["plan", "Before the tag", "The release PR, its check, its review, then the owner's label and merge"],
-    ["next", "The tag and what it starts", "The owner pushes v2.2.0; release.yml publishes it"],
+    ["done", "Done", "Built, checked and green"],
+    ["you", "Label, merge, tag", "Reviewed, merged and tagged", "done"],
+    ["next", "What the tag started", "The release workflow published it", "done"],
     ["later", "Beside and after the release", "A package with its own tag, and what waits"]
   ];
 
@@ -616,7 +609,7 @@ td.new code { color: var(--ink); }
   /* ── First session ────────────────────────────────────────── */
   var FIRST = [
     { id: "f1", title: "Clone the release", show: "git clone --branch v2.2.0 …", cmd: "git clone --branch v2.2.0 https://github.com/gosha70/code-copilot-team.git\ncd code-copilot-team",
-      expect: "A checkout at the v2.2.0 tag.", verify: "<code>git describe --tags</code> prints <code>v2.2.0</code>.", ifnot: "Until the tag is pushed, there is nothing to clone at v2.2.0." },
+      expect: "A checkout at the v2.2.0 tag.", verify: "<code>git describe --tags</code> prints <code>v2.2.0</code>.", ifnot: "In a clone you already have: <code>git fetch origin tag v2.2.0 &amp;&amp; git switch --detach v2.2.0</code>." },
     { id: "f2", title: "Install for Claude Code", cmd: "./scripts/setup.sh --claude-code",
       expect: "Rules, skills, agents, hooks, commands and the permission profiles in <code>~/.claude</code>; the launcher and <code>cct</code> in <code>~/.local/bin</code>; <code>~/.cct/harness.json</code> and a provider profile.", verify: "The closing \"Quick start\" lines name <code>cct templates</code>, <code>cct init</code> and <code>cct start</code>.", ifnot: "Run it again with <code>--sync</code>. <code>cct doctor</code> names what is missing. Add <code>--codex</code>, <code>--pi</code> or <code>--kiro</code> for those launchers." },
     { id: "f3", title: "Check the machine", cmd: "cct doctor --no-network",
@@ -691,7 +684,6 @@ td.new code { color: var(--ink); }
   ];
 
   /* ── Tool support (from shared/features/catalog.yaml) ─────── */
-  /* <!-- FINALIZE-AFTER-TAG: regenerate from the tagged catalog (cct features --json) if the release PR changes it --> */
   var CATALOG = [{"id": "sdd-workflow", "title": "Spec-driven development", "problem": "A feature is specified, planned and task-listed in `specs/<feature-id>/` before any code is written, with an origin-alignment gate that stops the build when the working spec drifts from what the user asked for.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "advisory", "aider": "advisory"}, "guide": "docs/spec-driven-development.md"}, {"id": "four-phase-workflow", "title": "Four-phase agent workflow", "problem": "Work moves through Research, Plan, Build and Review with a single agent in every phase but Build, where a Team Lead delegates to sub-agents; phase transitions are gated on verification.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "advisory", "aider": "advisory"}, "guide": "shared/skills/phase-workflow/SKILL.md"}, {"id": "shape-up", "title": "Shape-Up product bets", "problem": "Rough ideas become pitches with an appetite, scopes and a circuit breaker; bets run against a hill chart and end in a retrospective and a cooldown report.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "advisory", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "advisory", "aider": "advisory"}, "guide": "docs/shape-up-workflow.md"}, {"id": "peer-review", "title": "Peer review by a second model", "problem": "A second provider reviews the diff in a read-only sandbox and returns a PASS, FAIL or INCONCLUSIVE verdict with findings; the phase cannot complete on a FAIL, and a failed reviewer falls back down a chain.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "advisory", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "advisory", "aider": "advisory"}, "guide": "docs/auto-code-review-setup.md"}, {"id": "auto-build", "title": "Unattended auto-build runs", "problem": "An approved feature is built phase by phase by a driver outside the session, with a gating reviewer per phase, bounded fix sessions, a cost and wall-clock cap, a ledger, and a PR at the end.", "maturity": "beta", "since": "v2.0.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "enforced", "kiro": "unsupported", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/auto-build.md"}, {"id": "auto-build-caps", "title": "Cost and safety caps", "problem": "An unattended run stops on its own when spend, wall-clock, review rounds or session turns exceed the caps frozen at admission, and the Studio raises an alert at 80% and 100%.", "maturity": "beta", "since": "v2.0.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "enforced", "kiro": "unsupported", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/auto-build.md"}, {"id": "auto-build-coverage-contract", "title": "Coverage contract", "problem": "A run's verification.yaml binds each requirement to the test that proves it, and the driver refuses a phase whose coverage fell below the frozen contract.", "maturity": "beta", "since": "v2.0.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "enforced", "kiro": "unsupported", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/auto-build.md"}, {"id": "auto-build-conformance-evaluator", "title": "Runtime conformance evaluator", "problem": "The built application is started and probed against the contract's runtime criteria before the phase can land, so a green unit suite cannot hide a service that does not come up.", "maturity": "experimental", "since": "v2.0.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "enforced", "kiro": "unsupported", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/auto-build.md"}, {"id": "auto-build-visual-gate", "title": "Visual verification gate", "problem": "A UI feature's run captures screenshots against the contract's visual criteria and parks rather than passes when the capture cannot be made.", "maturity": "experimental", "since": "v2.0.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "enforced", "kiro": "unsupported", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/auto-build.md"}, {"id": "ralph-loop", "title": "Ralph Loop single-agent iteration", "problem": "One agent iterates on a task until the verification command passes or the iteration cap is reached, with no delegation.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "advisory", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "shared/docs/ralph-loop-guide.md"}, {"id": "project-templates", "title": "Project templates and sync", "problem": "A new project starts from a stack-specific CLAUDE.md with an agent team, slash commands and CI workflows, and an existing project can be re-synced to the latest template.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "advisory", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/project-templates.md"}, {"id": "ui-design-harness", "title": "UI design harness", "problem": "Generated UI is steered by a committed DESIGN.md and design tokens and gated by a visual-review loop with an accessibility check and an anti-slop rubric.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "advisory", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "shared/templates/ui-harness/DESIGN.md"}, {"id": "wiki-maintainer", "title": "LLM wiki maintainer", "problem": "Lessons and decisions are promoted into a curated project wiki that agents consult before re-reading raw sources, with an ingest pipeline and a lint.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "advisory", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "advisory", "aider": "advisory"}, "guide": "knowledge/README.md"}, {"id": "benchmark-harness", "title": "Benchmark harness", "problem": "Coding agents are run against a task set through pluggable backends and scored with a judge, so a configuration change is measured rather than felt.", "maturity": "beta", "since": "v1.1.0", "adapters": {"claude-code": "neutral", "pi": "neutral", "codex": "neutral", "kiro": "neutral", "cursor": "neutral", "github-copilot": "neutral", "windsurf": "neutral", "aider": "neutral"}, "guide": "benchmarks/README.md"}, {"id": "session-analytics", "title": "Session analytics", "problem": "Claude Code, Pi and Aider sessions are ingested into a store and queried for cost, turns, tool use, phases, labels and struggle signals from a CLI or an MCP server.", "maturity": "stable", "since": "v1.1.0", "adapters": {"claude-code": "neutral", "pi": "neutral", "codex": "unsupported", "kiro": "unsupported", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "neutral"}, "guide": "docs/session-analytics-cookbook.md"}, {"id": "studio", "title": "Studio web UI", "problem": "The analytics, benchmarks, auto-build runs, team alerts and the project's own documentation are browsed in one local web app with a settings page for the judge and embedding providers.", "maturity": "beta", "since": "v2.0.0", "adapters": {"claude-code": "neutral", "pi": "neutral", "codex": "neutral", "kiro": "neutral", "cursor": "neutral", "github-copilot": "neutral", "windsurf": "neutral", "aider": "neutral"}, "guide": "docs/session-analytics-cookbook.md"}, {"id": "llm-routing", "title": "LLM routing profiles", "problem": "Auto-build tasks are routed to a backend by route class and role under an execution profile, with validate, status and explain commands and a scheduled tick.", "maturity": "experimental", "since": "v2.0.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "enforced", "kiro": "unsupported", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/llm-routing.md"}, {"id": "memkernel-memory", "title": "MemKernel persistent memory", "problem": "Session context is recalled at start, checkpointed before compaction and recovered after it by hooks that activate only when MemKernel is installed.", "maturity": "experimental", "since": "v1.1.0", "adapters": {"claude-code": "enforced", "pi": "advisory", "codex": "advisory", "kiro": "unsupported", "cursor": "advisory", "github-copilot": "advisory", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "shared/skills/memkernel-memory/SKILL.md"}, {"id": "cct-cli", "title": "cct command-line front door", "problem": "One provider-neutral command starts a session with start, runs the launcher's project commands (init, templates, sync, build, permissions, playwright) under the same name, lists every slash command, skill and capability, drives routing, reports environment health with doctor, explains or validates configuration with config, shows or migrates the harness home with home, and lists or checks the LLM targets with llm.", "maturity": "experimental", "since": "v2.0.0", "adapters": {"claude-code": "neutral", "pi": "neutral", "codex": "neutral", "kiro": "neutral", "cursor": "neutral", "github-copilot": "neutral", "windsurf": "neutral", "aider": "neutral"}, "guide": "docs/features.md"}, {"id": "llm-catalog", "title": "LLM catalog and per-launch --llm", "problem": "Named LLM targets are configured once and one is picked when a session starts, so a provider, credential or model is never exported in a shell and cannot leak into another session.", "maturity": "experimental", "since": "v2.1.0", "adapters": {"claude-code": "enforced", "pi": "enforced", "codex": "enforced", "kiro": "enforced", "cursor": "unsupported", "github-copilot": "unsupported", "windsurf": "unsupported", "aider": "unsupported"}, "guide": "docs/llm-catalog.md"}];
   var ADAPTERS = ["claude-code", "pi", "codex", "kiro", "cursor", "github-copilot", "windsurf", "aider"];
   var SYM = { enforced: "●", advisory: "◐", neutral: "○", unsupported: "–" };
@@ -706,13 +698,13 @@ td.new code { color: var(--ink); }
     { id: "commands", label: "Old → new commands" },
     { id: "tools", label: "Tool support" }
   ];
-  var DEFAULT_SELECTION = { status: "pr", "whats-new": "new-llm4", parts: "launchers", "first-session": "f1", upgrade: null, commands: null, tools: "llm-catalog" };
+  var DEFAULT_SELECTION = { status: "published", "whats-new": "new-llm4", parts: "launchers", "first-session": "f1", upgrade: null, commands: null, tools: "llm-catalog" };
   var panelFor = {};
 
   function boxAttrs(id) { return 'type="button" data-select="' + id + '" aria-pressed="false"'; }
 
   function renderStatus() {
-    var h = '<div class="view-head"><h2>How 2.2.0 is released</h2><p class="note">The planned sequence, the same as for 2.1.0. The release PR is prepared separately and must reach READY on its committed head and pass an external review; then the owner labels it, merges it and pushes the v2.2.0 tag, which starts the release workflow. <!-- FINALIZE-AFTER-TAG: "How 2.2.0 was released", with what happened at each step --></p></div><div class="rows">';
+    var h = '<div class="view-head"><h2>How 2.2.0 was released</h2><p class="note">Every step is done. The readiness check and CI passed on f55398e, #595 merged, the v2.2.0 tag started the release workflow, and the GitHub Release is published, beside agentic-records 0.1.0 on its own tag. A few items wait for after the release.</p></div><div class="rows">';
     ROWS.forEach(function (r) {
       var items = STAGES.filter(function (s) { return s.row === r[0]; });
       h += '<div class="row"><div class="row-label">' + stateChip(r[3] || r[0]) + '<span class="count">' + r[2] + '</span></div><div class="flow">';
@@ -731,7 +723,7 @@ td.new code { color: var(--ink); }
   function renderNew() {
     var h = '<div class="view-head"><h2>What 2.2.0 changes for you</h2><p class="note">The main changes, from the highlights in the CHANGELOG, then the fixes and security updates you are most likely to notice.</p>' +
       '<div class="counts"><span class="pill">13 Added</span><span class="pill">12 Fixed</span><span class="pill">12 Changed</span><span class="pill">4 Security</span></div>' +
-      '<p class="foot">Counts from the [Unreleased] section at cb0110b. <!-- FINALIZE-AFTER-TAG: counts and upgrade-note count from the published [2.2.0] section --></p></div>';
+      '<p class="foot">Counts from the published [2.2.0] section, which also has 10 highlights and 12 upgrade notes.</p></div>';
     h += '<div class="grid-2">';
     HIGHLIGHTS.forEach(function (x) {
       h += '<button class="box" ' + boxAttrs(x.id) + '><span class="t">' + esc(x.title) + '</span><span class="s">' + esc(x.sub) + '</span>' + refsHtml(x.refs) + '</button>';
