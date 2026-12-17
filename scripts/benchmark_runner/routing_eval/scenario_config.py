@@ -134,7 +134,7 @@ def resolve_registry_path(
     A path under the CCT home as written in docs (``~/.cct/<rest>``, or
     the legacy ``~/.code-copilot-team/<rest>``) names the operator's CCT
     home, so it resolves through the home resolver: ``CCT_HOME`` wins and
-    the 2.1.x legacy fallback applies (#411). Any other ``~`` expands; an
+    the legacy fallback applies (#411). Any other ``~`` expands; an
     absolute path stands as-is; a relative path resolves against the
     CONFIG's source directory — never the caller's cwd, which would let
     one preset bind different policies depending on where the command

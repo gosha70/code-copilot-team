@@ -57,7 +57,7 @@
 
 set -euo pipefail
 
-PI_CODE_VERSION="2.1.0"
+PI_CODE_VERSION="2.2.0"
 # Baked by adapters/pi/setup.sh at install time: the checkout this launcher
 # was installed from, whose libraries `--llm` loads (#400 S7). CCT_REPO_DIR
 # always wins.
@@ -70,11 +70,11 @@ SELF_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 # Managed install layout (populated by adapters/pi/setup.sh). When running
 # from the repo checkout, fall back to the adapter directory itself.
 # The CCT home (#411): ${CCT_HOME:-~/.cct}, with the legacy
-# ~/.code-copilot-team served as a fallback through 2.1.x. The launcher runs from its
+# ~/.code-copilot-team served as a fallback until #594 removes it. The launcher runs from its
 # installed copy with no checkout, so it carries the resolver verbatim.
 # >>> cct-home resolver (verbatim copies: adapters/claude-code/.claude/hooks/harness-stamp.sh, adapters/claude-code/claude-code, adapters/pi/bin/pi-code)
 CCT_HOME_DEFAULT_REL=".cct"
-CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback through 2.1.x; removed in 2.2
+CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback until #594 removes it
 
 cct_home() {  # -> the home directory (it may not exist yet)
   printf '%s\n' "${CCT_HOME:-$HOME/$CCT_HOME_DEFAULT_REL}"

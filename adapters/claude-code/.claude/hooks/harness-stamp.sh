@@ -44,11 +44,11 @@ CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null) || CWD=""
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 # The CCT home (#411): ${CCT_HOME:-~/.cct}, with the legacy
-# ~/.code-copilot-team served as a fallback through 2.1.x. This hook runs from its installed
+# ~/.code-copilot-team served as a fallback until #594 removes it. This hook runs from its installed
 # copy with no checkout, so it carries the resolver verbatim.
 # >>> cct-home resolver (verbatim copies: adapters/claude-code/.claude/hooks/harness-stamp.sh, adapters/claude-code/claude-code, adapters/pi/bin/pi-code)
 CCT_HOME_DEFAULT_REL=".cct"
-CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback through 2.1.x; removed in 2.2
+CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback until #594 removes it
 
 cct_home() {  # -> the home directory (it may not exist yet)
   printf '%s\n' "${CCT_HOME:-$HOME/$CCT_HOME_DEFAULT_REL}"

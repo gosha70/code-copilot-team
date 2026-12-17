@@ -110,11 +110,13 @@ class TestContractDocs(unittest.TestCase):
         self.assertIn("third-party code", text)
         self.assertIn("only plugins you trust", text)
 
-    def test_the_changelog_unreleased_block_names_the_issue_and_the_recreate(self) -> None:
-        text = read(CHANGELOG)
-        start = text.index("## [Unreleased]")
-        end = text.index("\n## [", start + 1)
-        block = flat(text[start:end])
+    def test_the_changelog_section_with_the_issue_names_the_recreate(self) -> None:
+        # The entry sits under [Unreleased] until a release moves it into that
+        # release's own section, so the section that names the issue is read.
+        sections = re.split(r"\n(?=## \[)", read(CHANGELOG))
+        ours = [s for s in sections if s.startswith("## [") and ISSUE in s]
+        self.assertTrue(ours, "no CHANGELOG section names " + ISSUE)
+        block = flat(ours[0])
         self.assertIn(ISSUE, block)
         self.assertIn("schema 15", block)
         self.assertIn("recreate", block)

@@ -148,7 +148,8 @@
       "paths": [
         "docs/evidence-and-influences.md",
         "docs/mapatlas-harness-experiment.md",
-        "docs/github-hardening-playbook.md"
+        "docs/github-hardening-playbook.md",
+        "docs/releasing.md"
       ]
     }
   ],

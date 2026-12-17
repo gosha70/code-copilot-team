@@ -10,6 +10,106 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ## [Unreleased]
 
+## [2.2.0]
+
+Every harness can run a session on the LLM you pick. `--llm` now works with
+Claude Code, Codex, Pi and Kiro; a target is tested before a launch uses it,
+and a session resumed by its id comes back on the target it started on.
+Routing profiles can name a catalog target, and Harness Studio gains an LLMs
+tab. A new package, `agentic-records`, defines the records Session Analytics
+stores and evaluates; it is versioned and released on its own. Session
+Analytics applies a project's current settings to export, and to archived text
+and stored analyses after a re-ingest, and auto-build no longer lands a session
+cut off by a usage limit or a run over its cost cap.
+
+### Highlights
+
+- **`--llm` on every harness.** `codex-code`, `pi-code` and `kiro-code` take
+  `--llm <target>` as `claude-code` does. `cct harness start <harness>` and
+  `cct harness exec <harness>` start any of them, and `cct harness explain
+  <harness> --llm <target>` prints the launch without running it (#400).
+- **A target is tested before a launch uses it.** `cct llm test <target>`
+  runs the harness once on the target and records what worked. A `--llm`
+  launch needs a passing test, or `--allow-unverified`. `cct llm
+  compatibility` gives each target's state and the reason, and `cct doctor`
+  gains an LLM catalog section (#400).
+- **A session keeps its target.** A `--llm` session is stamped with its
+  target when it starts, a resume by its id runs it on that target again,
+  and `cct llm sessions` lists them (#400).
+- **A project can limit its targets.** `[llm] allowed = [...]` in a project's
+  committed `.cct.toml` refuses any other target (#400).
+- **Routing can use catalog targets.** A routing profile may name `llm` and
+  `binding`; the supervisor launches it through the launchers' `--llm`, and
+  only while its target's test stands (#400).
+- **LLMs in Harness Studio.** The LLMs tab shows each target, its launch
+  state and its launch plan, and edits the catalog's non-secret fields
+  through `cct llm edit`. Studio never starts a harness (#400).
+- **A record contract for agent harnesses.** `packages/agentic-records`
+  0.1.0 defines agent records, runs, observations and evaluations, with JSON
+  Schemas and a conformance kit. Session Analytics stores records, reads
+  Kiro's stream-json output, and gains `session-analytics evaluate` and
+  `session-analytics eventlog` (#583, #592). The package is released
+  on its own, as `agentic-records-v0.1.0`.
+- **Active time beside wall clock.** The session page, the Sessions list and
+  the Overview show active time, and the judge is told both (#422).
+- **A project's current settings hold for stored text.** `export`, and
+  archived text and stored session analyses after a re-ingest, follow a
+  project opted out or tightened after its sessions were stored (#487, #514,
+  #515).
+- **Auto-build stops where it should.** A session cut off by a usage limit
+  is not taken as a finished phase (#586), a run parks when it crosses its
+  cost cap (#503), and the review diff limit can be set per run (#504).
+
+### Upgrade notes
+
+- **Update a release clone to the tag, then refresh the install:**
+  `git fetch origin tag v2.2.0 && git switch --detach v2.2.0`, then
+  `./scripts/setup.sh --sync --claude-code`, adding `--pi`, `--codex` or
+  `--kiro` for each launcher you use. A clone of `master` updates with
+  `git pull --ff-only`.
+- **Refresh the Studio's dependencies:** `cd studio && npm install`. They
+  are installed on first run only, so an existing install keeps `semver`
+  7.8.5, which a moderate advisory affects, until you do (see Security).
+- **Recreate the Session Analytics store.** It is schema 15, with no
+  migration, and an older store is refused with this remedy. Copy the store
+  file first, then delete it (or drop the Postgres schema) and run
+  `session-analytics ingest --full`. Human feedback and labels, the verdicts
+  on auto-build runs, the judge's labels and analyses, and any session whose
+  transcript is no longer on disk do not come back (#583).
+- **Test your LLM targets.** No target has a test that counts after the
+  upgrade (the rule table is version 5), so the first `--llm` launch of each
+  is refused, naming `cct llm test`; `--allow-unverified` launches it
+  untested. The same holds for resuming a session started on it (#400).
+- **Resume a `--llm` session by its id.** `--llm` with `--continue`, the
+  resume picker, `--from-pr`, `--teleport` or `--session-id` is refused;
+  use `--resume <id>`, and fork it to move it to another target. A session
+  started on 2.1 has no stamp, so `--resume <id> --llm <target>` is refused
+  for it: resume it without `--llm`, or fork it onto a target (#400).
+- **A Claude Code `--llm` launch needs Claude Code 2.1.305 or later.** An
+  older `claude` reads `unavailable` in `cct llm compatibility`, and the
+  launch is refused (#400).
+- **A Claude Code `--llm` launch clears `CLAUDE_CODE_EXTRA_BODY`,** so other
+  fields you passed through it are dropped there, and a managed one clears
+  `CLAUDE_CODE_SIMPLE`; pass `--bare` instead if you relied on it (#540).
+- **`session-analytics export` applies each project's current settings.** A
+  project opted out after its sessions were stored has no rows, and a
+  tightened one's text leaves as the metadata-only marker; `--raw` writes the
+  store as it is. A script that exports gets different output (#487).
+- **A `projects` entry keyed by a Windows path now applies.** One written
+  with backslashes never matched before, so an `ingest: "off"` project was
+  stored; recreating the store re-ingests under it (#538).
+- **The example catalog's `spark-qwen` reaches vLLM directly.** The target
+  behind a gateway is now `gateway-qwen`. A catalog copied from 2.1.0's
+  example keeps its old meaning.
+- **Templates are installed whole on every install.** Local edits under
+  `~/.claude/templates/` are replaced, and `ui-harness` is an add-on that
+  `cct init` refuses (#498).
+- **The legacy locations are still read.** 2.1.0 said that 2.2 would stop
+  reading `~/.code-copilot-team` and a Pi project's
+  `.code-copilot-team/config.toml`. 2.2.0 keeps both fallbacks; a later
+  release removes them (#594). `cct home migrate` and `pi-code migrate` move
+  what is left there.
+
 ### Added
 
 - **Codex takes `--llm`.** `codex-code`, installed by

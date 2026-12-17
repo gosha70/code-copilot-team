@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # cct-home.sh — the one place that knows where CCT keeps a user's files (#411).
 #
-# The home is ${CCT_HOME:-~/.cct}. Through the 2.1.x line a top-level entry
-# that is absent from the home but present in the legacy home
+# The home is ${CCT_HOME:-~/.cct}. Until #594 removes the fallback, a top-level
+# entry that is absent from the home but present in the legacy home
 # ~/.code-copilot-team is served from there, reads and writes alike, so a
-# directory is never split between the two; the first 2.2 change removes
-# the fallback. Nothing here moves a file: `cct home migrate` is the only
+# directory is never split between the two. Nothing here moves a file: `cct home migrate` is the only
 # mover, and it never overwrites.
 #
 # Installed scripts that run without a checkout (the harness-stamp hook,
@@ -16,7 +15,7 @@
 
 # >>> cct-home resolver (verbatim copies: adapters/claude-code/.claude/hooks/harness-stamp.sh, adapters/claude-code/claude-code, adapters/pi/bin/pi-code)
 CCT_HOME_DEFAULT_REL=".cct"
-CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback through 2.1.x; removed in 2.2
+CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback until #594 removes it
 
 cct_home() {  # -> the home directory (it may not exist yet)
   printf '%s\n' "${CCT_HOME:-$HOME/$CCT_HOME_DEFAULT_REL}"

@@ -1,0 +1,85 @@
+# Releasing
+
+How a release of CCT is cut, and how the `agentic-records` package is released on its own. Both are the owner's steps from the tag on; everything before the tag is a pull request like any other.
+
+## Two releases, two tags
+
+| What | Tag | Published by |
+| --- | --- | --- |
+| CCT, the harness | `vX.Y.Z` | `.github/workflows/release.yml`, started by the tag |
+| `packages/agentic-records` | `agentic-records-vX.Y.Z` | the owner, by hand |
+
+`release.yml` runs on tags matching `v*.*.*` only, so an `agentic-records-v*` tag never starts it. Neither release depends on the other.
+
+## CCT
+
+### 1. The release pull request
+
+Cut a branch from `master` (`git switch -c release/vX.Y.Z --no-track origin/master`) and change what a release changes, plus anything this release must settle, such as a promise an earlier release made for it:
+
+- **The version, in five places.** `package.json` and `package-lock.json` together, with `npm version X.Y.Z --no-git-tag-version --allow-same-version --ignore-scripts` (lock files are not edited by hand); `"version"` in `adapters/pi/package.json` and in `adapters/claude-code/plugin/.claude-plugin/plugin.json`; `PI_CODE_VERSION` in `adapters/pi/bin/pi-code`.
+- **The SBOM:** `LC_ALL=en_US.UTF-8 bash scripts/generate-sbom.sh`. The generator needs a UTF-8 locale; without one it writes an empty file.
+- **The feature catalog:** every entry with `since: unreleased` in `shared/features/catalog.yaml` gets `since: vX.Y.Z`, then `bash scripts/generate-feature-index.sh`.
+- **The install pins:** the clone line and the "Released as" banner in `README.md`, the clone and update lines in `docs/install.md`, and the version in `docs/codespace-tour.md`. Then `bash scripts/generate-readme-inserts.sh` and `bash scripts/generate-llms-txt.sh`.
+- **The CHANGELOG:** a `## [X.Y.Z]` section under an empty `## [Unreleased]`, holding a short summary, `### Highlights`, `### Upgrade notes`, and the entries that were under `[Unreleased]`. `scripts/prepare-release.sh` publishes this section as the release notes.
+
+Open the pull request with `scripts/pre-pr-check.sh` first, as for any other. A release pull request closes no issue.
+
+### 2. The readiness check
+
+On the committed tree of the release pull request:
+
+```bash
+bash tests/test-release-readiness.sh --version X.Y.Z --require-browser
+```
+
+It checks the version carriers, the generators, every CLI surface, the API contract and Studio in a browser, against its own ports and a throwaway store, and ends READY only when every layer ran. Quote its verdict in the pull request. It prints the few manual checks left for a person at the end.
+
+### 3. Review and merge
+
+The external review passes the release pull request's head; the owner adds the `reviewed` label and merges.
+
+### 4. The tag
+
+The owner tags the head the review passed and pushes the tag:
+
+```bash
+git fetch origin pull/<release PR>/head
+git tag vX.Y.Z <reviewed head commit>
+git push origin vX.Y.Z
+```
+
+The tag starts `release.yml`. It runs the capability, SBOM and Pi gates, runs `scripts/prepare-release.sh X.Y.Z`, and publishes a GitHub Release named `vX.Y.Z` with the CHANGELOG section as its notes and `SHA256SUMS` and `adapters/pi/sbom.cdx.json` attached. Check it with `gh run list --workflow release.yml` and `gh release view vX.Y.Z`.
+
+### 5. After the tag
+
+- The release map in `docs/visual/` (`cct-X.Y.Z-release-map.html`) is finished with what actually happened: the merge, the tag's commit, the workflow run and the published release.
+- Anything an earlier release promised for this one is either done or moved, in the CHANGELOG and wherever the code says it.
+
+## agentic-records
+
+The package lives in `packages/agentic-records` and is not part of a CCT release. Its version is in four places that a test keeps equal: `pyproject.toml`, `CONTRACT_VERSION` in `agentic_records/model.py`, `x-contract-version` in every `agentic_records/schemas/*.v1.json`, and `agentic_records/vocab/activities.json`, all under `packages/agentic-records`; `tests/test_ar_schemas.py` also asserts the version as a literal.
+
+Run these from the repository root, in one terminal, with `<commit>` the tested `master` commit to release:
+
+```bash
+# 1. the commit's package, exported so nothing untracked gets in, and its tests
+WORK="$(mktemp -d)"
+git archive <commit> packages/agentic-records | tar -x -C "$WORK"
+PYTHONPATH="$WORK/packages/agentic-records" python3.11 -B -m unittest discover -s "$WORK/packages/agentic-records/tests"
+
+# 2. the wheel, built from that export
+python3.11 -m pip wheel --no-index --no-deps --no-build-isolation -w "$WORK/wheels" "$WORK/packages/agentic-records"
+shasum -a 256 "$WORK"/wheels/agentic_records-X.Y.Z-py3-none-any.whl
+
+# 3. the tag
+git tag -a agentic-records-vX.Y.Z <commit> -m "agentic-records X.Y.Z"
+git push origin agentic-records-vX.Y.Z
+
+# 4. the release, not marked latest and a pre-release while the version is 0.x
+gh release create agentic-records-vX.Y.Z "$WORK"/wheels/agentic_records-X.Y.Z-py3-none-any.whl \
+  --verify-tag --latest=false --prerelease \
+  --title "agentic-records X.Y.Z" --notes-file "$WORK/notes.md"
+```
+
+Write `$WORK/notes.md` from the package's entries in `CHANGELOG.md` before step 4, and end it with the wheel's SHA-256. `--latest=false` keeps the CCT release on the repository's front page. Each build of the wheel has its own SHA-256, so publish the hash of the file you attach.

@@ -138,7 +138,7 @@ def check_home(report: Report) -> None:
         return
     for name in hits:
         report.add("Home", name, WARN,
-                   f"read from the legacy {cct_home.legacy_home()} (fallback ends in 2.2) — "
+                   f"read from the legacy {cct_home.legacy_home()} (fallback to be removed, issue #594) — "
                    f"run `cct home migrate`")
 
 

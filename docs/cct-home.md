@@ -1,6 +1,6 @@
 # The CCT home
 
-Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, with the legacy `~/.code-copilot-team` read as a fallback through 2.1.x and `cct home migrate` to move what is left there.
+Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, with the legacy `~/.code-copilot-team` read as a fallback until a later release removes it ([#594](https://github.com/gosha70/code-copilot-team/issues/594)), and `cct home migrate` to move what is left there.
 
 ```
 ${CCT_HOME:-~/.cct}
@@ -25,7 +25,7 @@ home: /Users/you/.cct
 override: none (set CCT_HOME to use another directory)
 entries:
   harness.json                 home
-  providers.toml               legacy: read from /Users/you/.code-copilot-team (fallback ends in 2.2)
+  providers.toml               legacy: read from /Users/you/.code-copilot-team (fallback to be removed, issue #594)
   routing.toml                 conflict: in both homes; the home copy is read, the legacy copy is ignored
 move the legacy entries with: cct home migrate   (preview: cct home migrate --dry-run)
 resolve each conflict by hand: keep one copy, then remove the other from /Users/you/.code-copilot-team
@@ -38,9 +38,9 @@ for every reader in every language, and nothing falls back to any other
 location. It is the variable to set for tests, for a second installation
 beside the first, or for a home on another volume.
 
-## The legacy home and the fallback (2.1.x only)
+## The legacy home and the fallback
 
-Before 2.1 the home was `~/.code-copilot-team`. Through the 2.1.x line every
+Before 2.1 the home was `~/.code-copilot-team`. Through 2.1.x and 2.2.x every
 reader applies one rule, in this order:
 
 1. `CCT_HOME` set: `$CCT_HOME/<entry>`, no fallback.
@@ -57,7 +57,7 @@ always wins when both have an entry. The rule lives in three resolvers,
 checkout (the harness-stamp hook, the `claude-code` launcher, `pi-code`) carry
 a verbatim copy of the bash block, which the structure suite keeps identical.
 
-**2.2 removes the fallback.** The first 2.2 change deletes step 3; a file left
+**A later release removes the fallback** (issue #594; 2.1.0 had announced it for 2.2). That change deletes step 3; a file left
 in the legacy home is then "not found", and the message names the migrate
 command below. `cct doctor` and `setup.sh` warn about every entry still
 served from the legacy home until then.

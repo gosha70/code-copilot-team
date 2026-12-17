@@ -1,10 +1,9 @@
 """The one place in Python that knows where CCT keeps a user's files (#411).
 
-The home is ``${CCT_HOME:-~/.cct}``. Through the 2.1.x line a top-level
-entry that is absent from the home but present in the legacy home
+The home is ``${CCT_HOME:-~/.cct}``. Until #594 removes the fallback, a
+top-level entry that is absent from the home but present in the legacy home
 ``~/.code-copilot-team`` is served from there, reads and writes alike, so a
-directory is never split between the two; the first 2.2 change removes the
-fallback. Nothing here moves a file: ``cct home migrate`` is the only mover.
+directory is never split between the two. Nothing here moves a file: ``cct home migrate`` is the only mover.
 
 Mirrors ``scripts/lib/cct-home.sh`` (bash) and
 ``adapters/pi/runtime/config/home.ts`` (TypeScript) rule for rule.
@@ -18,7 +17,7 @@ ENV_HOME = "CCT_HOME"
 HOME_DEFAULT_REL = ".cct"
 MIGRATE_ASIDE_PREFIX = ".cct-migrate-aside."  # an entry `cct home migrate` set aside; reported there, never listed here
 MIGRATE_STAGE_PREFIX = ".cct-migrate."  # a staging directory `cct home migrate` creates in the home
-HOME_LEGACY_REL = ".code-copilot-team"  # served as a fallback through 2.1.x; removed in 2.2
+HOME_LEGACY_REL = ".code-copilot-team"  # served as a fallback until #594 removes it
 
 
 def cct_home() -> Path:
