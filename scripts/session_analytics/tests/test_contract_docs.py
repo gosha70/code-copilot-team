@@ -89,7 +89,7 @@ class TestContractDocs(unittest.TestCase):
 
     def test_the_package_readme_states_version_rules_and_offline_install(self) -> None:
         text = read(PACKAGE_README)
-        self.assertEqual(CONTRACT_VERSION, "0.1.0")
+        self.assertEqual(CONTRACT_VERSION, "0.1.1")
         self.assertIn(CONTRACT_VERSION, text)
         self.assertIn("--no-index", text)
         self.assertIn("--no-deps", text)

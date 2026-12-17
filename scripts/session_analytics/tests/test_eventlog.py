@@ -113,7 +113,7 @@ class TestEventlogCommand(_TinyCase):
         self.run_command("--out", str(self.out))
         doc = self.document()
         self.assertEqual(sorted(doc), ["eventTypes", "events", "objectTypes", "objects", "x-provenance"])
-        self.assertEqual(doc["x-provenance"], {"contract_version": "0.1.0", "projector": "default"})
+        self.assertEqual(doc["x-provenance"], {"contract_version": "0.1.1", "projector": "default"})
         self.assertEqual([o["id"] for o in doc["objects"]], [
             f"agent_record:claude-code:{SESSION}", f"run:auto-build:{RUN_KEY}",
             f"step:claude-code:{SESSION}#3", "subject:task:feat-1"])

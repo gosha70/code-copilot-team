@@ -188,7 +188,10 @@ def check_origin_parity(spec: dict) -> list[str]:
 
     Compares every class the origin block defines (bases, decorators,
     members in order) and the named module-level assignments; what the
-    built module adds beside them is not compared.
+    built module adds beside them is not compared. A name also listed in
+    ``assignments_any_value`` must be assigned, to any value: the origin's
+    ``CONTRACT_VERSION`` is the first version, not a value it keeps (FR-2
+    checks the version itself).
     """
     built_path = REPO / spec["module"]
     if not built_path.is_file():
@@ -210,7 +213,12 @@ def check_origin_parity(spec: dict) -> list[str]:
             raise ValueError(f"deviation names an unknown field: {override}")
 
     problems = []
+    any_value = set(spec.get("assignments_any_value", ()))
     for name in spec["assignments"]:
+        if name in any_value:
+            if name not in have_assigns:
+                problems.append(f"{name}: origin assigns it, {spec['module']} does not")
+            continue
         if have_assigns.get(name) != want_assigns[name]:
             problems.append(
                 f"{name}: origin has {want_assigns[name]}, "

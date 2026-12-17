@@ -58,7 +58,7 @@ The tag starts `release.yml`. It runs the capability, SBOM and Pi gates, runs `s
 
 ## agentic-records
 
-The package lives in `packages/agentic-records` and is not part of a CCT release. Its version is in four places that a test keeps equal: `pyproject.toml`, `CONTRACT_VERSION` in `agentic_records/model.py`, `x-contract-version` in every `agentic_records/schemas/*.v1.json`, and `agentic_records/vocab/activities.json`, all under `packages/agentic-records`; `tests/test_ar_schemas.py` also asserts the version as a literal.
+The package lives in `packages/agentic-records` and is not part of a CCT release. Its version is in four places that a test keeps equal: `pyproject.toml`, `CONTRACT_VERSION` in `agentic_records/model.py`, `x-contract-version` in every `agentic_records/schemas/*.v1.json`, and `agentic_records/vocab/activities.json`, all under `packages/agentic-records`. Each schema's `description` names it too, and some tests assert it as a literal; `git grep -nF 'X.Y.Z' -- packages/agentic-records scripts/session_analytics`, with the current version for `X.Y.Z`, lists every place to change.
 
 Run these from the repository root, in one terminal, with `<commit>` the tested `master` commit to release:
 

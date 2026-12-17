@@ -15,6 +15,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 
 PKG_ROOT = Path(__file__).resolve().parents[1]
@@ -138,6 +139,13 @@ class TestOfflineInstall(unittest.TestCase):
         )
         built = sorted(wheels.glob("*.whl"))
         self.assertEqual(len(built), 1, built)
+        # The wheel's description is the package's PyPI page, and a released
+        # version's page can never be changed: 0.1.0 shipped without one.
+        with zipfile.ZipFile(built[0]) as wheel:
+            (metadata,) = [n for n in wheel.namelist() if n.endswith(".dist-info/METADATA")]
+            meta = wheel.read(metadata).decode("utf-8")
+        self.assertIn("Description-Content-Type: text/markdown", meta)
+        self.assertIn((PKG_ROOT / "README.md").read_text(encoding="utf-8").strip(), meta)
 
         venv = tmp / "venv"
         self._run([sys.executable, "-m", "venv", str(venv)], tmp, env)
@@ -150,7 +158,7 @@ class TestOfflineInstall(unittest.TestCase):
 
         out = self._run([str(python), "-I", "-B", "-c", _PROBE], tmp, env)
         report = json.loads(out.strip().splitlines()[-1])
-        self.assertEqual(report["contract_version"], "0.1.0")
+        self.assertEqual(report["contract_version"], "0.1.1")
         self.assertTrue(
             Path(report["package_file"]).resolve().is_relative_to(venv.resolve()),
             report["package_file"],
@@ -161,7 +169,7 @@ class TestOfflineInstall(unittest.TestCase):
         self.assertIn("tool-names.json", report["vocab"])
         self.assertIn("activities.json", report["vocab"])
         self.assertEqual(report["schemas"], SCHEMA_FILES)
-        self.assertEqual(report["activities_version"], "0.1.0")
+        self.assertEqual(report["activities_version"], "0.1.1")
         self.assertEqual(report["bash"], "bash")
 
 

@@ -181,7 +181,7 @@ class TestModelMatchesOrigin(unittest.TestCase):
         self.assertEqual([x.name for x in dataclasses.fields(m.LogEvent)][2], "ts")
 
     def test_contract_version_and_value(self) -> None:
-        self.assertEqual(m.CONTRACT_VERSION, "0.1.0")
+        self.assertEqual(m.CONTRACT_VERSION, "0.1.1")
         self.assertEqual(set(m.Value.__args__), {bool, int, float, str, type(None)})
 
     def test_addressing_helpers(self) -> None:

@@ -31,6 +31,9 @@
         "CONTRACT_VERSION",
         "Value"
       ],
+      "assignments_any_value": [
+        "CONTRACT_VERSION"
+      ],
       "deviations": [
         {
           "class": "LogEvent",

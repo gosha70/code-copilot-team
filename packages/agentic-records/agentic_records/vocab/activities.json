@@ -8,7 +8,7 @@
     "process key (ProcessDefinition.activity_set) to its case object type and",
     "the activities it keeps. Activity names are verb phrases, never raw tool names."
   ],
-  "version": "0.1.0",
+  "version": "0.1.1",
   "steps": {
     "prompt": "Submit prompt",
     "message": "Send message",
