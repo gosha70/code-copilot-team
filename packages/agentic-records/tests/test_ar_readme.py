@@ -33,12 +33,13 @@ class TestReadmeQuickStart(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
             env["PYTHONPATH"] = str(PKG_ROOT)
+            # Twice in one interpreter, as a re-run notebook cell would run it.
             done = subprocess.run(
-                [sys.executable, "-B", "-c", code], cwd=tmp, env=env,
+                [sys.executable, "-B", "-c", code + "\n" + code], cwd=tmp, env=env,
                 capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
             )
             self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertEqual(done.stdout.splitlines(), [promised.group(1), promised.group(2)])
+            self.assertEqual(done.stdout.splitlines(), [promised.group(1), promised.group(2)] * 2)
             self.assertTrue((Path(tmp) / "events.ocel.json").is_file())
 
 

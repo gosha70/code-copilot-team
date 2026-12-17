@@ -35,9 +35,11 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   example, the design issue and this changelog for readers outside the
   repository; `pyproject.toml` adds a Changelog link. **No record, rule or
   schema changed.** Only the version did: `CONTRACT_VERSION`, each schema's
-  `x-contract-version` and `vocab/activities.json` say 0.1.1, so a test that
-  pins `CONTRACT_VERSION == "0.1.0"` fails on 0.1.1 by design, and a source
-  declaring 0.1.0 still conforms (the kit compares major and minor). Two tests keep
+  `x-contract-version`, `vocab/activities.json` and each built-in evaluator's
+  `version` (so a built-in evaluation's `evaluator_version`) say 0.1.1. A
+  test that pins `CONTRACT_VERSION == "0.1.0"` fails on 0.1.1 by design, and
+  a source declaring 0.1.0 still conforms (the kit compares major and
+  minor). Two tests keep
   it from happening again: the install test fails when a built wheel lacks
   the README as its Markdown description, and a new test runs the quick
   start as written and checks it prints what the README says.

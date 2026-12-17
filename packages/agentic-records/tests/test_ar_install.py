@@ -143,7 +143,8 @@ class TestOfflineInstall(unittest.TestCase):
         # version's page can never be changed: 0.1.0 shipped without one.
         with zipfile.ZipFile(built[0]) as wheel:
             (metadata,) = [n for n in wheel.namelist() if n.endswith(".dist-info/METADATA")]
-            meta = wheel.read(metadata).decode("utf-8")
+            # setuptools writes PKG-INFO in text mode: CRLF on Windows.
+            meta = wheel.read(metadata).decode("utf-8").replace("\r\n", "\n")
         self.assertIn("Description-Content-Type: text/markdown", meta)
         self.assertIn((PKG_ROOT / "README.md").read_text(encoding="utf-8").strip(), meta)
 

@@ -31,14 +31,13 @@ evaluator, and write it as an OCEL 2.0 event log for process-mining tools:
 ```python
 from pathlib import Path
 
-from agentic_records.builtin import register_builtins
+from agentic_records.builtin.evaluators import HeadlessTrajectory
 from agentic_records.builtin.ocel import Ocel2JsonSink
 from agentic_records.builtin.projector import DefaultProjector
 from agentic_records.model import (
     ActorType, AgentRecord, Capabilities, Driver, Kind, Step, StepType, TimeBasis,
 )
 from agentic_records.protocols import run_evaluator
-from agentic_records.registry import get_evaluator
 
 # What your harness's logs can show: True, False, or None for "not known".
 caps = Capabilities(
@@ -62,9 +61,7 @@ record = AgentRecord(
     ),
 )
 
-register_builtins()
-evaluation = run_evaluator(get_evaluator("headless.trajectory"), record,
-                           {"clock": "2026-12-11T12:00:00Z"})
+evaluation = run_evaluator(HeadlessTrajectory(), record, {"clock": "2026-12-11T12:00:00Z"})
 print(evaluation.status, {m.name: m.value for m in evaluation.metrics})
 
 sink = Ocel2JsonSink(Path("events.ocel.json"))
@@ -130,19 +127,20 @@ contract evaluators only until those KPIs are moved onto the contract.
 Build a wheel with an interpreter that has `setuptools` and `wheel` (they are
 build tools, not dependencies of the package), then install the wheel without
 an index. Run from the root of a checkout of
-[the repository](https://github.com/gosha70/code-copilot-team); the build
-happens in a copy so the checkout receives no build output:
+[the repository](https://github.com/gosha70/code-copilot-team) at the release
+you want, for this one `git checkout agentic-records-v0.1.1`; the build happens
+in a copy so the checkout receives no build output:
 
 ```bash
 WORK="$(mktemp -d)"
 cp -R packages/agentic-records "$WORK/src"
 python3.11 -m pip wheel --no-index --no-deps --no-build-isolation -w "$WORK/wheels" "$WORK/src"
 python3.11 -m venv "$WORK/venv"
-"$WORK/venv/bin/python" -m pip install --no-index --no-deps "$WORK"/wheels/agentic_records-0.1.1-py3-none-any.whl
+"$WORK/venv/bin/python" -m pip install --no-index --no-deps "$WORK"/wheels/agentic_records-*-py3-none-any.whl
 "$WORK/venv/bin/python" -c "import agentic_records; print(agentic_records.CONTRACT_VERSION)"
 ```
 
-The last line prints `0.1.1`. This is what the package's install test does
+The last line prints the checkout's version, `0.1.1` at that tag. This is what the package's install test does
 (`tests/test_ar_install.py`). Inside this repository nothing needs installing:
 Session Analytics puts `packages/agentic-records` on its import path when the
 package is not installed.

@@ -58,7 +58,7 @@ The tag starts `release.yml`. It runs the capability, SBOM and Pi gates, runs `s
 
 ## agentic-records
 
-The package lives in `packages/agentic-records` and is not part of a CCT release. Its version is in four places that a test keeps equal: `pyproject.toml`, `CONTRACT_VERSION` in `agentic_records/model.py`, `x-contract-version` in every `agentic_records/schemas/*.v1.json`, and `agentic_records/vocab/activities.json`, all under `packages/agentic-records`. Each schema's `description` names it too, and some tests assert it as a literal; `git grep -nF 'X.Y.Z' -- packages/agentic-records scripts/session_analytics`, with the current version for `X.Y.Z`, lists every place to change.
+The package lives in `packages/agentic-records` and is not part of a CCT release. Its version is in four places that a test keeps equal: `pyproject.toml`, `CONTRACT_VERSION` in `agentic_records/model.py`, `x-contract-version` in every `agentic_records/schemas/*.v1.json`, and `agentic_records/vocab/activities.json`, all under `packages/agentic-records`. Each schema's `description` names it too, and some tests assert it as a literal; `git grep -nF 'X.Y.Z' -- packages/agentic-records scripts/session_analytics`, with the current version for `X.Y.Z`, lists every place a patch release changes. A minor or major release also changes the compatible and incompatible versions in `tests/test_ar_testing.py` (`test_incompatible_contract_version`), which name versions next to the current one.
 
 Run these from the repository root, in one terminal, with `<commit>` the tested `master` commit to release:
 
@@ -82,7 +82,7 @@ gh release create agentic-records-vX.Y.Z "$WORK"/wheels/agentic_records-X.Y.Z-py
   --title "agentic-records X.Y.Z" --notes-file "$WORK/notes.md"
 ```
 
-Write `$WORK/notes.md` from the package's entries in `CHANGELOG.md` before step 4, and end it with the wheel's SHA-256. `--latest=false` keeps the CCT release on the repository's front page. Each build of the wheel has its own SHA-256, so publish the hash of the file you attach.
+Push the tag (step 3) right after the merge: the package README links its example files at the release's tag, and those links 404 on GitHub until the tag exists. PyPI never shows them broken, since the upload follows the release. Write `$WORK/notes.md` from the package's entries in `CHANGELOG.md` before step 4, and end it with the wheel's SHA-256. `--latest=false` keeps the CCT release on the repository's front page. Each build of the wheel has its own SHA-256, so publish the hash of the file you attach.
 
 ### PyPI
 
