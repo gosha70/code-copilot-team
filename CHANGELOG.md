@@ -10,6 +10,19 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **`agentic-records` is published to PyPI.** Publishing an
+  `agentic-records-vX.Y.Z` GitHub release starts
+  `.github/workflows/publish-agentic-records.yml`, which uploads that
+  release's wheel to <https://pypi.org/project/agentic-records/> unchanged,
+  by PyPI trusted publishing, so PyPI and the GitHub release carry the same
+  file with the same SHA-256; it can also be run by hand for a release
+  already published. The package's `pyproject.toml` gains its README as the
+  long description, project links, keywords and classifiers, which reach
+  PyPI from the next version; 0.1.0 is uploaded as it was released.
+  `docs/releasing.md` gives the one-time PyPI setup.
+
 ## [2.2.0]
 
 Every harness can run a session on the LLM you pick. `--llm` now works with

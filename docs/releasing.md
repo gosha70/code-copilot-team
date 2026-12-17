@@ -7,9 +7,9 @@ How a release of CCT is cut, and how the `agentic-records` package is released o
 | What | Tag | Published by |
 | --- | --- | --- |
 | CCT, the harness | `vX.Y.Z` | `.github/workflows/release.yml`, started by the tag |
-| `packages/agentic-records` | `agentic-records-vX.Y.Z` | the owner, by hand |
+| `packages/agentic-records` | `agentic-records-vX.Y.Z` | by hand to a GitHub release; `.github/workflows/publish-agentic-records.yml` then uploads its wheel to PyPI |
 
-`release.yml` runs on tags matching `v*.*.*` only, so an `agentic-records-v*` tag never starts it. Neither release depends on the other.
+`release.yml` runs on tags matching `v*.*.*` only, so an `agentic-records-v*` tag never starts it, and `publish-agentic-records.yml` skips every release whose tag is not `agentic-records-v*`. Neither release depends on the other.
 
 ## CCT
 
@@ -83,3 +83,15 @@ gh release create agentic-records-vX.Y.Z "$WORK"/wheels/agentic_records-X.Y.Z-py
 ```
 
 Write `$WORK/notes.md` from the package's entries in `CHANGELOG.md` before step 4, and end it with the wheel's SHA-256. `--latest=false` keeps the CCT release on the repository's front page. Each build of the wheel has its own SHA-256, so publish the hash of the file you attach.
+
+### PyPI
+
+Publishing the GitHub release in step 4 starts `.github/workflows/publish-agentic-records.yml`. It downloads that release's wheel (and a source distribution, if one is attached) and uploads them to <https://pypi.org/project/agentic-records/> unchanged, so PyPI and the GitHub release carry the same file with the same SHA-256. It never builds: a PyPI version can never be replaced, and a rebuild would have another hash. To upload a release that is already published, run the workflow by hand with its tag:
+
+```bash
+gh workflow run publish-agentic-records.yml -f tag=agentic-records-vX.Y.Z
+```
+
+The upload uses PyPI trusted publishing, so no token is stored. It needs a one-time setup on PyPI by the account that owns the project: under *Your account › Publishing*, a trusted publisher (before the first upload, a "pending" one, which creates the project) with owner `gosha70`, repository `code-copilot-team`, workflow `publish-agentic-records.yml` and environment `pypi`. GitHub creates the `pypi` environment the first time the workflow runs.
+
+The PyPI page shows the description, links and classifiers of the wheel uploaded last; `pyproject.toml` carries them from 0.1.1 on, so 0.1.0's own page has the summary only.

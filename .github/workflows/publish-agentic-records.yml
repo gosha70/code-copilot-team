@@ -1,0 +1,57 @@
+name: Publish agentic-records to PyPI
+
+# packages/agentic-records is released on its own tag, agentic-records-vX.Y.Z,
+# with its wheel attached to a GitHub release (docs/releasing.md). This workflow
+# uploads THAT release's files to PyPI unchanged, so PyPI and the GitHub release
+# carry the same wheel with the same SHA-256. It never builds: a rebuild would
+# give another hash under the same version, and a PyPI version can never be
+# replaced.
+#
+# The upload uses PyPI trusted publishing: no token is stored. The PyPI project
+# `agentic-records` trusts this repository, this workflow file and the `pypi`
+# environment. CCT's own releases (v*.*.*) also publish GitHub releases; the job
+# skips them.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The agentic-records-vX.Y.Z release whose files go to PyPI"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'agentic-records-v')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/agentic-records/
+    permissions:
+      contents: read
+      id-token: write   # trusted publishing
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Download the release's files
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            agentic-records-v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "not an agentic-records release tag: $TAG" >&2; exit 1 ;;
+          esac
+          version="${TAG#agentic-records-v}"
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern "agentic_records-${version}-*.whl" \
+            --pattern "agentic_records-${version}.tar.gz"
+          ls dist/agentic_records-"${version}"-*.whl >/dev/null
+          sha256sum dist/*
+
+      - name: Upload to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

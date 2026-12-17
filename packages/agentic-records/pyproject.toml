@@ -9,6 +9,21 @@ description = "A versioned record contract for agent harnesses: runs, steps, exp
 requires-python = ">=3.11"
 dependencies = []
 license = {text = "MIT"}
+readme = "README.md"
+keywords = ["agents", "agent-harness", "llm", "evaluation", "event-log", "ocel"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/gosha70/code-copilot-team/tree/master/packages/agentic-records"
+Source = "https://github.com/gosha70/code-copilot-team/tree/master/packages/agentic-records"
+Issues = "https://github.com/gosha70/code-copilot-team/issues"
 
 [tool.setuptools.packages.find]
 include = ["agentic_records*"]
