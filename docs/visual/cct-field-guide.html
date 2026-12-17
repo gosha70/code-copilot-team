@@ -689,7 +689,8 @@ td.num.hi { color: var(--ok); font-weight: 500; }
               cmd("./scripts/session-analytics evaluate --out evaluations.jsonl   # the built-in evaluators, stored\n./scripts/session-analytics eventlog --out events.json         # an OCEL 2.0 JSON event log") +
               ul([
                 c("evaluate") + " runs " + c("headless.trajectory") + ", " + c("headless.efficiency") + " and " + c("run.expectations") + ". An evaluator whose source cannot show what it needs reports " + c("not_measurable") + ", never a number: under the default " + c("code") + " redaction that is " + c("headless.trajectory") + ".",
-                c("eventlog") + " writes ids, activities, times and a few status attributes, with no step text, tool input or output. An event without a time is left out and counted."
+                c("eventlog") + " writes ids, activities, times and a few status attributes, with no step text, tool input or output. An event without a time is left out and counted.",
+                "Another harness can produce or read these records with the contract alone, from PyPI: " + c("pip install agentic-records==0.1.0") + ". It has no dependencies, and Session Analytics does not need it installed."
               ]) +
               more([doc("packages/agentic-records/README.md", "agentic-records README"), doc("scripts/session_analytics/README.md", "Session Analytics README: Evaluate, Event log")]);
           } },
