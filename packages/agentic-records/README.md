@@ -60,6 +60,28 @@ contract evaluators only until those KPIs are moved onto the contract.
 | `examples/` | A worked source for a harness outside this repository; not in the wheel. |
 | `tests/` | The package's own tests (`tests/test_ar_*.py`). |
 
+## Install
+
+From PyPI, pinned to the exact version (the contract is 0.x, so a minor
+version can change what conforms):
+
+```bash
+python -m pip install agentic-records==0.1.0
+```
+
+The same wheel is attached to the GitHub release
+[`agentic-records-v0.1.0`](https://github.com/gosha70/code-copilot-team/releases/tag/agentic-records-v0.1.0),
+whose notes give its SHA-256; PyPI carries that file unchanged. An install from
+the git tag builds its own copy instead:
+
+```bash
+python -m pip install "git+https://github.com/gosha70/code-copilot-team@agentic-records-v0.1.0#subdirectory=packages/agentic-records"
+```
+
+Replacing an installed copy of the same version, with a rebuilt wheel or a git
+pin moved to another commit, needs `--force-reinstall`: without it pip keeps
+the copy it has, and the git form says nothing.
+
 ## Install, offline
 
 Build a wheel with an interpreter that has `setuptools` and `wheel` (they are
@@ -90,7 +112,7 @@ the standard library only. `tests/test_ar_example.py` runs it through the
 conformance kit, the built-in evaluators and the event log, and is the shape to
 copy for your own source's test.
 
-1. Install `agentic-records` from the wheel, as above.
+1. Install `agentic-records`, from PyPI or a wheel, as above.
 2. Write the class: `discover(root)` finds your files, `load(ref)` turns one
    into records. Declare in `Capabilities` only what your files show, and give a
    step a time only when they hold one.
