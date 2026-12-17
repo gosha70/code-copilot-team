@@ -106,6 +106,7 @@ code-copilot-team/
 ├── .github/workflows/sync-check.yml     CI: adapter drift + full gate verification
 ├── .github/workflows/codeql.yml         CI: CodeQL advanced setup — runs on fork PRs, one `CodeQL` check
 ├── .github/workflows/review-gate.yml    `reviewed` label → required status `External review on record` on the PR head
+├── .github/workflows/publish-agentic-records.yml  an `agentic-records-v*` GitHub release → its wheel uploaded to PyPI unchanged
 ├── README.md
 ├── CONTRIBUTING.md
 └── LICENSE
