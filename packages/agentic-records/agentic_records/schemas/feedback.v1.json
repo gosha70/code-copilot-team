@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:agentic-records:schemas:feedback.v1.json",
   "title": "Feedback",
-  "description": "agentic-records Feedback record, contract 0.1.0.",
-  "x-contract-version": "0.1.0",
+  "description": "agentic-records Feedback record, contract 0.1.1.",
+  "x-contract-version": "0.1.1",
   "type": "object",
   "additionalProperties": true,
   "properties": {

@@ -7,14 +7,93 @@ events, with the protocols a source, evaluator, projector, sink and judge
 implement. Records and rules only: no storage, no third-party dependency
 (standard library, Python 3.11 or later).
 
-It is the contract Session Analytics (`scripts/session_analytics/`) reads and
-writes, published on its own so another harness can produce records Session
-Analytics understands, or consume them, without importing Session Analytics.
-The design is issue #583.
+It is the contract [Session Analytics](https://github.com/gosha70/code-copilot-team/tree/master/scripts/session_analytics)
+reads and writes, published on its own so another harness can produce records
+Session Analytics understands, or consume them, without importing Session
+Analytics. The design is [issue #583](https://github.com/gosha70/code-copilot-team/issues/583);
+what changed in each version is in the
+[changelog](https://github.com/gosha70/code-copilot-team/blob/master/CHANGELOG.md).
+
+## Install
+
+```bash
+python -m pip install agentic-records
+```
+
+It needs Python 3.11 or later and installs nothing else. In a project that
+depends on it, pin the exact version, `agentic-records==0.1.1`: the contract is
+0.x, so a minor version can change what conforms.
+
+The same wheel is attached to the GitHub release
+[`agentic-records-v0.1.1`](https://github.com/gosha70/code-copilot-team/releases/tag/agentic-records-v0.1.1),
+whose notes give its SHA-256; PyPI carries that file unchanged. An install from
+the git tag builds its own copy instead:
+
+```bash
+python -m pip install "git+https://github.com/gosha70/code-copilot-team@agentic-records-v0.1.1#subdirectory=packages/agentic-records"
+```
+
+Replacing an installed copy of the same version, with a rebuilt wheel or a git
+pin moved to another commit, needs `--force-reinstall`: without it pip keeps
+the copy it has, and the git form says nothing.
+
+To build it from a checkout without a package index, see *Install from a
+checkout, offline* below.
+
+## Quick start
+
+Describe one agent execution as a record, evaluate it with a built-in
+evaluator, and write it as an OCEL 2.0 event log for process-mining tools:
+
+```python
+from pathlib import Path
+
+from agentic_records.builtin.evaluators import HeadlessTrajectory
+from agentic_records.builtin.ocel import Ocel2JsonSink
+from agentic_records.builtin.projector import DefaultProjector
+from agentic_records.model import (
+    ActorType, AgentRecord, Capabilities, Driver, Kind, Step, StepType, TimeBasis,
+)
+from agentic_records.protocols import run_evaluator
+
+# What your harness's logs can show: True, False, or None for "not known".
+caps = Capabilities(
+    human_turns=False, prompt=True, tool_input=True, tool_output=True,
+    tool_exit_status=True, tool_duration=None, thinking=None, tokens=None,
+    cost=None, timestamps=True, turn_identity=None, delegation=None,
+)
+seen = TimeBasis.OBSERVED  # the log stamped these times; never invent one
+record = AgentRecord(
+    source_id="my-ci", native_id="job-42/producer",
+    kind=Kind.HEADLESS, kind_basis="started by the CI job runner",
+    driver=Driver.AUTOMATION, capabilities=caps,
+    steps=(
+        Step(0, StepType.PROMPT, ActorType.SCRIPT, ts="2026-12-11T10:00:00Z",
+             ts_basis=seen, text="Make the failing test pass"),
+        Step(1, StepType.TOOL_CALL, ActorType.AGENT, ts="2026-12-11T10:00:05Z",
+             ts_basis=seen, tool_name_raw="shell", call_id="c1",
+             input={"command": "pytest"}),
+        Step(2, StepType.TOOL_RESULT, ActorType.SCRIPT, ts="2026-12-11T10:01:40Z",
+             ts_basis=seen, call_id="c1", exit_status=1, is_error=True),
+    ),
+)
+
+evaluation = run_evaluator(HeadlessTrajectory(), record, {"clock": "2026-12-11T12:00:00Z"})
+print(evaluation.status, {m.name: m.value for m in evaluation.metrics})
+
+sink = Ocel2JsonSink(Path("events.ocel.json"))
+print(sink.write(DefaultProjector().project([record]), provenance={})["events_written"])
+```
+
+It prints `completed {'repeated_commands': 0, 'edit_churn': 0, 'failures_observed': 1}`
+and `3`: the failed `pytest` is counted, and the three steps are the three
+events in `events.ocel.json`. `Capabilities` says what the log can show; an
+evaluator that needs something a record cannot show returns `not_measurable`,
+never a number (rule 2 below).
 
 ## Contract version
 
-`CONTRACT_VERSION` is **0.1.0** (`agentic_records.CONTRACT_VERSION`). It
+`CONTRACT_VERSION` is **0.1.1** (`agentic_records.CONTRACT_VERSION`). It
 follows semantic versioning. The package's own version is the same, each
 packaged JSON Schema carries it as `x-contract-version`, and so does the
 `version` key of `vocab/activities.json`; `vocab/tool-names.json` has no version
@@ -57,40 +136,43 @@ contract evaluators only until those KPIs are moved onto the contract.
 | `agentic_records/vocab/` | `tool-names.json` and `activities.json`, data files (only `activities.json` carries a `version`). |
 | `agentic_records/schemas/` | JSON Schemas (`*.v1.json`) of the record types. |
 | `agentic_records/builtin/` | The default evaluators, the `default` projector and the OCEL 2.0 JSON sink. |
-| `examples/` | A worked source for a harness outside this repository; not in the wheel. |
+| [`examples/`](https://github.com/gosha70/code-copilot-team/tree/agentic-records-v0.1.1/packages/agentic-records/examples) | A worked source for a harness outside this repository; not in the wheel. |
 | `tests/` | The package's own tests (`tests/test_ar_*.py`). |
 
-## Install, offline
+## Install from a checkout, offline
 
 Build a wheel with an interpreter that has `setuptools` and `wheel` (they are
 build tools, not dependencies of the package), then install the wheel without
-an index. Run from the repository root; the build happens in a copy so the
-checkout receives no build output:
+an index. Run from the root of a checkout of
+[the repository](https://github.com/gosha70/code-copilot-team) at the release
+you want, for this one `git checkout agentic-records-v0.1.1`; the build happens
+in a copy so the checkout receives no build output:
 
 ```bash
 WORK="$(mktemp -d)"
 cp -R packages/agentic-records "$WORK/src"
 python3.11 -m pip wheel --no-index --no-deps --no-build-isolation -w "$WORK/wheels" "$WORK/src"
 python3.11 -m venv "$WORK/venv"
-"$WORK/venv/bin/python" -m pip install --no-index --no-deps "$WORK"/wheels/agentic_records-0.1.0-py3-none-any.whl
+"$WORK/venv/bin/python" -m pip install --no-index --no-deps "$WORK"/wheels/agentic_records-*-py3-none-any.whl
 "$WORK/venv/bin/python" -c "import agentic_records; print(agentic_records.CONTRACT_VERSION)"
 ```
 
-The last line prints `0.1.0`. This is what the package's install test does
+The last line prints the checkout's version, `0.1.1` at that tag. This is what the package's install test does
 (`tests/test_ar_install.py`). Inside this repository nothing needs installing:
 Session Analytics puts `packages/agentic-records` on its import path when the
 package is not installed.
 
 ## Writing a source for your harness
 
-`examples/acme_ci_records.py` is a complete source for an invented CI harness:
-it turns one JSON file per job into a `Run` (the job, its ticket and its check
-results) and one `AgentRecord` per agent. It depends on `agentic-records` and
-the standard library only. `tests/test_ar_example.py` runs it through the
-conformance kit, the built-in evaluators and the event log, and is the shape to
-copy for your own source's test.
+[`examples/acme_ci_records.py`](https://github.com/gosha70/code-copilot-team/blob/agentic-records-v0.1.1/packages/agentic-records/examples/acme_ci_records.py)
+is a complete source for an invented CI harness: it turns one JSON file per job
+into a `Run` (the job, its ticket and its check results) and one `AgentRecord`
+per agent. It depends on `agentic-records` and the standard library only.
+[`tests/test_ar_example.py`](https://github.com/gosha70/code-copilot-team/blob/agentic-records-v0.1.1/packages/agentic-records/tests/test_ar_example.py)
+runs it through the conformance kit, the built-in evaluators and the event log,
+and is the shape to copy for your own source's test.
 
-1. Install `agentic-records` from the wheel, as above.
+1. Install `agentic-records` (`pip install agentic-records`, or the offline wheel above).
 2. Write the class: `discover(root)` finds your files, `load(ref)` turns one
    into records. Declare in `Capabilities` only what your files show, and give a
    step a time only when they hold one.

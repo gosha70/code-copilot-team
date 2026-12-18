@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:agentic-records:schemas:observation.v1.json",
   "title": "Observation",
-  "description": "agentic-records Observation record, contract 0.1.0.",
-  "x-contract-version": "0.1.0",
+  "description": "agentic-records Observation record, contract 0.1.1.",
+  "x-contract-version": "0.1.1",
   "type": "object",
   "additionalProperties": true,
   "properties": {

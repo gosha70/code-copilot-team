@@ -284,7 +284,7 @@ class TestKiroCapabilities(unittest.TestCase):
     def test_the_record_declares_what_the_source_declares(self) -> None:
         record = _load(FIXTURE_ROOT)[0]
         self.assertEqual(record.capabilities, kiro.KiroStreamJsonSource.capabilities)
-        self.assertEqual(kiro.KiroStreamJsonSource.contract_version, "0.1.0")
+        self.assertEqual(kiro.KiroStreamJsonSource.contract_version, "0.1.1")
         self.assertEqual(kiro.KiroStreamJsonSource.source_id, C.SOURCE_KIRO_STREAM_JSON)
 
 

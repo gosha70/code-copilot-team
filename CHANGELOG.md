@@ -25,6 +25,25 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   and a `pypi` environment on GitHub that only the owner can approve and
   only `master` or an `agentic-records-v*` tag can use.
 
+### Fixed
+
+- **`agentic-records` 0.1.1 documents itself on PyPI.** 0.1.0's wheel was
+  built before `pyproject.toml` named the README, so its PyPI page shows the
+  one-line summary only, and a released version's page cannot be changed.
+  0.1.1 carries the README as its description. The README now opens with
+  `pip install agentic-records` and a quick start, and links the worked
+  example, the design issue and this changelog for readers outside the
+  repository; `pyproject.toml` adds a Changelog link. **No record, rule or
+  schema changed.** Only the version did: `CONTRACT_VERSION`, each schema's
+  `x-contract-version`, `vocab/activities.json` and each built-in evaluator's
+  `version` (so a built-in evaluation's `evaluator_version`) say 0.1.1. A
+  test that pins `CONTRACT_VERSION == "0.1.0"` fails on 0.1.1 by design, and
+  a source declaring 0.1.0 still conforms (the kit compares major and
+  minor). Two tests keep
+  it from happening again: the install test fails when a built wheel lacks
+  the README as its Markdown description, and a new test runs the quick
+  start as written and checks it prints what the README says.
+
 ## [2.2.0]
 
 Every harness can run a session on the LLM you pick. `--llm` now works with

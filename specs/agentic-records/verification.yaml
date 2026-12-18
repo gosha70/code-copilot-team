@@ -24,8 +24,8 @@ FR-1:
     - kind: deterministic
       test: "python3.11 specs/agentic-records/verify/fr_check.py FR-1"
 FR-2:
-  statement: "`CONTRACT_VERSION = \"0.1.0\"` is defined once, in `agentic_records/model.py`, and re-exported by `agentic_records/__init__.py`; every schema file in `agentic_records/schemas/` is named `<record>.v1.json` and carries `\"x-contract-version\": \"0.1.0\"`; and a test fails when the pyproject version, `CONTRACT_VERSION` and any schema's `x-contract-version` differ."
-  statement_sha: "sha256:4253c0c2cdcf432f0e2c26f220897dfd7fe78a4346f0ebd2ffbc397794df9648"
+  statement: "`CONTRACT_VERSION` (0.1.0 at the first release) is defined once, in `agentic_records/model.py`, and re-exported by `agentic_records/__init__.py`; every schema file in `agentic_records/schemas/` is named `<record>.v1.json` and carries an `\"x-contract-version\"` equal to it; and a test fails when the pyproject version, `CONTRACT_VERSION` and any schema's `x-contract-version` differ."
+  statement_sha: "sha256:1b46f53d533d1a4e126299e04476f0f25eb872f8726dadd6b81b59d39d86d0d8"
   verifiers:
     - kind: deterministic
       test: "python3.11 specs/agentic-records/verify/fr_check.py FR-2"

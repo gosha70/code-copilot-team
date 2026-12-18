@@ -86,7 +86,7 @@ class TestContractVersion(unittest.TestCase):
         self.assertEqual(project["version"], m.CONTRACT_VERSION)
 
     def test_reexported(self) -> None:
-        self.assertEqual(agentic_records.CONTRACT_VERSION, "0.1.0")
+        self.assertEqual(agentic_records.CONTRACT_VERSION, "0.1.1")
         self.assertIs(agentic_records.CONTRACT_VERSION, m.CONTRACT_VERSION)
 
     def test_every_schema_carries_the_version(self) -> None:

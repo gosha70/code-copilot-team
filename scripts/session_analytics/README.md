@@ -91,7 +91,7 @@ the store cannot be opened; its JSON then carries the reason, as
 
 Session Analytics reads and writes the record contract of
 [`packages/agentic-records`](../../packages/agentic-records/README.md)
-(contract version 0.1.0, eight rules). **What moved:** an adapter now yields
+(eight rules; its version is `agentic_records.CONTRACT_VERSION`). **What moved:** an adapter now yields
 an `AgentRecord` (one agent execution as ordered steps) instead of a
 `RawSession`; the auto-build ledgers and the benchmark attempts are read as
 `Run` records; the human verdict on a run, feedback, and the judge's results
