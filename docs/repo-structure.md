@@ -100,7 +100,7 @@ code-copilot-team/
 │   ├── test-wiki-launcher.sh          24 provenance-bound wiki launcher + alias tests (#384)
 │   ├── test-wiki-schema.sh            20 schema reconciliation + fingerprint tests (needs the managed .venv; #384)
 │   ├── test-wiki-ingest.sh            42 five-verb wiki contract tests (needs the managed .venv; #384)
-│   └── test-claude-code-launcher.sh   53 branded-launcher + cct shim + gateway notice + `cct harness start|exec` tests (#195, #410, #399, #400)
+│   └── test-claude-code-launcher.sh   65 branded-launcher + cct shim + gateway notice + `cct harness start|exec` + any-terminal session backend tests (#195, #410, #399, #400)
 ├── claude_code/                         Backward-compat wrapper → adapters/claude-code/
 ├── studio/                              Harness Studio (Next.js UI over the local API)
 ├── .github/workflows/sync-check.yml     CI: adapter drift + full gate verification

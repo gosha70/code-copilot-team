@@ -1336,50 +1336,83 @@ fi
 
 LAUNCHER_CONFIG="$CLAUDE_DIR/launcher.json"
 
-echo ""
-if [[ ! -t 0 || -n "${CI:-}" ]]; then
-    # Non-interactive: use OS-appropriate default
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        CHOSEN_BACKEND="cmux"
+# The sessionBackend already saved in launcher.json when the launcher
+# accepts it (cmux, tmux or direct); nothing otherwise.
+saved_session_backend() {
+    local val=""
+    [[ -f "$LAUNCHER_CONFIG" ]] || return 0
+    if command -v jq &>/dev/null; then
+        val=$(jq -r '.sessionBackend // empty' "$LAUNCHER_CONFIG" 2>/dev/null) || val=""
     else
-        CHOSEN_BACKEND="tmux"
+        val=$(grep -o '"sessionBackend"[[:space:]]*:[[:space:]]*"[^"]*"' "$LAUNCHER_CONFIG" 2>/dev/null \
+            | head -1 | sed 's/.*"sessionBackend"[[:space:]]*:[[:space:]]*"//; s/"//') || val=""
     fi
-    echo "[auto] Session backend set to '$CHOSEN_BACKEND' (non-interactive)"
-else
-    echo "Choose your preferred session backend for claude-code:"
-    echo ""
-    if [[ "$(uname -s)" == "Darwin" ]]; then
-        echo "  1) cmux     — macOS native multiplexer (recommended)"
-        echo "  2) tmux     — Mature, widest ecosystem support"
-        echo ""
-        echo -n "Select [1-2] (default: 1): "
-        read -r BACKEND_CHOICE
-        case "${BACKEND_CHOICE:-1}" in
-            1) CHOSEN_BACKEND="cmux" ;;
-            2) CHOSEN_BACKEND="tmux" ;;
-            *) CHOSEN_BACKEND="cmux" ;;
-        esac
-    else
-        echo "  1) tmux     — Mature, widest ecosystem support (recommended)"
-        echo ""
-        echo -n "Select [1] (default: 1): "
-        read -r BACKEND_CHOICE
-        CHOSEN_BACKEND="tmux"
-    fi
-fi
+    case "$val" in
+        cmux|tmux|direct) printf '%s\n' "$val" ;;
+    esac
+}
 
-# Save preference
-if command -v jq &>/dev/null; then
-    if [[ -f "$LAUNCHER_CONFIG" ]]; then
-        CONTENT=$(jq --arg b "$CHOSEN_BACKEND" '.sessionBackend = $b' "$LAUNCHER_CONFIG")
+# Sets CHOSEN_BACKEND and saves it. A choice already saved is kept on a
+# non-interactive run and is the default on an interactive one, so running
+# setup again never resets it.
+choose_session_backend() {
+    local saved default choice content
+    saved=$(saved_session_backend)
+    if [[ "$(uname -s)" == "Darwin" ]]; then default="${saved:-cmux}"; else default="${saved:-tmux}"; fi
+
+    echo ""
+    if [[ ! -t 0 || -n "${CI:-}" ]]; then
+        CHOSEN_BACKEND="$default"
+        if [[ -n "$saved" ]]; then
+            echo "[auto] Session backend kept as '$CHOSEN_BACKEND' (non-interactive)"
+        else
+            echo "[auto] Session backend set to '$CHOSEN_BACKEND' (non-interactive)"
+        fi
     else
-        CONTENT=$(jq -n --arg b "$CHOSEN_BACKEND" '{sessionBackend: $b}')
+        echo "Choose your preferred session backend for claude-code:"
+        echo ""
+        if [[ "$(uname -s)" == "Darwin" ]]; then
+            echo "  1) cmux     — macOS native multiplexer (recommended)"
+            echo "  2) tmux     — Mature, widest ecosystem support"
+            echo "  3) direct   — The terminal you start it from (iTerm2, Terminal, ...), no multiplexer"
+            echo ""
+            echo -n "Select [1-3] (default: $default): "
+            read -r choice
+            case "$choice" in
+                1) CHOSEN_BACKEND="cmux" ;;
+                2) CHOSEN_BACKEND="tmux" ;;
+                3) CHOSEN_BACKEND="direct" ;;
+                *) CHOSEN_BACKEND="$default" ;;
+            esac
+        else
+            echo "  1) tmux     — Mature, widest ecosystem support (recommended)"
+            echo "  2) direct   — The terminal you start it from, no multiplexer"
+            echo ""
+            echo -n "Select [1-2] (default: $default): "
+            read -r choice
+            case "$choice" in
+                1) CHOSEN_BACKEND="tmux" ;;
+                2) CHOSEN_BACKEND="direct" ;;
+                *) CHOSEN_BACKEND="$default" ;;
+            esac
+        fi
     fi
-    echo "$CONTENT" > "$LAUNCHER_CONFIG"
-else
-    echo "{\"sessionBackend\": \"$CHOSEN_BACKEND\"}" > "$LAUNCHER_CONFIG"
-fi
-echo "[done] Set session backend to '$CHOSEN_BACKEND' in $LAUNCHER_CONFIG"
+
+    # Save preference
+    if command -v jq &>/dev/null; then
+        if [[ -f "$LAUNCHER_CONFIG" ]]; then
+            content=$(jq --arg b "$CHOSEN_BACKEND" '.sessionBackend = $b' "$LAUNCHER_CONFIG")
+        else
+            content=$(jq -n --arg b "$CHOSEN_BACKEND" '{sessionBackend: $b}')
+        fi
+        echo "$content" > "$LAUNCHER_CONFIG"
+    else
+        echo "{\"sessionBackend\": \"$CHOSEN_BACKEND\"}" > "$LAUNCHER_CONFIG"
+    fi
+    echo "[done] Set session backend to '$CHOSEN_BACKEND' in $LAUNCHER_CONFIG"
+}
+
+choose_session_backend
 
 # Offer to install the chosen backend if missing
 install_backend() {

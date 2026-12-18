@@ -468,7 +468,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
           body: function () {
             return kv([
                 ["cct", "The front door: start, init, templates, sync, build, permissions, playwright, features, list, routing, doctor, config, home, llm, harness."],
-                ["claude-code", "The launcher " + c("cct start") + " runs. It opens Claude Code in a per-project cmux or tmux session, logs the transcript, and takes " + c("--llm") + " and " + c("--peer-review") + "."],
+                ["claude-code", "The launcher " + c("cct start") + " runs. It runs Claude Code in the terminal you are in (a per-project tmux session when tmux is its saved backend), logs the transcript, and takes " + c("--llm") + " and " + c("--peer-review") + "."],
                 ["pi-code", "The enforced Pi harness, installed by " + c("./scripts/setup.sh --pi") + ". Takes " + c("--llm") + "."],
                 ["codex-code", "Runs " + c("codex") + " with your arguments, and with " + c("--llm") + " on a catalog target. Installed by " + c("./scripts/setup.sh --codex") + "."],
                 ["kiro-code", "Runs " + c("kiro-cli") + " with your arguments, and with " + c("--llm") + " on one of Kiro's own models. Installed by " + c("./scripts/setup.sh --kiro") + "."],
@@ -567,7 +567,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
           body: function () {
             return p(c("cct start") + " runs the installed " + c("claude-code") + " launcher and passes every argument through. It opens Claude Code in the project inside a per-project cmux or tmux session, with your git branch in the status line, and logs the transcript.") +
               sec("Variations", cmd("cct start                                   # this directory\ncct start ~/projects/my-app                 # that project\ncct start --llm deepseek ~/projects/my-app  # this session on another LLM\ncct start --peer-review <name> ~/projects/my-app")) +
-              sec("Any harness, the same way", cmd("cct harness start codex --llm gpt-coder          # codex-code, in this terminal\ncct harness start claude-code --llm deepseek .   # as cct start\ncct harness exec claude-code --llm deepseek .    # claude in this shell, never in a pane") + p(c("start") + " lets the launcher choose where the session runs: Claude Code's opens a cmux or tmux pane, and " + c("codex-code") + ", " + c("pi-code") + " and " + c("kiro-code") + " run in the terminal you are in. Both run the installed launchers.")) +
+              sec("Any harness, the same way", cmd("cct harness start codex --llm gpt-coder          # codex-code, in this terminal\ncct harness start claude-code --llm deepseek .   # as cct start\ncct harness exec claude-code --llm deepseek .    # claude in this shell, never in a pane") + p(c("start") + " lets the launcher choose where the session runs: Claude Code's runs in the terminal you are in, or in a tmux session when tmux is its saved backend (" + c("--shell cmux") + " opens a new cmux workspace), and " + c("codex-code") + ", " + c("pi-code") + " and " + c("kiro-code") + " run in the terminal you are in. Both run the installed launchers.")) +
               more([doc("docs/llm-catalog.md", "The LLM catalog and --llm"), doc("docs/peer-review.md", "Peer review")]);
           } },
         { id: "reads", t: "What the model reads", s: "4 rules always, skills on demand, a phase agent for each step",

@@ -179,8 +179,9 @@ harness_launcher_name() {  # <harness>
 # #567): one entry for every harness, through its INSTALLED launcher, which
 # reads the catalog, validates the target and runs the harness; cct reads
 # nothing. start lets the launcher choose the session vehicle: claude-code's
-# opens a cmux or tmux pane, and codex-code, pi-code and kiro-code run in
-# this terminal. exec is the child step, never a multiplexer: claude-code is
+# runs in this terminal (inside cmux or tmux, in it; a saved tmux opens a
+# tmux session; --shell cmux a new cmux workspace), and codex-code, pi-code
+# and kiro-code run in this terminal. exec is the child step, never a multiplexer: claude-code is
 # given --shell direct (the owner's ruling of 2026-12-03), except on a
 # headless -p run, which opens no pane.
 harness_entry() {

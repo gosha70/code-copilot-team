@@ -27,6 +27,20 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **`cct start` runs Claude in whatever terminal you start it from.** cmux is
+  a terminal of its own, so the launcher no longer sends a session out of
+  iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or
+  macOS default) session backend: from any interactive terminal that is not
+  cmux, Claude starts in that terminal, and `--shell cmux` still opens a new
+  cmux workspace. Inside cmux or tmux nothing changes, and a saved `tmux`
+  still opens a tmux session. `direct` can now be saved as the backend in
+  `~/.claude/launcher.json`, and setup offers it. When the saved backend is
+  not installed, a terminal runs the session instead of the launcher
+  stopping. A launch with no terminal attached (a script, a pipe) works as
+  before. A full setup run without a terminal keeps the backend already
+  saved instead of resetting it to the platform default. Your installed
+  launcher picks this up after `./scripts/setup.sh --sync`.
+
 - **`agentic-records` 0.1.1 documents itself on PyPI.** 0.1.0's wheel was
   built before `pyproject.toml` named the README, so its PyPI page shows the
   one-line summary only, and a released version's page cannot be changed.

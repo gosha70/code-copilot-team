@@ -11,7 +11,7 @@ Daily reference for managing Claude Code sessions effectively.
 | Resume named session | `claude --resume "name"` or `claude -r "name"` | Pick up by name or ID |
 | Interactive resume | `/resume` (inside Claude) | Shows session picker |
 | Fork (try alternative) | `claude -c --fork-session` | Branches off, original preserved |
-| Use the launcher | `cct start ~/projects/my-app` | Uses `cmux` on macOS, `tmux` elsewhere |
+| Use the launcher | `cct start ~/projects/my-app` | Runs in the terminal you are in; a saved `tmux` backend opens a tmux session |
 | Sync project to latest template | `cct sync [path] [--dry-run]` | Updates commands and `.claude/` files from template |
 
 You do **not** need to run `/init` every time. `/init` is a one-time command to scaffold a project-level CLAUDE.md for a new repo. Global rules already cover everything generic.

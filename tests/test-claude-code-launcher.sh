@@ -274,6 +274,85 @@ entry start vim
 assert_eq "cct harness start with an unknown harness: refused" "2|1" "$RC|$(grep -c "unknown harness 'vim'" <<< "$OUTPUT")"
 rm -rf "$ENTRY_BIN"
 
+# ── Any terminal: where an auto session runs ──
+# cmux is a terminal of its own, so from any other interactive terminal an
+# auto session runs in that terminal; `direct` can be saved as the backend;
+# and when the backend cannot be had, a terminal runs the session itself.
+# start_session decides with the launcher's own functions, loaded from the
+# script with the multiplexers and the final exec stubbed: nothing here
+# opens cmux or tmux or replaces the test's shell.
+LAUNCH_FUNCS=$(sed -n '1,/^# ── Main/p' "$LAUNCHER")
+TERM_HOME=$(mktemp -d)
+# where <saved|""> <tty 0|1> <--shell value> <tmux 0|1> <cmux 0|1> [inside cmux 0|1]
+# -> what start_session ran, then its [info] line
+where() {
+    FUNCS="$LAUNCH_FUNCS" T_HOME="$TERM_HOME" T_SAVED="$1" T_TTY="$2" T_SHELL="$3" \
+    T_TMUX="$4" T_CMUX="$5" T_IN_CMUX="${6:-0}" bash -c '
+        eval "$FUNCS"
+        set +e
+        LAUNCHER_CONFIG="$T_HOME/launcher.json"; LOGS_DIR="$T_HOME/logs"; mkdir -p "$LOGS_DIR"
+        rm -f "$LAUNCHER_CONFIG"
+        if [[ -n "$T_SAVED" ]]; then printf "{\"sessionBackend\": \"%s\"}\n" "$T_SAVED" > "$LAUNCHER_CONFIG"; fi
+        SESSION_BACKEND="$T_SHELL"
+        unset TMUX ZELLIJ_SESSION_NAME
+        if [[ "$T_IN_CMUX" == 1 ]]; then export CMUX_WORKSPACE_ID=1; else unset CMUX_WORKSPACE_ID; fi
+        is_interactive_terminal() { [[ "$T_TTY" == 1 ]]; }
+        command_exists() { if [[ "$1" == tmux ]]; then [[ "$T_TMUX" == 1 ]]; else command -v "$1" >/dev/null 2>&1; fi; }
+        ensure_cmux_available() { [[ "$T_CMUX" == 1 ]]; }
+        ensure_tmux_available() { [[ "$T_TMUX" == 1 ]]; }
+        exec_claude_in_current_shell() { echo "RAN-HERE"; }
+        start_cmux_session() { echo "RAN-CMUX"; }
+        start_tmux_session() { echo "RAN-TMUX"; }
+        start_session "$T_HOME"
+    ' 2>&1 | grep -E "^RAN-|^\[info\]|^Error" | tr '\n' '|'
+}
+assert_eq "any terminal: cmux saved, in another terminal (iTerm2): Claude runs here, saying how to get a cmux workspace" \
+    "[info] This terminal is not cmux: launching Claude here (--shell cmux opens a new cmux workspace instead).|RAN-HERE|" \
+    "$(where cmux 1 auto 1 1)"
+assert_eq "any terminal: cmux saved, no terminal attached: a cmux workspace, as before" "RAN-CMUX|" "$(where cmux 0 auto 1 1)"
+assert_eq "any terminal: --shell cmux from another terminal: a cmux workspace, as asked" "RAN-CMUX|" "$(where cmux 1 cmux 1 1)"
+assert_eq "any terminal: inside cmux: the cmux session, as before" "RAN-CMUX|" "$(where cmux 1 auto 1 1 1)"
+assert_eq "any terminal: direct saved: runs here and says why, with no terminal check" \
+    "[info] Session backend 'direct' ($TERM_HOME/launcher.json): launching Claude in this terminal.|RAN-HERE|" \
+    "$(where direct 0 auto 1 1)"
+assert_eq "any terminal: tmux saved and installed: a tmux session, as before" "RAN-TMUX|" "$(where tmux 1 auto 1 1)"
+assert_eq "any terminal: tmux saved but missing, in a terminal: runs here instead of failing" \
+    "[info] tmux is unavailable: launching Claude in this terminal.|RAN-HERE|" "$(where tmux 1 auto 0 0)"
+assert_eq "any terminal: tmux saved but missing and no terminal: the same error as before" \
+    "Error: No session backend available. Install cmux or tmux.|" "$(where tmux 0 auto 0 0)"
+rm -rf "$TERM_HOME"
+
+# The whole launcher, with `direct` saved: claude runs in the project, in
+# this process, and no multiplexer is touched.
+mkdir -p "$FAKE_HOME/.claude"
+printf '{"sessionBackend": "direct"}\n' > "$FAKE_HOME/.claude/launcher.json"
+new_logs
+CMUX_WORKSPACE_ID= ZELLIJ_SESSION_NAME= run_launcher --peer-review-off "$PEER_PROJ"
+assert_eq "any terminal: the launcher reads a saved direct and runs claude here, in the project, touching no multiplexer" \
+    "0|$PEER_PROJ||1" \
+    "$RC|$(grep -m1 '^PWD:' "$CLAUDE_LOG" | sed 's/^PWD://')|$(cat "$MUX_LOG")|$(grep -c "Session backend 'direct'" <<< "$OUTPUT")"
+rm -f "$FAKE_HOME/.claude/launcher.json"
+
+# setup.sh keeps a saved backend when it runs without a terminal (a later
+# full setup no longer resets direct to cmux), and sets the platform default
+# when none, or none it knows, is saved.
+SETUP_HOME=$(mktemp -d)
+setup_backend() {  # <saved|""> -> CHOSEN_BACKEND|launcher.json's sessionBackend
+    LAUNCHER_CONFIG="$SETUP_HOME/launcher.json" SAVED="$1" SCRIPT_DIR="$REPO_DIR/adapters/claude-code" bash -c '
+        eval "$(sed -n "/^saved_session_backend()/,/^}/p;/^choose_session_backend()/,/^}/p" "$SCRIPT_DIR/setup.sh")"
+        rm -f "$LAUNCHER_CONFIG"
+        if [[ -n "$SAVED" ]]; then printf "{\"sessionBackend\": \"%s\"}\n" "$SAVED" > "$LAUNCHER_CONFIG"; fi
+        choose_session_backend >/dev/null </dev/null
+        printf "%s|%s\n" "$CHOSEN_BACKEND" "$(saved_session_backend)"'
+}
+PLATFORM_DEFAULT=$([[ "$(uname -s)" == "Darwin" ]] && echo cmux || echo tmux)
+assert_eq "setup without a terminal keeps a saved direct" "direct|direct" "$(setup_backend direct)"
+assert_eq "setup without a terminal sets the platform default when nothing is saved" \
+    "$PLATFORM_DEFAULT|$PLATFORM_DEFAULT" "$(setup_backend "")"
+assert_eq "setup without a terminal replaces a backend it does not know with the platform default" \
+    "$PLATFORM_DEFAULT|$PLATFORM_DEFAULT" "$(setup_backend screen)"
+rm -rf "$SETUP_HOME"
+
 rm -rf "$FAKE_REPO" "$PROJ" "$DRIVER_LOG" "$SHIM_HOME" "$FAKE_CCT" "$PEER_PROJ"
 
 echo ""
