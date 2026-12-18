@@ -572,7 +572,7 @@ show_help() {
 claude-code - Smart Claude Code session launcher
 
 USAGE:
-    claude-code [path]                              Start Claude session (cmux on macOS, tmux elsewhere)
+    claude-code [path]                              Start Claude session (this terminal, cmux or tmux; see --shell)
     claude-code --continue [path]                   Continue last session
     claude-code --resume [path]                     Resume a named session (interactive picker)
     claude-code --resume <session-id> [path]        Resume that session (one started with --llm,

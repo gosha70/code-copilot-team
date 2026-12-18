@@ -32,8 +32,8 @@ USAGE
 
 COMMANDS
   start           Start a harness session in a project. Runs the installed
-                  claude-code launcher (per-project cmux/tmux session, transcript
-                  log, peer-review flags), so every launcher argument passes through.
+                  claude-code launcher (in this terminal, or in cmux or tmux; flags
+                  such as --peer-review), so every launcher argument passes through.
                     cct start                        this directory
                     cct start ~/projects/my-app      that project
                     cct start --peer-review <name> ~/projects/my-app
