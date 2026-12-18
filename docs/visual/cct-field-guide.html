@@ -685,7 +685,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
           } },
         { id: "records", t: "Records and evaluations", s: "The agentic-records contract: evaluate and an OCEL event log",
           body: function () {
-            return p("Session Analytics stores what every source yields as records of " + c("agentic-records") + ", a contract versioned on its own (0.1.0) in " + c("packages/agentic-records") + ": agent records and their steps, runs, expectations, observations, feedback and evaluations. Another harness can ship a source for it without importing Session Analytics.") +
+            return p("Session Analytics stores what every source yields as records of " + c("agentic-records") + ", a contract versioned on its own (0.1.0 in CCT 2.2.0; 0.1.1, the same code, on PyPI) in " + c("packages/agentic-records") + ": agent records and their steps, runs, expectations, observations, feedback and evaluations. Another harness can ship a source for it without importing Session Analytics.") +
               cmd("./scripts/session-analytics evaluate --out evaluations.jsonl   # the built-in evaluators, stored\n./scripts/session-analytics eventlog --out events.json         # an OCEL 2.0 JSON event log") +
               ul([
                 c("evaluate") + " runs " + c("headless.trajectory") + ", " + c("headless.efficiency") + " and " + c("run.expectations") + ". An evaluator whose source cannot show what it needs reports " + c("not_measurable") + ", never a number: under the default " + c("code") + " redaction that is " + c("headless.trajectory") + ".",

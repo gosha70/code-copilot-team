@@ -354,9 +354,9 @@ td.new code { color: var(--ink); }
       <span class="pill"><span class="dot done"></span><span>Tag <span class="mono">v2.2.0 → f55398e</span></span></span>
       <span class="pill"><span class="dot done"></span><span>Readiness <b>READY</b> · 156 passed · 0 failed</span></span>
       <span class="pill"><span class="dot done"></span><span>Release workflow <b>passed</b></span></span>
-      <span class="pill"><span class="dot done"></span><span><span class="mono">agentic-records</span> <b>0.1.0</b> · its own tag</span></span>
+      <span class="pill"><span class="dot done"></span><span><span class="mono">agentic-records</span> <b>0.1.1</b> · its own tag · on PyPI</span></span>
     </div>
-    <p class="foot">Final state, 17 Dec 2026: v2.2.0 was published from f55398e, the commit the readiness check and the review approved, and agentic-records 0.1.0 from 7ff8417. It does not update by itself.</p>
+    <p class="foot">Final state, 17 Dec 2026: v2.2.0 was published from f55398e, the commit the readiness check and the review approved, and agentic-records 0.1.0 from 7ff8417. Updated 18 Dec 2026: agentic-records 0.1.1 from 43b682c. It does not update by itself.</p>
   </div>
 </header>
 
@@ -469,12 +469,15 @@ td.new code { color: var(--ink); }
         return '<p><a href="' + REPO + '/releases/tag/v2.2.0" target="_blank" rel="noopener">v2.2.0</a> is published and marked Latest. Its notes are the [2.2.0] section, and it carries two assets, <code>SHA256SUMS</code> (11,191 bytes) and <code>sbom.cdx.json</code> (2,020 bytes), the same two that v2.1.0 has.</p>' +
           '<p>The Quick Start\'s clone command now works, and lands on <code>f55398e</code>:</p>' + cmd("git clone --branch v2.2.0 https://github.com/gosha70/code-copilot-team.git");
       } },
-    { row: "later", state: "done", id: "ar-tag", title: "agentic-records 0.1.0", sub: "its own tag and release · on PyPI", detail: function () {
-        return '<p>The record contract in <code>packages/agentic-records</code> is versioned apart from CCT. <code>agentic-records-v0.1.0</code> is an annotated tag on <code>7ff8417</code>, published as a pre-release, so v2.2.0 stays Latest. <code>release.yml</code> runs only for <code>v*.*.*</code> tags, so this tag started nothing, and v2.2.0 does not carry the wheel. Session Analytics needs no install: it puts <code>packages/agentic-records</code> on its import path when the package is not installed.</p>' +
-          sec("The wheel", '<p><code>agentic_records-0.1.0-py3-none-any.whl</code>, 51,608 bytes, built from <code>7ff8417</code> after its 217 tests passed.</p><p>SHA-256 <code>456f23118e796c8b3b96b9916a9ea8afdd01447805c7a6730ad7aee29f444df5</code></p>') +
-          sec("On PyPI", '<p>The same wheel, unchanged, is on <a href="https://pypi.org/project/agentic-records/" target="_blank" rel="noopener">PyPI</a>: <code>publish-agentic-records.yml</code> (' + pr(598) + ') uploaded it by trusted publishing at 21:06 UTC on 17 Dec, and PyPI reports the same SHA-256. Its PyPI page has the summary only, since the 0.1.0 wheel was built before the package carried its README as the description.</p>') +
-          sec("Install it", cmd('python -m pip install agentic-records==0.1.0             # from PyPI\n\nshasum -a 256 agentic_records-0.1.0-py3-none-any.whl   # or the release asset: must match the SHA-256 above\npython -m pip install --no-deps agentic_records-0.1.0-py3-none-any.whl')) +
-          '<p><a href="' + REPO + '/releases/tag/agentic-records-v0.1.0" target="_blank" rel="noopener">The agentic-records 0.1.0 release</a> · ' + doc("packages/agentic-records/README.md", "packages/agentic-records/README.md") + '</p>';
+    { row: "later", state: "done", id: "ar-tag", title: "agentic-records 0.1.1", sub: "its own tags and releases · on PyPI", detail: function () {
+        return '<p>The record contract in <code>packages/agentic-records</code> is versioned apart from CCT, with two releases so far, each an annotated tag and a GitHub pre-release, so v2.2.0 stays Latest:</p>' +
+          ul(['<b>0.1.0</b>, on <code>7ff8417</code>, 17 Dec: the contract as v2.2.0 carries it in <code>packages/agentic-records</code>.',
+              '<b>0.1.1</b>, on <code>43b682c</code>, 18 Dec: the same code, with the version moved and what PyPI shows added, the README as the description and the project links (' + pr(599) + '). A version on PyPI can never be changed, so 0.1.0\'s page could not get them.']) +
+          '<p><code>release.yml</code> runs only for <code>v*.*.*</code> tags, so these tags started nothing there, and v2.2.0 carries no wheel. Session Analytics needs no install: it puts <code>packages/agentic-records</code> on its import path when the package is not installed.</p>' +
+          sec("The wheels", ul(['<code>agentic_records-0.1.1-py3-none-any.whl</code>, 57,196 bytes, SHA-256 <code>191ef281db796c00210b1ebbf38fc2b6a7c1ed165880382d94e060bb685a2744</code>', '<code>agentic_records-0.1.0-py3-none-any.whl</code>, 51,608 bytes, SHA-256 <code>456f23118e796c8b3b96b9916a9ea8afdd01447805c7a6730ad7aee29f444df5</code>'])) +
+          sec("On PyPI", '<p>Both are on <a href="https://pypi.org/project/agentic-records/" target="_blank" rel="noopener">PyPI</a>, each its GitHub release\'s wheel unchanged with the same SHA-256, uploaded by <code>publish-agentic-records.yml</code> (' + pr(598) + ') by trusted publishing: 0.1.0 by hand at 21:06 UTC on 17 Dec, 0.1.1 by its release at 02:42 UTC on 18 Dec. The project page shows 0.1.1 and its README; 0.1.0\'s own page has the summary only.</p>') +
+          sec("Install it", cmd('python -m pip install agentic-records                    # 0.1.1, from PyPI\n\nshasum -a 256 agentic_records-0.1.1-py3-none-any.whl   # or the release asset: must match the SHA-256 above\npython -m pip install --no-deps agentic_records-0.1.1-py3-none-any.whl')) +
+          '<p><a href="' + REPO + '/releases/tag/agentic-records-v0.1.1" target="_blank" rel="noopener">The agentic-records 0.1.1 release</a> · <a href="' + REPO + '/releases/tag/agentic-records-v0.1.0" target="_blank" rel="noopener">0.1.0</a> · ' + doc("packages/agentic-records/README.md", "packages/agentic-records/README.md") + '</p>';
       } },
     { row: "later", id: "after", title: "Queued for after", sub: "#594 · #584 · #565 · #576 · the docs site's alerts", detail: function () {
         return sec("Next", ul([
@@ -543,8 +546,8 @@ td.new code { color: var(--ink); }
               "<code>cct routing status</code> marks such a profile with its target.",
               "While one profile names an llm, a missing or invalid catalog stops routing for the whole registry."]);
       } },
-    { id: "new-records", title: "A record contract: agentic-records 0.1.0", sub: "Session Analytics stores agent records and runs; evaluate and eventlog.", refs: [583, 592], detail: function () {
-        return '<p><code>packages/agentic-records</code> defines agent records and their steps, runs, expectations, observations, feedback, evaluations and event-log events, with eight rules, JSON Schemas, a registry and a conformance kit. Standard library only, versioned on its own (contract 0.1.0).</p>' +
+    { id: "new-records", title: "A record contract: agentic-records", sub: "Session Analytics stores agent records and runs; evaluate and eventlog.", refs: [583, 592], detail: function () {
+        return '<p><code>packages/agentic-records</code> defines agent records and their steps, runs, expectations, observations, feedback, evaluations and event-log events, with eight rules, JSON Schemas, a registry and a conformance kit. Standard library only, versioned on its own: v2.2.0 carries contract 0.1.0, and PyPI has 0.1.1, the same code with its description (<code>pip install agentic-records</code>).</p>' +
           cmd("./scripts/session-analytics list                         # each source and what it can show\n./scripts/session-analytics evaluate --out evaluations.jsonl\n./scripts/session-analytics eventlog --out events.json      # OCEL 2.0 JSON") +
           ul(["The Claude Code, Aider and Pi sources keep working; auto-build ledgers and benchmark attempts are read as runs.",
               "<code>evaluate</code> runs <code>headless.trajectory</code>, <code>headless.efficiency</code> and <code>run.expectations</code> and stores the evaluations. Under the default <code>code</code> redaction <code>headless.trajectory</code> is <code>not_measurable</code>: it needs tool input.",
@@ -602,7 +605,7 @@ td.new code { color: var(--ink); }
       { id: "routing", title: "Routing", where: "~/.cct/routing.toml", isNew: true, text: "Sends auto-build tasks to a backend by route class and role. New in 2.2: a profile can name a catalog target with <code>llm</code> and <code>binding</code>, is selected only once that target's test passed, and launches through <code>--llm</code>.", links: ["autobuild", "home"] },
       { id: "github", title: "GitHub", where: "pull requests and rulesets", text: "Where work lands. A PR to this repository merges only after its head carries the <code>reviewed</code> label.", links: ["autobuild"] },
       { id: "analytics", title: "Session Analytics and Studio", where: "~/.cct store · local web UI", isNew: true, text: "Sessions, costs and runs land in a local store, browsed in the Studio. New in 2.2: schema 15 stores agent records and runs, <code>evaluate</code> and <code>eventlog</code>, active time beside wall clock, and an LLMs tab.", links: ["records", "home"] },
-      { id: "records", title: "agentic-records", where: "packages/agentic-records", isNew: true, text: "The record contract Session Analytics reads and writes, published on its own (0.1.0) so another harness can produce records without importing Session Analytics. New in 2.2.", links: ["analytics"] },
+      { id: "records", title: "agentic-records", where: "packages/agentic-records", isNew: true, text: "The record contract Session Analytics reads and writes, published on its own (0.1.1, on PyPI) so another harness can produce records without importing Session Analytics. New in 2.2.", links: ["analytics"] },
       { id: "wiki", title: "Wiki", where: "knowledge/wiki · ./scripts/wiki", text: "The project's memory. Agents read it first. The pinned <code>wiki-studio</code> package runs it.", links: ["session"] }
     ] }
   ];
@@ -705,7 +708,7 @@ td.new code { color: var(--ink); }
   function boxAttrs(id) { return 'type="button" data-select="' + id + '" aria-pressed="false"'; }
 
   function renderStatus() {
-    var h = '<div class="view-head"><h2>How 2.2.0 was released</h2><p class="note">Every step is done. The readiness check and CI passed on f55398e, #595 merged, the v2.2.0 tag started the release workflow, and the GitHub Release is published, beside agentic-records 0.1.0 on its own tag. A few items wait for after the release.</p></div><div class="rows">';
+    var h = '<div class="view-head"><h2>How 2.2.0 was released</h2><p class="note">Every step is done. The readiness check and CI passed on f55398e, #595 merged, the v2.2.0 tag started the release workflow, and the GitHub Release is published, beside agentic-records 0.1.0 on its own tag, followed on 18 Dec by 0.1.1 on PyPI. A few items wait for after the release.</p></div><div class="rows">';
     ROWS.forEach(function (r) {
       var items = STAGES.filter(function (s) { return s.row === r[0]; });
       h += '<div class="row"><div class="row-label">' + stateChip(r[3] || r[0]) + '<span class="count">' + r[2] + '</span></div><div class="flow">';
