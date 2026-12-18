@@ -347,17 +347,17 @@ td.num.hi { color: var(--ok); font-weight: 500; }
     <div class="brand">
       <img class="logo" src="cct-logo.png" alt="Code Copilot Team logo: a husky at a ship's wheel" width="68" height="68">
       <div class="brand-text">
-        <p class="eyebrow">Code Copilot Team · 2.1.0 · for the people who use it</p>
+        <p class="eyebrow">Code Copilot Team · 2.2.0 · for the people who use it</p>
         <h1>CCT <span class="ver">field guide</span></h1>
       </div>
     </div>
     <p class="lede">What gets installed where, what runs when you start a session, how to grow from a first session to unattended builds, and how to watch and tune all of it in Harness Studio. Click any box for the details.</p>
     <div class="facts" aria-label="CCT at a glance">
-      <span class="pill"><span class="dot accent"></span><span><b>One source</b>, seven tools</span></span>
-      <span class="pill"><span class="dot ok"></span><span>Can block at runtime: <b>Claude Code · Pi · Codex</b></span></span>
+      <span class="pill"><span class="dot accent"></span><span><b>One source</b>, eight tools</span></span>
+      <span class="pill"><span class="dot ok"></span><span>Can block at runtime: <b>Claude Code · Pi · Codex</b>, and Kiro for <b>--llm</b></span></span>
       <span class="pill"><span class="dot you"></span><span>Harness Studio runs <b>on your machine</b></span></span>
     </div>
-    <p class="foot">Describes CCT 2.1.0, released 21 Nov 2026 (tag v2.1.0). Every command is one the README, the guides or <span class="mono">cct help</span> shows.</p>
+    <p class="foot">Describes CCT 2.2.0 (tag v2.2.0, released 17 Dec 2026). Every command is one the README, the guides or <span class="mono">cct help</span> shows.</p>
   </div>
 </header>
 
@@ -381,7 +381,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
   var REPO = "https://github.com/gosha70/code-copilot-team";
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
   function c(s) { return '<code>' + esc(s) + '</code>'; }
-  function doc(path, label) { return '<a href="' + REPO + '/blob/v2.1.0/' + path + '" target="_blank" rel="noopener">' + esc(label || path) + '</a>'; }
+  function doc(path, label) { return '<a href="' + REPO + '/blob/v2.2.0/' + path + '" target="_blank" rel="noopener">' + esc(label || path) + '</a>'; }
   function iss(n) { return '<a href="' + REPO + '/issues/' + n + '" target="_blank" rel="noopener">#' + n + '</a>'; }
   function cmd(text) { return '<div class="cmd"><pre><code>' + esc(text) + '</code></pre><button class="copy" type="button">Copy</button></div>'; }
   function sec(k, html) { return '<div class="sec"><div class="k">' + k + '</div>' + html + '</div>'; }
@@ -413,10 +413,10 @@ td.num.hi { color: var(--ok); font-weight: 500; }
               sec("Check it", cmd("./scripts/cct list        # every feature, command, skill and capability")) +
               more([doc("docs/repo-structure.md", "Repo structure"), doc("docs/features.md", "Feature index")]);
           } },
-        { id: "adapters", t: "adapters/", path: true, s: "One folder per tool: Claude Code, Pi, Codex, Cursor, Copilot, Windsurf, Aider",
+        { id: "adapters", t: "adapters/", path: true, s: "One folder per tool: Claude Code, Pi, Codex, Kiro, Cursor, Copilot, Windsurf, Aider",
           body: function () {
             return p(c("scripts/generate.sh") + " writes each tool's generated files from " + c("shared/") + ". The Claude Code plugin is generated the same way, so the plugin and the full install never disagree.") +
-              p("Agents, hooks and slash commands are written for Claude Code in " + c("adapters/claude-code/.claude/") + ". Pi has its own enforcement runtime in " + c("adapters/pi/runtime/") + ".") +
+              p("Agents, hooks and slash commands are written for Claude Code in " + c("adapters/claude-code/.claude/") + ". Pi has its own enforcement runtime in " + c("adapters/pi/runtime/") + ". The " + c("codex-code") + " and " + c("kiro-code") + " launchers are in " + c("adapters/codex/bin/") + " and " + c("adapters/kiro/bin/") + ".") +
               sec("Enforced or read", p("A tool either has a gate that can block (a hook, a stop gate, the Pi runtime) or receives the feature as text it reads. The table under this map gives the count for each tool.")) +
               more([doc("docs/install.md", "Install options"), doc("docs/maturity.md", "Feature maturity and adapter support")]);
           } },
@@ -464,12 +464,14 @@ td.num.hi { color: var(--ok); font-weight: 500; }
               sec("The plugin instead", p(c("/plugin install cct@code-copilot-team") + " gives the skills, agents and commands and the same seven core hooks. It cannot ship rules that load in every session, the global manifest, the launcher or the templates; " + c("setup.sh") + " is the full harness.")) +
               more([doc("docs/configuration-layers.md", "Configuration layers"), doc("docs/install.md", "Install options")]);
           } },
-        { id: "local-bin", t: "~/.local/bin/", path: true, s: "The commands you type: cct, claude-code, pi-code",
+        { id: "local-bin", t: "~/.local/bin/", path: true, s: "The commands you type: cct and the launchers, claude-code, codex-code, pi-code, kiro-code",
           body: function () {
             return kv([
-                ["cct", "The front door: start, init, templates, sync, build, permissions, playwright, features, list, routing, doctor, config, home, llm."],
+                ["cct", "The front door: start, init, templates, sync, build, permissions, playwright, features, list, routing, doctor, config, home, llm, harness."],
                 ["claude-code", "The launcher " + c("cct start") + " runs. It opens Claude Code in a per-project cmux or tmux session, logs the transcript, and takes " + c("--llm") + " and " + c("--peer-review") + "."],
-                ["pi-code", "The enforced Pi harness, installed by " + c("./scripts/setup.sh --pi") + "."],
+                ["pi-code", "The enforced Pi harness, installed by " + c("./scripts/setup.sh --pi") + ". Takes " + c("--llm") + "."],
+                ["codex-code", "Runs " + c("codex") + " with your arguments, and with " + c("--llm") + " on a catalog target. Installed by " + c("./scripts/setup.sh --codex") + "."],
+                ["kiro-code", "Runs " + c("kiro-cli") + " with your arguments, and with " + c("--llm") + " on one of Kiro's own models. Installed by " + c("./scripts/setup.sh --kiro") + "."],
                 ["providers-health.sh, peer-review-runner.sh", "Peer-review helpers for use by hand."]
               ]) +
               sec("Check the machine", cmd("cct doctor        # tools, provider profile, each installed adapter") + p("Read-only. It reports whether a key variable is set, never its value.")) +
@@ -483,21 +485,24 @@ td.num.hi { color: var(--ok); font-weight: 500; }
                 ["llms.toml", "The named targets " + c("cct start --llm") + " picks from."],
                 ["routing.toml", "Routing profiles, with their state files beside it."],
                 ["harness.json, harness-stamps.jsonl", "Which CCT release and commit you installed, and which harness each session started under."],
+                ["llm-compat/, llm-sessions/", "The records of " + c("cct llm test") + ", and the stamps that keep a " + c("--llm") + " session on its target. Private files, with names and digests, never a credential."],
                 ["session-analytics.*", "The analytics config file, the SQLite store and the graph."],
                 ["pi/, config.toml", "The Pi runtime and its global configuration."]
               ])) +
-              sec("Upgrading from 2.0", p("First switch the checkout to 2.1.0 and refresh every adapter you installed, adding " + c("--pi") + " if you use " + c("pi-code") + ". The 2.0 Quick Start cloned a tag, so the checkout is on no branch and " + c("git pull") + " fails there; a checkout that follows " + c("master") + " runs " + c("git pull --ff-only") + " in place of the first two lines.") +
-                cmd("git fetch origin tag v2.1.0\ngit switch --detach v2.1.0\n./scripts/setup.sh --sync --claude-code") +
-                p("Close running " + c("pi-code") + " sessions before the move: an older " + c("pi-code") + " still points at the old home and would recreate it.") +
+              sec("Upgrading", p("First switch the checkout to 2.2.0 and refresh every adapter you installed, adding " + c("--pi") + ", " + c("--codex") + " or " + c("--kiro") + " for those launchers. A release clone is on a tag, so the checkout is on no branch and " + c("git pull") + " fails there; a checkout that follows " + c("master") + " runs " + c("git pull --ff-only") + " in place of the first two lines.") +
+                cmd("git fetch origin tag v2.2.0\ngit switch --detach v2.2.0\n./scripts/setup.sh --sync --claude-code") +
+                p("From 2.1, also recreate the Session Analytics store and test each LLM target: the " + '<a href="cct-2.2.0-release-map.html#upgrade">2.2.0 release map</a>' + " lists every upgrade step.")) +
+              sec("If you installed before 2.1", p("Close running " + c("pi-code") + " sessions before the move: an older " + c("pi-code") + " still points at the old home and would recreate it.") +
                 cmd("cct home                     # what is still read from ~/.code-copilot-team\ncct home migrate --dry-run    # what would move\ncct home migrate") +
-                p("On the same filesystem " + c("migrate") + " moves each entry. With " + c("CCT_HOME") + " on another filesystem it copies each entry, keeps the old one, exits 1 and says what to check and remove by hand. The 2.1.x line still reads the old home as a fallback; 2.2 removes it.")) +
+                p("On the same filesystem " + c("migrate") + " moves each entry. With " + c("CCT_HOME") + " on another filesystem it copies each entry, keeps the old one, exits 1 and says what to check and remove by hand. 2.2.0 still reads the old home as a fallback.")) +
               more([doc("docs/cct-home.md", "The CCT home")]);
           } },
-        { id: "other-tools", t: "Other tools", s: "Codex, Cursor, GitHub Copilot, Windsurf, Aider, and Pi",
+        { id: "other-tools", t: "Other tools", s: "Codex, Kiro, Cursor, GitHub Copilot, Windsurf, Aider, and Pi",
           body: function () {
             return kv([
                 ["--pi", c("~/.cct/pi/") + " and " + c("pi-code") + ". The enforced harness."],
-                ["--codex", c("~/.codex/") + ": " + c("AGENTS.md") + " and skills."],
+                ["--codex", c("~/.codex/") + ": " + c("AGENTS.md") + " and skills, and " + c("codex-code") + " in " + c("~/.local/bin") + "."],
+                ["--kiro", c("kiro-code") + " in " + c("~/.local/bin") + ". Kiro's own settings are left alone."],
                 ["--cursor <project>", c("<project>/.cursor/rules/")],
                 ["--github-copilot <project>", c("<project>/.github/")],
                 ["--windsurf <project>", c("<project>/.windsurf/rules/")],
@@ -549,6 +554,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
                 [".cct/auto-build/<feature>/", "One ledger per unattended run: " + c("termination.json") + " says why it stopped, " + c("triage-report.md") + " says whether it can resume."]
               ]) +
               sec("For Pi projects", p(c(".cct.toml") + " at the repository root is the committed Pi configuration, with " + c(".cct.local.toml") + " beside it for personal settings.")) +
+              sec("Which LLMs a project allows", cmd('[llm]\nallowed = ["deepseek", "opus@opus-claude"]') + p("In the committed " + c(".cct.toml") + " of any project, on one line: a " + c("--llm") + " launch of a target the list does not name is refused with exit 3. It only restricts, is never read from " + c(".cct.local.toml") + ", and a launch without " + c("--llm") + " reads none of it.")) +
               more([doc("docs/auto-build.md", "Unattended auto-build"), doc("docs/cct-home.md", "The CCT home")]);
           } }
       ],
@@ -557,10 +563,11 @@ td.num.hi { color: var(--ok); font-weight: 500; }
     {
       key: "While you work", name: "The session", where: "Claude Code or pi-code",
       boxes: [
-        { id: "launcher", t: "The launcher", s: "cct start runs claude-code: a named terminal session, a transcript, flags",
+        { id: "launcher", t: "The launchers", s: "cct start runs claude-code; codex-code, pi-code and kiro-code start the other harnesses",
           body: function () {
             return p(c("cct start") + " runs the installed " + c("claude-code") + " launcher and passes every argument through. It opens Claude Code in the project inside a per-project cmux or tmux session, with your git branch in the status line, and logs the transcript.") +
               sec("Variations", cmd("cct start                                   # this directory\ncct start ~/projects/my-app                 # that project\ncct start --llm deepseek ~/projects/my-app  # this session on another LLM\ncct start --peer-review <name> ~/projects/my-app")) +
+              sec("Any harness, the same way", cmd("cct harness start codex --llm gpt-coder          # codex-code, in this terminal\ncct harness start claude-code --llm deepseek .   # as cct start\ncct harness exec claude-code --llm deepseek .    # claude in this shell, never in a pane") + p(c("start") + " lets the launcher choose where the session runs: Claude Code's opens a cmux or tmux pane, and " + c("codex-code") + ", " + c("pi-code") + " and " + c("kiro-code") + " run in the terminal you are in. Both run the installed launchers.")) +
               more([doc("docs/llm-catalog.md", "The LLM catalog and --llm"), doc("docs/peer-review.md", "Peer review")]);
           } },
         { id: "reads", t: "What the model reads", s: "4 rules always, skills on demand, a phase agent for each step",
@@ -597,6 +604,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
             return cmd("./scripts/setup.sh --pi\npi-code") +
               p(c("pi-code") + " wraps Pi and loads CCT's enforcement runtime. The rules every session needs are handed to Pi as always-on context before any task runs. It needs Pi 0.79.0 or later.") +
               p("A project's committed Pi settings are " + c(".cct.toml") + ". " + c("pi-code doctor") + " reports the always-on context's size and whether it was injected.") +
+              p(c("pi-code --llm <target>") + " runs the session on a catalog target, through a provider registered for that launch alone; nothing is written to your Pi agent directory.") +
               more([doc("adapters/pi/README.md", "Pi adapter")]);
           } }
       ],
@@ -619,10 +627,11 @@ td.num.hi { color: var(--ok); font-weight: 500; }
               p(goto("r7", "How to run one: rung 7")) +
               more([doc("docs/auto-build.md", "Unattended auto-build")]);
           } },
-        { id: "llm-catalog", t: "LLM catalog", s: "Named LLM targets; one picked per session with --llm", tag: "experimental",
+        { id: "llm-catalog", t: "LLM catalog", s: "Named LLM targets; one picked per session with --llm, on four harnesses", tag: "experimental",
           body: function () {
-            return p("Targets live in " + c("~/.cct/llms.toml") + ". You pick one when a session starts, so no provider, credential or model variable is exported in your shell and none leaks into the next session.") +
-              cmd("cct llm validate\ncct llm list\ncct start --llm deepseek .") +
+            return p("Targets live in " + c("~/.cct/llms.toml") + ". You pick one when a session starts, so no provider, credential or model variable is exported in your shell and none leaks into the next session. Claude Code, Codex, Pi and Kiro each take " + c("--llm") + " through their launcher.") +
+              cmd("cct llm validate\ncct llm list\ncct llm test deepseek                            # a launch needs this to pass\ncct harness explain claude-code --llm deepseek   # what the launch sets and removes\ncct start --llm deepseek .") +
+              p("Each target is supported, unverified, unavailable, unsupported or incompatible: " + c("cct llm compatibility") + " says which, and why. Studio's LLMs tab shows the same, and edits the non-secret fields through " + c("cct llm edit") + ".") +
               p(goto("r4", "More: rung 4")) +
               more([doc("docs/llm-catalog.md", "The LLM catalog and --llm")]);
           } },
@@ -630,6 +639,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
           body: function () {
             return p("Routing profiles in " + c("~/.cct/routing.toml") + " decide which backend handles a task, by route class and role, under an execution profile.") +
               cmd("cct routing validate\ncct routing status\ncct routing explain --route-class <class>") +
+              p("A profile can name a catalog target instead, with " + c("llm") + " and " + c("binding") + ": its provider, model, endpoint, credential and data policy then come from the catalog. It is selected only once that target has passed " + c("cct llm test") + ", and it launches through " + c("--llm") + ". " + c("cct routing status") + " marks it with its target.") +
               p("Harness Studio's Routing page shows the evidence sets these decisions are calibrated on.") +
               more([doc("docs/llm-routing.md", "LLM routing")]);
           } }
@@ -644,8 +654,11 @@ td.num.hi { color: var(--ok); font-weight: 500; }
             return kv([
                 ["Claude Code", c("~/.claude/projects/") + " by default."],
                 ["Pi", "Pi's session files."],
-                ["Aider", c(".aider.chat.history.md") + " in each project. Set " + c("CCT_SA_SOURCE_AIDER") + " to the folder that holds your aider projects; there is no default."]
+                ["Aider", c(".aider.chat.history.md") + " in each project. Set " + c("CCT_SA_SOURCE_AIDER") + " to the folder that holds your aider projects; there is no default."],
+                ["Kiro", "The event files " + c("kiro-cli chat --no-interactive --output-format stream-json") + " writes, read as the " + c("kiro-stream-json") + " source from a root you set (" + c("CCT_SA_SOURCE_KIRO_STREAM_JSON") + "); there is no default."],
+                ["Auto-build, benchmarks", "The auto-build ledgers and the benchmark attempts, read as runs."]
               ]) +
+              p(c("./scripts/session-analytics list") + " shows each source and what it can show: " + c("null") + " means unknown, never zero.") +
               sec("Harness stamps", p("At session start the harness-stamp hook appends a line to " + c("~/.cct/harness-stamps.jsonl") + ": the CCT release and commit, a digest of the rules, skills, agents and commands in " + c("~/.claude") + ", a digest of the provider profile. Ingest joins it to the session. Pi, Aider and plugin-only sessions are unstamped.")) +
               more([doc("docs/session-analytics-cookbook.md", "Session Analytics cookbook")]);
           } },
@@ -655,7 +668,8 @@ td.num.hi { color: var(--ok); font-weight: 500; }
               ul([
                 "Redaction runs before anything is written. The default, " + c("code") + ", strips code blocks and tool inputs and keeps prose.",
                 "Each turn keeps a 500-character redacted preview. Full text is kept only for projects you opt into the archive.",
-                "A team points every developer's ingest at one Postgres database; the Team page then shows everyone."
+                "A team points every developer's ingest at one Postgres database; the Team page then shows everyone.",
+                "Schema 15 stores agent records and runs. An older store is refused: there is no migration, so keep a copy, recreate it and run " + c("ingest --full") + ". Human feedback and labels, run verdicts and the judge's results are not rebuilt."
               ]) +
               more([doc("docs/session-analytics-cookbook.md", "Session Analytics cookbook, sections 3 and 8.4")]);
           } },
@@ -668,6 +682,17 @@ td.num.hi { color: var(--ok); font-weight: 500; }
                 ["openai", "Any OpenAI-compatible endpoint: LM Studio, vLLM, OpenAI, Azure."]
               ]) +
               p("Configured in one place: Studio › Settings › LLM-as-Judge.");
+          } },
+        { id: "records", t: "Records and evaluations", s: "The agentic-records contract: evaluate and an OCEL event log",
+          body: function () {
+            return p("Session Analytics stores what every source yields as records of " + c("agentic-records") + ", a contract versioned on its own (0.1.0) in " + c("packages/agentic-records") + ": agent records and their steps, runs, expectations, observations, feedback and evaluations. Another harness can ship a source for it without importing Session Analytics.") +
+              cmd("./scripts/session-analytics evaluate --out evaluations.jsonl   # the built-in evaluators, stored\n./scripts/session-analytics eventlog --out events.json         # an OCEL 2.0 JSON event log") +
+              ul([
+                c("evaluate") + " runs " + c("headless.trajectory") + ", " + c("headless.efficiency") + " and " + c("run.expectations") + ". An evaluator whose source cannot show what it needs reports " + c("not_measurable") + ", never a number: under the default " + c("code") + " redaction that is " + c("headless.trajectory") + ".",
+                c("eventlog") + " writes ids, activities, times and a few status attributes, with no step text, tool input or output. An event without a time is left out and counted.",
+                "Another harness can produce or read these records with the contract alone, from PyPI: " + c("pip install agentic-records") + ". It has no dependencies, and Session Analytics does not need it installed."
+              ]) +
+              more([doc("packages/agentic-records/README.md", "agentic-records README"), doc("scripts/session_analytics/README.md", "Session Analytics README: Evaluate, Event log")]);
           } },
         { id: "studio-box", t: "Harness Studio", s: "The web app at localhost:3000, over an API on 127.0.0.1",
           body: function () {
@@ -698,8 +723,9 @@ td.num.hi { color: var(--ok); font-weight: 500; }
 
   var TOOLS = [
     ["Claude Code", 16, 0, "./scripts/setup.sh --claude-code", "~/.claude/, ~/.local/bin/, ~/.cct/"],
-    ["Pi", 8, 7, "./scripts/setup.sh --pi", "~/.cct/pi/ and pi-code"],
-    ["Codex", 6, 9, "./scripts/setup.sh --codex", "~/.codex/"],
+    ["Pi", 9, 7, "./scripts/setup.sh --pi", "~/.cct/pi/ and pi-code"],
+    ["Codex", 7, 9, "./scripts/setup.sh --codex", "~/.codex/ and codex-code"],
+    ["Kiro", 1, 0, "./scripts/setup.sh --kiro", "~/.local/bin/kiro-code"],
     ["Cursor", 0, 9, "./scripts/setup.sh --cursor <project>", "<project>/.cursor/rules/"],
     ["GitHub Copilot", 0, 9, "./scripts/setup.sh --github-copilot <project>", "<project>/.github/"],
     ["Windsurf", 0, 5, "./scripts/setup.sh --windsurf <project>", "<project>/.windsurf/rules/"],
@@ -727,7 +753,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
     html += '<button class="box loop-box" ' + boxAttrs("loop") + '><span class="t">What you learn goes back into the harness</span><span class="s">Change rules, CLAUDE.md, permissions or hooks, re-sync, and compare the sessions before and after.</span></button>';
     html += '</div>';
 
-    html += '<div class="group"><h3>Which tool gets what</h3><p class="note">Counts of features each tool delivers, from the feature catalog. "Can block" means a runtime gate; "as rules" means text the tool reads. Some features, such as Session Analytics, run as scripts and need nothing from the tool.</p>' +
+    html += '<div class="group"><h3>Which tool gets what</h3><p class="note">Counts of features each tool delivers, from the feature catalog. "Can block" means a runtime gate; "as rules" means text the tool reads. Some features, such as Session Analytics, run as scripts and need nothing from the tool. Kiro\'s one is the LLM catalog, through <code>kiro-code</code>.</p>' +
       '<div class="scroll"><table><thead><tr><th>Tool</th><th>Can block</th><th>As rules</th><th>Install</th><th>Writes to</th></tr></thead><tbody>' +
       TOOLS.map(function (r) {
         return '<tr><td>' + esc(r[0]) + '</td><td class="num' + (r[1] ? ' hi' : ' zero') + '">' + r[1] + '</td><td class="num' + (r[2] ? '' : ' zero') + '">' + r[2] + '</td><td>' + c(r[3]) + '</td><td>' + c(r[4]) + '</td></tr>';
@@ -741,8 +767,8 @@ td.num.hi { color: var(--ok); font-weight: 500; }
     { id: "r1", n: 1, t: "Install and open a session", s: "Rules load in every session; hooks refuse risky edits and ask before commit or push.", k: "cct start ~/projects/my-app",
       body: function () {
         return sec("You get", ul(["The global manifest and four rules in every session, without asking for them.", "Hooks that refuse edits to " + c(".env") + " and lock files, and stop the first commit or push until you agree.", "Type checks after edits and the test suite when the agent stops."])) +
-          sec("Do this", cmd("git clone --branch v2.1.0 https://github.com/gosha70/code-copilot-team.git\ncd code-copilot-team\n./scripts/setup.sh --claude-code\ncct start ~/projects/my-app") +
-            p(c("--branch v2.1.0") + " pins the release; leave it out to follow master, which is in development.")) +
+          sec("Do this", cmd("git clone --branch v2.2.0 https://github.com/gosha70/code-copilot-team.git\ncd code-copilot-team\n./scripts/setup.sh --claude-code\ncct start ~/projects/my-app") +
+            p(c("--branch v2.2.0") + " pins the release; leave it out to follow master, which is in development.")) +
           sec("Expect", p("A session opens with your git branch in the status line, and the rules load without being asked for.")) +
           sec("Verify", p("Ask the agent \"which rules are loaded?\". It names the four global rules. Ask it to edit " + c(".env") + " and protect-files refuses.")) +
           sec("If not", cmd("cct doctor\n./scripts/setup.sh --sync --claude-code") + p(c("cct doctor") + " names what is missing: a tool, the provider profile, or an adapter.")) +
@@ -750,10 +776,10 @@ td.num.hi { color: var(--ok); font-weight: 500; }
       } },
     { id: "r2", n: 2, t: "Start a project from a template", s: "A stack CLAUDE.md with an agent team, commands and a CI workflow.", k: "cct init ml-rag ~/projects/my-rag-app",
       body: function () {
-        return sec("Do this", cmd("cct templates                                     # the eleven stack templates (ui-harness too, after a --sync)\ncct init ml-rag ~/projects/my-rag-app\ncct init web-dynamic ./my-app --permissions balanced\ncct start ~/projects/my-rag-app")) +
+        return sec("Do this", cmd("cct templates                                     # the eleven stack templates, then the ui-harness add-on\ncct init ml-rag ~/projects/my-rag-app\ncct init web-dynamic ./my-app --permissions balanced\ncct start ~/projects/my-rag-app")) +
           sec("Expect", p("The project gets a " + c("CLAUDE.md") + " with the stack's agent team, slash commands, and a CI workflow that skips cleanly until you add a toolchain file. Its Next steps line reads " + c("Run: cct start <dir>") + ".")) +
           sec("Later", cmd("cct sync ~/projects/my-rag-app --dry-run\ncct sync ~/projects/my-rag-app") + p("Sync never overwrites your " + c("CLAUDE.md") + ".")) +
-          sec("Templates", p("ml-rag, ml-langchain, ml-app, ml-utils, ml-n8n, java-enterprise, java-tooling, gradle-plugin, web-static, web-dynamic, domain-pack. The " + c("ui-harness") + " bundle adds a design harness to any web project; after a " + c("--sync") + ", " + c("cct templates") + " lists it as a twelfth row.")) +
+          sec("Templates", p("ml-rag, ml-langchain, ml-app, ml-utils, ml-n8n, java-enterprise, java-tooling, gradle-plugin, web-static, web-dynamic, domain-pack. The " + c("ui-harness") + " add-on adds a design harness to any web project: " + c("cct templates") + " lists it under Available add-ons, and " + c("cct init ui-harness") + " refuses and prints its copy steps.")) +
           more([doc("docs/project-templates.md", "Project templates")]);
       } },
     { stage: "Everyday work", stageNote: "add these as you need them" },
@@ -773,12 +799,17 @@ td.num.hi { color: var(--ok); font-weight: 500; }
           sec("Smaller work", p(c("/ralph-start") + " runs one agent in a loop until the verification command passes or it reaches the iteration cap.")) +
           more([doc("docs/spec-driven-development.md", "Spec-driven development"), doc("shared/docs/ralph-loop-guide.md", "Ralph Loop guide")]);
       } },
-    { id: "r4", n: 4, t: "Pick the LLM for one session", s: "Named targets in llms.toml; nothing exported in your shell.", k: "cct start --llm deepseek .", m: "experimental",
+    { id: "r4", n: 4, t: "Pick the LLM for one session", s: "Named targets in llms.toml, tested once; nothing exported in your shell.", k: "cct start --llm deepseek .", m: "experimental",
       body: function () {
-        return sec("Do this", cmd("cct llm validate\ncct llm list                      # the targets, and whether each can launch\ncct start --llm deepseek .        # this session only\ncct start --llm opus .") +
-          p("Targets are declared once in " + c("~/.cct/llms.toml") + ": a provider, an endpoint, a model and a binding.")) +
+        return sec("Set it up", cmd("mkdir -p ~/.cct\ncp shared/templates/llm/llms.toml.example ~/.cct/llms.toml    # from your checkout\n$EDITOR ~/.cct/llms.toml\ncct llm validate\ncct llm list                      # the targets, and whether each can launch") +
+          p("Targets are declared once in " + c("~/.cct/llms.toml") + ": a provider, an endpoint, a model and a binding per harness. A credential is named by its variable, never written there.")) +
+          sec("Test, then start", cmd("cct llm test deepseek             # run the harness on it once; a launch needs this to pass\ncct harness explain claude-code --llm deepseek\ncct start --llm deepseek .        # this session only\ncct start --llm opus .") +
+            p("An untested or changed target is refused with exit 3, naming " + c("cct llm test") + " and " + c("--allow-unverified") + ".")) +
+          sec("Other harnesses", cmd("cct llm test gpt-coder --harness codex\ncodex-code --llm gpt-coder\npi-code --llm gpt-coder\nkiro-code --llm kiro-sonnet") + p("Install each launcher with " + c("./scripts/setup.sh --codex") + ", " + c("--pi") + " or " + c("--kiro") + ". " + c("cct harness start <harness> --llm <target>") + " starts any of them.")) +
+          sec("Resume on the same target", cmd("cct start --resume <session-id>                             # the id printed at start\ncct start --resume <session-id> --fork-session --llm opus   # a new session, on another target\ncct llm sessions") +
+            p(c("--llm") + " with " + c("--continue") + " or the resume picker is refused: the harness would choose the session.")) +
+          sec("Per project", p("An " + c("[llm]") + " " + c("allowed") + " list in the project's committed " + c(".cct.toml") + " refuses any other target there.") + p(goto("dot-cct", "Where it goes: the .cct/ box on the map"))) +
           sec("Why", p("Because the target is chosen per launch, no provider, credential or model variable sits in your shell where the next session would inherit it.")) +
-          sec("Watch out", p("Resume with the same target: " + c("cct start --llm deepseek --resume") + ". The launcher does not record a session's target yet.")) +
           more([doc("docs/llm-catalog.md", "The LLM catalog and --llm")]);
       } },
     { id: "r5", n: 5, t: "Get a second opinion", s: "A second model reviews each phase; a FAIL blocks it.", k: "cct start --peer-review <name> .",
@@ -806,14 +837,16 @@ td.num.hi { color: var(--ok); font-weight: 500; }
     { id: "r7", n: 7, t: "Build unattended", s: "An approved feature built phase by phase under cost and time caps.", k: "cct build my-feature --profile unattended", m: "beta",
       body: function () {
         return sec("Before you start", ul(["An approved SDD bundle: " + c("spec.md") + ", " + c("plan.md") + ", " + c("tasks.md") + " and a finalized " + c("verification.yaml") + ".", "A reviewer that answers its probe (rung 5).", c("gh") + " authenticated, for the pull request."])) +
-          sec("Do this", cmd("/auto-build my-feature     # in a session: writes specs/my-feature/automation.json\n\n# then, in the project directory:\nCCT_REVIEW_DIFF_MAX_LINES=4000 cct build my-feature --profile unattended")) +
+          sec("Do this", cmd("/auto-build my-feature     # in a session: writes specs/my-feature/automation.json\n\n# then, in the project directory:\ncct build my-feature --profile unattended")) +
+          sec("A large diff", cmd('"review": { "diff_max_lines": 4000 }') + p("In " + c("automation.json") + ": the lines of each phase's diff the reviewer is shown (default 500). It is frozen with the run, so " + c("--resume") + " keeps it; " + c("CCT_REVIEW_DIFF_MAX_LINES") + " still overrides it.")) +
           sec("Profiles", kv([
             ["advisory", "What /auto-build writes. Builds and reports; publishes nothing."],
             ["pr", "Pushes the branch and opens a PR."],
             ["merge", "Also arms gated auto-merge, which still waits for the " + c("reviewed") + " label."],
             ["unattended", "Runs without you. Must be declared in automation.json and pass admission."]
           ])) +
-          sec("If it stops", p("The ledger under " + c(".cct/auto-build/<feature>/") + " says why: " + c("termination.json") + " names the reason and " + c("triage-report.md") + " says whether it can resume.")) +
+          sec("If it stops", p("The ledger under " + c(".cct/auto-build/<feature>/") + " says why: " + c("termination.json") + " names the reason and " + c("triage-report.md") + " says whether it can resume.") +
+            p("A session cut off by a usage limit stops the run as " + c("build_session_error") + " before its work is tested or committed, and spend is checked before every review round and phase gate, so a run parks " + c("cap_exceeded") + " right after crossing its cap.")) +
           sec("Verify", p("Harness Studio › Runs, or " + c("./scripts/session-analytics runs") + ": the run, its cost against the cap, and each phase's verdict.")) +
           more([doc("docs/auto-build.md", "Unattended auto-build")]);
       } },
@@ -855,6 +888,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
           sec("After that", cmd("./scripts/session-analytics serve                 # API on 127.0.0.1:8765, Studio on http://localhost:3000\n./scripts/session-analytics ingest                # new or changed transcripts only\n./scripts/session-analytics watch --interval 15   # keep ingesting")) +
           sec("Needs", ul(["Python 3.11 or later and Node 20.9 or later.", "Optional: Ollama, for the local judge and for embeddings.", "Run from the CCT checkout's root."])) +
           sec("If a port is taken", cmd("lsof -nP -iTCP:8765 -iTCP:3000 -sTCP:LISTEN\n./scripts/session-analytics serve --api-port 8766 --ui-port 3001")) +
+          sec("If the store is refused", p("2.2.0's store is schema 15, with no migration. Stop " + c("serve") + ", keep a copy of the store file, remove it, and run " + c("./scripts/session-analytics ingest --full") + ". Human feedback and labels, run verdicts, and the judge's labels and analyses are not rebuilt; run the pipeline again for the judge's.")) +
           more([doc("docs/session-analytics-cookbook.md", "Session Analytics cookbook, sections 2 to 5")]);
       } },
     { id: "pipeline-intro", t: "What turns transcripts into answers", s: "Load, graph, judge, KPIs: the Analysis pipeline's steps.",
@@ -878,7 +912,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
             "The API binds to 127.0.0.1 and rejects cross-origin writes.",
             "Per project, in " + c("~/.cct/session-analytics.json") + ": " + c("\"ingest\": \"off\"") + " never ingests it, a stricter redaction tightens it, " + c("\"trace_archive\": true") + " keeps full text for Ask and the analyses."
           ]) +
-          '<div class="warnbox">Until ' + iss(487) + ' is fixed, ' + c("session-analytics export") + ' still writes the stored rows of a project you opted out or tightened after its sessions were ingested.</div>' +
+          p("Since 2.2.0 (" + iss(487) + "), " + c("session-analytics export") + " applies each project's current settings too: no rows for a project opted out since ingest, and the metadata-only marker for one tightened since. " + c("--raw") + " writes the store as it is.") +
           more([doc("docs/session-analytics-cookbook.md", "Session Analytics cookbook, section 11")]);
       } }
   ];
@@ -930,13 +964,14 @@ td.num.hi { color: var(--ok); font-weight: 500; }
       { id: "s-overview", t: "Overview", s: "How much, what it cost, where errors and money went",
         body: function () {
           return sec("Answers", p("How much have I done, what did it cost, how fast does the agent answer, where did the errors and money go?")) +
-            sec("On the page", p("Stats: sessions, turns, tool calls, errors, average duration, median agent response. Cards: sessions by copilot, tool usage, sentiment, cost by outcome, label distribution, recent tool errors, Pi workflow phases, sessions by day, sessions by harness version, developers.")) +
+            sec("On the page", p("Stats: sessions, turns, tool calls, errors, average duration, average active time (over the sessions that have a figure, saying how many), median agent response. Cards: sessions by copilot, tool usage, sentiment, cost by outcome, label distribution, recent tool errors, Pi workflow phases, sessions by day, sessions by harness version, developers.")) +
             sec("Tune with it", p("Click a label in Label distribution to see every turn where it fired. Use Sessions by harness version after you change the rules, skills, agents or commands in " + c("~/.claude") + ".")) +
             sec("Empty?", p("Nothing is loaded yet: Analysis pipeline › Load sessions, or " + c("./scripts/session-analytics ingest") + "."));
         } },
       { id: "s-sessions", t: "Sessions", s: "Which sessions are real work, filtered",
         body: function () {
           return p("Every session, with filters for developer, model, tool, judge label, tag, date range, priced cost and harness version. Filters live in the URL, so a filtered list can be shared.") +
+            p("Duration (wall clock, first entry to last) and Active (time at the idle cutoff) sit side by side, both sortable. A session with no active-time figure shows as unknown, never as 0.") +
             p("Probe runs and very short sessions are hidden; " + c("Show excluded (n)") + " brings them back. What counts as noise is set by " + c("CCT_SA_NOISE_*") + " and needs no re-ingest.");
         } },
       { id: "s-session", t: "Session page", s: "Timeline, Agent Tuning, Prompt Coaching, Efficiency, Similar", sub: true,
@@ -948,6 +983,7 @@ td.num.hi { color: var(--ok); font-weight: 500; }
               ["Efficiency", "Where the turns went, with a starter file for the fix."],
               ["Similar", "Sessions closest in meaning, with the reason in words. Needs an embedding model."]
             ]) +
+            p("An Active time tile names the idle cutoff and how many gaps it measured and skipped. The judge is told both wall clock and active time.") +
             p("The header shows the harness stamp the session ran under. You can leave feedback on the session, any turn or any tool call, and the page shows which session it was resumed from.") +
             sec("Weigh the analyses", p("The footer names the judge and model, and whether it read the full text or previews. A small local model over previews gives thin advice; opt the project into the archive and use a stronger judge for useful advice."));
         } },
@@ -996,6 +1032,12 @@ td.num.hi { color: var(--ok); font-weight: 500; }
         body: function () {
           return p("The routing configuration, and the evidence sets behind it. Each set shows quality and cost per task for each arm, the Pareto frontier, and the recommendations a shadow recommender would have made.") +
             more([doc("docs/llm-routing.md", "LLM routing")]);
+        } },
+      { id: "s-llms", t: "LLMs", s: "The LLM catalog's targets, their launch states, and the command to start one", tag: "experimental",
+        body: function () {
+          return p("Each target with its harness, model, endpoint, credential variable and launch state with the reason. Explain shows the launch " + c("cct harness explain") + " describes; a form edits the fields " + c("cct llm edit") + " changes, through that command, and a refused save shows its own reason.") +
+            p("The command to copy is " + c("cct harness start <harness> --llm <target>") + ". Studio never starts a harness. A credential counts as set when its variable is set in Studio's environment; a launch checks again in its own shell.") +
+            more([doc("docs/llm-catalog.md", "The LLM catalog: In Studio")]);
         } },
       { id: "s-benchmark", t: "Benchmark", s: "What the benchmark harness found", tag: "beta",
         body: function () {
@@ -1079,6 +1121,10 @@ td.num.hi { color: var(--ok); font-weight: 500; }
       look: "Efficiency names where the turns went, for example the same search repeated or a test run by hand each time.",
       change: "Its starter file: a script, a hook, a skill or a rule that removes the detour.",
       confirm: "Median turns and median tool calls in Sessions by harness version." },
+    { id: "x-idle", t: "Was that session long, or just idle?", w: "Sessions › Duration and Active · Session › Active time",
+      look: "Sort Sessions by Duration, then by Active. The session's Active time tile names the idle cutoff and how many gaps it measured and skipped.",
+      change: "Nothing in the harness when the gap is waiting rather than work. If the 15-minute cutoff is wrong for how you work, set CCT_SA_SESSIONS_IDLE_CUTOFF_SECONDS.",
+      confirm: "./scripts/session-analytics gaps shows active hours at several cutoffs, so you can pick one before you change it." },
     { id: "x-tools", t: "A tool keeps failing", w: "Overview › Recent tool errors · Graph",
       look: "Recent tool errors, then Graph's catalogue: which tools fail most and where, and tools that precede an error. Or Ask which sessions had the most tool errors.",
       change: "The cause: a missing permission (cct permissions), a missing dependency, a wrong command in CLAUDE.md.",

@@ -486,7 +486,7 @@ td.new code { color: var(--ink); }
       } },
     { row: "later", id: "after", title: "Queued for after", sub: "#487 · #497 · the docs site's alerts", detail: function () {
         return sec("Next", ul([
-          iss(487) + ': <code>export</code> honours a project\'s later opt-out or tightening, with a flag for a raw export. First deliverable: a lightweight plan.',
+          iss(487) + ': <code>export</code> honours a project\'s later opt-out or tightening, with a flag for a raw export. Fixed in 2.2.0: export applies each project\'s current settings, and <code>--raw</code> writes the store as it is.',
           iss(497) + ': since the tag, a local run of the Pi adapter suite fails one assertion until the next version bump: it runs <code>prepare-release.sh</code> without a version, and the script refuses to move a released tag. CI and the release run pass. Minor.',
           '29 open Dependabot alerts in <code>site/package-lock.json</code>, the docs site\'s build: 12 high, 13 medium, 4 low (as of 21 Nov).'
         ]));
@@ -514,7 +514,7 @@ td.new code { color: var(--ink); }
           sec("What lives in ~/.cct", ul(["<code>providers.toml</code>: peer reviewers and auto-build providers", "<code>llms.toml</code>: the targets <code>--llm</code> accepts", "<code>harness.json</code> and <code>harness-stamps.jsonl</code>: which harness ran a session", "the Session Analytics config, store and graph", "<code>pi/</code> and <code>config.toml</code> for the Pi adapter"])) +
           sec("Moving off the old home", '<p>Refresh every adapter you installed first (add <code>--pi</code> for <code>pi-code</code>) and close running <code>pi-code</code> sessions; an older <code>pi-code</code> would recreate the old home.</p>' +
             cmd("cct home                     # what is still read from ~/.code-copilot-team\ncct home migrate --dry-run\ncct home migrate             # move legacy entries in; never overwrites") +
-            '<p>On the same filesystem each entry moves; with <code>CCT_HOME</code> on another filesystem it is copied, the old one is kept, and <code>migrate</code> exits 1 so you remove it by hand. The old home is still read through the 2.1.x line. 2.2 removes that fallback.</p>') +
+            '<p>On the same filesystem each entry moves; with <code>CCT_HOME</code> on another filesystem it is copied, the old one is kept, and <code>migrate</code> exits 1 so you remove it by hand. The old home is still read through the 2.1.x line. 2.1.0 announced that 2.2 removes that fallback; 2.2.0 keeps it, and issue #594 tracks the removal.</p>') +
           sec("A Pi project", '<p><code>.cct.toml</code> at the repo root (committed), <code>.cct.local.toml</code> (personal, never committed) and <code>.cct-init.json</code>. The old <code>.code-copilot-team/config.toml</code> is read through 2.1.x.</p>' + cmd("pi-code migrate ~/projects/app --dry-run"));
       } },
     { id: "new-cct", title: "cct is the command", sub: "Every launcher command now has a cct name, and the docs use it.", refs: [410, 494], detail: function () {
@@ -526,7 +526,7 @@ td.new code { color: var(--ink); }
     { id: "privacy", title: "Privacy holds after ingest", sub: "Tighten or opt out a project, and everything sent off the machine follows at once.", refs: [457, 473, 477], detail: function () {
         return '<p>The per-turn judge, session analysis, Ask, embeddings and the MCP server read stored text under the stricter of two modes: the one it was ingested with and the project\'s current one.</p>' +
           ul(["A tightened project sends a <code>metadata-only</code> marker in place of each stored text.", "An opted-out project (<code>ingest: \"off\"</code>) sends nothing: no text, marker, row or id, and no list names it.", "A project's settings apply under its <code>project_ids</code> id and under its repo path. When both have an entry, the stricter holds.", "The Studio and the quickstart ingest with the same configuration as the CLI.", "Canary secrets planted in a fixture fail the build if any of these paths sends what the mode removes."]) +
-          sec("Not covered yet", '<p><code>session-analytics export</code> still writes stored rows as they were recorded, for a project opted out or tightened after ingest. ' + iss(487) + ' changes that after the release.</p>');
+          sec("Not covered yet", '<p><code>session-analytics export</code> still writes stored rows as they were recorded, for a project opted out or tightened after ingest. ' + iss(487) + ' changes that after the release; 2.2.0 fixes it.</p>');
       } },
     { id: "active", title: "Active time per session", sub: "Schema 13 stores active seconds at an idle cutoff, in place.", refs: [422, 414], detail: function () {
         return '<p>A new <code>session_activity</code> table holds each session\'s active seconds at the idle cutoff, with the gaps it measured and the ones it skipped. The default cutoff is 900 seconds (<code>CCT_SA_SESSIONS_IDLE_CUTOFF_SECONDS</code>).</p>' +
@@ -622,15 +622,15 @@ td.new code { color: var(--ink); }
     { who: "everyone", title: "Update the checkout and refresh the install", cmd: "git fetch origin tag v2.1.0\ngit switch --detach v2.1.0\n./scripts/setup.sh --sync --claude-code        # add --pi if you use pi-code",
       text: "The 2.0 Quick Start cloned <code>--branch v2.0.0</code>, so the checkout is on no branch: <code>git pull</code> fails there and leaves it at 2.0, and a sync would reinstall 2.0. A checkout that follows <code>master</code> runs <code>git pull --ff-only</code> in place of the first two lines. The sync installs the launcher that knows <code>--llm</code>, the <code>cct</code> shim and the permission profiles. It also removes the peer-review defaults an earlier setup wrote into <code>~/.claude/settings.json</code>, which overrode <code>--peer-review</code>." },
     { who: "legacy", title: "Move your user home", cmd: "cct home migrate --dry-run\ncct home migrate",
-      text: "First refresh every adapter you installed (add <code>--pi</code> for <code>pi-code</code>) and close running <code>pi-code</code> sessions: an older <code>pi-code</code> points <code>CCT_HOME</code> at the old home and would recreate it after the move. <code>~/.code-copilot-team</code> is still read through 2.1.x, and <code>cct doctor</code> lists what is served from it. On the same filesystem each entry moves; with <code>CCT_HOME</code> on another filesystem it is copied, the old one is kept, and <code>migrate</code> exits 1 and names what to check and remove by hand. 2.2 removes the fallback." },
+      text: "First refresh every adapter you installed (add <code>--pi</code> for <code>pi-code</code>) and close running <code>pi-code</code> sessions: an older <code>pi-code</code> points <code>CCT_HOME</code> at the old home and would recreate it after the move. <code>~/.code-copilot-team</code> is still read through 2.1.x, and <code>cct doctor</code> lists what is served from it. On the same filesystem each entry moves; with <code>CCT_HOME</code> on another filesystem it is copied, the old one is kept, and <code>migrate</code> exits 1 and names what to check and remove by hand. 2.1.0 announced that 2.2 removes the fallback; 2.2.0 keeps it, and issue #594 tracks the removal." },
     { who: "pi", title: "Move a Pi project's configuration", cmd: "pi-code migrate ~/projects/app --dry-run\npi-code migrate ~/projects/app",
-      text: "<code>.code-copilot-team/config.toml</code> becomes <code>.cct.toml</code>. The old file is read through 2.1.x; 2.2 removes this fallback with the user-home one." },
+      text: "<code>.code-copilot-team/config.toml</code> becomes <code>.cct.toml</code>. The old file is read through 2.1.x. 2.1.0 announced that 2.2 removes this fallback with the user-home one; 2.2.0 keeps both, and issue #594 tracks the removal." },
     { who: "studio", title: "Refresh the Studio's dependencies", cmd: "cd studio && npm install",
       text: "They install on first run only, so an existing Studio keeps Next.js 15.5.28, which three advisories affect, until you do this." },
     { who: "analytics", title: "Re-ingest where a stricter setting should have applied", cmd: "./scripts/session-analytics ingest --full",
       text: "Before 2.1 the Studio's ingest step and the quickstart ignored the configured redaction and opt-outs. A full re-ingest rewrites stored previews under your configuration. It skips an opted-out project but does not delete what is stored; a new, empty store drops those sessions." },
     { who: "analytics", title: "Know that export still writes what the store holds", cmd: null,
-      text: "For a project opted out or tightened after ingest, <code>session-analytics export</code> writes the stored rows as they were recorded, until " + iss(487) + " changes it. Re-ingest to rewrite a tightened project's previews before you export; only a new store leaves an opted-out project out." },
+      text: "For a project opted out or tightened after ingest, <code>session-analytics export</code> writes the stored rows as they were recorded, until " + iss(487) + " changes it. 2.2.0 fixes this: export applies each project's current settings, and <code>--raw</code> writes the store as it is. On 2.1, re-ingest to rewrite a tightened project's previews before you export; only a new store leaves an opted-out project out." },
     { who: "shell", title: "Take provider variables out of your shell profile", cmd: "cct start --llm <target> ~/projects/app",
       text: "Remove <code>ANTHROPIC_BASE_URL</code>, <code>ANTHROPIC_AUTH_TOKEN</code> and the model variables. Without <code>--llm</code>, a launch is unchanged." },
     { who: "plugin", title: "Install the plugin under its new name", cmd: "/plugin install cct@code-copilot-team",
@@ -822,7 +822,7 @@ td.new code { color: var(--ink); }
   var PANEL_DEFAULT = {
     upgrade: { chip: '<span class="chip">Upgrade</span>', title: "What a 2.0 user does", body: function () {
       return '<p>One step is for everyone: pull, then refresh the install with <code>--sync</code>. The rest depend on what you use. Turn a filter off to hide steps that do not apply.</p>' +
-        sec("Still read in 2.1.x, gone in 2.2", ul(["<code>~/.code-copilot-team</code> as the user home", "<code>.code-copilot-team/config.toml</code> in a Pi project"]));
+        sec("Still read in 2.1.x and 2.2.x (removal: issue #594)", ul(["<code>~/.code-copilot-team</code> as the user home", "<code>.code-copilot-team/config.toml</code> in a Pi project"]));
     } },
     commands: { chip: '<span class="chip">Commands</span>', title: "Why the names changed", body: function () {
       return '<p>2.0 started sessions with <code>claude-code</code>, a name that reads as Anthropic\'s CLI. 2.1 makes <code>cct</code> the one command you type: it hands launcher commands to the same installed launcher, with your arguments unchanged.</p>' +
