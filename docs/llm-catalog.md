@@ -161,12 +161,12 @@ Compatibility records and session stamps are keyed on them. `shared/schemas/llm-
 `cct harness start <harness>` and `cct harness exec <harness>` start a session through that harness's installed launcher, with or without `--llm`:
 
 ```bash
-cct harness start claude-code --llm deepseek ~/projects/my-app   # as cct start: a cmux or tmux pane
+cct harness start claude-code --llm deepseek ~/projects/my-app   # as cct start: this terminal, or the saved tmux
 cct harness start codex --llm gpt-coder                          # codex-code, in this terminal
 cct harness exec claude-code --llm deepseek .                    # claude in this shell, never in a pane
 ```
 
-`start` lets the launcher choose where the session runs: Claude Code's opens a cmux or tmux pane, as `cct start` does, and `codex-code`, `pi-code` and `kiro-code` run in the terminal you are in. `exec` runs the session in this shell and never in a multiplexer. For Claude Code it passes `--shell direct`, which runs claude in the current shell; a headless `-p` run, which opens no pane, is passed as it is, and a `--shell` of your own is refused. Every other argument goes to the launcher as you wrote it, and the launcher checks the target as it always does. Both run the installed launchers (`./scripts/setup.sh --<harness>`), never a checkout's copy.
+`start` lets the launcher choose where the session runs, as `cct start` does: Claude Code's runs in the terminal you are in (inside cmux or tmux, in it; in a tmux session when tmux is the saved backend; in a new cmux workspace only with `--shell cmux`), and `codex-code`, `pi-code` and `kiro-code` run in the terminal you are in. `exec` runs the session in this shell and never in a multiplexer. For Claude Code it passes `--shell direct`, which runs claude in the current shell; a headless `-p` run, which opens no pane, is passed as it is, and a `--shell` of your own is refused. Every other argument goes to the launcher as you wrote it, and the launcher checks the target as it always does. Both run the installed launchers (`./scripts/setup.sh --<harness>`), never a checkout's copy.
 
 ## Change a field
 

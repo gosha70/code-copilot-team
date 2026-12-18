@@ -2,14 +2,14 @@
 
 ## Overview
 
-This system gives you templated `CLAUDE.md` configurations for different project types, each with a built-in **Agent Team** — specialized roles that Claude uses to delegate work via sub-agents. The enhanced launcher script manages per-project Claude sessions, using `cmux` on macOS and `tmux` elsewhere.
+This system gives you templated `CLAUDE.md` configurations for different project types, each with a built-in **Agent Team** — specialized roles that Claude uses to delegate work via sub-agents. The enhanced launcher script manages per-project Claude sessions, running them in your terminal, or in cmux or tmux.
 
 **Files included:**
 
 | File | Purpose |
 |---|---|
 | `claude-setup.sh` | One-time setup — creates `~/.claude/templates/` with Agent Team configs |
-| `claude-code` | Enhanced launcher — manages sessions via cmux or tmux |
+| `claude-code` | Enhanced launcher — runs sessions in your terminal, or in cmux or tmux |
 
 ---
 
@@ -375,7 +375,7 @@ Claude loads only what's needed rather than carrying everything in context.
 Configure `/permissions` to reduce confirmation prompts. See [permissions-guide.md](permissions-guide.md) for per-stack Allow/Deny patterns.
 
 ### Multiple Claude sessions
-The launcher creates separate tmux sessions per project directory. You can have multiple running:
+With the tmux backend (`--shell tmux`, or `tmux` saved in `~/.claude/launcher.json`), the launcher creates separate tmux sessions per project directory. You can have multiple running:
 ```bash
 # Terminal 1
 cct start ~/projects/order-service      # → tmux session: claude-order-service

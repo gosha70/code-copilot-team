@@ -127,7 +127,7 @@ read_saved_backend() {
     fi
     # Only return recognized backends; ignore malformed or unsupported values
     case "$val" in
-        "$BACKEND_CMUX"|"$BACKEND_TMUX") printf '%s\n' "$val" ;;
+        "$BACKEND_CMUX"|"$BACKEND_TMUX"|"$BACKEND_DIRECT") printf '%s\n' "$val" ;;
     esac
 }
 
@@ -572,7 +572,7 @@ show_help() {
 claude-code - Smart Claude Code session launcher
 
 USAGE:
-    claude-code [path]                              Start Claude session (cmux on macOS, tmux elsewhere)
+    claude-code [path]                              Start Claude session (this terminal, cmux or tmux; see --shell)
     claude-code --continue [path]                   Continue last session
     claude-code --resume [path]                     Resume a named session (interactive picker)
     claude-code --resume <session-id> [path]        Resume that session (one started with --llm,
@@ -603,7 +603,11 @@ OPTIONS:
     --continue, -c       Continue the most recent Claude session
     --resume, -r [id]    Resume the session with that id; without one, the picker
     --shell <auto|cmux|tmux|direct>  Session backend (default: auto); direct
-                         runs Claude in this shell, never in a multiplexer
+                         runs Claude in this shell, never in a multiplexer.
+                         auto uses the cmux or tmux you are inside, else the
+                         sessionBackend saved in ~/.claude/launcher.json (cmux,
+                         tmux or direct); from a terminal that is not cmux,
+                         Claude runs in that terminal unless --shell cmux
     --llm <target>       Run this session on a target from the LLM catalog
                          (${CCT_HOME:-~/.cct}/llms.toml): <llm>, or <llm>@<binding>.
                          Sets the provider, credential and model for this session
@@ -1587,29 +1591,52 @@ start_cmux_session() {
     exit 1
 }
 
+# Run Claude in this terminal, touching no multiplexer. The message says why.
+start_direct_session() {
+    local project_dir="$1" reason="$2" dir_name log_file
+    if [[ ! -d "$project_dir" ]]; then
+        echo "Error: Directory '$project_dir' does not exist."
+        exit 1
+    fi
+    project_dir=$(cd "$project_dir" && pwd)
+    dir_name=$(basename "$project_dir")
+    log_file=$(create_log_file "$dir_name")
+    echo "[info] $reason"
+    exec_claude_in_current_shell "$project_dir" "$log_file"
+}
+
 start_session() {
     local project_dir="${1:-.}"
-    local selected_backend
+    local selected_backend reason
 
     selected_backend=$(resolve_session_backend)
 
-    # `--shell direct`, or inside an unsupported multiplexer (e.g. Zellij):
-    # run in this shell, touching no multiplexer.
+    # cmux is a terminal of its own. In auto mode, from any other interactive
+    # terminal (iTerm2, Terminal, an editor's terminal), the session runs in
+    # that terminal; `--shell cmux` still opens a new cmux workspace from there.
+    # Interactive means stdin and stdout are both a terminal
+    # (is_interactive_terminal): Claude needs both to run in place. Checked
+    # here, not in resolve_session_backend: inside $(...) stdout is never a
+    # terminal.
+    if [[ "$SESSION_BACKEND" == "$BACKEND_AUTO" && "$selected_backend" == "$BACKEND_CMUX" ]] \
+        && ! is_inside_cmux && is_interactive_terminal; then
+        start_direct_session "$project_dir" \
+            "This terminal is not cmux: launching Claude here (--shell cmux opens a new cmux workspace instead)."
+        return
+    fi
+
+    # `--shell direct`, a saved `direct`, or inside an unsupported
+    # multiplexer (e.g. Zellij): run in this shell, touching no multiplexer.
     if [[ "$selected_backend" == "$BACKEND_DIRECT" ]]; then
-        if [[ ! -d "$project_dir" ]]; then
-            echo "Error: Directory '$project_dir' does not exist."
-            exit 1
-        fi
-        project_dir=$(cd "$project_dir" && pwd)
-        local dir_name log_file
-        dir_name=$(basename "$project_dir")
-        log_file=$(create_log_file "$dir_name")
         if [[ "$SESSION_BACKEND" == "$BACKEND_DIRECT" ]]; then
-            echo "[info] --shell direct: launching Claude in this shell."
+            reason="--shell direct: launching Claude in this shell."
+        elif [[ -n "${ZELLIJ_SESSION_NAME:-}" ]]; then
+            reason="Detected active Zellij session — launching Claude directly (Zellij is no longer a managed backend)."
         else
-            echo "[info] Detected active Zellij session — launching Claude directly (Zellij is no longer a managed backend)."
+            reason="Session backend 'direct' ($LAUNCHER_CONFIG): launching Claude in this terminal."
         fi
-        exec_claude_in_current_shell "$project_dir" "$log_file"
+        start_direct_session "$project_dir" "$reason"
+        return
     fi
 
     # If explicitly requested, fail hard if unavailable
@@ -1626,7 +1653,7 @@ start_session() {
                 return
                 ;;
             *)
-                echo "Error: Unsupported shell backend '$selected_backend'. Use auto, cmux, or tmux."
+                echo "Error: Unsupported shell backend '$selected_backend'. Use auto, cmux, tmux, or direct."
                 exit 1
                 ;;
         esac
@@ -1643,7 +1670,13 @@ start_session() {
         return
     fi
 
-    # Resolved choice unavailable — try remaining backends in preference order
+    # Resolved choice unavailable. In a terminal, the session runs there.
+    if is_interactive_terminal; then
+        start_direct_session "$project_dir" "$selected_backend is unavailable: launching Claude in this terminal."
+        return
+    fi
+
+    # No terminal to run in: try remaining backends in preference order
     if is_macos && ensure_cmux_available 2>/dev/null; then
         echo "[info] $selected_backend is unavailable; falling back to cmux."
         start_cmux_session "$project_dir"
