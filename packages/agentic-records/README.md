@@ -17,11 +17,28 @@ what changed in each version is in the
 ## Install
 
 ```bash
-pip install agentic-records
+python -m pip install agentic-records
 ```
 
-It needs Python 3.11 or later and installs nothing else. To build it from a
-checkout without a package index, see *Install from a checkout, offline* below.
+It needs Python 3.11 or later and installs nothing else. In a project that
+depends on it, pin the exact version, `agentic-records==0.1.1`: the contract is
+0.x, so a minor version can change what conforms.
+
+The same wheel is attached to the GitHub release
+[`agentic-records-v0.1.1`](https://github.com/gosha70/code-copilot-team/releases/tag/agentic-records-v0.1.1),
+whose notes give its SHA-256; PyPI carries that file unchanged. An install from
+the git tag builds its own copy instead:
+
+```bash
+python -m pip install "git+https://github.com/gosha70/code-copilot-team@agentic-records-v0.1.1#subdirectory=packages/agentic-records"
+```
+
+Replacing an installed copy of the same version, with a rebuilt wheel or a git
+pin moved to another commit, needs `--force-reinstall`: without it pip keeps
+the copy it has, and the git form says nothing.
+
+To build it from a checkout without a package index, see *Install from a
+checkout, offline* below.
 
 ## Quick start
 
