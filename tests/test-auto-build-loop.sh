@@ -19,6 +19,7 @@ COUNTS_FILE="$SCRIPT_DIR/test-counts.env"
 source "$COUNTS_FILE"
 PASS=0
 FAIL=0
+SKIPPED=0
 
 assert_exit() {
     local name="$1" expected="$2" actual="$3"
@@ -6295,9 +6296,26 @@ rm -rf "$P" "$FAKE_HOME" "$FOREIGN_CWD"
 # node strips the types and runs writeDecision itself: feature-bound
 # reconstruction with provenance, retry state durable before the decision
 # publishes, and refusals that leave nothing consumable.
-PI_TEST=$(mktemp -d)/t.ts
-mkdir -p "$(dirname "$PI_TEST")"
-cat > "$PI_TEST" << EOF
+# An older node rejects the flag before any of this runs (#584), so the
+# checks are skipped with a notice, as tests/test-pi-runtime.sh does. All
+# nine: the two that expect nothing to have changed would pass on a node
+# that never started. stderr stays visible, so a node failure names itself.
+PI_NODE_VERSION=$(node --version 2>/dev/null | sed 's/^v//')
+PI_NODE_MAJOR=${PI_NODE_VERSION%%.*}
+PI_NODE_MINOR=$(echo "$PI_NODE_VERSION" | cut -d. -f2)
+if [[ "${PI_NODE_MAJOR:-0}" -lt 22 || ( "$PI_NODE_MAJOR" -eq 22 && "$PI_NODE_MINOR" -lt 6 ) ]]; then
+    PI_SKIPPED=9
+    SKIPPED=$((SKIPPED + PI_SKIPPED))
+    echo "  SKIP: node ${PI_NODE_VERSION:-not found}, needs >= 22.6 for --experimental-strip-types — the $PI_SKIPPED \"233: pi\" checks did not run"
+    # CI is where these checks gate a merge: there, a skip is a failure.
+    if [[ -n "${CI:-}" ]]; then
+        echo "  FAIL: node ${PI_NODE_VERSION:-not found} in CI, needs >= 22.6 — the \"233: pi\" checks must run here"
+        FAIL=$((FAIL + 1))
+    fi
+else
+    PI_TEST=$(mktemp -d)/t.ts
+    mkdir -p "$(dirname "$PI_TEST")"
+    cat > "$PI_TEST" << EOF
 import { writeDecision } from "$(cd "$SCRIPT_DIR/.." && pwd)/adapters/pi/runtime/workflow/review.ts";
 const root = process.argv[2];
 try {
@@ -6307,42 +6325,43 @@ try {
   console.log("THREW: " + (e as Error).message);
 }
 EOF
-# pi1: crash-shaped park -> reconstruction, provenance, retry semantics
-P=$(setup_project)
-mkdir -p "$P/.cct/review" "$P/.cct/auto-build/demo-feat/escalations"
-jq -n '{feature_id:"demo-feat", current_round:1, attempt:1, loop_start:1000000}' > "$P/.cct/review/state.json"
-jq -n '{id:"esc-1", reason:"review_breaker", detail:"review runner exited 5 (phase 1)",
-        phase:1, resolved:false, notified:true}' \
-    > "$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
-PI_OUT=$(node --experimental-strip-types "$PI_TEST" "$P" 2>/dev/null)
-assert_eq "233: pi retry succeeds on the crash shape" "OK" "$PI_OUT"
-assert_eq "233: pi decision carries crash provenance" "runner_crash_legacy" \
-    "$(jq -r '.breaker_type' "$P/.cct/review/decision.json" 2>/dev/null)"
-assert_eq "233: pi reconstruction is feature-bound" "match" \
-    "$([[ "$(jq -r '.reconstructed_from' "$P/.cct/review/decision.json")" == *"/demo-feat/"* ]] && echo match || echo cross)"
-assert_eq "233: pi retry bumped the attempt before publishing" "2" \
-    "$(jq -r '.attempt' "$P/.cct/review/state.json" 2>/dev/null)"
-assert_eq "233: pi retry reset loop_start" "fresh" \
-    "$([[ $(( $(date +%s) - $(jq -r '.loop_start' "$P/.cct/review/state.json") )) -lt 60 ]] && echo fresh || echo stale)"
-rm -rf "$P"
-# pi2: retry with a live breaker but NO state -> refuses, nothing consumable
-P=$(setup_project)
-mkdir -p "$P/.cct/review"
-jq -n '{breaker: "timeout"}' > "$P/.cct/review/breaker-tripped.json"
-PI_OUT=$(node --experimental-strip-types "$PI_TEST" "$P" 2>/dev/null)
-assert_contains "233: pi retry without state refuses" "$PI_OUT" "no decision was recorded"
-assert_eq "233: pi failed retry leaves no consumable decision" "absent" \
-    "$([[ -f "$P/.cct/review/decision.json" ]] && echo present || echo absent)"
-assert_eq "233: pi failed retry does not consume the breaker" "present" \
-    "$([[ -f "$P/.cct/review/breaker-tripped.json" ]] && echo present || echo absent)"
-rm -rf "$P"
-# pi3: no breaker anywhere -> precise nothing-to-decide
-P=$(setup_project)
-mkdir -p "$P/.cct/review"
-jq -n '{feature_id:"demo-feat", current_round:1, attempt:1}' > "$P/.cct/review/state.json"
-PI_OUT=$(node --experimental-strip-types "$PI_TEST" "$P" 2>/dev/null)
-assert_contains "233: pi says precisely nothing-to-decide" "$PI_OUT" "Nothing to decide"
-rm -rf "$P" "$(dirname "$PI_TEST")"
+    # pi1: crash-shaped park -> reconstruction, provenance, retry semantics
+    P=$(setup_project)
+    mkdir -p "$P/.cct/review" "$P/.cct/auto-build/demo-feat/escalations"
+    jq -n '{feature_id:"demo-feat", current_round:1, attempt:1, loop_start:1000000}' > "$P/.cct/review/state.json"
+    jq -n '{id:"esc-1", reason:"review_breaker", detail:"review runner exited 5 (phase 1)",
+            phase:1, resolved:false, notified:true}' \
+        > "$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+    PI_OUT=$(node --no-warnings --experimental-strip-types "$PI_TEST" "$P")
+    assert_eq "233: pi retry succeeds on the crash shape" "OK" "$PI_OUT"
+    assert_eq "233: pi decision carries crash provenance" "runner_crash_legacy" \
+        "$(jq -r '.breaker_type' "$P/.cct/review/decision.json" 2>/dev/null)"
+    assert_eq "233: pi reconstruction is feature-bound" "match" \
+        "$([[ "$(jq -r '.reconstructed_from' "$P/.cct/review/decision.json")" == *"/demo-feat/"* ]] && echo match || echo cross)"
+    assert_eq "233: pi retry bumped the attempt before publishing" "2" \
+        "$(jq -r '.attempt' "$P/.cct/review/state.json" 2>/dev/null)"
+    assert_eq "233: pi retry reset loop_start" "fresh" \
+        "$([[ $(( $(date +%s) - $(jq -r '.loop_start' "$P/.cct/review/state.json") )) -lt 60 ]] && echo fresh || echo stale)"
+    rm -rf "$P"
+    # pi2: retry with a live breaker but NO state -> refuses, nothing consumable
+    P=$(setup_project)
+    mkdir -p "$P/.cct/review"
+    jq -n '{breaker: "timeout"}' > "$P/.cct/review/breaker-tripped.json"
+    PI_OUT=$(node --no-warnings --experimental-strip-types "$PI_TEST" "$P")
+    assert_contains "233: pi retry without state refuses" "$PI_OUT" "no decision was recorded"
+    assert_eq "233: pi failed retry leaves no consumable decision" "absent" \
+        "$([[ -f "$P/.cct/review/decision.json" ]] && echo present || echo absent)"
+    assert_eq "233: pi failed retry does not consume the breaker" "present" \
+        "$([[ -f "$P/.cct/review/breaker-tripped.json" ]] && echo present || echo absent)"
+    rm -rf "$P"
+    # pi3: no breaker anywhere -> precise nothing-to-decide
+    P=$(setup_project)
+    mkdir -p "$P/.cct/review"
+    jq -n '{feature_id:"demo-feat", current_round:1, attempt:1}' > "$P/.cct/review/state.json"
+    PI_OUT=$(node --no-warnings --experimental-strip-types "$PI_TEST" "$P")
+    assert_contains "233: pi says precisely nothing-to-decide" "$PI_OUT" "Nothing to decide"
+    rm -rf "$P" "$(dirname "$PI_TEST")"
+fi
 
 echo ""
 echo "=== T7: worktree prune (#222, FR-8) ==="
@@ -9927,11 +9946,11 @@ rm -rf "$P"; rm -f "$DONE_SCRIPT"
 unset LIMIT_GRACE_EVENT LIMIT_GRACE_COVERED_EVENT LIMIT_REJECTED_EVENT LIMIT_OVERAGE_EVENT LIMIT_WARNING_EVENT
 
 echo "========================================="
-echo "  Results: $PASS passed, $FAIL failed"
+echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"
 echo "========================================="
 
-if [[ "$PASS" -ne "${TEST_AUTO_BUILD_LOOP_EXPECTED_PASS:-0}" ]]; then
-    echo "  FAIL: assertion-count drift (expected ${TEST_AUTO_BUILD_LOOP_EXPECTED_PASS:-0}, got $PASS)"
+if [[ "$((PASS + SKIPPED))" -ne "${TEST_AUTO_BUILD_LOOP_EXPECTED_PASS:-0}" ]]; then
+    echo "  FAIL: assertion-count drift (expected ${TEST_AUTO_BUILD_LOOP_EXPECTED_PASS:-0}, got $PASS passed + $SKIPPED skipped)"
     FAIL=$((FAIL + 1))
 fi
 
