@@ -47,6 +47,16 @@ assert_contains() {
     fi
 }
 
+# A permission fixture tests nothing where chmod cannot take the permission
+# away (run as root, or on a file system without modes). Its assertions are
+# skipped there and counted, so the pin holds; CI runs them.
+denied() {  # <test flag: -r | -w> <path> <assertion name>...: 0 when chmod took the permission away
+    test "$1" "$2" || return 0
+    local name; shift 2
+    for name in "$@"; do SKIPPED=$((SKIPPED + 1)); echo "  SKIP: $name (chmod has no effect here, as when run as root)"; done
+    return 1
+}
+
 assert_matches() {
     # An INTENDED regex (extended, bash [[ =~ ]]); the exception, named.
     local name="$1" haystack="$2" regex="$3"
@@ -1899,16 +1909,21 @@ assert_eq "no close-target refusal is printed in that case" "0" \
 
 # A target that cannot be READ is a driver fault, not a missing config.
 chmod 000 "$P/specs/demo-feat/plan.md"
-cto_run "$P" --dry-run
-# Exit 1, not 2: close_target_check RETURNS 2 for an unreadable target so the
-# caller can say which happened, but both callers exit 1 — the driver's
-# documented preflight failure — because exit >= 2 already means parked, and
-# a config must not exit 2 from one path and 1 from the other.
-assert_exit "an unreadable plan.md is refused (exit 1, reason in the message)" 1 "$RC"
-assert_contains "a read failure is named as a DRIVER fault" "$OUTPUT" \
-    "could not determine the PR close target"
-assert_eq "it is NOT reported as a missing close target" "0" \
-    "$(printf '%s' "$OUTPUT" | grep -c 'no close target is configured' || true)"
+if denied -r "$P/specs/demo-feat/plan.md" \
+    "an unreadable plan.md is refused (exit 1, reason in the message)" \
+    "a read failure is named as a DRIVER fault" \
+    "it is NOT reported as a missing close target"; then
+    cto_run "$P" --dry-run
+    # Exit 1, not 2: close_target_check RETURNS 2 for an unreadable target so the
+    # caller can say which happened, but both callers exit 1 — the driver's
+    # documented preflight failure — because exit >= 2 already means parked, and
+    # a config must not exit 2 from one path and 1 from the other.
+    assert_exit "an unreadable plan.md is refused (exit 1, reason in the message)" 1 "$RC"
+    assert_contains "a read failure is named as a DRIVER fault" "$OUTPUT" \
+        "could not determine the PR close target"
+    assert_eq "it is NOT reported as a missing close target" "0" \
+        "$(printf '%s' "$OUTPUT" | grep -c 'no close target is configured' || true)"
+fi
 chmod 644 "$P/specs/demo-feat/plan.md"
 cto_run "$P" --dry-run
 assert_contains "and readable again gives the OTHER answer" "$OUTPUT" \
@@ -5522,21 +5537,26 @@ cfg_set "$P" '.verification.coverage={command:"./make-cov.sh",artifact:"cov.json
 run_driver "$P"
 assert_exit "T6: drain-fault fixture parks at the landing gate (exit 4)" 4 "$RC"
 chmod 555 "$P/.cct/auto-build/demo-feat/escalations"
-# Bounded resume: the regression this guards against is an INFINITE
-# drain spin — unbounded, it would hang the suite instead of failing it.
-RC=0
-OUTPUT=$(cd "$P" && \
-    CCT_PROJECT_DIR="$P" \
-    CCT_CLAUDE_BIN="$MOCK_BIN/claude" \
-    MOCK_CLAUDE_COUNTER="$(mktemp)" \
-    CCT_PROVIDER_PROFILE="$PASS_PROFILE" \
-    perl -e 'alarm 60; exec @ARGV' bash "$DRIVER" demo-feat --resume 2>&1) || RC=$?
-chmod 755 "$P/.cct/auto-build/demo-feat/escalations"
-assert_exit "T6: a failed resolution refuses the resume (exit 1)" 1 "$RC"
-assert_contains "T6: the refusal names the unresolvable escalation" "$OUTPUT" \
-    "could not be marked resolved"
-assert_eq "T6: the escalation record still reads unresolved" "false" \
-    "$(jq -r '.resolved' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+if denied -w "$P/.cct/auto-build/demo-feat/escalations" \
+    "T6: a failed resolution refuses the resume (exit 1)" \
+    "T6: the refusal names the unresolvable escalation" \
+    "T6: the escalation record still reads unresolved"; then
+    # Bounded resume: the regression this guards against is an INFINITE
+    # drain spin — unbounded, it would hang the suite instead of failing it.
+    RC=0
+    OUTPUT=$(cd "$P" && \
+        CCT_PROJECT_DIR="$P" \
+        CCT_CLAUDE_BIN="$MOCK_BIN/claude" \
+        MOCK_CLAUDE_COUNTER="$(mktemp)" \
+        CCT_PROVIDER_PROFILE="$PASS_PROFILE" \
+        perl -e 'alarm 60; exec @ARGV' bash "$DRIVER" demo-feat --resume 2>&1) || RC=$?
+    chmod 755 "$P/.cct/auto-build/demo-feat/escalations"
+    assert_exit "T6: a failed resolution refuses the resume (exit 1)" 1 "$RC"
+    assert_contains "T6: the refusal names the unresolvable escalation" "$OUTPUT" \
+        "could not be marked resolved"
+    assert_eq "T6: the escalation record still reads unresolved" "false" \
+        "$(jq -r '.resolved' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+fi
 rm -rf "$P"
 
 # Unit: resolve_escalation reports its failure and leaves the record intact.
@@ -5552,12 +5572,16 @@ jq -n '{id:"esc-1", resolved:false}' > "$RES_DIR/esc-1.json"
 DRY_RUN=true   # set_status/journal/notify are no-ops in the unit context
 CONFIG_SNAPSHOT=/dev/null  # notify's cfg lookup needs a readable path
 chmod 555 "$RES_DIR"
-RES_RC=0
-resolve_escalation "$RES_DIR/esc-1.json" "unit" 2>/dev/null || RES_RC=$?
-chmod 755 "$RES_DIR"
-assert_exit "T6: resolve_escalation returns failure when the rewrite cannot land" 1 "$RES_RC"
-assert_eq "T6: the record is untouched after the failed rewrite" "false" \
-    "$(jq -r '.resolved' "$RES_DIR/esc-1.json")"
+if denied -w "$RES_DIR" \
+    "T6: resolve_escalation returns failure when the rewrite cannot land" \
+    "T6: the record is untouched after the failed rewrite"; then
+    RES_RC=0
+    resolve_escalation "$RES_DIR/esc-1.json" "unit" 2>/dev/null || RES_RC=$?
+    chmod 755 "$RES_DIR"
+    assert_exit "T6: resolve_escalation returns failure when the rewrite cannot land" 1 "$RES_RC"
+    assert_eq "T6: the record is untouched after the failed rewrite" "false" \
+        "$(jq -r '.resolved' "$RES_DIR/esc-1.json")"
+fi
 RES_RC=0
 resolve_escalation "$RES_DIR/esc-1.json" "unit" 2>/dev/null || RES_RC=$?
 assert_exit "T6: resolve_escalation succeeds once the fault clears" 0 "$RES_RC"
@@ -5629,15 +5653,21 @@ REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P"
 assert_exit "T6: reject fixture parks a review breaker (exit 4)" 4 "$RC"
 fake_review_decide "$P" reject
 chmod 555 "$P/.cct/auto-build/demo-feat/escalations"
-run_driver "$P" --resume
-chmod 755 "$P/.cct/auto-build/demo-feat/escalations"
-assert_exit "T6: a reject with a failed resolution refuses (exit 1)" 1 "$RC"
-assert_contains "T6: the refusal says the decision was kept" "$OUTPUT" \
-    "the decision was NOT consumed"
-assert_eq "T6: the decision file survives the failed reject" "present" \
-    "$([[ -f "$P/.cct/review/decision.json" ]] && echo present || echo absent)"
-assert_eq "T6: the run is not falsely aborted" "not-aborted" \
-    "$([[ "$(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)" == "aborted" ]] && echo aborted || echo not-aborted)"
+if denied -w "$P/.cct/auto-build/demo-feat/escalations" \
+    "T6: a reject with a failed resolution refuses (exit 1)" \
+    "T6: the refusal says the decision was kept" \
+    "T6: the decision file survives the failed reject" \
+    "T6: the run is not falsely aborted"; then
+    run_driver "$P" --resume
+    chmod 755 "$P/.cct/auto-build/demo-feat/escalations"
+    assert_exit "T6: a reject with a failed resolution refuses (exit 1)" 1 "$RC"
+    assert_contains "T6: the refusal says the decision was kept" "$OUTPUT" \
+        "the decision was NOT consumed"
+    assert_eq "T6: the decision file survives the failed reject" "present" \
+        "$([[ -f "$P/.cct/review/decision.json" ]] && echo present || echo absent)"
+    assert_eq "T6: the run is not falsely aborted" "not-aborted" \
+        "$([[ "$(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)" == "aborted" ]] && echo aborted || echo not-aborted)"
+fi
 run_driver "$P" --resume
 assert_exit "T6: the same decision aborts once the fault clears (exit 0)" 0 "$RC"
 assert_eq "T6: the run is now aborted" "aborted" \
@@ -5691,19 +5721,27 @@ for T6_DEC in approve retry; do
     assert_exit "T6: $T6_DEC fixture parks a review breaker (exit 4)" 4 "$RC"
     fake_review_decide "$P" "$T6_DEC"
     chmod 555 "$P/.cct/auto-build/demo-feat/escalations"
-    run_driver "$P" --resume
-    chmod 755 "$P/.cct/auto-build/demo-feat/escalations"
-    assert_exit "T6: $T6_DEC with a failed resolution refuses (exit 1)" 1 "$RC"
-    assert_contains "T6: the $T6_DEC refusal says the decision was kept" "$OUTPUT" \
-        "the decision was NOT consumed"
-    assert_eq "T6: the $T6_DEC decision survives the failed resolution" "present" \
-        "$([[ -f "$P/.cct/review/decision.json" ]] && echo present || echo absent)"
-    if [[ "$T6_DEC" == "approve" ]]; then
-        # The approval mark and the resolution are one transaction: a
-        # stranded bypass_approved would authorize a bypass whose
-        # escalation still reads unresolved.
-        assert_eq "T6: the failed approve leaves no stranded bypass mark" "null" \
-            "$(jq -r '.phases["1"].bypass_approved // "null"' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+    T6_NAMES=(
+        "T6: $T6_DEC with a failed resolution refuses (exit 1)"
+        "T6: the $T6_DEC refusal says the decision was kept"
+        "T6: the $T6_DEC decision survives the failed resolution"
+    )
+    [[ "$T6_DEC" == "approve" ]] && T6_NAMES+=("T6: the failed approve leaves no stranded bypass mark")
+    if denied -w "$P/.cct/auto-build/demo-feat/escalations" "${T6_NAMES[@]}"; then
+        run_driver "$P" --resume
+        chmod 755 "$P/.cct/auto-build/demo-feat/escalations"
+        assert_exit "T6: $T6_DEC with a failed resolution refuses (exit 1)" 1 "$RC"
+        assert_contains "T6: the $T6_DEC refusal says the decision was kept" "$OUTPUT" \
+            "the decision was NOT consumed"
+        assert_eq "T6: the $T6_DEC decision survives the failed resolution" "present" \
+            "$([[ -f "$P/.cct/review/decision.json" ]] && echo present || echo absent)"
+        if [[ "$T6_DEC" == "approve" ]]; then
+            # The approval mark and the resolution are one transaction: a
+            # stranded bypass_approved would authorize a bypass whose
+            # escalation still reads unresolved.
+            assert_eq "T6: the failed approve leaves no stranded bypass mark" "null" \
+                "$(jq -r '.phases["1"].bypass_approved // "null"' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+        fi
     fi
     run_driver "$P" --resume
     assert_exit "T6: the kept $T6_DEC decision works once the fault clears (exit 0)" 0 "$RC"
@@ -6522,11 +6560,15 @@ git -C "$P" add make-cov.sh && git -C "$P" commit -q -m "coverage helper"
 cfg_set "$P" '.verification.coverage={command:"./make-cov.sh",artifact:"cov.json",parser:"istanbul",baseline:"none",min_line_pct:80}'
 plant_stale_wt "$P"
 chmod 555 "$P/.git/worktrees/stalewt"
-run_driver "$P"
-chmod -R 755 "$P/.git/worktrees" 2>/dev/null
-assert_exit "T7: a failing prune does not fail the run" 0 "$RC"
-assert_eq "T7: the prune failure is journalled" "1" \
-    "$(grep -c '"event":"worktree_prune"' "$P/.cct/auto-build/demo-feat/events.jsonl" | tr -d ' ')"
+if denied -w "$P/.git/worktrees/stalewt" \
+    "T7: a failing prune does not fail the run" \
+    "T7: the prune failure is journalled"; then
+    run_driver "$P"
+    chmod -R 755 "$P/.git/worktrees" 2>/dev/null
+    assert_exit "T7: a failing prune does not fail the run" 0 "$RC"
+    assert_eq "T7: the prune failure is journalled" "1" \
+        "$(grep -c '"event":"worktree_prune"' "$P/.cct/auto-build/demo-feat/events.jsonl" | tr -d ' ')"
+fi
 rm -rf "$P"
 
 # ── A SILENT nonzero prune is still journalled ──
@@ -6692,21 +6734,28 @@ VGD=$(vg_fixture "$(jq -n --arg s "$SHA1" '{verifiers:{timeout_sec:20,set:[{fr:"
 VG_RES="$VGD/.cct/auto-build/demo-feat/verification-results.json"
 jq -n '{schema_version:1, frs:{"FR-1":{green:true, verifiers:[]}}, green:true}' > "$VG_RES"
 chmod 444 "$VG_RES"
-VG_OUT=$(vg_case "$VGD")
-assert_eq "C2-T5: a stale green results file never rescues a failing run" "conformance_gate" \
-    "$(printf '%s' "$VG_OUT" | cut -f1)"
-assert_eq "C2-T5: this run's own (failing) evidence replaces the stale file" "false" \
-    "$(jq -r '.green' "$VG_RES")"
+if denied -w "$VG_RES" \
+    "C2-T5: a stale green results file never rescues a failing run" \
+    "C2-T5: this run's own (failing) evidence replaces the stale file"; then
+    VG_OUT=$(vg_case "$VGD")
+    assert_eq "C2-T5: a stale green results file never rescues a failing run" "conformance_gate" \
+        "$(printf '%s' "$VG_OUT" | cut -f1)"
+    assert_eq "C2-T5: this run's own (failing) evidence replaces the stale file" "false" \
+        "$(jq -r '.green' "$VG_RES")"
+fi
 chmod 644 "$VG_RES"; rm -rf "$VGD"
 
 # (b) an unwritable LEDGER DIR: the evidence cannot be produced at all,
 #     so the gate refuses rather than landing unrecorded.
 VGD=$(vg_fixture "$(jq -n --arg s "$SHA1" '{verifiers:{timeout_sec:20,set:[{fr:"FR-1",statement_sha:$s,test:"./pass.sh",metric:null}]}}')")
 chmod 555 "$VGD/.cct/auto-build/demo-feat"
-VG_OUT=$(vg_case "$VGD")
-chmod 755 "$VGD/.cct/auto-build/demo-feat"
-assert_eq "C2-T5: an unwritable ledger refuses to land unrecorded" "conformance_gate" \
-    "$(printf '%s' "$VG_OUT" | cut -f1)"
+if denied -w "$VGD/.cct/auto-build/demo-feat" \
+    "C2-T5: an unwritable ledger refuses to land unrecorded"; then
+    VG_OUT=$(vg_case "$VGD")
+    chmod 755 "$VGD/.cct/auto-build/demo-feat"
+    assert_eq "C2-T5: an unwritable ledger refuses to land unrecorded" "conformance_gate" \
+        "$(printf '%s' "$VG_OUT" | cut -f1)"
+fi
 rm -rf "$VGD"
 
 # ── Conformance: a stub evaluator in the REAL provider-template shape ──
@@ -7074,14 +7123,18 @@ VG_R2=$( ( source "$SCRIPT_DIR/../scripts/lib/conformance-app.sh"
     echo "rc=$? record=[$(tr -d '\n' < "$CA_ACTIVE_GROUP_FILE")]" ) )
 assert_eq "C2-T5: a failed bounded-group cleanup fails and KEEPS its record" "rc=1 record=[ME 999999]" "$VG_R2"
 mkdir -p "$VG_REG/ro"; : > "$VG_REG/ro/g"; chmod 444 "$VG_REG/ro/g"; chmod 555 "$VG_REG/ro"
-VG_R3=$( ( source "$SCRIPT_DIR/../scripts/lib/conformance-app.sh"
-    export CA_ACTIVE_GROUP_FILE="$VG_REG/ro/g"
-    ca_register_group 4242 >/dev/null 2>&1; echo "$?" ) )
-assert_eq "C2-T5: registration that cannot be recorded FAILS (never silently)" "1" "$VG_R3"
-VG_R4=$( ( source "$SCRIPT_DIR/../scripts/lib/conformance-app.sh"
-    export CA_ACTIVE_GROUP_FILE="$VG_REG/ro/g"
-    ca_run_bounded 5 "sleep 1" >/dev/null 2>&1; echo "$?" ) )
-assert_eq "C2-T5: a bounded run refuses when its group cannot be registered" "125" "$VG_R4"
+if denied -w "$VG_REG/ro/g" \
+    "C2-T5: registration that cannot be recorded FAILS (never silently)" \
+    "C2-T5: a bounded run refuses when its group cannot be registered"; then
+    VG_R3=$( ( source "$SCRIPT_DIR/../scripts/lib/conformance-app.sh"
+        export CA_ACTIVE_GROUP_FILE="$VG_REG/ro/g"
+        ca_register_group 4242 >/dev/null 2>&1; echo "$?" ) )
+    assert_eq "C2-T5: registration that cannot be recorded FAILS (never silently)" "1" "$VG_R3"
+    VG_R4=$( ( source "$SCRIPT_DIR/../scripts/lib/conformance-app.sh"
+        export CA_ACTIVE_GROUP_FILE="$VG_REG/ro/g"
+        ca_run_bounded 5 "sleep 1" >/dev/null 2>&1; echo "$?" ) )
+    assert_eq "C2-T5: a bounded run refuses when its group cannot be registered" "125" "$VG_R4"
+fi
 chmod 755 "$VG_REG/ro"; rm -rf "$VG_REG"
 
 echo ""
@@ -7383,14 +7436,19 @@ VG_CDIR2="$VGC/.cct/auto-build/demo-feat/conformance"; mkdir -p "$VG_CDIR2"
 printf '# OLD REQUEST pointing at a previous run\n' > "$VG_CDIR2/request.md"
 : > "$VG_CDIR2/app.log"; chmod 666 "$VG_CDIR2/app.log"
 chmod 444 "$VG_CDIR2/request.md"; chmod 555 "$VG_CDIR2"
-VG_OUT=$(CCT_PROVIDER_PROFILE="$VG_PROF" vg_case "$VGC")
-chmod 755 "$VG_CDIR2"; chmod 644 "$VG_CDIR2/request.md"
-assert_eq "C2-T5: an unreplaceable stale request disposes instead of being reused" "conformance_gate" \
-    "$(printf '%s' "$VG_OUT" | cut -f1)"
-assert_eq "C2-T5: the stale request is never handed to the evaluator" "1" \
-    "$(grep -c 'OLD REQUEST' "$VG_CDIR2/request.md")"
-assert_eq "C2-T5: no application survives a request-publish failure" "0" \
-    "$(pgrep -f "http.server $VG_PORT" | wc -l | tr -d ' ')"
+if denied -w "$VG_CDIR2" \
+    "C2-T5: an unreplaceable stale request disposes instead of being reused" \
+    "C2-T5: the stale request is never handed to the evaluator" \
+    "C2-T5: no application survives a request-publish failure"; then
+    VG_OUT=$(CCT_PROVIDER_PROFILE="$VG_PROF" vg_case "$VGC")
+    chmod 755 "$VG_CDIR2"; chmod 644 "$VG_CDIR2/request.md"
+    assert_eq "C2-T5: an unreplaceable stale request disposes instead of being reused" "conformance_gate" \
+        "$(printf '%s' "$VG_OUT" | cut -f1)"
+    assert_eq "C2-T5: the stale request is never handed to the evaluator" "1" \
+        "$(grep -c 'OLD REQUEST' "$VG_CDIR2/request.md")"
+    assert_eq "C2-T5: no application survives a request-publish failure" "0" \
+        "$(pgrep -f "http.server $VG_PORT" | wc -l | tr -d ' ')"
+fi
 rm -rf "$VGC"
 
 # ── Round-12 finding 1: a stale evaluator result that cannot be removed
@@ -7410,11 +7468,15 @@ printf '{"criteria":[{"fr":"FR-2","statement_sha":"%s","criterion":"Cancel abort
 : > "$VG_CDIR/evaluator-stdout.log"; : > "$VG_CDIR/cost.json"; : > "$VG_CDIR/request.md"; : > "$VG_CDIR/app.log"
 chmod 666 "$VG_CDIR/evaluator-stdout.log" "$VG_CDIR/request.md" "$VG_CDIR/app.log" "$VG_CDIR/cost.json"
 chmod 444 "$VG_CDIR/result.json"; chmod 555 "$VG_CDIR"
-VG_OUT=$(CCT_PROVIDER_PROFILE="$VG_PROF" vg_case "$VGC")
-chmod 755 "$VG_CDIR"; chmod 644 "$VG_CDIR/result.json"
-assert_eq "C2-T5: an unremovable stale verdict disposes instead of being consumed" "conformance_gate" \
-    "$(printf '%s' "$VG_OUT" | cut -f1)"
-assert_contains "C2-T5: the refusal names the stale artefacts" "$VG_OUT" "stale verdict in place"
+if denied -w "$VG_CDIR" \
+    "C2-T5: an unremovable stale verdict disposes instead of being consumed" \
+    "C2-T5: the refusal names the stale artefacts"; then
+    VG_OUT=$(CCT_PROVIDER_PROFILE="$VG_PROF" vg_case "$VGC")
+    chmod 755 "$VG_CDIR"; chmod 644 "$VG_CDIR/result.json"
+    assert_eq "C2-T5: an unremovable stale verdict disposes instead of being consumed" "conformance_gate" \
+        "$(printf '%s' "$VG_OUT" | cut -f1)"
+    assert_contains "C2-T5: the refusal names the stale artefacts" "$VG_OUT" "stale verdict in place"
+fi
 rm -f "$VG_FAILEVAL"; rm -rf "$VGC"
 
 # ── Round-11 finding 2: a tainted checkout suppresses the termination
@@ -7891,7 +7953,8 @@ eval "$CA_REAL_ALIVE"
 #    and an unroutable address depends on host routing (round-7 finding
 #    3 — a host that rejects it immediately makes this pass either way).
 #    A local responder that accepts and never replies is deterministic.
-#    Pre-fix this took 6s against a 3s deadline. ──
+#    The limit sits between the two: correct code stops at its 5s budget,
+#    and the pre-fix code took the 3s probe plus another 5s. ──
 STALL_PORT=$(free_port)
 cat > "$APPD/stall.py" << 'PYSTALL'
 import socket, sys, time
@@ -7918,14 +7981,14 @@ kill -0 "$STALL_PID" 2>/dev/null && CA_RC=0 || CA_RC=1
 assert_exit "C2-T4 fixture: the stalling responder process is alive" 0 "$CA_RC"
 python3 -c "import socket,sys; s=socket.create_connection(('127.0.0.1', int(sys.argv[1])), 2); s.close()" "$STALL_PORT" 2>/dev/null && CA_RC=0 || CA_RC=1
 assert_exit "C2-T4 fixture: the stalling responder accepts TCP connections" 0 "$CA_RC"
-SLOWIFJ=$(jq -n --arg r "sleep 2; true" '{command:"sleep 30", ready:{command:$r, timeout_sec:3}, stop_timeout_sec:2}')
+SLOWIFJ=$(jq -n --arg r "sleep 3; true" '{command:"sleep 30", ready:{command:$r, timeout_sec:5}, stop_timeout_sec:2}')
 SIPID=$(ca_start "$SLOWIFJ" "$APPD" "$APPD/slowif.log")
 CA_T0=$(date +%s)
 CA_MSG=$(ca_wait_ready "$SLOWIFJ" "$SIPID" "http://127.0.0.1:$STALL_PORT/" 2>&1); CA_RC=$?
 CA_ELAPSED=$(( $(date +%s) - CA_T0 ))
 assert_exit "C2-T4: a slow probe plus a stalling interface still fails closed" 1 "$CA_RC"
-assert_eq "C2-T4: the two checks share one deadline (<=4s for a 3s budget)" "within" \
-    "$([[ $CA_ELAPSED -le 4 ]] && echo within || echo "overran:${CA_ELAPSED}s")"
+assert_eq "C2-T4: the two checks share one deadline (<=7s for a 5s budget)" "within" \
+    "$([[ $CA_ELAPSED -le 7 ]] && echo within || echo "overran:${CA_ELAPSED}s")"
 ca_stop "$SIPID" 2 >/dev/null 2>&1
 kill "$STALL_PID" 2>/dev/null || true
 

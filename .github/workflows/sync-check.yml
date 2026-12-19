@@ -15,6 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # The auto-build suite's pi checks need Node >= 22.6 for
+      # --experimental-strip-types, and fail in CI on an older one.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
       - name: Run generator
         run: bash scripts/generate.sh
 
