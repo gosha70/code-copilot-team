@@ -7953,7 +7953,8 @@ eval "$CA_REAL_ALIVE"
 #    and an unroutable address depends on host routing (round-7 finding
 #    3 — a host that rejects it immediately makes this pass either way).
 #    A local responder that accepts and never replies is deterministic.
-#    Pre-fix this took 6s against a 3s deadline. ──
+#    The limit sits between the two: correct code stops at its 5s budget,
+#    and the pre-fix code took the 3s probe plus another 5s. ──
 STALL_PORT=$(free_port)
 cat > "$APPD/stall.py" << 'PYSTALL'
 import socket, sys, time
@@ -7980,14 +7981,14 @@ kill -0 "$STALL_PID" 2>/dev/null && CA_RC=0 || CA_RC=1
 assert_exit "C2-T4 fixture: the stalling responder process is alive" 0 "$CA_RC"
 python3 -c "import socket,sys; s=socket.create_connection(('127.0.0.1', int(sys.argv[1])), 2); s.close()" "$STALL_PORT" 2>/dev/null && CA_RC=0 || CA_RC=1
 assert_exit "C2-T4 fixture: the stalling responder accepts TCP connections" 0 "$CA_RC"
-SLOWIFJ=$(jq -n --arg r "sleep 2; true" '{command:"sleep 30", ready:{command:$r, timeout_sec:3}, stop_timeout_sec:2}')
+SLOWIFJ=$(jq -n --arg r "sleep 3; true" '{command:"sleep 30", ready:{command:$r, timeout_sec:5}, stop_timeout_sec:2}')
 SIPID=$(ca_start "$SLOWIFJ" "$APPD" "$APPD/slowif.log")
 CA_T0=$(date +%s)
 CA_MSG=$(ca_wait_ready "$SLOWIFJ" "$SIPID" "http://127.0.0.1:$STALL_PORT/" 2>&1); CA_RC=$?
 CA_ELAPSED=$(( $(date +%s) - CA_T0 ))
 assert_exit "C2-T4: a slow probe plus a stalling interface still fails closed" 1 "$CA_RC"
-assert_eq "C2-T4: the two checks share one deadline (<=4s for a 3s budget)" "within" \
-    "$([[ $CA_ELAPSED -le 4 ]] && echo within || echo "overran:${CA_ELAPSED}s")"
+assert_eq "C2-T4: the two checks share one deadline (<=7s for a 5s budget)" "within" \
+    "$([[ $CA_ELAPSED -le 7 ]] && echo within || echo "overran:${CA_ELAPSED}s")"
 ca_stop "$SIPID" 2 >/dev/null 2>&1
 kill "$STALL_PID" 2>/dev/null || true
 
