@@ -841,6 +841,50 @@ else
 fi
 rm -rf "$P"
 
+echo "--- a fix session that rightly changes nothing runs the next round with its dispositions"
+# wiki-studio cycle 14 (2026-12-09): a FAIL on a false finding, a fix session
+# that correctly changed nothing and wrote its dispositions, and the run
+# parked as git_anomaly; /review-decide refused (no breaker) and only a plain
+# --resume recovered. The dispositions are the session's work: round 2 reads
+# them. A session that wrote none, or calls a finding fixed while changing
+# nothing, still parks as git_anomaly.
+NOCHANGE_SCRIPT=$(mktemp)
+cat > "$NOCHANGE_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -n "$latest" ]]; then
+    round=$(basename "$latest" | sed 's/findings-round-\([0-9]*\).json/\1/')
+    if [[ "${MOCK_NOCHANGE_DISPOSITION:-disputed}" != "none" ]]; then
+        jq --arg d "${MOCK_NOCHANGE_DISPOSITION:-disputed}" \
+            '{round: .round, resolutions: [.findings[]? | {finding_id: .id, disposition: $d, detail: "the check exists at demo.sh:1", commit_ref: ""}]}' \
+            "$latest" > ".cct/review/resolution-round-$round.json"
+    fi
+elif [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+fi
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+LNC="$P/.cct/auto-build/demo-feat"
+assert_exit "a no-change fix session with dispositions goes on to round 2, which passes (done)" 0 "$RC"
+assert_eq "...no fix commit was made" "0" "$(git -C "$P" log --format=%s | grep -c 'address review round' | tr -d ' ')"
+assert_contains "...the empty fix is journaled, naming the round" "$(cat "$LNC/events.jsonl")" "fix session for round 1 changed nothing"
+assert_eq "...round 2 decided the phase" "2" "$(jq -r '.current_round' "$LNC/phase-1/review/state.json" 2>/dev/null)"
+assert_eq "...with the dispositions kept beside it" "disputed" \
+    "$(jq -r '.resolutions[0].disposition' "$LNC/phase-1/review/resolution-round-1.json" 2>/dev/null)"
+assert_eq "...and nothing parked" "0" "$(ls "$LNC"/escalations/esc-*.json 2>/dev/null | wc -l | tr -d ' ')"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+MOCK_NOCHANGE_DISPOSITION=none MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+assert_exit "a no-change fix session that wrote no dispositions still parks (exit 4)" 4 "$RC"
+assert_eq "...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+MOCK_NOCHANGE_DISPOSITION=fixed MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+assert_exit "a no-change fix session that calls a finding fixed parks (exit 4)" 4 "$RC"
+assert_eq "...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+assert_contains "...naming the claim" "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "fixed"
+rm -rf "$P"; rm -f "$NOCHANGE_SCRIPT"
+
 echo ""
 
 # ══════════════════════════════════════════════════════════════

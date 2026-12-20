@@ -4897,6 +4897,40 @@ compose_fix_prompt() {
     } > "$out"
 }
 
+# fix_dispositions_without_change <findings-file> <resolution-file>
+# A review-fix session that changed nothing is still a completed session
+# when its resolution file disposes of every blocking finding of the round
+# as disputed, deferred or not-applicable, and calls none fixed (a fixed
+# finding with no change is a false claim). Prints the reason either way;
+# 0 when the next round may review the same head with these dispositions.
+fix_dispositions_without_change() {
+    local findings="$1" resolution="$2" verdict
+    if [[ ! -f "$resolution" ]]; then
+        echo "no dispositions written to ${resolution#"$PROJECT_DIR"/}"
+        return 1
+    fi
+    if ! verdict=$(jq -r --slurpfile f "$findings" '
+            [(.resolutions // .dispositions // [])[]? | {id: ((.finding_id // .id // "") | tostring),
+                                                         d: ((.disposition // "") | tostring | ascii_downcase)}] as $r
+            | [$f[0].findings[]? | select(.severity == "blocking") | (.id | tostring)] as $blocking
+            | [$r[] | select(.d == "fixed") | .id] as $fixed
+            | [$blocking[] as $b | select([$r[] | select(.id == $b and (.d == "disputed" or .d == "deferred" or .d == "not-applicable"))] | length == 0) | $b] as $open
+            | if ($r | length) == 0 then "no dispositions in the resolution file"
+              elif ($fixed | length) > 0 then "the dispositions call \($fixed | join(", ")) fixed, but nothing changed"
+              elif ($open | length) > 0 then "no disputed, deferred or not-applicable disposition for blocking finding(s) \($open | join(", "))"
+              else "ok:" + ([$r[].d] | group_by(.) | map("\(length) \(.[0])") | join(", ")) end' \
+            "$resolution" 2>/dev/null); then
+        echo "the resolution file ${resolution#"$PROJECT_DIR"/} is not readable JSON"
+        return 1
+    fi
+    if [[ "$verdict" == ok:* ]]; then
+        echo "${verdict#ok:}"
+        return 0
+    fi
+    echo "$verdict"
+    return 1
+}
+
 # run_advisory_pass <phase-num> <base_ref> <round> <phase_dir> <out-advisory-json>
 # Runs each healthy advisory (non-gating) reviewer against the phase diff in an
 # ISOLATED review dir (CCT_REVIEW_DIR/COLLAB_DIR overrides) so the canonical
@@ -5178,8 +5212,23 @@ run_review_loop() {
                 [[ "$SESSION_SUBTYPE" == "success" ]] || dispose "build_session_error" "fix session subtype=$SESSION_SUBTYPE (phase $n round $round)" "null"
                 local tlog="$phase_dir/test-fix-$fix_count.log"
                 run_tests "$tlog" || dispose "test_failure" "tests failed after review fix (phase $n round $round, log: $tlog)" "null"
-                driver_commit "fix($FEATURE_ID): address review round $round findings [auto-build]" \
-                    || dispose "git_anomaly" "fix session for round $round produced no changes" "null"
+                local _fx_rc=0 _fx_why
+                driver_commit "fix($FEATURE_ID): address review round $round findings [auto-build]" || _fx_rc=$?
+                if [[ $_fx_rc -eq 1 ]]; then
+                    # Nothing to commit. A session that disposed of every
+                    # blocking finding without calling one fixed did its
+                    # work (a false finding needs no change, wiki-studio
+                    # cycle 14): the next round reads its dispositions.
+                    # Anything else is still an empty fix.
+                    if _fx_why=$(fix_dispositions_without_change "$findings" "$PROJECT_DIR/.cct/review/resolution-round-$round.json"); then
+                        journal "fix_no_change" "phase $n: the fix session for round $round changed nothing and disposed of every blocking finding ($_fx_why) — the next round reviews the same head with its dispositions"
+                        set_status "in-review"
+                        continue
+                    fi
+                    dispose "git_anomaly" "fix session for round $round produced no changes ($_fx_why)" "null"
+                elif [[ $_fx_rc -ne 0 ]]; then
+                    dispose "git_anomaly" "fix session for round $round produced no changes" "null"
+                fi
                 local sha="$COMMIT_SHA"
                 # Inject commit_ref into every 'fixed' disposition (FR-10).
                 local resolution="$PROJECT_DIR/.cct/review/resolution-round-$round.json"

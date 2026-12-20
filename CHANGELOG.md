@@ -39,6 +39,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `spec.md` at the pause refuses the resume (exit 1, the run still
   milestone-paused) with the record named and `/origin-check` as the
   remedy, instead of parking it as `origin_gate`.
+- **A review-fix session that rightly changes nothing no longer parks the run.**
+  When the round's findings are false and the fix session disposes of every
+  blocking one as `disputed`, `deferred` or `not-applicable` in its
+  resolution file, calling none `fixed`, the driver journals `fix_no_change`
+  and runs the next review round over the same head with those
+  dispositions. A no-change session with no dispositions, or one that calls
+  a finding fixed, still parks as `git_anomaly`.
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or

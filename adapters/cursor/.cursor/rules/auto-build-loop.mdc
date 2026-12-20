@@ -149,7 +149,11 @@ gating reviewer + N advisory (non-gating) reviewers**:
    `review-round-runner.sh` with `CCT_REVIEW_BASE_REF=<phase-base>` so the
    whole phase diff is reviewed. FAIL → fix session + driver commit +
    `commit_ref` injection into `fixed` dispositions → re-review. BREAKER →
-   park. PASS → driver hard gate (verdict PASS, no un-approved bypass,
+   park. A fix session that changes nothing goes to the next round with no
+   commit when its resolution file disposes of every blocking finding as
+   `disputed`, `deferred` or `not-applicable` and calls none `fixed` (a
+   false finding needs no change); otherwise an empty fix parks
+   `git_anomaly`. PASS → driver hard gate (verdict PASS, no un-approved bypass,
    `blocking_findings_open: 0`), archive `.cct/review/` into the ledger, and
    write the phase's review record to
    `specs/<id>/collaboration/build-review-phase-<n>.md`.
