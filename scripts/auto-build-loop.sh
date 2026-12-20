@@ -4951,8 +4951,10 @@ phase_task_gaps() {
     # An earlier attempt at the same phase on this branch (a run restarted
     # with --start-phase on a fresh ledger: its build commit is
     # "feat(<id>): phase <n> — ... [auto-build]") counts too: the files it
-    # changed are done (wiki-studio cycles 14 and 15).
-    local n="$1" base="$2" rows changed cuts id cell f bn any=0 hb c subj
+    # changed are done (wiki-studio cycles 14 and 15), as long as they still
+    # differ from the history base at HEAD: an attempt the owner reverted
+    # counts for nothing.
+    local n="$1" base="$2" rows changed cuts id cell f bn any=0 hb c subj live
     rows=$(phase_owner_rows "$n")
     if [[ -z "$rows" ]]; then
         printf 'skip\tthe US%s group of %s has no task table with a File(s) column\n' "$n" "$SPEC_REL/tasks.md"
@@ -4961,9 +4963,12 @@ phase_task_gaps() {
     changed=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$base" HEAD 2>/dev/null || true)
     hb=$(phase_history_base)
     if [[ -n "$hb" ]]; then
+        live=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$hb" HEAD 2>/dev/null || true)
         while IFS=$'\t' read -r c subj; do
             [[ "$subj" == "feat($FEATURE_ID): phase $n "*"[auto-build]"* ]] || continue
-            changed="$changed"$'\n'"$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" "$c" 2>/dev/null || true)"
+            while IFS= read -r f; do
+                [[ -n "$f" ]] && grep -qxF -- "$f" <<< "$live" && changed="$changed"$'\n'"$f"
+            done < <(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" "$c" 2>/dev/null || true)
         done < <(git -C "$PROJECT_DIR" log --format='%H%x09%s' "$hb..$base" 2>/dev/null || true)
     fi
     cuts=" $(phase_cut_tasks "$n" | tr '\n' ' ') "
@@ -5088,6 +5093,24 @@ write_review_context() {  # <n> -> path of the phase's review context (nothing w
         printf '%s\n' "$group"
         echo
         echo "Owner-stated cuts the driver accepts for this phase: tasks ${cuts:-none}."
+        # The rows as the owner's commits give them (the reading the task
+        # check uses), where they differ from the table above: an owner's
+        # path correction after the phase started.
+        local corrections
+        corrections=$(awk -F'\t' '
+            FILENAME == ARGV[1] { if ($1 != "") was[$1] = $2; next }
+            { if ($1 != "") now[$1] = $2 }
+            END {
+                for (k in now)
+                    if (!(k in was)) printf "%s\t- task %s: File(s) %s (a row the owner added)\n", k, k, now[k]
+                    else if (was[k] != now[k]) printf "%s\t- task %s: File(s) now %s (the table above has %s)\n", k, k, now[k], was[k]
+                for (k in was) if (!(k in now)) printf "%s\t- task %s: removed by the owner\n", k, k
+            }' <(tasks_md_at "${base:-HEAD}" | phase_task_rows "$n") <(phase_owner_rows "$n") | sort -n | cut -f2-)
+        if [[ -n "$corrections" ]]; then
+            echo
+            echo "The task rows as the owner's commits now give them differ from the table above; judge the diff against these:"
+            printf '%s\n' "$corrections"
+        fi
         if [[ "$(state_get ".phases[\"$n\"].task_check // empty")" == "noted" ]]; then
             echo
             echo "The driver's task check found this phase incomplete:"

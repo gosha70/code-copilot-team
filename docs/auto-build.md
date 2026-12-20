@@ -450,8 +450,9 @@ heard by the check and by `--resume`; a session that rewrites a row is not.
 **Earlier attempts.** A phase rerun on a fresh ledger (`--start-phase` after
 an earlier run's attempt) has its earlier attempts' build commits on the same
 branch, `feat(<id>): phase <n> — … [auto-build]`. The files those commits
-changed count as done for the rerun; the first attempt itself is judged on
-its own commit.
+changed count as done for the rerun, as long as they still differ from the
+branch's base at HEAD (an attempt the owner reverted counts for nothing); the
+first attempt itself is judged on its own commit.
 
 - A row whose File(s) cell is empty or `—` asks for nothing (an audit task,
   say), and a group with no table that has a File(s) column is skipped with a
@@ -496,7 +497,8 @@ the phase's build session again, and the prompt lists the cuts now in force.
 
 **The reviewer is told.** Every review request of a phase, gating and
 advisory, carries a section "What This Phase Was Meant to Build": the group
-as `tasks.md` had it when the phase started, the owner-stated cuts the driver
+as `tasks.md` had it when the phase started, the rows the owner has corrected
+since (as the task check reads them), the owner-stated cuts the driver
 accepts, and under `advisory` the files the check found unchanged. It says a
 task the diff does not build is a blocking finding unless the driver lists it
 as an owner-stated cut; a builder's statement that a cut applies is not one.
