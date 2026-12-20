@@ -12,6 +12,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Every auto-build run ends with one report.** A run that lands, parks,
+  pauses, terminates or is aborted writes `run-report.md` in its ledger: the
+  outcome and whether `--resume` can continue it, each phase's review, cost
+  and time, the total against the cap, verification, escalations with who
+  resolved them, and what is left for a person to do. A landed run, and a
+  termination that cannot be resumed, also carry it in
+  `automation-summary.md`, without the recorded error text. The ledger now
+  records cost and time per phase, how an escalation was resolved, and
+  whether a termination can be resumed (#570).
 - **`agentic-records` is published to PyPI.** Publishing an
   `agentic-records-vX.Y.Z` GitHub release starts
   `.github/workflows/publish-agentic-records.yml`, which uploads that
