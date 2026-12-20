@@ -7788,6 +7788,41 @@ assert_exit "C2-T4: stop reports the group gone" 0 $?
 ca_group_alive "$APID" && CA_RC=0 || CA_RC=1
 assert_exit "C2-T4: no process of the launched group survives" 1 "$CA_RC"
 
+# ── A dead group whose leader nobody has reaped yet is gone (#605). ──
+# The fixture's parent never waits for the child that leads the group, so
+# the child stays a zombie, as under a container's slow process 1.
+cat > "$APPD/zombie.py" << 'PYZOMBIE'
+import os, sys, time
+leader = os.fork()
+if leader == 0:
+    os.setpgid(0, 0)
+    if sys.argv[2] == "live-member" and os.fork() == 0:
+        time.sleep(60)
+    os._exit(0)
+while os.waitid(os.P_PID, leader, os.WEXITED | os.WNOWAIT) is None:
+    pass
+with open(sys.argv[1] + ".tmp", "w") as f:
+    f.write(str(leader))
+os.rename(sys.argv[1] + ".tmp", sys.argv[1])
+time.sleep(60)
+PYZOMBIE
+for ZMODE in alone live-member; do
+    python3 "$APPD/zombie.py" "$APPD/zombie.$ZMODE" "$ZMODE" >/dev/null 2>&1 &
+    ZPARENT=$!
+    _zw=0; while [[ ! -s "$APPD/zombie.$ZMODE" && $_zw -lt 10 ]]; do sleep 1; _zw=$((_zw + 1)); done
+    ZPID=$(cat "$APPD/zombie.$ZMODE")
+    ca_group_alive "$ZPID" && CA_RC=0 || CA_RC=1
+    if [[ "$ZMODE" == "alone" ]]; then
+        assert_exit "C2-T4: a group whose only member is an unreaped zombie is gone" 1 "$CA_RC"
+        ( ps() { return 1; }; ca_group_alive "$ZPID" ) && CA_RC=0 || CA_RC=1
+        assert_exit "C2-T4: without an answer from ps the group counts as alive" 0 "$CA_RC"
+    else
+        assert_exit "C2-T4: a zombie leader with a live member is alive" 0 "$CA_RC"
+        kill -TERM -"$ZPID" 2>/dev/null || true
+    fi
+    kill "$ZPARENT" 2>/dev/null || true; wait "$ZPARENT" 2>/dev/null || true
+done
+
 # ── An app that exits before readiness fails closed by name. ──
 DPORT=$(free_port)
 DEADJ=$(jq -n --arg u "http://127.0.0.1:$DPORT/" \
