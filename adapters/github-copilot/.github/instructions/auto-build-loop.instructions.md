@@ -157,7 +157,11 @@ gating reviewer + N advisory (non-gating) reviewers**:
 7. **Milestone** (every `milestone_every` phases or `<!-- milestone -->`
    marker in tasks.md): write a checkpoint into `automation-summary.md`,
    exit 3. Resume requires an `approved-by:` line under the checkpoint —
-   the driver commits that sign-off itself on `--resume`.
+   the driver commits that sign-off itself on `--resume` — and an origin
+   gate at exit <= 1, checked first: an edit to `plan.md` or `spec.md` at
+   the pause makes the alignment record stale, and `--resume` then refuses
+   (exit 1, still milestone-paused) naming the record until a fresh one is
+   committed.
 
 ## Ledger (file-backed, machine-local)
 

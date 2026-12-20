@@ -1205,6 +1205,36 @@ run_driver "$P" --resume
 assert_exit "origin resume completes after restore" 0 "$RC"
 rm -rf "$P"
 
+echo "--- a milestone resume checks the origin record first"
+# wiki-studio cycle 15 (2026-12-16): the owner amended plan.md at a milestone
+# pause, which made the origin-alignment record stale. The resume now checks
+# the record before anything else and refuses, naming it, with the run left
+# milestone-paused; a fresh record lets the same resume go on.
+P=$(setup_project)
+cfg_set "$P" '.phases.milestone_every=1'
+sed -i '' 's/^  type: internal$/  issue: gosha70\/demo#1/' "$P/specs/demo-feat/plan.md" 2>/dev/null || \
+    sed -i 's/^  type: internal$/  issue: gosha70\/demo#1/' "$P/specs/demo-feat/plan.md"
+printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$P/specs/demo-feat/origin-alignment-2026-07-13-1200.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "an origin issue and its alignment record"
+run_driver "$P"
+assert_exit "milestone fixture pauses after phase 1" 3 "$RC"
+printf '\nAmended at the pause.\n' >> "$P/specs/demo-feat/plan.md"
+git -C "$P" add specs/demo-feat/plan.md && git -C "$P" commit -q -m "amend the plan at the pause"
+echo "approved-by: gosha 2026-07-13" >> "$P/specs/demo-feat/automation-summary.md"
+run_driver "$P" --resume
+assert_exit "a resume over a stale origin record is refused (exit 1)" 1 "$RC"
+assert_contains "...naming the record" "$OUTPUT" "origin-alignment-2026-07-13-1200.md"
+assert_contains "...and what to do" "$OUTPUT" "/origin-check demo-feat"
+assert_eq "...the run stays milestone-paused" "milestone-paused" "$(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_eq "...nothing parked" "0" "$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "...and phase 2 did not start" "null" "$(jq -r '.phases["2"]' "$P/.cct/auto-build/demo-feat/state.json")"
+printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$P/specs/demo-feat/origin-alignment-2026-07-14-1200.md"
+git -C "$P" add specs/demo-feat/origin-alignment-2026-07-14-1200.md && git -C "$P" commit -q -m "a fresh alignment record"
+run_driver "$P" --resume
+assert_exit "a fresh record lets the resume go on (paused after phase 2)" 3 "$RC"
+assert_eq "...phase 2 is done" "done" "$(jq -r '.phases["2"].status' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P"
+
 # TEST FAILURE: failing fixture -> park -> human fix + commit -> resume
 P=$(setup_project); single_phase "$P"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$P/project-test.sh"

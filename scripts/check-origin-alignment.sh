@@ -154,6 +154,39 @@ file_mtime() {
   fi
 }
 
+# The commit that last touched <file>, when the file is tracked and has no
+# staged or unstaged change against HEAD; nonzero otherwise (untracked,
+# modified, not in a repository).
+clean_file_commit() {
+  local dir base
+  dir="$(dirname "$1")"; base="$(basename "$1")"
+  git -C "$dir" ls-files --error-unmatch -- "$base" >/dev/null 2>&1 || return 1
+  git -C "$dir" diff --quiet HEAD -- "$base" >/dev/null 2>&1 || return 1
+  git -C "$dir" log -1 --format=%H -- "$base" 2>/dev/null
+}
+
+# True (exit 0) if <a> is older than <b>. Two files that are both tracked
+# and unmodified are ordered by the commits that last touched them: a
+# checkout, a `git switch` or a fresh clone rewrites mtimes, so the same
+# commit read "stale" in one checkout and "passes" in another. One commit
+# touching both is not older. An uncommitted edit is newer than any commit,
+# so as soon as either file is untracked or modified, mtimes decide.
+is_older() {
+  local a="$1" b="$2" ca cb dir
+  if ca="$(clean_file_commit "$a")" && [[ -n "$ca" ]] \
+     && cb="$(clean_file_commit "$b")" && [[ -n "$cb" ]]; then
+    [[ "$ca" == "$cb" ]] && return 1
+    dir="$(dirname "$a")"
+    git -C "$dir" merge-base --is-ancestor "$ca" "$cb" 2>/dev/null && return 0
+    git -C "$dir" merge-base --is-ancestor "$cb" "$ca" 2>/dev/null && return 1
+    # Neither is an ancestor of the other (merged branches): commit times.
+    [[ "$(git -C "$dir" log -1 --format=%ct "$ca" 2>/dev/null || echo 0)" \
+       -lt "$(git -C "$dir" log -1 --format=%ct "$cb" 2>/dev/null || echo 0)" ]]
+    return
+  fi
+  [[ "$(file_mtime "$a" 2>/dev/null || echo 0)" -lt "$(file_mtime "$b" 2>/dev/null || echo 0)" ]]
+}
+
 # ── Validate origin block ────────────────────────────────────
 
 ORIGIN_BODY="$(fm_block_body "$PLAN" "origin")"
@@ -226,21 +259,18 @@ if [[ -z "$LATEST_RECORD" ]]; then
   exit 4
 fi
 
-# Staleness check: alignment record must be newer than plan.md (and spec.md if present).
-REC_MTIME="$(file_mtime "$LATEST_RECORD" 2>/dev/null || echo 0)"
-PLAN_MTIME="$(file_mtime "$PLAN" 2>/dev/null || echo 0)"
-if [[ -n "$REC_MTIME" && -n "$PLAN_MTIME" && "$REC_MTIME" -lt "$PLAN_MTIME" ]]; then
+# Staleness check: alignment record must be newer than plan.md (and spec.md
+# if present): by commit order when all are tracked and unmodified, else by
+# mtime (is_older).
+if is_older "$LATEST_RECORD" "$PLAN"; then
   echo "  ✗ $FEATURE_ID: alignment record older than plan.md (stale)" >&2
   echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
   exit 4
 fi
-if [[ -f "$SPEC" ]]; then
-  SPEC_MTIME="$(file_mtime "$SPEC" 2>/dev/null || echo 0)"
-  if [[ -n "$REC_MTIME" && -n "$SPEC_MTIME" && "$REC_MTIME" -lt "$SPEC_MTIME" ]]; then
-    echo "  ✗ $FEATURE_ID: alignment record older than spec.md (stale)" >&2
-    echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
-    exit 4
-  fi
+if [[ -f "$SPEC" ]] && is_older "$LATEST_RECORD" "$SPEC"; then
+  echo "  ✗ $FEATURE_ID: alignment record older than spec.md (stale)" >&2
+  echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
+  exit 4
 fi
 
 # ── Parse verdict ────────────────────────────────────────────
@@ -264,11 +294,8 @@ fi
 # reviewers see both the deviation and the user's deliberate choice.
 DIVERGENCE_FILE="$SPEC_DIR/origin-divergence.md"
 HAS_FRESH_DIVERGENCE=0
-if [[ -f "$DIVERGENCE_FILE" ]]; then
-  DIV_MTIME="$(file_mtime "$DIVERGENCE_FILE" 2>/dev/null || echo 0)"
-  if [[ -n "$DIV_MTIME" && -n "$REC_MTIME" && "$DIV_MTIME" -ge "$REC_MTIME" ]]; then
-    HAS_FRESH_DIVERGENCE=1
-  fi
+if [[ -f "$DIVERGENCE_FILE" ]] && ! is_older "$DIVERGENCE_FILE" "$LATEST_RECORD"; then
+  HAS_FRESH_DIVERGENCE=1
 fi
 
 case "$VERDICT" in

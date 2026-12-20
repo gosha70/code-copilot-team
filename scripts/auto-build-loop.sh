@@ -6558,6 +6558,22 @@ if [[ "$RESUME" == "true" ]]; then
                 echo "has no 'approved-by:' line. Add the sign-off, then rerun with --resume." >&2
                 exit 1
             fi
+            # A pause is where the owner amends plan.md or spec.md, which
+            # leaves the origin-alignment record stale (wiki-studio cycle
+            # 15). Check it before anything runs and refuse with the
+            # record named; the run stays milestone-paused and the same
+            # --resume goes on once the record is fresh. Never resolved
+            # here: rescope/restart/divergence is the owner's call.
+            _ms_origin_exit=0
+            _ms_origin_out=$(bash "$SCRIPT_DIR/check-origin-alignment.sh" "$FEATURE_ID" 2>&1) || _ms_origin_exit=$?
+            if [[ $_ms_origin_exit -ge 2 ]]; then
+                echo "Error: cannot resume after the milestone pause — the origin-alignment gate fails (check-origin-alignment.sh exit $_ms_origin_exit):" >&2
+                printf '%s\n' "$_ms_origin_out" >&2
+                echo "An edit to plan.md or spec.md at the pause makes the record stale. Run /origin-check $FEATURE_ID" >&2
+                echo "to write a fresh origin-alignment record (or commit origin-divergence.md), commit it, then" >&2
+                echo "rerun --resume. The run is still milestone-paused; nothing was started." >&2
+                exit 1
+            fi
             SUMMARY_REL="${SUMMARY_MD#$PROJECT_DIR/}"
             DIRTY_FILES=$(git -C "$PROJECT_DIR" status --porcelain | grep -v '^?? \.cct/' | awk '{print $2}')
             if [[ "$DIRTY_FILES" == "$SUMMARY_REL" ]]; then

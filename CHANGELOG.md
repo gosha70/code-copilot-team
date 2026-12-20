@@ -27,6 +27,18 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The origin-alignment record's age no longer depends on the checkout.**
+  `check-origin-alignment.sh` compared file modification times, so a
+  checkout, a `git switch` or a fresh clone could turn "stale" into
+  "passes" and back for the same commit. When the record, `plan.md` and
+  `spec.md` are tracked and unmodified, the commits that last touched them
+  decide (one commit touching both is fresh); an uncommitted edit still
+  falls back to modification times. `origin-divergence.md` is dated the same
+  way. Exit codes and messages are unchanged. And `--resume` after a
+  milestone pause now checks the record first: an edit to `plan.md` or
+  `spec.md` at the pause refuses the resume (exit 1, the run still
+  milestone-paused) with the record named and `/origin-check` as the
+  remedy, instead of parking it as `origin_gate`.
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or

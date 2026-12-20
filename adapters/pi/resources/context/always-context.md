@@ -360,7 +360,11 @@ record** that the verifier script reads to decide whether to proceed.
 
 6. **Run the verifier script.**
    `scripts/check-origin-alignment.sh <feature-id>`. Exit code drives
-   the gate's decision (see § Gates below).
+   the gate's decision (see § Gates below). A record older than
+   `plan.md` or `spec.md` is stale (exit 4). When the files are tracked
+   and unmodified, "older" means an earlier commit (one commit touching
+   both is fresh), so a checkout or a fresh clone gives the same answer;
+   an uncommitted edit falls back to file modification times.
 
 ## Three gates
 
