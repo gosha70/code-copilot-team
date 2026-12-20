@@ -58,9 +58,9 @@
 # upstream, else origin/<base>), so a local base branch that is behind
 # its remote does not pull already-merged commits into the audit. An
 # explicit ref such as origin/main is used as given. With no
-# remote-tracking ref the local branch is used. Whatever base is used,
-# a warning names any remote's ref of the same branch that is ahead of
-# it (in a fork checkout, upstream/<base> ahead of origin/<base>); the
+# remote-tracking ref the local branch is used. For a branch base, a
+# warning names any remote's ref of the same branch that is ahead of it
+# (in a fork checkout, upstream/<base> ahead of origin/<base>); the
 # warning does not change the exit code. The script never fetches: it
 # reads the remote-tracking refs as they are, so run `git fetch` first.
 # The base ref, merge-base and range it used are printed with the audit.
@@ -307,7 +307,7 @@ fi
 # upstream/<base> has the merged commits. Warns only; the rule above and
 # the exit code are unchanged.
 base_ref_full="$(git rev-parse --symbolic-full-name "$BASE_REF" 2>/dev/null || true)"
-if [[ "$BRANCH_KNOWN" -eq 1 && "$base_ref_full" == refs/* ]]; then
+if [[ "$BRANCH_KNOWN" -eq 1 && ( "$base_ref_full" == refs/heads/* || "$base_ref_full" == refs/remotes/* ) ]]; then
   if [[ "$base_ref_full" == refs/heads/* ]]; then
     base_label="local $BASE_REF"
   else
@@ -315,6 +315,9 @@ if [[ "$BRANCH_KNOWN" -eq 1 && "$base_ref_full" == refs/* ]]; then
   fi
   while IFS=' ' read -r remote_full remote_ref; do
     [[ -z "$remote_full" || "$remote_full" == "$base_ref_full" ]] && continue
+    # A ref with no history in common is not "ahead": counting it would
+    # report every commit it has.
+    git merge-base "$base_ref_full" "$remote_full" >/dev/null 2>&1 || continue
     behind="$(git rev-list --count "${base_ref_full}..${remote_full}" 2>/dev/null || echo 0)"
     if [[ "$behind" -gt 0 ]]; then
       BASE_WARNING+="  [WARN] $base_label is $behind commit(s) behind $remote_ref, so commits already there are audited; pass --base $remote_ref to audit only this PR's commits"$'\n'

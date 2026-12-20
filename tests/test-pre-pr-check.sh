@@ -242,6 +242,17 @@ run_check_in "$FORKWORK" upstream/master 5 "feat(z): the change (Closes #5)" "Cl
 assert_eq "--base upstream/master passes in a fork checkout" 0 "$RC"
 assert_not_contains "...with no warning, since no ref is ahead of it" "$OUTPUT" "[WARN]"
 
+# [$FORKWORK: as built above] -> leaves master with no upstream.
+gitc "$FORKWORK" branch -q --unset-upstream master
+run_check_in "$FORKWORK" master 5 "feat(z): the change (Closes #5)" "Closes #5."
+assert_contains "with no upstream, origin/<base> is used and the warning still names upstream/master" "$OUTPUT" "[WARN] origin/master is 1 commit(s) behind upstream/master"
+
+# [$FORKWORK: master has no upstream] -> leaves other/master with no history
+# in common with the rest.
+gitc "$FORKWORK" update-ref refs/remotes/other/master "$(gitc "$FORKWORK" commit-tree -m "an unrelated root" "$(gitc "$FORKWORK" mktree </dev/null)")"
+run_check_in "$FORKWORK" upstream/master 5 "feat(z): the change (Closes #5)" "Closes #5."
+assert_not_contains "a remote ref with no history in common is not reported as ahead" "$OUTPUT" "behind other/master"
+
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed"
 echo "========================================="
