@@ -9324,15 +9324,27 @@ rm -rf "$P"
 # #404: the PR body counts reviewed phases and names each bypassed one.
 PB_TMP=$(mktemp -d)
 jq -n '{phases: {"1": {status: "done", bypass_approved: null}, "2": {status: "done", bypass_approved: "esc-1"}}}' > "$PB_TMP/state.json"
+mkdir -p "$PB_TMP/specs/demo-feat/collaboration" && touch "$PB_TMP/specs/demo-feat/collaboration/build-review-phase-2.md"
 PB_OUT=$(STATE="$PB_TMP/state.json" FEATURE_ID=demo-feat BRANCH_NAME=feature/demo PROFILE=pr DONE_COUNT=2 \
-    bash -c 'eval "$(sed -n "/^state_get()/,/^}/p" "$0")"; eval "$(sed -n "/^compose_pr_body()/,/^}/p" "$0")"; compose_pr_body "$1"; cat "$1"' \
+    PROJECT_DIR="$PB_TMP" SPEC_DIR="$PB_TMP/specs/demo-feat" SPEC_REL=specs/demo-feat \
+    bash -c 'eval "$(sed -n "/^state_get()/,/^}/p; /^phase_review_record_rel()/,/^}/p" "$0")"; eval "$(sed -n "/^compose_pr_body()/,/^}/p" "$0")"; compose_pr_body "$1"; cat "$1"' \
     "$DRIVER" "$PB_TMP/body.md" 2>&1)
 assert_contains "#404: the PR body counts the phases reviewed to PASS" "$PB_OUT" \
     "2 phase(s) completed: 1 reviewed to PASS"
 assert_contains "#404: ...and names the bypassed phase with its escalation" "$PB_OUT" \
-    "phase 2: bypassed (escalation esc-1)"
+    "phase 2: bypassed (escalation esc-1) — \`specs/demo-feat/collaboration/build-review-phase-2.md\`"
 assert_eq "#404: ...never claiming every phase was reviewed to PASS" "0" \
     "$(grep -c 'each reviewed' <<<"$PB_OUT")"
+# #610: a rerun's bypassed phase is named by the record the ledger holds.
+touch "$PB_TMP/specs/demo-feat/collaboration/build-review-phase-2-rerun-1.md"
+jq '.phases["2"].review_record = "specs/demo-feat/collaboration/build-review-phase-2-rerun-1.md"' \
+    "$PB_TMP/state.json" > "$PB_TMP/s2.json" && mv "$PB_TMP/s2.json" "$PB_TMP/state.json"
+PB_OUT=$(STATE="$PB_TMP/state.json" FEATURE_ID=demo-feat BRANCH_NAME=feature/demo PROFILE=pr DONE_COUNT=2 \
+    PROJECT_DIR="$PB_TMP" SPEC_DIR="$PB_TMP/specs/demo-feat" SPEC_REL=specs/demo-feat \
+    bash -c 'eval "$(sed -n "/^state_get()/,/^}/p; /^phase_review_record_rel()/,/^}/p" "$0")"; eval "$(sed -n "/^compose_pr_body()/,/^}/p" "$0")"; compose_pr_body "$1"; cat "$1"' \
+    "$DRIVER" "$PB_TMP/body.md" 2>&1)
+assert_contains "#610: the PR body names a rerun's own record of a bypassed phase" "$PB_OUT" \
+    "phase 2: bypassed (escalation esc-1) — \`specs/demo-feat/collaboration/build-review-phase-2-rerun-1.md\`"
 rm -rf "$PB_TMP"
 
 # (b) A test command that passes while the phase is built but fails on
@@ -10007,6 +10019,141 @@ MOCK_CLAUDE_STREAM="$LIMIT_OVERAGE_EVENT$LIMIT_REJECTED_EVENT" MOCK_CLAUDE_SCRIP
 assert_exit "#586: ...and one whose extra usage ran out part-way parks (exit 4)" 4 "$RC"
 rm -rf "$P"; rm -f "$DONE_SCRIPT"
 unset LIMIT_GRACE_EVENT LIMIT_GRACE_COVERED_EVENT LIMIT_REJECTED_EVENT LIMIT_OVERAGE_EVENT LIMIT_WARNING_EVENT
+
+# ══════════════════════════════════════════════════════════════
+echo "=== #610: --start-phase survives --resume; --dry-run predicts start and cap ==="
+# ══════════════════════════════════════════════════════════════
+# wiki-studio 2026-11-23: a run started with --start-phase and resumed
+# with a plain --resume went back to phase 1, whose session found nothing
+# to do, and the run parked. The start phase is kept in the ledger.
+P=$(setup_project)
+run_driver "$P" --start-phase 2
+L_SP="$P/.cct/auto-build/demo-feat/state.json"
+assert_exit "#610: a run started at phase 2 pauses at its milestone (exit 3)" 3 "$RC"
+assert_eq "#610: the ledger keeps the start phase" "2" "$(jq -r '.start_phase' "$L_SP" 2>/dev/null)"
+# The dry run of the resume predicts the resume: phase 1 is before the
+# start, phase 2 is done in the ledger.
+run_driver "$P" --resume --dry-run
+assert_contains "#610: a resume dry run marks the phase before the start as skipped" "$OUTPUT" \
+    "phase 1: skipped (before start phase 2)"
+assert_contains "#610: ...and the done phase as skipped" "$OUTPUT" "phase 2: skipped (done in the ledger)"
+echo "approved-by: gosha 2026-12-19" >> "$P/specs/demo-feat/automation-summary.md"
+run_driver "$P" --resume
+assert_exit "#610: a plain --resume completes (exit 0)" 0 "$RC"
+assert_eq "#610: ...without starting phase 1" "false" "$(jq -r '.phases | has("1")' "$L_SP" 2>/dev/null)"
+assert_eq "#610: ...and without a phase-1 build session" "0" \
+    "$(git -C "$P" log --format=%s | grep -c '^feat(demo-feat): phase 1' | tr -d ' ')"
+rm -rf "$P"
+
+# An explicit --start-phase on resume wins, and is what a later plain
+# --resume uses.
+P=$(setup_project)
+run_driver "$P" --start-phase 2
+echo "approved-by: gosha 2026-12-19" >> "$P/specs/demo-feat/automation-summary.md"
+run_driver "$P" --resume --start-phase 1
+L_SP="$P/.cct/auto-build/demo-feat/state.json"
+assert_exit "#610: --resume --start-phase 1 completes (exit 0)" 0 "$RC"
+assert_eq "#610: ...having run phase 1" "done" "$(jq -r '.phases["1"].status' "$L_SP" 2>/dev/null)"
+assert_eq "#610: ...and recorded the new start phase" "1" "$(jq -r '.start_phase' "$L_SP" 2>/dev/null)"
+rm -rf "$P"
+
+# A ledger written before the start phase was stored: its lowest recorded
+# phase is where that run started.
+P=$(setup_project)
+run_driver "$P" --start-phase 2
+L_SP="$P/.cct/auto-build/demo-feat/state.json"
+jq 'del(.start_phase)' "$L_SP" > "$L_SP.tmp" && mv "$L_SP.tmp" "$L_SP"
+echo "approved-by: gosha 2026-12-19" >> "$P/specs/demo-feat/automation-summary.md"
+run_driver "$P" --resume
+assert_exit "#610: an older ledger resumes (exit 0)" 0 "$RC"
+assert_eq "#610: ...at its lowest recorded phase, not phase 1" "false" "$(jq -r '.phases | has("1")' "$L_SP" 2>/dev/null)"
+rm -rf "$P"
+
+# wiki-studio 2026-12-16: `--start-phase 4 --max-phases 4 --dry-run`
+# printed phases 1-5 and "finalizing", where the real run builds phase 4
+# and parks with cap_exceeded before phase 5.
+P=$(setup_project)
+run_driver "$P" --dry-run --start-phase 2
+assert_exit "#610: a dry run from phase 2 exits 0" 0 "$RC"
+assert_contains "#610: ...marks phase 1 skipped" "$OUTPUT" "phase 1: skipped (before start phase 2)"
+assert_eq "#610: ...and plans no build of phase 1" "0" "$(grep -c 'phase 1: building' <<<"$OUTPUT")"
+assert_contains "#610: ...plans phase 2" "$OUTPUT" "phase 2: building"
+assert_contains "#610: ...and finalizes" "$OUTPUT" "finalizing -> done"
+run_driver "$P" --dry-run --max-phases 1
+assert_exit "#610: a capped dry run exits 0" 0 "$RC"
+assert_contains "#610: ...plans phase 1" "$OUTPUT" "phase 1: building"
+assert_eq "#610: ...plans no build past the cap" "0" "$(grep -c 'phase 2: building' <<<"$OUTPUT")"
+assert_contains "#610: ...shows the cap stop where the run would park" "$OUTPUT" \
+    "parked: cap_exceeded — max_phases cap (1) reached before phase 2 (exit 4)"
+assert_eq "#610: ...and no finalizing" "0" "$(grep -c 'finalizing' <<<"$OUTPUT")"
+assert_eq "#610: the dry runs left no ledger" "0" "$([[ -d "$P/.cct/auto-build" ]] && echo 1 || echo 0)"
+rm -rf "$P"
+
+# ══════════════════════════════════════════════════════════════
+echo "=== #610: a later run's review of a phase gets its own record ==="
+# ══════════════════════════════════════════════════════════════
+# wiki-studio cycle 15: run 2 (--start-phase 4, fresh ledger after run 1's
+# was renamed) found build-review-phase-4.md from run 1, kept it as
+# "written once", wrote its review only to build-review.md, and its
+# summary entry named run 1's file.
+P=$(setup_project); single_phase "$P"
+run_driver "$P"
+assert_exit "#610: run 1 lands (exit 0)" 0 "$RC"
+C_RR="$P/specs/demo-feat/collaboration"
+cp "$C_RR/build-review-phase-1.md" "$P.run1-review"
+mv "$P/.cct/auto-build/demo-feat" "$P/.cct/auto-build/demo-feat.run1"
+REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+assert_exit "#610: run 2 on a fresh ledger lands (exit 0)" 0 "$RC"
+assert_eq "#610: run 1's phase record is untouched" "0" \
+    "$(cmp -s "$P.run1-review" "$C_RR/build-review-phase-1.md"; echo $?)"
+assert_eq "#610: run 2's review of the phase has its own record" "1" \
+    "$([[ -f "$C_RR/build-review-phase-1-rerun-1.md" ]] && echo 1 || echo 0)"
+assert_eq "#610: ...which is run 2's review" "0" \
+    "$(cmp -s "$C_RR/build-review.md" "$C_RR/build-review-phase-1-rerun-1.md"; echo $?)"
+assert_eq "#610: ...and is committed" "0" \
+    "$(git -C "$P" status --porcelain -- "$C_RR" | grep -c . | tr -d ' ')"
+RR_LAST=$(grep '^Review:' "$P/specs/demo-feat/automation-summary.md" | tail -1)
+assert_contains "#610: run 2's summary entry names its own record" "$RR_LAST" \
+    "Review: PASS (see specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md;"
+assert_contains "#610: ...and says where the earlier run's record is" "$RR_LAST" \
+    "an earlier run's review of this phase is kept in specs/demo-feat/collaboration/build-review-phase-1.md"
+assert_eq "#610: the ledger names the record" "specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md" \
+    "$(jq -r '.phases["1"].review_record' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$P.run1-review"
+
+# Within one run the phase record is still written once: a recovery
+# review, which rewrites build-review.md, neither replaces the record nor
+# adds a rerun file, whether the ledger names the record or (a ledger
+# from before the field) git shows this run committed it.
+RR_TMP=$(mktemp -d)
+RR_OUT=$(cd "$RR_TMP" && bash -c '
+    set -u
+    git init -q . && git config user.email t@t && git config user.name t
+    PROJECT_DIR=$PWD SPEC_DIR=$PWD/specs/f SPEC_REL=specs/f LEDGER_DIR=$PWD/ledger FEATURE_ID=f DRY_RUN=false
+    STATE=$LEDGER_DIR/state.json
+    mkdir -p "$SPEC_DIR/collaboration" "$LEDGER_DIR"
+    echo seed > seed && git add seed && git commit -qm seed
+    base=$(git rev-parse HEAD)
+    journal() { :; }
+    eval "$(sed -n "/^state_get()/,/^}/p; /^state_set()/,/^}/p" "$0")"
+    eval "$(sed -n "/^phase_review_record_owned()/,/^}/p; /^archive_phase_review_artifact()/,/^}/p" "$0")"
+    # (a) the ledger names the record.
+    jq -n --arg b "$base" "{branch_base_ref: \$b, phases: {\"1\": {review_record: \"specs/f/collaboration/build-review-phase-1.md\"}}}" > "$STATE"
+    echo "phase review" > "$SPEC_DIR/collaboration/build-review-phase-1.md"
+    echo "recovery review" > "$SPEC_DIR/collaboration/build-review.md"
+    archive_phase_review_artifact 1 pass
+    echo "a:$(cat "$SPEC_DIR/collaboration/build-review-phase-1.md"):$(ls "$SPEC_DIR/collaboration" | grep -c rerun)"
+    # (b) no field; this run committed the record after its base.
+    git add -A && git commit -qm "phase 1 review artifact"
+    jq -n --arg b "$base" "{branch_base_ref: \$b, phases: {\"1\": {}}}" > "$STATE"
+    archive_phase_review_artifact 1 pass
+    echo "b:$(cat "$SPEC_DIR/collaboration/build-review-phase-1.md"):$(ls "$SPEC_DIR/collaboration" | grep -c rerun):$(jq -r ".phases[\"1\"].review_record" "$STATE")"
+' "$DRIVER" 2>&1)
+assert_contains "#610: a record the ledger names is kept through a recovery review" "$RR_OUT" "a:phase review:0"
+assert_contains "#610: ...as is one this run committed, named in the ledger from then on" "$RR_OUT" \
+    "b:phase review:0:specs/f/collaboration/build-review-phase-1.md"
+rm -rf "$RR_TMP"
+
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"

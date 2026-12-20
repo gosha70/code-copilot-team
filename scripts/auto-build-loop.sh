@@ -3956,9 +3956,11 @@ write_ledger_skeleton() {
         --arg rprof "${CCT_ROUTING_PROFILE:-}" --arg rback "${CCT_ROUTING_BACKEND:-}" \
         --arg rprov "${CCT_ROUTING_PROVIDER:-}" --arg rmodel "${CCT_ROUTING_MODEL:-}" \
         --arg rpool "${CCT_ROUTING_POOL:-}" --arg rtool "${CCT_ROUTING_TOOL_PROFILE:-}" \
+        --arg start "${START_PHASE_ARG:-1}" \
         '{schema_version: 1, feature_id: $fid, profile: $profile,
           attempt_id: $attempt,
           status: "preflight", current_phase: 0,
+          start_phase: ($start | tonumber? // 1),
           branch: $branch, branch_base_ref: $base,
           phases: {},
           caps: {max_phases: $max_phases, max_fix_sessions_per_phase: $max_fix,
@@ -4653,22 +4655,50 @@ landing_test_gate() {
 # bypass survived only in commit history (wiki-studio 0.8.1; restored by
 # hand after the external reviewer held the PR). Each phase keeps its own
 # copy. build-review.md stays as the latest: the stop hook and
-# verify_pass_gate read it.
+# verify_pass_gate read it. The ledger names the copy it wrote
+# (.phases[n].review_record).
+#
+# Was this record of phase <n> written by THIS run? The ledger names it,
+# or, for a ledger from before the field, this run committed it after
+# its base or has it uncommitted (preflight starts on a clean worktree).
+phase_review_record_owned() {
+    local n="$1" file="$2" rel base
+    rel="${file#"$PROJECT_DIR"/}"
+    [[ "$(state_get ".phases[\"$n\"].review_record // empty")" == "$rel" ]] && return 0
+    base=$(state_get '.branch_base_ref // empty')
+    [[ -n "$base" ]] || return 1
+    [[ -n "$(git -C "$PROJECT_DIR" log --format=%H -1 "$base..HEAD" -- "$rel" 2>/dev/null)" ]] && return 0
+    [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]]
+}
+
 archive_phase_review_artifact() {
     # archive_phase_review_artifact <phase> <pass|bypass>
     local n="$1" mode="${2:-pass}" src="$SPEC_DIR/collaboration/build-review.md"
     local dst="$SPEC_DIR/collaboration/build-review-phase-$n.md"
-    local rdir="$LEDGER_DIR/phase-$n/review"
+    local rdir="$LEDGER_DIR/phase-$n/review" rec k=1
     mkdir -p "$SPEC_DIR/collaboration"
-    # Written once. A later recovery review (coverage or artifact
+    # Written once per run. A later recovery review (coverage or artifact
     # recovery) rewrites build-review.md for the delta it reviewed; the
     # phase's own record stays and the summary line keeps naming it.
-    if [[ -e "$dst" ]]; then
+    rec=$(state_get ".phases[\"$n\"].review_record // empty")
+    [[ -n "$rec" && -e "$PROJECT_DIR/$rec" ]] && dst="$PROJECT_DIR/$rec"
+    if [[ -e "$dst" ]] && phase_review_record_owned "$n" "$dst"; then
+        state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
         journal "phase_review_record_kept" "phase $n: $(basename "$dst") exists — not overwritten"
         return 0
     fi
+    # An earlier run's record of this phase (wiki-studio cycle 15: a
+    # second run started mid-plan on a fresh ledger kept run 1's file and
+    # its summary named it, #610). Both are kept: this run's review goes
+    # to the next free rerun file.
+    if [[ -e "$dst" ]]; then
+        while [[ -e "$SPEC_DIR/collaboration/build-review-phase-$n-rerun-$k.md" ]]; do k=$((k + 1)); done
+        journal "phase_review_rerun" "phase $n: $(basename "$dst") is an earlier run's record — kept; this run's is build-review-phase-$n-rerun-$k.md"
+        dst="$SPEC_DIR/collaboration/build-review-phase-$n-rerun-$k.md"
+    fi
     if [[ "$mode" == "pass" && -f "$src" ]]; then
         cp "$src" "$dst"
+        state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
         return 0
     fi
     # A bypass composes its record from the archived review state, ALWAYS:
@@ -4702,6 +4732,21 @@ archive_phase_review_artifact() {
             echo "No findings file was written before the breaker tripped."
         fi
     } > "$dst"
+    state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
+}
+
+# The phase's review record, relative to the project: the one the ledger
+# names, else (an older ledger) the per-phase file or build-review.md.
+phase_review_record_rel() {
+    local n="$1" rec
+    rec=$(state_get ".phases[\"$n\"].review_record // empty")
+    if [[ -n "$rec" && -f "$PROJECT_DIR/$rec" ]]; then
+        echo "$rec"
+    elif [[ -f "$SPEC_DIR/collaboration/build-review-phase-$n.md" ]]; then
+        echo "$SPEC_REL/collaboration/build-review-phase-$n.md"
+    else
+        echo "$SPEC_REL/collaboration/build-review.md"
+    fi
 }
 
 # What the summary and the PR body say about a phase's review. A phase
@@ -4709,17 +4754,19 @@ archive_phase_review_artifact() {
 # to PASS; it was accepted by a human, and the line says so.
 phase_review_line() {
     local n="$1" summary="$LEDGER_DIR/phase-$n/review/loop-summary.json"
-    local artifact="$SPEC_REL/collaboration/build-review-phase-$n.md"
-    [[ -f "$SPEC_DIR/collaboration/build-review-phase-$n.md" ]] \
-        || artifact="$SPEC_REL/collaboration/build-review.md"
+    local artifact earlier=""
+    artifact=$(phase_review_record_rel "$n")
+    # A rerun record says where the earlier run's review of the phase is.
+    [[ "$artifact" == *"/build-review-phase-$n-rerun-"* ]] \
+        && earlier="; an earlier run's review of this phase is kept in $SPEC_REL/collaboration/build-review-phase-$n.md"
     if [[ -f "$summary" && "$(jq -r '.bypass // false' "$summary" 2>/dev/null)" == "true" ]]; then
         local esc when
         esc=$(state_get ".phases[\"$n\"].bypass_approved // empty")
         when=$(jq -r '.resolved_at // empty' "$LEDGER_DIR/escalations/${esc:-none}.json" 2>/dev/null)
-        echo "Review: bypassed — human approval via /review-decide approve (escalation ${esc:-unknown}${when:+, resolved $when}); the reviewer's findings are in $artifact."
+        echo "Review: bypassed — human approval via /review-decide approve (escalation ${esc:-unknown}${when:+, resolved $when}); the reviewer's findings are in $artifact$earlier."
         return 0
     fi
-    echo "Review: PASS (see $artifact)."
+    echo "Review: PASS (see $artifact$earlier)."
 }
 
 # ── Driver-owned commits (FR-8) ──────────────────────────────
@@ -5523,19 +5570,56 @@ if [[ "$PHASE_COUNT" -eq 0 ]]; then
 fi
 hill_preflight
 
+# The phase the loop starts at: --start-phase when given; on --resume the
+# start the run was given (the ledger keeps it), or, for a ledger from
+# before it did, the lowest phase the ledger records; otherwise 1. A
+# plain --resume of a run started mid-plan went back to phase 1
+# (wiki-studio, 2026-11-23; #610). Phases done in the ledger are skipped
+# either way.
+resolve_start_phase() {
+    local stored=""
+    if [[ -n "$START_PHASE_ARG" ]]; then
+        echo "$START_PHASE_ARG"
+        return 0
+    fi
+    if [[ "$RESUME" == "true" && -f "$STATE" ]]; then
+        stored=$(state_get '.start_phase // ([.phases // {} | keys[] | tonumber?] | min) // empty')
+    fi
+    if [[ "$stored" =~ ^[0-9]+$ ]]; then echo "$stored"; else echo 1; fi
+}
+
 if [[ "$DRY_RUN" == "true" ]]; then
     echo "auto-build-loop DRY RUN — $FEATURE_ID (profile: $PROFILE)"
     echo "Branch: $BRANCH_NAME (base: $BRANCH_BASE) | reviewer: $GATING_REVIEWER"
     echo "Caps: phases<=$MAX_PHASES fix/phase<=$MAX_FIX_SESSIONS wall<=${CAP_WALL_CLOCK}s cost<=\$$CAP_COST"
     echo ""
     echo "Planned sequence:"
-    printf '%s\n' "$PHASES" | while IFS=$'\t' read -r n title ms; do
+    # The same order of checks as the phase loop: before the start phase,
+    # past the cap (the run parks there), done in the ledger (resume). A
+    # dry run that listed every phase and "finalizing" whatever the start
+    # and the cap predicted a run that would not happen (#610).
+    DRY_START=$(resolve_start_phase)
+    DRY_CAP_STOP=""
+    while IFS=$'\t' read -r n title ms; do
+        [[ -n "$n" ]] || continue
+        if [[ "$n" -lt "$DRY_START" ]]; then
+            echo "  phase $n: skipped (before start phase $DRY_START)"
+            continue
+        fi
+        if [[ "$n" -gt "$MAX_PHASES" ]]; then
+            DRY_CAP_STOP="max_phases cap ($MAX_PHASES) reached before phase $n"
+            break
+        fi
+        if [[ "$RESUME" == "true" && -f "$STATE" && "$(state_get ".phases[\"$n\"].status")" == "done" ]]; then
+            echo "  phase $n: skipped (done in the ledger)"
+            continue
+        fi
         echo "  phase $n: building -> testing -> committing -> in-review -> phase-gate"
         echo "           ($title)"
         if [[ "$ms" == "1" ]] || { [[ "$MILESTONE_EVERY" -gt 0 ]] && [[ $((n % MILESTONE_EVERY)) -eq 0 ]]; }; then
             echo "  milestone-paused (exit 3) — human sign-off required"
         fi
-    done
+    done <<< "$PHASES"
     # A DRY RUN MUST PREDICT THE REAL RUN. preflight() is never called here,
     # so the publish capability is recomputed the same way it would be there:
     # probe gh (read-only), apply the #191 FR-5 downgrade for `unattended`,
@@ -5558,6 +5642,10 @@ if [[ "$DRY_RUN" == "true" ]]; then
     fi
     if [[ "$DRY_GH_FATAL" == "true" ]]; then
         echo "  finalizing -> REFUSED: profile '$PROFILE' requires gh, and gh is not usable here ($DRY_GH)"
+    elif [[ -n "$DRY_CAP_STOP" && "$PROFILE" == "unattended" ]]; then
+        echo "  terminated_policy: cap_exceeded — $DRY_CAP_STOP (exit 6)"
+    elif [[ -n "$DRY_CAP_STOP" ]]; then
+        echo "  parked: cap_exceeded — $DRY_CAP_STOP (exit 4)"
     elif [[ "$DRY_CAN_OPEN_PR" == "true" ]]; then
         echo "  finalizing -> done ($PROFILE: push + PR per profile)"
     elif [[ -n "$DRY_GH" && "$PROFILE" == "unattended" ]]; then
@@ -6182,7 +6270,7 @@ compose_pr_body() {
             echo "by the gating reviewer; the rest accepted on a human-approved bypass"
             echo "(\`/review-decide approve\`), each with its own record:"
             for p in $bypassed; do
-                echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`specs/$FEATURE_ID/collaboration/build-review-phase-$p.md\`"
+                echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`$(phase_review_record_rel "$p")\`"
             done
         fi
         echo
@@ -6636,7 +6724,13 @@ MAX=$((MAX_PHASES))
 DONE_COUNT=0
 printf '%s\n' "$PHASES" > "$LEDGER_DIR/phases.tsv"
 hill_freeze_map
-START_AT="${START_PHASE_ARG:-1}"
+START_AT=$(resolve_start_phase)
+# An explicit --start-phase on resume replaces the stored one, so a later
+# plain --resume continues from it.
+if [[ -n "$START_PHASE_ARG" && "$(state_get '.start_phase // empty')" != "$START_AT" ]]; then
+    state_set '.start_phase = ($s | tonumber)' --arg s "$START_AT"
+    journal "start_phase" "phase $START_AT (--start-phase)"
+fi
 
 while IFS=$'\t' read -r n title ms; do
     [[ "$n" -lt "$START_AT" ]] && continue
