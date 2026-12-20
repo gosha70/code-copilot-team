@@ -177,8 +177,8 @@ run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
 assert_eq "a stray close keyword in a PR commit still fails" 1 "$RC"
 assert_contains "...naming that issue" "$OUTPUT" "#77 NOT in --closes"
 
-# Only a local branch, behind a remote that is not the default: it is used
-# as before, with a warning.
+# Only a local branch, behind a remote that is not the default: the local
+# branch is the base, and the warning names the remote ref that is ahead.
 # [$CLONE: master has no upstream, local master behind origin/master]
 #   -> leaves the remote named fork, with no origin.
 gitc "$CLONE" remote rename origin fork
@@ -250,8 +250,9 @@ assert_contains "with no upstream, origin/<base> is used and the warning still n
 # [$FORKWORK: master has no upstream] -> leaves other/master with no history
 # in common with the rest.
 gitc "$FORKWORK" update-ref refs/remotes/other/master "$(gitc "$FORKWORK" commit-tree -m "an unrelated root" "$(gitc "$FORKWORK" mktree </dev/null)")"
-run_check_in "$FORKWORK" upstream/master 5 "feat(z): the change (Closes #5)" "Closes #5."
+run_check_in "$FORKWORK" master 5 "feat(z): the change (Closes #5)" "Closes #5."
 assert_not_contains "a remote ref with no history in common is not reported as ahead" "$OUTPUT" "behind other/master"
+assert_contains "...while upstream/master, which is ahead, still is" "$OUTPUT" "behind upstream/master"
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed"
