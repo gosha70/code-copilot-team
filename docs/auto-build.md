@@ -442,7 +442,8 @@ owner commit since, oldest first. A commit is a session's when its subject has
 `[auto-build]` (the driver commits the sessions' work under that tag) or when
 the ledger recorded it as made while a session ran: the driver records HEAD
 before and after every build and fix session, and a session that commits
-itself is caught there (`session_commits`, journaled). Every other commit is
+itself is caught there (`session_commits`, journaled), also when the session
+ends in a stop (an error result, a usage limit), which records it first. Every other commit is
 the owner's. So an owner who corrects a wrong path in a row and commits is
 heard by the check and by `--resume`; a session that rewrites a row is not.
 

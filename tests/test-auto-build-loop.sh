@@ -10498,7 +10498,21 @@ assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "
 assert_eq "#609: ...the session's commit is in the ledger" \
     "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" \
     "$(jq -r '.session_commits[0] // empty' "$P/.cct/auto-build/demo-feat/state.json")"
-rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$SESSION_COMMIT_SCRIPT"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# A session that commits and then dies with no result stops the run from
+# inside the backend's own call (dispose before run_session returns); its
+# commit is still recorded.
+ERR_COMMIT_SCRIPT=$(mktemp)
+{ cat "$SESSION_COMMIT_SCRIPT"; echo "exit 1"; } > "$ERR_COMMIT_SCRIPT"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ERR_COMMIT_SCRIPT" run_driver "$P"
+assert_eq "#609: a session that committed and then died with no result stops as build_session_error" "build_session_error" \
+    "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and its commit is recorded as the session's before the stop" \
+    "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" \
+    "$(jq -r '.session_commits[0] // empty' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$SESSION_COMMIT_SCRIPT" "$ERR_COMMIT_SCRIPT"
 
 echo "--- #609 review: an earlier flagged phase holds a scope a later phase also names"
 P=$(setup_pitch)

@@ -469,6 +469,12 @@ notify() {
 # anything but terminate in ANY increment.
 dispose() {
     # dispose <reason> <detail> [history-json]
+    # #609: a session cut short by this stop may have committed: record it.
+    if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
+        local _rs_open="$RS_OPEN_HEAD"
+        RS_OPEN_HEAD=""
+        record_session_commits "$_rs_open"
+    fi
     if [[ "${PROFILE:-advisory}" != "unattended" ]]; then
         park "$@"
     elif [[ "${TERMINATING:-0}" != "1" ]]; then
@@ -4658,13 +4664,16 @@ run_session() {
     # #609: HEAD before and after the session; a commit the session made
     # itself (whatever its subject) is recorded as the session's, so its
     # cut lines and task-row edits never count as the owner's.
-    local _rs_head0
-    _rs_head0=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    # A session that ends in a dispose (an error result, a usage limit)
+    # never returns here: dispose records from RS_OPEN_HEAD before it stops.
+    RS_OPEN_HEAD=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
     case "$BACKEND" in
         pi)    run_pi_session "$@" ;;
         codex) run_codex_session "$@" ;;
         *)     run_claude_session "$@" ;;
     esac
+    local _rs_head0="$RS_OPEN_HEAD"
+    RS_OPEN_HEAD=""
     record_session_commits "$_rs_head0"
     # ONE publication point for every backend, so the routed aggregate
     # cannot drift between dispatch branches.
@@ -6578,8 +6587,10 @@ resume_parked() {
                 # The live reading of rows and cuts; freeze_accepted_cuts below
                 # records the same cut set for the reviewer and the summary.
                 ip_gaps=$(phase_task_gaps "$phase" "$ip_base" | awk -F'\t' '$1 == "gap" { printf "task %s: %s; ", $2, $3 }')
+                local ip_said
+                ip_said=$(state_get ".phases[\"$phase\"].task_gaps.session_note // empty")
                 [[ -z "$ip_gaps" ]] \
-                    || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume"
+                    || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume${ip_said:+. The build session had also said: $ip_said}"
                 state_set '.phases[$p].task_check = "owner_resolved"' --arg p "$phase"
             fi
             # Frozen on every resume (the check freezes again after a rerun
