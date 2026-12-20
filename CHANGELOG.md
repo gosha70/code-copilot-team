@@ -12,6 +12,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Every auto-build run ends with one report.** A run that lands, parks,
+  pauses, terminates or is aborted writes `run-report.md` in its ledger: the
+  outcome and whether `--resume` can continue it, each phase's review, cost
+  and time, the total against the cap, verification, escalations with who
+  resolved them, and what is left for a person to do. A landed run, and a
+  termination that cannot be resumed, also carry it in
+  `automation-summary.md`, without the recorded error text. The ledger now
+  records cost and time per phase, how an escalation was resolved, and
+  whether a termination can be resumed (#570).
 - **`agentic-records` is published to PyPI.** Publishing an
   `agentic-records-vX.Y.Z` GitHub release starts
   `.github/workflows/publish-agentic-records.yml`, which uploads that
@@ -58,6 +67,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   ones a `--start-phase` run never had in its ledger, so the scope stayed
   `downhill` with the note "phase N started". Only later phases are waited
   for now, and the note names the phase that landed.
+- **A dead app no longer counts as alive until it is reaped.** The auto-build
+  driver's readiness gate checked the app's process group with `kill -0`,
+  which also succeeds for a zombie. In a container whose process 1 reaps
+  late, the gate could accept an answer from another process for a second or
+  two after the app had died. A group whose members are all zombies is now
+  gone; where `ps` cannot answer, the group still counts as alive (#605).
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or
