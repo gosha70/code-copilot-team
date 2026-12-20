@@ -164,9 +164,12 @@ gating reviewer + N advisory (non-gating) reviewers**:
 `.cct/auto-build/<feature-id>/` — `state.json` (single source of truth:
 status, per-phase commits/reviews, caps, totals), `events.jsonl` (append-only
 transitions), `config.snapshot.json`, `phase-N/` artifacts (prompts, raw
-result JSON, test logs, archived review), `escalations/esc-<n>.json`.
+result JSON, test logs, archived review), `escalations/esc-<n>.json`,
+`run-report.md` (one page per run, rewritten at every stop: outcome, cost per
+phase, escalations, what is left for a person).
 Durable human-facing output goes to `specs/<feature-id>/automation-summary.md`
-and `specs/<feature-id>/collaboration/` (committed).
+and `specs/<feature-id>/collaboration/` (committed). The summary carries the
+run report once the run lands, or terminates for a reason `--resume` refuses.
 
 ## Notification
 
