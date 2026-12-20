@@ -80,6 +80,11 @@ if [[ -f "$SCRIPT_DIR/lib/conformance-app.sh" ]]; then
     # shellcheck source=lib/conformance-app.sh
     source "$SCRIPT_DIR/lib/conformance-app.sh"
 fi
+# The run report (#570).
+if [[ -f "$SCRIPT_DIR/lib/run-report.sh" ]]; then
+    # shellcheck source=lib/run-report.sh
+    source "$SCRIPT_DIR/lib/run-report.sh"
+fi
 # Project being built: defaults to the repo this toolkit is installed in;
 # CCT_PROJECT_DIR points the driver at another project (tests, kick-starts).
 PROJECT_DIR="${CCT_PROJECT_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
@@ -478,6 +483,43 @@ dispose() {
     fi
 }
 
+# ── Run report (#570) ────────────────────────────────────────
+# A report never changes a run: a failure is journaled, and both functions
+# return 0. RUN_REPORT_NOTE names the ledger copy for the terminal line and
+# the notification of a stop, and is empty when there is none.
+RUN_REPORT_NOTE=""
+write_run_report() {
+    RUN_REPORT_NOTE=""
+    [[ "$DRY_RUN" == "true" ]] && return 0
+    declare -F rr_write >/dev/null || return 0
+    local name="${LEDGER_DIR#"$PROJECT_DIR"/}"
+    if rr_write "$LEDGER_DIR" "$name" "$SPEC_DIR"; then
+        RUN_REPORT_NOTE=" — report: $name/run-report.md"
+    else
+        journal "artifact_error" "the run report could not be written to $name/run-report.md (the run is not affected)"
+    fi
+    return 0
+}
+
+# embed_run_report [landed] — the committed copy, in automation-summary.md.
+# Only for a caller that commits the spec directory next: a park, a milestone
+# pause and a resumable termination need the tree and the branch head as they
+# are, or --resume refuses.
+embed_run_report() {
+    [[ "$DRY_RUN" == "true" ]] && return 0
+    declare -F rr_render >/dev/null || return 0
+    local tmp
+    if tmp=$(mktemp) \
+        && rr_render "$LEDGER_DIR" "${LEDGER_DIR#"$PROJECT_DIR"/}" "$SPEC_DIR" committed "${1:-}" > "$tmp" \
+        && rr_embed "$SUMMARY_MD" "$tmp"; then
+        :
+    else
+        journal "artifact_error" "the run report could not be added to ${SUMMARY_MD#"$PROJECT_DIR"/} (the run is not affected)"
+    fi
+    rm -f "${tmp:-}"
+    return 0
+}
+
 # Generate the mandatory triage report (FR-5). Best-effort artifacts are
 # attempted by the caller; this report itself is mandatory.
 triage_report() {
@@ -522,6 +564,23 @@ triage_report() {
             echo "Escalation records: $LEDGER_DIR/escalations/"
         fi
     } > "$report" 2>/dev/null || echo "[auto-build] WARN: triage report write failed" >&2
+}
+
+# Whether --resume would continue this termination, by its own rule, kept
+# with the termination: the branch state it depends on is not in the ledger.
+TERMINATION_RESUMABLE=false
+record_termination_resumable() {
+    local tmp
+    TERMINATION_RESUMABLE=false
+    [[ "$LEDGER_PRIVATE_FALLBACK" != "true" ]] && terminated_resumable >/dev/null 2>&1 && TERMINATION_RESUMABLE=true
+    if tmp=$(mktemp "$LEDGER_DIR/termination.json.XXXXXX") \
+        && jq --argjson r "$TERMINATION_RESUMABLE" '.resumable = $r' "$LEDGER_DIR/termination.json" > "$tmp" \
+        && mv "$tmp" "$LEDGER_DIR/termination.json"; then
+        return 0
+    fi
+    rm -f "${tmp:-}"
+    journal "artifact_error" "whether the termination can be resumed could not be recorded in termination.json"
+    return 0
 }
 
 # Policy termination (FR-1/FR-3/FR-5): ledger outcome, triage report,
@@ -569,6 +628,7 @@ terminate_policy() {
         --arg r "$reason" --arg t "$(now_iso)"
     journal "terminated_policy" "$reason: $detail"
     triage_report "$reason" "$detail"
+    record_termination_resumable
     # Best-effort artifacts (FR-5): commit + push via the existing
     # precheck-respecting paths. Every skip is journaled with its cause;
     # nothing here can re-enter dispose() (TERMINATING guards recursion).
@@ -591,6 +651,13 @@ terminate_policy() {
         _left=$(git -C "$PROJECT_DIR" status --porcelain 2>/dev/null | grep -v '^?? \.cct/' | grep -vc "^.. ${SPEC_DIR#$PROJECT_DIR/}" || true)
         driver_commit "chore($FEATURE_ID): terminated_policy artifacts [auto-build]" "$SPEC_DIR" \
             || journal "artifact_skipped" "termination commit failed or had nothing to commit (journaled, not blocking)"
+        # Asked again: that commit can have moved the head --resume needs.
+        record_termination_resumable
+        if [[ "$LEDGER_PRIVATE_FALLBACK" != "true" && "$TERMINATION_RESUMABLE" == "false" ]]; then
+            embed_run_report
+            driver_commit "docs($FEATURE_ID): run report [auto-build]" "$SPEC_DIR" \
+                || journal "artifact_skipped" "the run report was not committed (journaled, not blocking)"
+        fi
         if [[ "${_left:-0}" -gt 0 ]]; then
             journal "worktree_left_dirty" "$_left uncommitted change(s) from the aborted session left in the working tree, not committed — inspect before the next run (an ignored ledger does not justify committing other changes)"
         fi
@@ -608,7 +675,9 @@ terminate_policy() {
     # not exist yet (open_or_update_pr would re-enter dispose); the skip
     # is journaled per FR-5 rather than silently omitted.
     journal "artifact_skipped" "draft PR not attempted (no TERMINATING-safe PR path in #190 increment A)"
-    notify "$reason" "terminated_policy: $detail"
+    write_run_report
+    [[ -n "$RUN_REPORT_NOTE" ]] && echo "[auto-build] TERMINATED$RUN_REPORT_NOTE" >&2
+    notify "$reason" "terminated_policy: $detail$RUN_REPORT_NOTE"
     exit 6
 }
 
@@ -730,7 +799,9 @@ park() {
             --arg e "esc-$n" --arg t "$(now_iso)"
         journal "parked" "$reason: $detail"
     fi
-    notify "$reason" "parked: $detail"
+    write_run_report
+    [[ -n "$RUN_REPORT_NOTE" ]] && echo "[auto-build] PARKED$RUN_REPORT_NOTE" >&2
+    notify "$reason" "parked: $detail$RUN_REPORT_NOTE"
     if [[ "$NOTIFY_OK" == "true" ]]; then
         local tmp
         tmp=$(mktemp)
@@ -5293,8 +5364,9 @@ milestone_pause() {
     state_set '.milestones.last_paused_after_phase = ($n | tonumber)' --arg n "$n"
     set_status "milestone-paused"
     journal "milestone" "paused after phase $n"
-    notify "milestone" "paused after phase $n ($title) — sign off in specs/$FEATURE_ID/automation-summary.md, then --resume"
-    echo "[auto-build] Milestone reached after phase $n. Sign off in $SUMMARY_MD, then --resume." >&2
+    write_run_report
+    notify "milestone" "paused after phase $n ($title) — sign off in specs/$FEATURE_ID/automation-summary.md, then --resume$RUN_REPORT_NOTE"
+    echo "[auto-build] Milestone reached after phase $n. Sign off in $SUMMARY_MD, then --resume.$RUN_REPORT_NOTE" >&2
     exit 3
 }
 
@@ -5373,8 +5445,10 @@ run_phase() {
 
     state_set '.current_phase = ($n | tonumber) |
                .phases[$n] = (.phases[$n] // {title: $title, status: "building",
-                              phase_base_ref: $base, commits: [], fix_sessions: 0})' \
-        --arg n "$n" --arg title "$title" --arg base "$base_ref"
+                              phase_base_ref: $base, commits: [], fix_sessions: 0,
+                              started: {epoch: ($now | tonumber), cost_usd: .totals.cost_usd,
+                                        cost_estimated_usd: (.totals.cost_estimated_usd // 0)}})' \
+        --arg n "$n" --arg title "$title" --arg base "$base_ref" --arg now "$(now_epoch)"
     set_status "building"
 
     # Build session — skip if this phase's build commit already exists (resume).
@@ -5478,8 +5552,10 @@ run_phase() {
     # marked done first could never be reached again.
     hill_phase_landed "$n"
 
-    state_set '.phases[$p].status = "done" | .phases[$p].last_reviewed_ref = $sha' \
-        --arg p "$n" --arg sha "$(git -C "$PROJECT_DIR" rev-parse HEAD)"
+    state_set '.phases[$p].status = "done" | .phases[$p].last_reviewed_ref = $sha
+               | .phases[$p].finished = {epoch: ($now | tonumber), cost_usd: .totals.cost_usd,
+                                         cost_estimated_usd: (.totals.cost_estimated_usd // 0)}' \
+        --arg p "$n" --arg sha "$(git -C "$PROJECT_DIR" rev-parse HEAD)" --arg now "$(now_epoch)"
     journal "phase_done" "phase $n"
     report_phase_spend "$n"
 
@@ -5670,18 +5746,21 @@ fi
 # ── Parked-run resume (FR-4..FR-7): artifact-based, no bypass flags ──
 
 resolve_escalation() {
-    # resolve_escalation <esc-file> <note>
+    # resolve_escalation <esc-file> <note> [person]
+    # `person` when a /review-decide decision resolves it; otherwise the
+    # driver saw the cause gone on --resume.
     # Atomic and CHECKED: the drain loop's progress guarantee rests on this
     # rewrite actually landing — a silent failure would hand the same
     # escalation back to the next scan, repeating its arm's side effects
     # (reviewer invocations, commits) without bound. Temp-write in the SAME
     # directory so the mv is a rename, then verify the record says resolved.
-    local esc_file="$1" note="$2" tmp
+    local esc_file="$1" note="$2" by="${3:-driver}" tmp
     if ! tmp=$(mktemp "${esc_file}.XXXXXX"); then
         echo "[auto-build] ERROR: cannot create a temp file beside $esc_file" >&2
         return 1
     fi
-    if ! jq --arg t "$(now_iso)" '.resolved = true | .resolved_at = $t' "$esc_file" > "$tmp"; then
+    if ! jq --arg t "$(now_iso)" --arg note "$note" --arg by "$by" \
+        '.resolved = true | .resolved_at = $t | .resolution = $note | .resolved_by = $by' "$esc_file" > "$tmp"; then
         rm -f "$tmp" 2>/dev/null || true
         echo "[auto-build] ERROR: could not rewrite $esc_file as resolved" >&2
         return 1
@@ -5948,7 +6027,7 @@ resume_parked() {
                     state_set '.phases[$p].bypass_approved = $e' \
                         --arg p "$phase" --arg e "$(basename "$esc_file" .json)" \
                         || refuse_resume "could not record the phase-scoped approval in state.json — the decision was NOT consumed; fix the ledger and rerun --resume"
-                    if ! resolve_escalation "$esc_file" "review breaker approved for phase $phase (human bypass)"; then
+                    if ! resolve_escalation "$esc_file" "review breaker approved for phase $phase (human bypass)" person; then
                         state_set '.phases[$p].bypass_approved = null' --arg p "$phase" \
                             || echo "[auto-build] ERROR: could not roll back .phases[$phase].bypass_approved — clear it manually before resuming" >&2
                         refuse_resume "review breaker approved, but the escalation could not be marked resolved — the approval was rolled back and the decision was NOT consumed; fix $LEDGER_DIR/escalations/ and rerun --resume"
@@ -5962,11 +6041,12 @@ resume_parked() {
                     # report a clean abort while the escalation stays
                     # unresolved. On failure the decision is deliberately
                     # NOT consumed — the reject is retryable as-is.
-                    resolve_escalation "$esc_file" "review breaker rejected by human — run aborted" \
+                    resolve_escalation "$esc_file" "review breaker rejected by human — run aborted" person \
                         || refuse_resume "review breaker rejected, but the escalation could not be marked resolved — the decision was NOT consumed; fix $LEDGER_DIR/escalations/ and rerun --resume"
                     consume_review_decision "$(basename "$esc_file" .json)"
                     set_status "aborted"
-                    echo "[auto-build] Review REJECTED via /review-decide. Run aborted; branch and ledger left for inspection." >&2
+                    write_run_report
+                    echo "[auto-build] Review REJECTED via /review-decide. Run aborted; branch and ledger left for inspection.$RUN_REPORT_NOTE" >&2
                     exit 0
                     ;;
                 retry)
@@ -5974,7 +6054,7 @@ resume_parked() {
                     # (attempt incremented, loop_start reset by /review-decide);
                     # run_review_loop reuses that state without re-init.
                     # Resolution BEFORE consumption, checked (same as reject).
-                    resolve_escalation "$esc_file" "review breaker retry approved (phase $phase)" \
+                    resolve_escalation "$esc_file" "review breaker retry approved (phase $phase)" person \
                         || refuse_resume "review breaker retry approved, but the escalation could not be marked resolved — the decision was NOT consumed; fix $LEDGER_DIR/escalations/ and rerun --resume"
                     consume_review_decision "$(basename "$esc_file" .json)"
                     ;;
@@ -6786,6 +6866,8 @@ set_status "finalizing"
     echo "Review artifacts: $SPEC_REL/collaboration/."
     hill_final
 } >> "$SUMMARY_MD"
+# A profile that opens no PR has nothing after this commit that can stop it.
+if [[ "$CAN_OPEN_PR" == "true" ]]; then embed_run_report; else embed_run_report landed; fi
 # rc 1 (no diff) is fine; rc 2 (git failure) must not let the run push and
 # report done with its required summary artifact uncommitted.
 _fin_rc=0
@@ -6819,6 +6901,7 @@ if [[ "$CAN_OPEN_PR" == "true" ]]; then
             elif [[ "$MERGE_ARMED" == "true" ]]; then echo "auto-merge armed (--$MERGE_METHOD)"
             else echo "skipped (merge.enabled=false)"; fi)."
     } >> "$SUMMARY_MD"
+    embed_run_report landed
     _out_rc=0
     driver_commit "docs($FEATURE_ID): automation outcome [auto-build]" "$SPEC_DIR" || _out_rc=$?
     if [[ $_out_rc -ge 2 ]]; then
@@ -6833,6 +6916,7 @@ else
 fi
 set_status "done"
 state_set '.outcome = "landed"'
-notify "done" "$FINAL_MSG"
-echo "[auto-build] DONE — $FINAL_MSG." >&2
+write_run_report
+notify "done" "$FINAL_MSG$RUN_REPORT_NOTE"
+echo "[auto-build] DONE — $FINAL_MSG.$RUN_REPORT_NOTE" >&2
 exit 0

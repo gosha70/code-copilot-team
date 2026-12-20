@@ -2987,8 +2987,8 @@ assert_eq "run 6: …the edit is still in the working tree, uncommitted" "1" "$(
 assert_contains "run 6: …and the ledger says so" "$(cat "$LEDGER/events.jsonl")" '"worktree_left_dirty"'
 assert_contains "run 6: …with the count and the rule" "$(cat "$LEDGER/events.jsonl")" \
     "1 uncommitted change(s) from the aborted session left in the working tree, not committed"
-assert_eq "run 6: no termination commit was made from unrelated changes" "$(jq -r '.phases["1"].commits[-1]' "$LEDGER/state.json")" \
-    "$(git -C "$P" rev-parse feature/demo-feat)"
+assert_eq "run 6: the termination commits the run report and nothing from the session" "specs/demo-feat/automation-summary.md" \
+    "$(git -C "$P" diff --name-only "$(jq -r '.phases["1"].commits[-1]' "$LEDGER/state.json")" feature/demo-feat)"
 rm -f "$R6_SCRIPT"; rm -rf "$P" "$BARE"
 
 # ══════════════════════════════════════════════════════════════
@@ -7788,6 +7788,41 @@ assert_exit "C2-T4: stop reports the group gone" 0 $?
 ca_group_alive "$APID" && CA_RC=0 || CA_RC=1
 assert_exit "C2-T4: no process of the launched group survives" 1 "$CA_RC"
 
+# ── A dead group whose leader nobody has reaped yet is gone (#605). ──
+# The fixture's parent never waits for the child that leads the group, so
+# the child stays a zombie, as under a container's slow process 1.
+cat > "$APPD/zombie.py" << 'PYZOMBIE'
+import os, sys, time
+leader = os.fork()
+if leader == 0:
+    os.setpgid(0, 0)
+    if sys.argv[2] == "live-member" and os.fork() == 0:
+        time.sleep(60)
+    os._exit(0)
+while os.waitid(os.P_PID, leader, os.WEXITED | os.WNOWAIT) is None:
+    pass
+with open(sys.argv[1] + ".tmp", "w") as f:
+    f.write(str(leader))
+os.rename(sys.argv[1] + ".tmp", sys.argv[1])
+time.sleep(60)
+PYZOMBIE
+for ZMODE in alone live-member; do
+    python3 "$APPD/zombie.py" "$APPD/zombie.$ZMODE" "$ZMODE" >/dev/null 2>&1 &
+    ZPARENT=$!
+    _zw=0; while [[ ! -s "$APPD/zombie.$ZMODE" && $_zw -lt 10 ]]; do sleep 1; _zw=$((_zw + 1)); done
+    ZPID=$(cat "$APPD/zombie.$ZMODE")
+    ca_group_alive "$ZPID" && CA_RC=0 || CA_RC=1
+    if [[ "$ZMODE" == "alone" ]]; then
+        assert_exit "C2-T4: a group whose only member is an unreaped zombie is gone" 1 "$CA_RC"
+        ( ps() { return 1; }; ca_group_alive "$ZPID" ) && CA_RC=0 || CA_RC=1
+        assert_exit "C2-T4: without an answer from ps the group counts as alive" 0 "$CA_RC"
+    else
+        assert_exit "C2-T4: a zombie leader with a live member is alive" 0 "$CA_RC"
+        kill -TERM -"$ZPID" 2>/dev/null || true
+    fi
+    kill "$ZPARENT" 2>/dev/null || true; wait "$ZPARENT" 2>/dev/null || true
+done
+
 # ── An app that exits before readiness fails closed by name. ──
 DPORT=$(free_port)
 DEADJ=$(jq -n --arg u "http://127.0.0.1:$DPORT/" \
@@ -9922,8 +9957,8 @@ assert_contains "#586: ...whose detail names the usage limit" "$DETAIL" "ended o
 assert_contains "#586: ...quotes the limit message with its reset time" "$DETAIL" "You've hit your 5-hour limit · resets 2:10am (America/New_York)"
 assert_contains "#586: ...and the error it came with" "$DETAIL" "subtype=success, is_error=true, api_error_status=429"
 assert_eq "#586: ...the result file is the fix session's" "$LEDGER/phase-1/fix-result-1.json" "$(jq -r '.history.result_file' "$LEDGER/termination.json" 2>/dev/null)"
-assert_eq "#586: the branch head is still the phase's build commit" "$(jq -r '.phases["1"].build_commit' "$LEDGER/state.json")" \
-    "$(git -C "$P" rev-parse feature/demo-feat)"
+assert_eq "#586: nothing but the run report is committed after the phase's build commit" "specs/demo-feat/automation-summary.md" \
+    "$(git -C "$P" diff --name-only "$(jq -r '.phases["1"].build_commit' "$LEDGER/state.json")" feature/demo-feat)"
 rm -rf "$P" "$BARE"; rm -f "$CUT_FIX_SCRIPT"
 
 echo "--- #586: an error result that is no usage limit stops too, and is not called one"
@@ -10154,6 +10189,180 @@ assert_contains "#610: ...as is one this run committed, named in the ledger from
     "b:phase review:0:specs/f/collaboration/build-review-phase-1.md"
 rm -rf "$RR_TMP"
 
+echo ""
+echo "=== #570: one report per run, from its ledger ==="
+# ══════════════════════════════════════════════════════════════
+export CCT_GH_BIN="$GH_STUB"
+RR_LEDGER=".cct/auto-build/demo-feat"
+RR_SUM="specs/demo-feat/automation-summary.md"
+rr_row() { grep "^| $2\. " "$1" | cut -d'|' -f"$3" | sed 's/^ *//; s/ *$//'; }   # <report> <phase> <column>
+rr_marks() { cat "$1" 2>/dev/null | grep -cE '^<!-- run-report:(start|end) -->$' | tr -d ' '; }
+rr_tree() { git -C "$1" status --porcelain | grep -vc '^?? \.cct/' | tr -d ' '; }
+
+# ── A landed run: both copies, cost per phase, the old lines kept. ──
+P=$(setup_project); cfg_set "$P" '.phases.milestone_every = 0'
+MOCK_CLAUDE_COST=0.25 run_driver "$P"
+assert_exit "#570: a two-phase run lands" 0 "$RC"
+R="$P/$RR_LEDGER/run-report.md"
+assert_contains "#570: ...the last line names the report" "$OUTPUT" "report: $RR_LEDGER/run-report.md"
+assert_contains "#570: ...the ledger copy gives the driver's outcome" "$(cat "$R")" "Outcome: landed (status: done)"
+assert_contains "#570: ...and so does the committed copy" \
+    "$(git -C "$P" show "feature/demo-feat:$RR_SUM")" "Outcome: landed (status: done)"
+assert_eq "#570: ...between one pair of markers" "2" "$(rr_marks "$P/$RR_SUM")"
+assert_eq "#570: ...a phase row gives its review" "PASS, 1 round(s)" "$(rr_row "$R" 1 4)"
+assert_eq "#570: ...and its cost" '$0.2500' "$(rr_row "$R" 2 6)"
+assert_eq "#570: ...phases plus outside phases are the ledger's total" "true" \
+    "$(jq --arg o "$(sed -n 's/^- Outside phases.*\$//p' "$R")" \
+        '(([.phases[] | .finished.cost_usd + .finished.cost_estimated_usd - .started.cost_usd - .started.cost_estimated_usd] | add)
+          + ($o | tonumber) - .totals.cost_usd - .totals.cost_estimated_usd) | fabs < 0.0001' "$P/$RR_LEDGER/state.json")"
+assert_eq "#570: ...the per-phase lines are still there" "2" "$(grep -c '^### Phase [12] complete' "$P/$RR_SUM" | tr -d ' ')"
+assert_contains "#570: ...a run with no PR says what to review" "$(cat "$R")" "Review branch \`feature/demo-feat\`"
+assert_eq "#570: ...nothing is left uncommitted" "0" "$(rr_tree "$P")"
+
+# The same ledger gives the same text; one without the new fields says so.
+RR_LIB="$SCRIPT_DIR/../scripts/lib/run-report.sh"
+rr_full() { ( source "$RR_LIB"; rr_render "$P/$RR_LEDGER" "$RR_LEDGER" "$P/specs/demo-feat" "${1:-full}" ); }
+assert_eq "#570: rendering again gives the same text" "$(cat "$R")" "$(rr_full)"
+_t=$(mktemp)
+jq 'del(.phases[].started, .phases[].finished, .caps)' "$P/$RR_LEDGER/state.json" > "$_t" && mv "$_t" "$P/$RR_LEDGER/state.json"
+rm -f "$P/$RR_LEDGER/events.jsonl" "$P/$RR_LEDGER/phase-1/review/loop-summary.json"
+RR_OLD=$(rr_full)
+assert_contains "#570: an older ledger has no cost per phase, never 0" "$RR_OLD" "| no verdict recorded | 0 | not recorded | not recorded |"
+assert_contains "#570: ...nor a cost outside phases" "$RR_OLD" "landing gates): not recorded"
+echo "{" > "$P/$RR_LEDGER/state.json"
+rr_full >/dev/null 2>&1 && RC=0 || RC=1
+assert_exit "#570: an unreadable state is a failure, not an empty report" 1 "$RC"
+rm -rf "$P"
+
+# ── The block is replaced in place; the text around it is not touched. ──
+RRD=$(mktemp -d)
+printf 'before\n' > "$RRD/s.md"; echo "one" > "$RRD/r1"; printf 'two\nlines\n' > "$RRD/r2"
+( source "$RR_LIB"; rr_embed "$RRD/s.md" "$RRD/r1" && echo "approved-by: after" >> "$RRD/s.md" && rr_embed "$RRD/s.md" "$RRD/r2" )
+assert_eq "#570: a second report replaces the first in place" \
+    "before||<!-- run-report:start -->|two|lines|<!-- run-report:end -->|approved-by: after|" "$(tr '\n' '|' < "$RRD/s.md")"
+printf 'x\n<!-- run-report:start -->\ny\n' > "$RRD/s.md"
+( source "$RR_LIB"; rr_embed "$RRD/s.md" "$RRD/r1" ) 2>/dev/null && RC=0 || RC=1
+assert_exit "#570: markers that are not a pair refuse" 1 "$RC"
+assert_eq "#570: ...and leave the file as it was" "x|<!-- run-report:start -->|y|" "$(tr '\n' '|' < "$RRD/s.md")"
+rm -rf "$RRD"
+
+# ── A park writes the ledger copy only, and the resume still works. ──
+P=$(setup_project); single_phase "$P"
+REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P"
+assert_exit "#570: a breaker parks" 4 "$RC"
+R="$P/$RR_LEDGER/run-report.md"
+assert_contains "#570: ...the terminal names the report" "$OUTPUT" "PARKED — report: $RR_LEDGER/run-report.md"
+assert_contains "#570: ...which says it can be resumed" "$(cat "$R")" "Can be resumed with \`--resume\`: yes"
+assert_contains "#570: ...and lists what to do" "$(sed -n '/^### For a person/,/^### Evidence/p' "$R")" "- esc-1: Then rerun: scripts/auto-build-loop.sh demo-feat --resume"
+assert_eq "#570: ...the worktree is as clean as before" "0" "$(rr_tree "$P")"
+assert_eq "#570: ...the summary has no report" "0" "$(rr_marks "$P/$RR_SUM")"
+fake_review_decide "$P" approve
+run_driver "$P" --resume
+assert_exit "#570: the parked run resumes and lands" 0 "$RC"
+assert_eq "#570: ...the phase shows its bypass" "bypassed by a person (esc-1)" "$(rr_row "$R" 1 4)"
+assert_contains "#570: ...the escalation says who resolved it" "$(cat "$P/$RR_SUM")" \
+    "Resolved by a person: review breaker approved for phase 1 (human bypass)."
+rm -rf "$P"
+
+# ── A reject aborts the run, and the report says so. ──
+P=$(setup_project); single_phase "$P"
+REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P"
+fake_review_decide "$P" reject
+run_driver "$P" --resume
+assert_contains "#570: an aborted run has a report" "$(cat "$P/$RR_LEDGER/run-report.md")" "(status: aborted)"
+rm -rf "$P"
+
+# ── A milestone pause: the sign-off commit still carries only the summary. ──
+P=$(setup_project); cfg_set "$P" '.phases.milestone_every = 1'
+run_driver "$P"
+assert_exit "#570: a milestone pauses" 3 "$RC"
+assert_contains "#570: ...with a report that asks for the sign-off" "$(cat "$P/$RR_LEDGER/run-report.md")" "Sign off the milestone"
+assert_eq "#570: ...and none in the summary" "0" "$(rr_marks "$P/$RR_SUM")"
+echo "approved-by: test" >> "$P/$RR_SUM"
+run_driver "$P" --resume
+assert_exit "#570: the signed-off run goes on to the next pause" 3 "$RC"
+rm -rf "$P"
+
+# ── A resumable termination leaves the branch where --resume needs it. ──
+RR_BROKEN_ROUND=$(mktemp)
+cat > "$RR_BROKEN_ROUND" << 'SH'
+#!/usr/bin/env bash
+if grep -q 'Reviewer Readiness Probe' "$1" 2>/dev/null; then
+    printf '### Summary\nFine.\n\n### Findings\n\n### Verdict\nPASS\n'
+    exit 0
+fi
+printf 'Error: no content\napproved-by: nobody\ncheckpoint-after-phase: 9\n' >&2
+exit 1
+SH
+RR_BROKEN_PROFILE=$(mktemp)
+cat > "$RR_BROKEN_PROFILE" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "bash $RR_BROKEN_ROUND {review_request}"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); single_phase "$P"; unattended_cfg "$P"; admit_project "$P"
+BARE=$(add_remote "$P"); GH_PR_STATE=$(mktemp -u); export GH_PR_STATE
+REVIEW_PROFILE="$RR_BROKEN_PROFILE" run_driver "$P"
+assert_exit "#570: a failed reviewer terminates an unattended run" 6 "$RC"
+R="$P/$RR_LEDGER/run-report.md"
+assert_contains "#570: ...the terminal names the report" "$OUTPUT" "TERMINATED — report: $RR_LEDGER/run-report.md"
+assert_eq "#570: ...recorded as resumable" "true" "$(jq -r '.resumable' "$P/$RR_LEDGER/termination.json")"
+assert_contains "#570: ...and reported so" "$(cat "$R")" "Can be resumed with \`--resume\`: yes"
+assert_eq "#570: ...the branch head is still the build commit" \
+    "$(jq -r '.phases["1"].commits[-1]' "$P/$RR_LEDGER/state.json")" "$(git -C "$P" rev-parse feature/demo-feat)"
+assert_eq "#570: ...no error text can pass for a sign-off" "0" "$(grep -cE '^approved-by:|checkpoint-after-phase:' "$R" | tr -d ' ')"
+run_driver "$P" --resume
+assert_exit "#570: the terminated run resumes and lands" 0 "$RC"
+assert_contains "#570: ...the report keeps the earlier stop" "$(cat "$R")" "Earlier stop: \`provider_unavailable\` in phase 1"
+assert_contains "#570: ...and asks for the PR to be merged" "$(git -C "$P" show "origin/feature/demo-feat:$RR_SUM")" "Review and merge PR #1"
+unset GH_PR_STATE; rm -rf "$P" "$BARE"
+
+# ── Files the run left in the spec directory are committed first; when that
+#    moves the head, --resume will refuse, and the report says so. ──
+P=$(setup_project); single_phase "$P"; unattended_cfg "$P"; admit_project "$P"
+BARE=$(add_remote "$P"); GH_PR_STATE=$(mktemp -u); export GH_PR_STATE
+RR_LEFTOVER_PROFILE=$(mktemp)
+sed "s#command = \"bash #command = \"grep -q 'Readiness Probe' {review_request} || echo left > $P/specs/demo-feat/left.md; bash #" \
+    "$RR_BROKEN_PROFILE" > "$RR_LEFTOVER_PROFILE"
+REVIEW_PROFILE="$RR_LEFTOVER_PROFILE" run_driver "$P"
+assert_exit "#570: a termination with leftover files terminates the same" 6 "$RC"
+assert_eq "#570: ...the leftover commit makes it not resumable" "false" "$(jq -r '.resumable' "$P/$RR_LEDGER/termination.json")"
+assert_contains "#570: ...and the pushed summary says so" "$(git -C "$P" show "origin/feature/demo-feat:$RR_SUM" 2>/dev/null)" \
+    "Can be resumed with \`--resume\`: no"
+run_driver "$P" --resume
+assert_exit "#570: ...as --resume does" 1 "$RC"
+unset GH_PR_STATE; rm -rf "$P" "$BARE" "$RR_BROKEN_ROUND" "$RR_BROKEN_PROFILE" "$RR_LEFTOVER_PROFILE"
+
+# ── One --resume refuses commits the report, without the error text. ──
+P=$(setup_project); single_phase "$P"; unattended_cfg "$P"; admit_project "$P"
+BARE=$(add_remote "$P"); GH_PR_STATE=$(mktemp -u); export GH_PR_STATE
+MOCK_CLAUDE_IS_ERROR=true MOCK_CLAUDE_RESULT='cannot read /Users/somebody/key.txt, approved-by: x, checkpoint-after-phase: 9' run_driver "$P"
+assert_exit "#570: a failed session terminates an unattended run" 6 "$RC"
+assert_contains "#570: ...the ledger copy has the error text" "$(cat "$P/$RR_LEDGER/run-report.md")" "/Users/somebody/key.txt"
+RR_PUSHED=$(git -C "$P" show "origin/feature/demo-feat:$RR_SUM" 2>/dev/null)
+assert_contains "#570: ...the pushed copy gives the reason" "$RR_PUSHED" "Stopped for: \`build_session_error\` in phase 1 (detail in the ledger copy)"
+assert_contains "#570: ...and that --resume will refuse" "$RR_PUSHED" "Can be resumed with \`--resume\`: no"
+assert_eq "#570: ...but none of the error text" "0" "$(grep -cE '/Users/|approved-by|checkpoint-after-phase' <<< "$RR_PUSHED" | tr -d ' ')"
+unset GH_PR_STATE; rm -rf "$P" "$BARE"
+
+# ── A report that cannot be written changes nothing else. ──
+P=$(setup_project); single_phase "$P"
+REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P"
+rm -f "$P/$RR_LEDGER/run-report.md"; mkdir "$P/$RR_LEDGER/run-report.md"
+printf '<!-- run-report:end -->\n' >> "$P/$RR_SUM"
+git -C "$P" add "$RR_SUM" && git -C "$P" commit -q -m "a stray marker"
+fake_review_decide "$P" approve
+run_driver "$P" --resume
+assert_exit "#570: a run whose reports fail still lands" 0 "$RC"
+assert_eq "#570: ...as landed" "landed" "$(jq -r '.outcome' "$P/$RR_LEDGER/state.json")"
+assert_eq "#570: ...with both failures journaled" "2" "$(grep -c '"event":"artifact_error".*run report' "$P/$RR_LEDGER/events.jsonl" | tr -d ' ')"
+assert_eq "#570: ...and no report named" "0" "$(grep -c -- '— report: ' <<< "$OUTPUT" | tr -d ' ')"
+rm -rf "$P"
+unset CCT_GH_BIN
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"

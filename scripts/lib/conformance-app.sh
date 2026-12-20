@@ -324,8 +324,16 @@ ca_start() {
 }
 
 # ca_group_alive <pid> — 0 iff the spawned process group still exists.
+# kill -0 also succeeds for a zombie, and a container's process 1 may reap
+# an orphan seconds late, so a group whose members are all zombies is gone
+# (#605). Only ps can prove that: without its answer the group counts as
+# alive. "Zl" is a dead main thread with others still running: alive.
 ca_group_alive() {
-    kill -0 -"$1" 2>/dev/null || kill -0 "$1" 2>/dev/null
+    kill -0 -"$1" 2>/dev/null || kill -0 "$1" 2>/dev/null || return 1
+    local states
+    states=$(ps -A -o pgid= -o pid= -o stat= 2>/dev/null \
+        | awk -v g="$1" '$1 == g || $2 == g { print $3 }') || states=""
+    [[ -z "$states" ]] || grep -qv '^Z[^l]*$' <<< "$states"
 }
 
 # ca_wait_ready <app-json> <pid> [interface] — poll until ready.timeout_sec.
