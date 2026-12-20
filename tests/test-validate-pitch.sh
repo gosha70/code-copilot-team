@@ -11,6 +11,7 @@
 #   6. Missing cycle when bet_status in {bet, building, shipped} — fails
 #   7. pitch_id frontmatter mismatch with directory name — fails
 #   8. Empty specs/pitches/ — exits 0 with "No pitch directories found"
+#  13. hill.json with a cut scope passes; 14. an unknown status fails
 #
 # Run from the repo root:
 #   bash tests/test-validate-pitch.sh
@@ -185,6 +186,30 @@ assert_ok "--pitch-id 0001-shape-up-support passes in code-copilot-team" $?
 # 11. --pitch-id with non-existent id — exits 1
 ( cd "$REPO_DIR" && bash "$VALIDATOR" --pitch-id 9999-no-such >/dev/null 2>&1 )
 assert_fail "--pitch-id 9999-no-such is rejected" $?
+
+# 13-14. hill.json scope statuses (#609: `cut` is a status)
+write_hill() {  # write_hill <pitch-dir> <status-of-S2>
+  cat > "$1/hill.json" <<EOF
+{"pitch_id": "0001-foo", "cycle": "01", "updated_at": "2026-12-19T00:00:00Z", "scopes": [
+  {"id": "S1", "name": "One", "status": "done", "last_updated": "2026-12-19T00:00:00Z"},
+  {"id": "S2", "name": "Two", "status": "$2", "last_updated": "2026-12-19T00:00:00Z", "note": "owner: cut 2"},
+  {"id": "S3", "name": "Three", "status": "uphill", "last_updated": "2026-12-19T00:00:00Z"}]}
+EOF
+}
+echo "--- 13. hill.json with a cut scope ---"
+FAKE="$TEST_TMPDIR/case-hill-cut"
+mkdir -p "$FAKE/specs/pitches"
+write_pitch "$FAKE/specs/pitches/0001-foo" "0001-foo" "2w" "building" "01" "Cut S2 at week 2."
+write_hill "$FAKE/specs/pitches/0001-foo" "cut"
+run_validator_in "$FAKE" --all >/dev/null 2>&1
+assert_ok "a hill.json with uphill, done and cut scopes passes" $?
+
+echo "--- 14. hill.json with an unknown status ---"
+write_hill "$FAKE/specs/pitches/0001-foo" "dropped"
+OUT=$(run_validator_in "$FAKE" --all 2>&1); RC=$?
+assert_fail "a hill.json scope status outside uphill|downhill|done|cut fails" $RC
+[[ "$OUT" == *"S2=dropped"* ]]
+assert_ok "the failure names the scope and its status" $?
 
 # 12. bash -n syntax check
 echo "--- 12. Validator script syntax ---"
