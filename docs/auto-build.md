@@ -497,8 +497,8 @@ the phase's build session again, and the prompt lists the cuts now in force.
 
 **The reviewer is told.** Every review request of a phase, gating and
 advisory, carries a section "What This Phase Was Meant to Build": the group
-as `tasks.md` had it when the phase started, the rows the owner has corrected
-since (as the task check reads them), the owner-stated cuts the driver
+as `tasks.md` had it when the phase started, every row whose File(s) the owner's
+commits have changed, added or removed since (as the task check reads them), the owner-stated cuts the driver
 accepts, and under `advisory` the files the check found unchanged. It says a
 task the diff does not build is a blocking finding unless the driver lists it
 as an owner-stated cut; a builder's statement that a cut applies is not one.
