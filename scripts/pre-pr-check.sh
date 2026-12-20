@@ -260,7 +260,11 @@ if git show-ref --verify --quiet "refs/heads/$BASE"; then
     [[ "$upstream_merge" == refs/heads/* ]] && PR_BASE="${upstream_merge#refs/heads/}"
   elif git show-ref --verify --quiet "refs/remotes/origin/$BASE"; then
     BASE_REF="origin/$BASE"
-    BASE_HOW="origin; $BASE has no upstream"
+    if [[ -n "$upstream_merge" ]]; then
+      BASE_HOW="origin; the upstream of $BASE has no remote-tracking ref here"
+    else
+      BASE_HOW="origin; $BASE has no upstream"
+    fi
   else
     BASE_REF="$BASE"
     BASE_HOW="local branch; no remote-tracking ref"
@@ -311,6 +315,9 @@ MERGE_BASE="$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)"
 printf '  base: %s (%s); range: %s..HEAD, merge-base %s, %s commit(s)\n' \
   "$BASE_REF" "$BASE_HOW" "$BASE_REF" "${MERGE_BASE:0:12}" \
   "$(git rev-list --count "${BASE_REF}..HEAD" 2>/dev/null || echo '?')"
+if [[ "$MERGE_BASE" == "none" ]]; then
+  BASE_WARNING+="  [WARN] $BASE_REF and HEAD share no history, so every commit on HEAD is audited; check --base"$'\n'
+fi
 if [[ -n "$BASE_WARNING" ]]; then
   printf '%s' "$BASE_WARNING" >&2
 fi

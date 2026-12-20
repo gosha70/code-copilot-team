@@ -43,6 +43,15 @@ assert_contains() {
   fi
 }
 
+assert_not_contains() {
+  local name="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then
+    echo "  PASS: $name"; PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $name (found '$needle')"; FAIL=$((FAIL + 1))
+  fi
+}
+
 # A repository with a master branch and a feature branch one commit on.
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -105,7 +114,10 @@ assert_contains "with no remote, a bare --base audits the local branch" "$OUTPUT
 # A local base branch behind its remote (wiki-studio, 2026-12-17): an earlier
 # PR merged on the remote with "(Closes #154)" in its merge commit, the
 # feature branch starts from origin/master, and local master was never
-# fast-forwarded. Only the feature commit is part of this PR.
+# fast-forwarded. Only the feature commit is part of this PR. The cases
+# below change $CLONE in order (upstream unset, a stray commit, the remote
+# renamed, a pushed branch): each one starts from the state the one before
+# it left.
 gitc() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
 ORIGIN="$WORK/origin.git"
 SEED="$WORK/seed"
@@ -134,16 +146,19 @@ run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
 assert_eq "a local base behind its upstream: a close keyword already on the remote passes" 0 "$RC"
 assert_contains "...the audit names the upstream ref it used" "$OUTPUT" "base: origin/master (upstream of master"
 assert_contains "...and the range" "$OUTPUT" "range: origin/master..HEAD"
-if [[ "$OUTPUT" == *"#154"* ]]; then
-  echo "  FAIL: ...and never reads the merged commit's #154"; FAIL=$((FAIL + 1))
-else
-  echo "  PASS: ...and never reads the merged commit's #154"; PASS=$((PASS + 1))
-fi
+assert_not_contains "...and never reads the merged commit's #154" "$OUTPUT" "#154"
 
 gitc "$CLONE" branch -q --unset-upstream master
 run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
 assert_eq "with no upstream configured, origin/<base> is used" 0 "$RC"
 assert_contains "...and named" "$OUTPUT" "base: origin/master (origin"
+
+gitc "$CLONE" config branch.master.remote origin
+gitc "$CLONE" config branch.master.merge refs/heads/gone
+run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_contains "an upstream with no remote-tracking ref falls back to origin/<base>, saying so" "$OUTPUT" "base: origin/master (origin; the upstream of master has no remote-tracking ref here)"
+gitc "$CLONE" config --unset branch.master.remote
+gitc "$CLONE" config --unset branch.master.merge
 
 run_check_in "$CLONE" origin/master 5 "feat(y): the change (Closes #5)" "Closes #5."
 assert_eq "an explicit --base origin/master is accepted" 0 "$RC"
@@ -165,6 +180,12 @@ gitc "$CLONE" push -q fork feature/y:release/1.x
 run_check_in "$CLONE" fork/release/1.x 5 "feat(y): the change (Closes #5)" "Closes #5."
 assert_eq "an explicit remote ref with a slash in the branch passes" 0 "$RC"
 assert_contains "...and gh pr create gets the whole branch name" "$OUTPUT" "--base release/1.x "
+
+gitc "$CLONE" checkout -q --orphan unrelated
+gitc "$CLONE" commit -q --allow-empty -m "an unrelated root"
+run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_contains "a base that shares no history with HEAD is warned about" "$OUTPUT" "share no history"
+gitc "$CLONE" checkout -q feature/y
 
 run_check_in "$CLONE" no-such-branch 5 "feat(y): the change (Closes #5)" "Closes #5."
 assert_eq "a --base that resolves to nothing is a usage error (exit 2)" 2 "$RC"

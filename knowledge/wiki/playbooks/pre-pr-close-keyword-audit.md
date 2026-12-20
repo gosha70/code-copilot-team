@@ -85,10 +85,11 @@ A checkout that works on feature branches usually has a local `master` (or `main
 
 The script now audits only the commits the PR would add:
 
-- A bare `--base <branch>` resolves to the branch's configured upstream, else `origin/<branch>`. The range is `<ref>..HEAD`, the same commits as `<merge-base>..HEAD`.
+- A bare `--base <branch>` resolves to the branch's configured upstream, else `origin/<branch>`. The range is `<ref>..HEAD`: the commits on HEAD that are not reachable from the base, which is the same list as `<merge-base>..HEAD`.
 - An explicit ref such as `--base origin/main` is used as given; the printed `gh pr create --base` names the branch (`main`, or `release/1.x` for `origin/release/1.x`).
 - With only a local branch (no upstream, no `origin/<branch>`) the local branch is used as before, with a one-line `[WARN]` when it is behind a ref of another remote (for example `fork/master`).
 - A `--base` that names nothing is a usage error (exit 2). Before, `git log` failed, the audit saw no commits and the check passed.
+- A base that shares no history with HEAD is audited as before (every commit on HEAD), with a `[WARN]` to check `--base`.
 
 The script never fetches. When the remote-tracking ref is itself behind (the branch carries commits that merged on the remote after the last `git fetch`), those commits are audited; `git fetch origin` and re-run.
 
