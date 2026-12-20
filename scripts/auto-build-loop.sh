@@ -3770,12 +3770,17 @@ hill_phase_landed() {
         return 0
     fi
     for s in $(hill_scopes_of_phase "$n"); do
+        # Checked first, over every phase naming the scope, earlier or later,
+        # and apart from the landing order below (which skips phases).
+        if m=$(hill_scope_held_by "$s" "$n"); then
+            journal "hill_scope_held" "$s is not marked done by phase $n: phase $m, which names it too, was flagged by its task check — set it with /hill"
+            continue
+        fi
         pending=0
         while IFS=$'\t' read -r m scopes; do
             [[ "$m" == "$n" ]] && continue
             [[ " $scopes " == *" $s "* ]] || continue
             [[ "$(state_get ".phases[\"$m\"].status // empty")" == "done" ]] || pending=1
-            phase_task_held "$m" && pending=1
         done <<< "$HILL_MAP"
         [[ $pending -eq 1 ]] && continue
         rc=0; hill_set "$s" done "auto-build: phase $n landed $sha" || rc=$?
@@ -3800,6 +3805,19 @@ hill_phase_landed() {
     fi
     [[ $rc -eq 0 && -n "$COMMIT_SHA" ]] && state_set '.phases[$p].commits += [$sha]' --arg p "$n" --arg sha "$COMMIT_SHA"
     return 0
+}
+
+hill_scope_held_by() {  # <scope> <n> -> the first other phase naming <scope> that its task check held
+    local m scopes
+    while IFS=$'\t' read -r m scopes; do
+        [[ "$m" == "$2" ]] && continue
+        [[ " $scopes " == *" $1 "* ]] || continue
+        if phase_task_held "$m"; then
+            printf '%s' "$m"
+            return 0
+        fi
+    done <<< "$HILL_MAP"
+    return 1
 }
 
 hill_summary() {  # -> "S1=done S2=uphill" from the chart
@@ -4637,11 +4655,17 @@ session_cutoff_guard() {
 
 run_session() {
     # Scheduler invocation contract: dispatch to the configured agent backend.
+    # #609: HEAD before and after the session; a commit the session made
+    # itself (whatever its subject) is recorded as the session's, so its
+    # cut lines and task-row edits never count as the owner's.
+    local _rs_head0
+    _rs_head0=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
     case "$BACKEND" in
         pi)    run_pi_session "$@" ;;
         codex) run_codex_session "$@" ;;
         *)     run_claude_session "$@" ;;
     esac
+    record_session_commits "$_rs_head0"
     # ONE publication point for every backend, so the routed aggregate
     # cannot drift between dispatch branches.
     #
@@ -4658,6 +4682,17 @@ run_session() {
     # After the debit and the publication: a cut-off session is still an
     # invocation that was paid for and must be accounted (#586).
     session_cutoff_guard "${2:-}"
+}
+
+record_session_commits() {  # <HEAD before the session>: the commits a session made, into the ledger
+    local before="$1" after commits
+    after=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    [[ -n "$before" && -n "$after" && "$before" != "$after" && -f "${STATE:-}" ]] || return 0
+    commits=$(git -C "$PROJECT_DIR" rev-list "$before..$after" 2>/dev/null || true)
+    [[ -n "$commits" ]] || return 0
+    state_set '.session_commits = ((.session_commits // []) + ($c | split("\n") | map(select(length > 0))) | unique)' \
+        --arg c "$commits"
+    journal "session_commits" "a session committed $(printf '%s\n' "$commits" | wc -l | tr -d ' ') commit(s) itself ($(printf '%s' "$commits" | head -c 12)...); recorded as the session's"
 }
 
 compose_build_prompt() {
@@ -4740,29 +4775,81 @@ cut_tasks_in() {  # tasks.md on stdin -> the task numbers of its cut lines (lexi
         done | sort -u
 }
 
+phase_history_base() {  # -> where the feature branch left its base branch (else the run's base)
+    local hb="" ref
+    for ref in "${BRANCH_BASE:-}" "origin/${BRANCH_BASE:-}"; do
+        [[ -n "${BRANCH_BASE:-}" ]] || break
+        hb=$(git -C "$PROJECT_DIR" merge-base HEAD "$ref" 2>/dev/null) && [[ -n "$hb" ]] && break
+        hb=""
+    done
+    [[ -n "$hb" ]] || hb=$(state_get '.branch_base_ref // empty' 2>/dev/null)
+    printf '%s' "$hb"
+}
+
+is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a session ran
+    # Every driver commit's subject has "[auto-build]" (it commits the
+    # sessions' work); a commit a session made itself is in the ledger's
+    # session_commits, recorded from HEAD before and after each session.
+    [[ "$2" == *"[auto-build]"* ]] && return 0
+    [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1
+}
+
+owner_task_commits() {  # -> oldest first, the owner's commits since the history base that change tasks.md
+    local hb c subj
+    hb=$(phase_history_base)
+    [[ -n "$hb" ]] || return 0
+    git -C "$PROJECT_DIR" log --reverse --no-merges --format='%H%x09%s' "$hb..HEAD" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+        | while IFS=$'\t' read -r c subj; do
+            is_session_commit "$c" "$subj" || echo "$c"
+        done
+}
+
 phase_cut_tasks() {  # <n> -> the owner-stated cut task numbers that count for phase n
-    # Live reading, used at the build prompt, the task check and the
-    # owner's resume: the cut lines tasks.md had when the phase started,
-    # plus the lines a commit since then added when that commit is not the
-    # driver's (every driver commit's subject ends "[auto-build]"; the
-    # sessions never commit). So a cut line a build or fix session writes
-    # never counts, and an owner's counts whenever it was committed,
-    # including before a rerun of the phase's build session. The reviewer
-    # and the summary read the set frozen at the check or the resume
-    # (accepted_cuts).
-    local base c subj
-    base=$(state_get ".phases[\"$1\"].phase_base_ref // empty" 2>/dev/null)
-    {
-        tasks_md_at "${base:-HEAD}" | cut_tasks_in
-        if [[ -n "$base" ]]; then
-            git -C "$PROJECT_DIR" log --format='%H%x09%s' "$base..HEAD" -- "$SPEC_REL/tasks.md" 2>/dev/null \
-                | while IFS=$'\t' read -r c subj; do
-                    [[ "$subj" == *"[auto-build]"* ]] && continue
-                    git -C "$PROJECT_DIR" show -U0 --format= "$c" -- "$SPEC_REL/tasks.md" 2>/dev/null \
-                        | { grep -E '^\+' || true; } | { grep -vE '^\+\+\+' || true; } | sed 's/^+//'
-                done | cut_tasks_in
-        fi
-    } | sort -nu
+    # Live reading (the build prompt, the task check, the owner's resume):
+    # the cut lines tasks.md had where the feature branch left its base,
+    # then each owner commit since, oldest first: the cut lines it removed
+    # come off, the ones it added go on. Lines in a session's commits (the
+    # driver's [auto-build] commits carry the sessions' work) never count,
+    # whichever run wrote them. The reviewer and the summary read the set
+    # frozen at the check or the resume (accepted_cuts).
+    local hb c cuts removed added
+    hb=$(phase_history_base)
+    cuts=$(tasks_md_at "${hb:-HEAD}" | cut_tasks_in)
+    while IFS= read -r c; do
+        [[ -n "$c" ]] || continue
+        removed=$(git -C "$PROJECT_DIR" show -U0 --format= "$c" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+            | { grep -E '^-' || true; } | { grep -vE '^---' || true; } | sed 's/^-//' | cut_tasks_in)
+        added=$(git -C "$PROJECT_DIR" show -U0 --format= "$c" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+            | { grep -E '^\+' || true; } | { grep -vE '^\+\+\+' || true; } | sed 's/^+//' | cut_tasks_in)
+        cuts=$( { comm -23 <(printf '%s\n' "$cuts" | sed '/^$/d' | sort -u) <(printf '%s\n' "$removed" | sed '/^$/d' | sort -u)
+                  printf '%s\n' "$added"; } | sed '/^$/d' | sort -u)
+    done <<< "$(owner_task_commits)"
+    printf '%s\n' "$cuts" | sed '/^$/d' | sort -nu
+}
+
+phase_owner_rows() {  # <n> -> "<task><TAB><File(s) cell>": the rows as the owner wrote them
+    # The group's rows where the feature branch left its base, overlaid by
+    # each owner commit since: a row it added or changed takes its new
+    # cell, a row it removed goes. A session's edit to a row never counts;
+    # an owner's correction of a path does, on the check and on --resume.
+    local n="$1" hb c rows before after
+    hb=$(phase_history_base)
+    rows=$(tasks_md_at "${hb:-HEAD}" | phase_task_rows "$n")
+    while IFS= read -r c; do
+        [[ -n "$c" ]] || continue
+        before=$(tasks_md_at "$c^" | phase_task_rows "$n")
+        after=$(tasks_md_at "$c" | phase_task_rows "$n")
+        rows=$(awk -F'\t' '
+            FILENAME == ARGV[1] { if ($1 != "") cur[$1] = $2; next }
+            FILENAME == ARGV[2] { if ($1 != "") was[$1] = $2; next }
+            { if ($1 != "") now[$1] = $2 }
+            END {
+                for (k in was) if (!(k in now)) delete cur[k]
+                for (k in now) if (!(k in was) || was[k] != now[k]) cur[k] = now[k]
+                for (k in cur) printf "%s\t%s\n", k, cur[k]
+            }' <(printf '%s\n' "$rows") <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sort -n)
+    done <<< "$(owner_task_commits)"
+    printf '%s\n' "$rows" | sed '/^$/d'
 }
 
 phase_accepted_cuts() {  # <n> -> the cut set frozen for phase n ("2, 5"), else the live reading
@@ -4800,25 +4887,42 @@ phase_task_rows() {  # <n>; tasks.md on stdin -> "<task><TAB><File(s) cell>" per
         }'
 }
 
-task_cell_files() {  # <cell> -> one path per line: the backticked tokens, else the comma-separated items
-    local items
+task_cell_files() {
+    # <cell> -> one entry per line: the backticked tokens, else the
+    # comma-separated items. A bare name after a full path in the same cell
+    # ("`src/x/config.py`, `tools.py`") is that path's sibling: it is printed
+    # as "<dir>/<name><TAB><name>", and a changed file with that basename
+    # anywhere also satisfies it (wiki-studio cycle 16, US4).
+    local items item dir=""
     if [[ "$1" == *'`'* ]]; then
         items=$(grep -oE '`[^`]+`' <<< "$1" | tr -d '`' || true)
     else
         items=$(tr ',' '\n' <<< "$1")
     fi
     sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^\./##' <<< "$items" \
-        | { grep -vE '[[:space:]]|^$|^(-|—|–|n/a|N/A|none|None)$' || true; }
+        | { grep -vE '[[:space:]]|^$|^(-|—|–|n/a|N/A|none|None)$' || true; } \
+        | while IFS= read -r item; do
+            if [[ "$item" == */* ]]; then
+                dir="${item%/*}"
+                printf '%s\n' "$item"
+            elif [[ -n "$dir" ]]; then
+                printf '%s/%s\t%s\n' "$dir" "$item" "$item"
+            else
+                printf '%s\n' "$item"
+            fi
+        done
 }
 
-path_touched() {  # <entry> <changed paths, one per line>: a file, a directory or a glob
-    local e="${1%/}" p
+path_touched() {  # <entry> <changed paths, one per line> [basename]: a file, a directory or a glob
+    local e="${1%/}" bn="${3:-}" p
     while IFS= read -r p; do
         [[ -n "$p" ]] || continue
         if [[ "$e" == *'*'* ]]; then
             # shellcheck disable=SC2053  # the entry is a glob on purpose
             [[ "$p" == $e ]] && return 0
         elif [[ "$p" == "$e" || "$p" == "$e"/* ]]; then
+            return 0
+        elif [[ -n "$bn" && "${p##*/}" == "$bn" ]]; then
             return 0
         fi
     done <<< "$2"
@@ -4831,20 +4935,31 @@ phase_task_gaps() {
     # <base_ref> is the phase's phase_base_ref (HEAD when the phase first
     # started); the comparison runs to HEAD, so the owner's commits after
     # the build commit count. Never pass the build commit as the base.
-    local n="$1" base="$2" rows changed cuts id cell f any=0
-    rows=$(tasks_md_at "$base" | phase_task_rows "$n")
+    # An earlier attempt at the same phase on this branch (a run restarted
+    # with --start-phase on a fresh ledger: its build commit is
+    # "feat(<id>): phase <n> — ... [auto-build]") counts too: the files it
+    # changed are done (wiki-studio cycles 14 and 15).
+    local n="$1" base="$2" rows changed cuts id cell f bn any=0 hb c subj
+    rows=$(phase_owner_rows "$n")
     if [[ -z "$rows" ]]; then
         printf 'skip\tthe US%s group of %s has no task table with a File(s) column\n' "$n" "$SPEC_REL/tasks.md"
         return 0
     fi
     changed=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$base" HEAD 2>/dev/null || true)
+    hb=$(phase_history_base)
+    if [[ -n "$hb" ]]; then
+        while IFS=$'\t' read -r c subj; do
+            [[ "$subj" == "feat($FEATURE_ID): phase $n — "*"[auto-build]" ]] || continue
+            changed="$changed"$'\n'"$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" "$c" 2>/dev/null || true)"
+        done < <(git -C "$PROJECT_DIR" log --format='%H%x09%s' "$hb..$base" 2>/dev/null || true)
+    fi
     cuts=" $(phase_cut_tasks "$n" | tr '\n' ' ') "
     while IFS=$'\t' read -r id cell; do
         [[ "$cuts" == *" $id "* ]] && continue
-        while IFS= read -r f; do
+        while IFS=$'\t' read -r f bn; do
             [[ -n "$f" ]] || continue
             any=1
-            path_touched "$f" "$changed" || printf 'gap\t%s\t%s\n' "$id" "$f"
+            path_touched "$f" "$changed" "$bn" || printf 'gap\t%s\t%s\n' "$id" "${bn:-$f}"
         done <<< "$(task_cell_files "$cell")"
     done <<< "$rows"
     [[ $any -eq 1 ]] || printf 'skip\tno task of the US%s group left after the owner-stated cuts names a file\n' "$n"

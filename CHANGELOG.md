@@ -48,9 +48,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   task rows: a file never changed, or that line, stops the phase as
   `incomplete_phase` under `pr`, `merge` and `unattended`, and is recorded
   and shown to the reviewer under `advisory`. Task tables that name no files
-  are skipped with a note. The owner states a cut with a
-  `<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->` line in `tasks.md`; one the
-  session writes does not count. Every review request of a phase carries its
+  are skipped with a note; a bare name after a full path in the same cell is
+  that path's sibling, and a rerun's earlier attempt at the phase counts as
+  done. Task rows and cut lines count as the owner's commits give them: an
+  owner's correction of a row is heard on `--resume`, and a session's edit
+  never counts, even in a commit the session made itself (the driver records
+  HEAD around every session). The owner states a cut with a
+  `<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->` line in `tasks.md`. Every review request of a phase carries its
   task group and the accepted cuts, and calls an omitted task without one a
   blocking finding. The hill chart gains a `cut` status (`/hill <scope> cut`,
   the template schema, `validate-pitch.sh`, which now checks `hill.json`

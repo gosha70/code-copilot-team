@@ -422,13 +422,33 @@ tasks and the reason, instead of reporting the phase done. The prompt lists
 the owner-stated cuts in force for the phase.
 
 **The task check.** After the phase commit and before any review, the driver
-reads the task rows of the phase's group (as `tasks.md` had them when the
-phase started) and the File(s) column of each row: backticked paths, or
-comma-separated items without backticks; a directory entry matches any file
-under it and an entry with `*` is a glob. The phase stops when the session's
-result carries the marker, or when a file a task row names was not changed
-at all between the phase's start and its commit. A session that changed
-nothing and carries the marker stops the same way, not as `git_anomaly`.
+reads the task rows of the phase's group and the File(s) column of each row:
+backticked paths, or comma-separated items without backticks; a directory
+entry matches any file under it and an entry with `*` is a glob. A bare name
+after a full path in the same cell is that path's sibling
+(`` `src/x/config.py`, `tools.py` `` asks for `src/x/tools.py`), and a changed
+file with that name anywhere also satisfies it. The phase stops when the
+session's result carries the marker, or when a file a task row names was not
+changed at all between the phase's start and its commit. A session that
+changed nothing and carries the marker stops the same way, not as
+`git_anomaly`.
+
+**Whose edits count.** The rows are read as the owner wrote them: as
+`tasks.md` had them where the feature branch left its base branch (its merge
+base with `branch.base`, else the run's base), with the row changes of every
+owner commit since, oldest first. A commit is a session's when its subject has
+`[auto-build]` (the driver commits the sessions' work under that tag) or when
+the ledger recorded it as made while a session ran: the driver records HEAD
+before and after every build and fix session, and a session that commits
+itself is caught there (`session_commits`, journaled). Every other commit is
+the owner's. So an owner who corrects a wrong path in a row and commits is
+heard by the check and by `--resume`; a session that rewrites a row is not.
+
+**Earlier attempts.** A phase rerun on a fresh ledger (`--start-phase` after
+an earlier run's attempt) has its earlier attempts' build commits on the same
+branch, `feat(<id>): phase <n> — … [auto-build]`. The files those commits
+changed count as done for the rerun; the first attempt itself is judged on
+its own commit.
 
 - A row whose File(s) cell is empty or `—` asks for nothing (an audit task,
   say), and a group with no table that has a File(s) column is skipped with a
@@ -451,12 +471,11 @@ nothing and carries the marker stops the same way, not as `git_anomaly`.
 
 The task numbers are those of the `#` column, as numbers or `N-M` ranges
 separated by commas or spaces; anything else ends the list, and a task the
-list misses stays required. The rest of the line is free text. A cut line
-counts when `tasks.md` had it when the phase started, or when a commit since
-then that is not the driver's added it (every driver commit's subject ends
-`[auto-build]`, and sessions never commit): the line as added, even if it
-repeats one the session wrote. So a cut line a build or review-fix session
-writes never counts. The driver also freezes the accepted set in the ledger
+list misses stays required. The rest of the line is free text. Cut lines follow
+the same rule as the rows: those `tasks.md` had where the branch left its
+base, then each owner commit's, oldest first (the cut lines it removes come
+off, the ones it adds go on, even a line repeating one a session wrote). A
+cut line in a session's commit never counts, whichever run wrote it. The driver also freezes the accepted set in the ledger
 (`accepted_cuts`) at the check and at the owner's resume; the reviewer and
 the summary read that set. A file a cut task names
 is not asked for, unless another task of the group names it too.
@@ -464,7 +483,7 @@ is not asked for, unless another task of the group names it too.
 **Resuming a park.** Either build the missing tasks or commit the cut line,
 then `--resume`. With the phase's commit in place, `--resume` needs a clean
 working tree and a passing `test.command`, and runs the file check again with
-the cut lines that now count; it refuses, naming the files, while any is
+the rows and cut lines as the owner's commits now give them; it refuses, naming the files, while any is
 still unchanged. Resuming is the owner's decision on anything the session
 said with the marker; the reviewer and the summary are told the owner
 resumed over it. The phase then goes on to its review, which covers the
@@ -481,8 +500,8 @@ The driver passes the section to `review-round-runner.sh` as a file named by
 `CCT_REVIEW_PHASE_CONTEXT`.
 
 **The hill chart.** A phase the check stopped (and the owner resumed) or
-flagged under `advisory` never marks its scopes `done`, and neither does a
-later phase that names the same scope; they stay `downhill` until the owner
+flagged under `advisory` never marks its scopes `done`, and neither does any
+other phase, earlier or later, that names the same scope; they stay `downhill` until the owner
 sets them with `/hill`. A scope the owner cut with `/hill <scope> cut` is
 never moved.
 

@@ -155,10 +155,12 @@ gating reviewer + N advisory (non-gating) reviewers**:
    changed, or the session's `AUTO-BUILD-INCOMPLETE:` line, stops the phase
    as `incomplete_phase` under `pr`/`merge`/`unattended`; `advisory` records
    it, tells the reviewer and holds the hill scope. A group with no File(s)
-   column is skipped with a note. **The owner states a cut** with a line in
-   tasks.md: `<!-- cut: tasks 19,20,22 (owner, YYYY-MM-DD) -->`; it counts
-   when present at the phase's start or added by a commit that is not the
-   driver's (`[auto-build]`), never when a session wrote it. Every review request carries the
+   column is skipped with a note. Rows and cut lines count as the owner
+   wrote them: at the branch's merge base with `branch.base`, then each
+   owner commit (not `[auto-build]`, not made during a session: the ledger
+   records HEAD around every session). A rerun's earlier attempt at the
+   same phase counts as done. **The owner states a cut** with a line in
+   tasks.md: `<!-- cut: tasks 19,20,22 (owner, YYYY-MM-DD) -->`. Every review request carries the
    group and the accepted cuts; an omitted task without one is blocking.
 5. **Review**: driver initializes `.cct/review/state.json` and invokes
    `review-round-runner.sh` with `CCT_REVIEW_BASE_REF=<phase-base>` so the
