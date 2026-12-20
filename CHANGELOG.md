@@ -27,6 +27,27 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **auto-build: a build session can no longer take a pitch cut on its own and
+  land the phase as done (#609).** In one run a session read a cut's note in
+  `tasks.md` as an instruction, built one line of one task and reported the
+  phase done "under cut 2"; the tests, the reviewer and the hill chart all
+  passed it. The build prompt now says the session builds every task of its
+  group, that a cut is the owner's decision alone, and that a task the
+  session will not build is named on a line starting
+  `AUTO-BUILD-INCOMPLETE:`. After the phase commit and before review, the
+  driver compares the files the phase changed with the File(s) column of its
+  task rows: a file never changed, or that line, stops the phase as
+  `incomplete_phase` under `pr`, `merge` and `unattended`, and is recorded
+  and shown to the reviewer under `advisory`. Task tables that name no files
+  are skipped with a note. The owner states a cut with a
+  `<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->` line in `tasks.md`; one the
+  session writes does not count. Every review request of a phase carries its
+  task group and the accepted cuts, and calls an omitted task without one a
+  blocking finding. The hill chart gains a `cut` status (`/hill <scope> cut`,
+  the template schema, `validate-pitch.sh`, which now checks `hill.json`
+  statuses); the driver never moves a cut scope and never marks a scope
+  `done` for a phase the check stopped or flagged. See `docs/auto-build.md`,
+  "A Phase That Skips Its Tasks".
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or

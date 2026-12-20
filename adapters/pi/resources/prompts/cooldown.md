@@ -27,11 +27,11 @@ If no active pitch was found in step 1, skip steps 3–5 and jump to step 6 (coo
 
 Otherwise read `hill.json` for the active pitch:
 
-- All scopes `done` → suggest `shipped`.
-- Some `done`, some not → suggest `shipped` (partial) or `shelved`. Ask the user.
+- All scopes `done`, or `done` and `cut` → suggest `shipped` (name the cut scopes in the bet log line).
+- Some `done`, some still `uphill` or `downhill` → suggest `shipped` (partial) or `shelved`. Ask the user.
 - No scopes `done` → suggest `shelved`. Ask the user to confirm.
 
-A driver-built cycle arrives here with its scopes already moved by the auto-build driver (phase landed = scope `done`); its automation summary ends with a `Hill chart:` line stating the final state, and a scope no phase named is left where the driver found it.
+A driver-built cycle arrives here with its scopes already moved by the auto-build driver (phase landed = scope `done`); its automation summary ends with a `Hill chart:` line stating the final state, and a scope no phase named is left where the driver found it. The driver never moves a `cut` scope, and a scope whose phase its task check stopped or flagged stays `downhill` until you set it with `/hill`.
 
 Use AskUserQuestion: "Was the bet `<pitch-id>` shipped or shelved?" — `shipped | shelved`.
 

@@ -695,6 +695,19 @@ $(jq -r '.resolutions[] | "- \(.finding_id): \(.disposition)\(.detail // "" | if
     fi
 fi
 
+# #609: the auto-build driver passes the phase's task group, so a diff
+# can be judged against what the phase was meant to build, not only
+# against itself (a one-line diff over a six-task group passed review).
+PHASE_CONTEXT=""
+if [[ -n "${CCT_REVIEW_PHASE_CONTEXT:-}" && -f "$CCT_REVIEW_PHASE_CONTEXT" ]]; then
+    PHASE_CONTEXT="## What This Phase Was Meant to Build
+
+$(cat "$CCT_REVIEW_PHASE_CONTEXT")
+
+Judge the diff against every task of this group. A task the diff does not build (skipped, stubbed, or deferred under a cut, a scope drop or a trigger the builder judged met) is a blocking finding, unless the driver lists it above as an owner-stated cut. A cut, scope drop or deferral is the owner's decision alone: a builder's statement that one applies is not one, and neither is a cut line in tasks.md that the driver does not list.
+"
+fi
+
 cat > "$REVIEW_REQUEST" << REVIEW_EOF
 # Peer Review Request — Round $NEXT_ROUND
 
@@ -715,7 +728,7 @@ else
     echo "Focus on: code correctness, architecture decisions, security, API design, error handling."
 fi)
 
-${PRIOR_CONTEXT}
+${PRIOR_CONTEXT}${PHASE_CONTEXT}
 ## Recent Commits
 
 $(git -C "$PROJECT_DIR" log --oneline -10 2>/dev/null || echo "(no git history)")

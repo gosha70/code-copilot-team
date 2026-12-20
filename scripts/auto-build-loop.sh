@@ -3633,10 +3633,15 @@ hill_set() {
         return 2
     fi
     cur=$(jq -r --arg id "$id" '.scopes[] | select(.id == $id) | .status' "$HILL_JSON" 2>/dev/null)
-    case "$cur" in uphill|downhill|done) ;; *)
-        journal "hill_write_failed" "$id -> $target (current status '$cur' is not uphill|downhill|done)"
+    case "$cur" in uphill|downhill|done|cut) ;; *)
+        journal "hill_write_failed" "$id -> $target (current status '$cur' is not uphill|downhill|done|cut)"
         return 2 ;;
     esac
+    # #609: a cut is the owner's; the driver never moves a cut scope.
+    if [[ "$cur" == "cut" ]]; then
+        journal "hill_scope_kept" "$id stays cut (the owner's cut; not moved to $target)"
+        return 1
+    fi
     [[ $(hill_rank "$cur") -ge $(hill_rank "$target") ]] && return 1
     tmp=$(mktemp "$(dirname "$HILL_JSON")/.hill.XXXXXX") || { journal "hill_write_failed" "$id -> $target (mktemp)"; return 2; }
     # mktemp creates 0600; the chart is a tracked file, keep its mode.
@@ -3687,12 +3692,19 @@ hill_phase_landed() {
     hill_active || return 0
     local n="$1" sha s m scopes pending moved=0 rc
     sha=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "")
+    # #609: a phase the task check flagged or stopped never marks its
+    # scopes done, and neither does a later phase naming the same scope.
+    if phase_task_held "$n"; then
+        journal "hill_scope_held" "phase $n landed after its task check flagged it; its scopes ($(hill_scopes_of_phase "$n")) are not marked done — set them with /hill"
+        return 0
+    fi
     for s in $(hill_scopes_of_phase "$n"); do
         pending=0
         while IFS=$'\t' read -r m scopes; do
             [[ "$m" == "$n" ]] && continue
             [[ " $scopes " == *" $s "* ]] || continue
             [[ "$(state_get ".phases[\"$m\"].status // empty")" == "done" ]] || pending=1
+            phase_task_held "$m" && pending=1
         done <<< "$HILL_MAP"
         [[ $pending -eq 1 ]] && continue
         rc=0; hill_set "$s" done "auto-build: phase $n landed $sha" || rc=$?
@@ -4579,7 +4591,8 @@ run_session() {
 
 compose_build_prompt() {
     # compose_build_prompt <phase-num> <phase-title> <out-file>
-    local n="$1" title="$2" out="$3"
+    local n="$1" title="$2" out="$3" cuts
+    cuts=$(phase_cut_tasks "$n" | paste -sd, - | sed 's/,/, /g')
     {
         echo "# Auto-build phase $n: $title"
         echo
@@ -4590,19 +4603,241 @@ compose_build_prompt() {
         echo "- Do NOT run git commit, git push, or change branches; the driver commits."
         echo "- Do NOT edit files under specs/ except artifacts this phase explicitly owns."
         echo "- Write nothing outside this repository."
+        echo "- Build EVERY task of this phase's group below. A cut, scope drop or deferral"
+        echo "  named in the spec, the pitch or tasks.md (a circuit-breaker cut, a 'drop X if"
+        echo "  Y' trigger) is the owner's decision alone. Never take one on your own reading"
+        echo "  of its trigger, and never report the phase done under a cut the owner has not"
+        echo "  stated. The owner states a cut with a '<!-- cut: tasks N,M (...) -->' line in"
+        echo "  tasks.md; do not write one. Owner-stated cuts in force for this phase: tasks ${cuts:-none}."
+        echo "- If you believe a task cannot or should not be built, do not skip it silently and"
+        echo "  do not call the phase done: end your final message with one line that starts"
+        echo "  '$PHASE_INCOMPLETE_MARKER' and names the task numbers and the reason. The driver"
+        echo "  then stops the phase for the owner instead of landing it."
         echo "- When the phase's tasks are done and its checkpoint criteria hold, finish."
         echo
         echo "## This phase's tasks (from specs/$FEATURE_ID/tasks.md)"
-        awk -v want="## US$n:" '
-            $0 ~ "^## US[0-9]+:" { on = (index($0, want) == 1) }
-            on { print }
-        ' "$SPEC_DIR/tasks.md"
+        phase_group_text "$n" < "$SPEC_DIR/tasks.md"
         echo
         if [[ -f "$SPEC_DIR/spec.md" ]]; then
             echo "## Spec (requirements + constraints)"
             cat "$SPEC_DIR/spec.md"
         fi
     } > "$out"
+}
+
+# ── Phase task check (#609) ──────────────────────────────────
+# wiki-studio cycle 15 (2026-12-16): a phase-4 build session took one of
+# the pitch's owner-only cuts on its own reading of the trigger, built a
+# one-line doc change and reported the phase done "under cut 2". The
+# tests passed (nothing new), the reviewer passed the small diff, and the
+# hill chart marked the scope done. A cut is the owner's decision alone:
+# the build prompt says so, a session names a task it will not build
+# with PHASE_INCOMPLETE_MARKER, and after the phase commit, before any
+# review, the driver compares the files the phase changed with the
+# File(s) column of its task rows. The owner states a cut in tasks.md:
+#   <!-- cut: tasks 19,20,22 (owner, 2026-12-16) -->
+# A cut line counts when tasks.md had it when the phase started, or when
+# a commit after the phase's build commit added it (the owner's
+# recovery); one the build session wrote itself does not.
+PHASE_INCOMPLETE_MARKER="AUTO-BUILD-INCOMPLETE:"
+
+tasks_md_at() {  # <ref>: tasks.md as committed at <ref> (nothing when absent)
+    git -C "$PROJECT_DIR" show "$1:$SPEC_REL/tasks.md" 2>/dev/null || true
+}
+
+phase_group_text() {  # <n>; tasks.md on stdin -> its '## US<n>:' group
+    awk -v want="## US$1:" '
+        $0 ~ "^## US[0-9]+:" { on = (index($0, want) == 1) }
+        on { print }'
+}
+
+cut_tasks_in() {  # tasks.md on stdin -> the task numbers of its cut lines (lexical order)
+    { grep -oE '<!--[[:space:]]*cut:[[:space:]]*tasks?[[:space:]]+[0-9][0-9, ]*' || true; } \
+        | sed -E 's/.*tasks?[[:space:]]+//' | tr ', ' '\n\n' | { grep -E '^[0-9]+$' || true; } | sort -u
+}
+
+phase_cut_tasks() {  # <n> -> the owner-stated cut task numbers that count for phase n
+    local base build
+    base=$(state_get ".phases[\"$1\"].phase_base_ref // empty" 2>/dev/null)
+    build=$(state_get ".phases[\"$1\"].build_commit // empty" 2>/dev/null)
+    if [[ -z "$build" ]]; then
+        # No session work is committed: every cut line at HEAD was there
+        # at the start or is the owner's.
+        tasks_md_at HEAD | cut_tasks_in | sort -nu
+        return 0
+    fi
+    { tasks_md_at "${base:-HEAD}" | cut_tasks_in
+      comm -23 <(tasks_md_at HEAD | cut_tasks_in) <(tasks_md_at "$build" | cut_tasks_in)
+    } | sort -nu
+}
+
+phase_task_rows() {  # <n>; tasks.md on stdin -> "<task><TAB><File(s) cell>" per task row
+    # Only tables whose header has a File(s) column. The column is counted
+    # from the right, so a pipe inside the Task text does not shift it.
+    phase_group_text "$1" | awk '
+        function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        /^## / && !/^## US[0-9]+:/ { exit }
+        !/^[ \t]*\|/ { hdr = 0; fcol = 0; next }
+        {
+            line = $0; gsub(/\\\|/, "", line)
+            k = split(line, c, "|")
+            if (!hdr) {
+                hdr = 1; fcol = 0
+                for (i = 2; i < k; i++) if (tolower(trim(c[i])) ~ /^file/) fcol = k - i
+                next
+            }
+            if (trim(line) ~ /^[|: -]+$/) next
+            id = trim(c[2])
+            if (fcol == 0 || id !~ /^[0-9]+$/) next
+            print id "\t" trim(c[k - fcol])
+        }'
+}
+
+task_cell_files() {  # <cell> -> one path per line: the backticked tokens, else the comma-separated items
+    local items
+    if [[ "$1" == *'`'* ]]; then
+        items=$(grep -oE '`[^`]+`' <<< "$1" | tr -d '`' || true)
+    else
+        items=$(tr ',' '\n' <<< "$1")
+    fi
+    sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^\./##' <<< "$items" \
+        | { grep -vE '[[:space:]]|^$|^(-|—|–|n/a|N/A|none|None)$' || true; }
+}
+
+path_touched() {  # <entry> <changed paths, one per line>: a file, a directory or a glob
+    local e="${1%/}" p
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        if [[ "$e" == *'*'* ]]; then
+            # shellcheck disable=SC2053  # the entry is a glob on purpose
+            [[ "$p" == $e ]] && return 0
+        elif [[ "$p" == "$e" || "$p" == "$e"/* ]]; then
+            return 0
+        fi
+    done <<< "$2"
+    return 1
+}
+
+phase_task_gaps() {
+    # <n> <base_ref> -> "skip<TAB><why>" when there is nothing to compare,
+    # else "gap<TAB><task><TAB><file>" per named file the phase never touched.
+    local n="$1" base="$2" rows changed cuts id cell f any=0
+    rows=$(tasks_md_at "$base" | phase_task_rows "$n")
+    if [[ -z "$rows" ]]; then
+        printf 'skip\tthe US%s group of %s has no task table with a File(s) column\n' "$n" "$SPEC_REL/tasks.md"
+        return 0
+    fi
+    changed=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$base" HEAD 2>/dev/null || true)
+    cuts=" $(phase_cut_tasks "$n" | tr '\n' ' ') "
+    while IFS=$'\t' read -r id cell; do
+        [[ "$cuts" == *" $id "* ]] && continue
+        while IFS= read -r f; do
+            [[ -n "$f" ]] || continue
+            any=1
+            path_touched "$f" "$changed" || printf 'gap\t%s\t%s\n' "$id" "$f"
+        done <<< "$(task_cell_files "$cell")"
+    done <<< "$rows"
+    [[ $any -eq 1 ]] || printf 'skip\tno task of the US%s group left after the owner-stated cuts names a file\n' "$n"
+    return 0
+}
+
+session_incomplete_note() {  # <result-file>... -> the session's first $PHASE_INCOMPLETE_MARKER line
+    local f text line
+    for f in "$@"; do
+        [[ -s "$f" ]] || continue
+        if [[ "$BACKEND" == "codex" ]]; then
+            text=$(jq -r -s '[.[] | select(.type? == "item.completed") | .item
+                             | select(.type? == "agent_message") | .text // empty] | last // empty' "$f" 2>/dev/null || true)
+        else
+            text=$(session_result_obj "$f" | jq -r '.result? | strings' 2>/dev/null || true)
+        fi
+        line=$(grep -m1 -E "^[[:space:]>*_\`]*${PHASE_INCOMPLETE_MARKER}" <<< "$text" || true)
+        if [[ -n "$line" ]]; then
+            printf '%s' "$(sed -E "s/^[[:space:]>*_\`]*//" <<< "$line" | cut -c1-500)"
+            return 0
+        fi
+    done
+    return 1
+}
+
+phase_task_held() {  # <n>: the task check stopped or flagged phase n, so its scopes are not marked done
+    case "$(state_get ".phases[\"$1\"].task_check // empty" 2>/dev/null)" in
+        noted|owner_resolved) return 0 ;;
+    esac
+    return 1
+}
+
+phase_task_check() {
+    # phase_task_check <n> <base_ref>: once per phase, after the phase
+    # commit and before review. Under advisory a gap is recorded, shown to
+    # the reviewer and in the summary; under pr, merge and unattended it
+    # disposes incomplete_phase (fail-closed).
+    local n="$1" base="$2" pd="$LEDGER_DIR/phase-$1" note out gaps list detail
+    [[ -z "$(state_get ".phases[\"$n\"].task_check // empty")" ]] || return 0
+    note=$(session_incomplete_note "$pd/build-result-1.json" "$pd/build-result-2.json") || note=""
+    out=$(phase_task_gaps "$n" "$base")
+    gaps=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "gap" { printf "task %s: %s\n", $2, $3 }')
+    if [[ "$out" == skip* ]]; then
+        echo "[auto-build] phase $n: task check skipped — ${out#skip$'\t'}" >&2
+        journal "task_check_skipped" "phase $n: ${out#skip$'\t'}"
+    fi
+    if [[ -z "$gaps" && -z "$note" ]]; then
+        if [[ "$out" == skip* ]]; then
+            state_set '.phases[$p].task_check = "skipped"' --arg p "$n"
+        else
+            state_set '.phases[$p].task_check = "passed"' --arg p "$n"
+            journal "task_check_passed" "phase $n: every file its task rows name was changed"
+        fi
+        return 0
+    fi
+    list=$(printf '%s' "$gaps" | paste -sd ';' - | sed 's/;/; /g')
+    detail="phase $n does not build its whole task group"
+    [[ -n "$note" ]] && detail="$detail; the build session said: $note"
+    [[ -n "$gaps" ]] && detail="$detail; files its task rows name that the phase never changed: $list"
+    state_set '.phases[$p].task_gaps = {untouched: ($g | split("\n") | map(select(length > 0))), session_note: $s}' \
+        --arg p "$n" --arg g "$gaps" --arg s "$note"
+    if [[ "$PROFILE" == "advisory" ]]; then
+        state_set '.phases[$p].task_check = "noted"' --arg p "$n"
+        echo "[auto-build] phase $n: INCOMPLETE — $detail (advisory: the reviewer is told, the hill chart scope is held)" >&2
+        journal "task_check_noted" "$detail"
+        return 0
+    fi
+    dispose "incomplete_phase" \
+        "$detail. A cut is the owner's decision alone: build the missing tasks and commit, or state the cut in $SPEC_REL/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->' and commit; then --resume (attended profiles)" \
+        "$(jq -n --arg g "$gaps" --arg s "$note" --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" \
+            '{untouched: ($g | split("\n") | map(select(length > 0))), session_note: $s, parked_head: $h}')"
+}
+
+phase_task_line() {  # <n> -> the summary line for phase n's task check
+    case "$(state_get ".phases[\"$1\"].task_check // empty" 2>/dev/null)" in
+        passed) echo "Tasks: every file the task rows name was changed." ;;
+        skipped) echo "Tasks: not checked (the task rows name no files)." ;;
+        noted) echo "Tasks: INCOMPLETE — $(state_get ".phases[\"$1\"].task_gaps | ([.session_note // empty | select(length > 0)] + (.untouched // [])) | join(\"; \")"); the reviewer was told and the hill chart scope is held." ;;
+        owner_resolved) echo "Tasks: stopped as incomplete_phase and resumed by the owner (owner-stated cuts: $(phase_cut_tasks "$1" | paste -sd, - | sed 's/,/, /g' | grep . || echo none)); the hill chart scope is held." ;;
+    esac
+}
+
+write_review_context() {  # <n> -> path of the phase's review context (nothing when there is no task group)
+    local n="$1" base group cuts f
+    base=$(state_get ".phases[\"$n\"].phase_base_ref // empty" 2>/dev/null)
+    group=$(tasks_md_at "${base:-HEAD}" | phase_group_text "$n")
+    [[ -n "$group" ]] || return 0
+    f="$LEDGER_DIR/phase-$n/review-context.md"
+    mkdir -p "$LEDGER_DIR/phase-$n"
+    cuts=$(phase_cut_tasks "$n" | paste -sd, - | sed 's/,/, /g')
+    {
+        echo "The phase's task group, as $SPEC_REL/tasks.md had it when the phase started:"
+        echo
+        printf '%s\n' "$group"
+        echo
+        echo "Owner-stated cuts the driver accepts for this phase: tasks ${cuts:-none}."
+        if [[ "$(state_get ".phases[\"$n\"].task_check // empty")" == "noted" ]]; then
+            echo
+            echo "The driver's task check found this phase incomplete:"
+            state_get ".phases[\"$n\"].task_gaps | ([.session_note // empty | select(length > 0)] + (.untouched // [])) | .[] | \"- \" + ."
+        fi
+    } > "$f" || return 0
+    printf '%s' "$f"
 }
 
 # ── Tests + fix sessions (FR-7) ──────────────────────────────
@@ -4924,6 +5159,7 @@ run_advisory_pass() {
         ( cd "$PROJECT_DIR" && CCT_REVIEW_DIR="$scratch" CCT_REVIEW_COLLAB_DIR="$scratch/collab" \
             CCT_REVIEW_BASE_REF="$base_ref" CCT_REVIEW_MAX_ROUNDS=1 CCT_REVIEW_ADVISORY=true \
             CCT_REVIEW_DIFF_MAX_LINES="$REVIEW_DIFF_MAX_LINES" \
+            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n")" \
             bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >/dev/null 2>&1 || true
         local frf
         frf=$(ls "$scratch"/findings-round-*.json 2>/dev/null | sort -V | tail -1)
@@ -5026,6 +5262,7 @@ run_review_loop() {
             CCT_REVIEW_TIMEOUT_SEC="${CCT_REVIEW_TIMEOUT_SEC:-$REVIEW_LOOP_TIMEOUT_SEC}" \
             CCT_REVIEW_MAX_ROUNDS="${CCT_REVIEW_MAX_ROUNDS:-$REVIEW_MAX_ROUNDS}" \
             CCT_REVIEW_DIFF_MAX_LINES="$REVIEW_DIFF_MAX_LINES" \
+            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n")" \
             CCT_REVIEW_COLLAB_DIR="${CCT_REVIEW_COLLAB_DIR:-$SPEC_DIR/collaboration}" \
             bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >&2 || rc=$?
         local round
@@ -5273,6 +5510,7 @@ phase_gate() {
         echo ""
         echo "### Phase $n complete — $title ($(now_iso))"
         phase_review_line "$n"
+        phase_task_line "$n"
     } >> "$SUMMARY_MD"
     # rc 1 (no diff) is tolerable on an idempotent re-entry; rc 2 is a real
     # git failure and the review artifact is REQUIRED — a run that pushes
@@ -5388,14 +5626,26 @@ run_phase() {
 
         # Driver-owned phase commit
         set_status "committing"
-        driver_commit "feat($FEATURE_ID): phase $n — $title [auto-build]" \
-            || dispose "git_anomaly" "phase $n build session produced no changes" "null"
+        if ! driver_commit "feat($FEATURE_ID): phase $n — $title [auto-build]"; then
+            # #609: a session that said it would not build its tasks and
+            # changed nothing is an incomplete phase, not a git problem.
+            local _no_build_note
+            if _no_build_note=$(session_incomplete_note "$phase_dir/build-result-1.json" "$phase_dir/build-result-2.json"); then
+                dispose "incomplete_phase" \
+                    "phase $n changed nothing; the build session said: $_no_build_note. A cut is the owner's decision alone: state it in $SPEC_REL/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->' and commit, or resolve what the session named; then --resume (attended profiles) runs the phase's build session again" \
+                    "$(jq -n --arg s "$_no_build_note" '{untouched: [], session_note: $s}')"
+            fi
+            dispose "git_anomaly" "phase $n build session produced no changes" "null"
+        fi
         state_set '.phases[$p].build_commit = $sha | .phases[$p].commits += [$sha]' \
             --arg p "$n" --arg sha "$COMMIT_SHA"
         journal "phase_commit" "phase $n: $COMMIT_SHA"
     else
         echo "[auto-build] phase $n build commit exists ($build_commit) — resuming at review" >&2
     fi
+
+    # #609: the phase against its task group, before any review is paid for.
+    phase_task_check "$n" "$base_ref"
 
     # Review rounds over the whole phase diff
     set_status "in-review"
@@ -6047,6 +6297,28 @@ resume_parked() {
                 fi
             fi
             resolve_escalation "$esc_file" "$reason cleared: tests green after manual fix"
+            ;;
+        incomplete_phase)
+            # #609: the owner either built the missing tasks or stated the
+            # cut in tasks.md, and committed. With the session's work
+            # committed, the file half of the check runs again against the
+            # cut lines that count (the owner's resume is the decision on
+            # anything the session said); the phase then resumes at its
+            # review, which covers the owner's commits too. With nothing
+            # committed, the phase's build session runs again.
+            [[ -z "$(git -C "$PROJECT_DIR" status --porcelain | grep -v '^?? \.cct/')" ]] \
+                || refuse_resume "worktree is dirty — commit the missing tasks or the owner's cut line first, then --resume"
+            if [[ -n "$(state_get ".phases[\"$phase\"].build_commit // empty")" ]]; then
+                local ip_log ip_gaps ip_base
+                ip_log=$(mktemp)
+                run_tests "$ip_log" || refuse_resume "test.command failing (log: $ip_log) — fix, commit, then --resume"
+                ip_base=$(state_get ".phases[\"$phase\"].phase_base_ref // empty")
+                ip_gaps=$(phase_task_gaps "$phase" "$ip_base" | awk -F'\t' '$1 == "gap" { printf "task %s: %s; ", $2, $3 }')
+                [[ -z "$ip_gaps" ]] \
+                    || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume"
+                state_set '.phases[$p].task_check = "owner_resolved"' --arg p "$phase"
+            fi
+            resolve_escalation "$esc_file" "incomplete_phase resolved by the owner (phase $phase; owner-stated cuts: $(phase_cut_tasks "$phase" | paste -sd, - | grep . || echo none))"
             ;;
         cost_accounting_failed)
             # An invocation happened and its cost could NOT be written to

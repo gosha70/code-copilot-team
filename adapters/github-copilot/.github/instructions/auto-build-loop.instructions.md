@@ -137,13 +137,28 @@ gating reviewer + N advisory (non-gating) reviewers**:
 2. **Build**: fresh `claude -p` session scoped to one `## US<n>:` group from
    tasks.md (`--permission-mode acceptEdits`, `CCT_PEER_REVIEW_ENABLED=false`
    — the driver owns the review gate). One `--resume` continuation on
-   `error_max_turns`, then park.
+   `error_max_turns`, then park. The session builds EVERY task of its group:
+   a cut, scope drop or deferral in the spec, pitch or tasks.md is the
+   owner's decision alone, never taken on a session's reading of its
+   trigger. A session that believes a task cannot or should not be built
+   ends its final message with a line starting `AUTO-BUILD-INCOMPLETE:`
+   instead of reporting the phase done.
 3. **Test**: driver runs `test.command`; failures get bounded fix sessions
    (`build.max_fix_sessions_per_phase`), then park. After the last phase a
    landing test gate runs `test.command` once more on the final head before
    any push or PR; a failure parks `test_failure` with `parked_head` (#403).
 4. **Commit**: the DRIVER commits (`feat(<id>): phase N — <title>
    [auto-build]`); sessions never commit. Empty diff parks (`git_anomaly`).
+   **Task check** (#609): before review, the phase's changed files are
+   compared with the File(s) column of its group's task rows. A file never
+   changed, or the session's `AUTO-BUILD-INCOMPLETE:` line, stops the phase
+   as `incomplete_phase` under `pr`/`merge`/`unattended`; `advisory` records
+   it, tells the reviewer and holds the hill scope. A group with no File(s)
+   column is skipped with a note. **The owner states a cut** with a line in
+   tasks.md: `<!-- cut: tasks 19,20,22 (owner, YYYY-MM-DD) -->`; it counts
+   when present at the phase's start or committed after the build commit,
+   never when the build session wrote it. Every review request carries the
+   group and the accepted cuts; an omitted task without one is blocking.
 5. **Review**: driver initializes `.cct/review/state.json` and invokes
    `review-round-runner.sh` with `CCT_REVIEW_BASE_REF=<phase-base>` so the
    whole phase diff is reviewed. FAIL → fix session + driver commit +
@@ -191,6 +206,7 @@ re-derives resolution from human-produced artifacts, per reason:
 | `provider_unavailable` | fix providers.toml or the provider service | targeted health (`--provider` chain) passes |
 | `cap_exceeded` | raise `caps.*` / `phases.max_phases` in `automation.json` | refreshed caps no longer exceeded (wall-clock guard restarts on resume) |
 | `hill_chart_error` | repair `hill.json` (restore it from git or re-add the scope), commit | the phase re-enters at the hill gate |
+| `incomplete_phase` | build the missing tasks, or commit the owner's `<!-- cut: tasks N,M (owner, date) -->` line in tasks.md | clean worktree, `test.command` green, every file of the uncut task rows changed; the phase goes on to review (no commit yet: its build session reruns) |
 | `pr_config` | set `pr.closes` in `automation.json` (commit it) or add an `issue:` to `plan.md` | a close target is derivable |
 | `pr_precheck` / `pr_error` | fix what the log names (a stray close keyword, a closed or merged PR, linked issues that differ from the targets) | the PR step re-runs at finalize and re-gates |
 | `merge_blocked` | enable branch protection on the base, or change `merge.*` | the snapshot's merge block is refreshed and auto-merge re-armed |

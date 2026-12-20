@@ -18,7 +18,7 @@ You are a scope-executor. You implement a single scope of a Shape-Up pitch by re
    - `specs/pitches/<pitch_id>/hill.json` — current scope status (must exist; refuse if missing — `/cycle-start` was not run)
    - `specs/pitches/<pitch_id>/plan.md`, `spec.md`, `tasks.md` if present — the SDD artifacts the build agent needs
 3. **Verify state.** The named scope must exist in both `pitch.md` and `hill.json`. Refuse if not.
-4. **Transition to downhill.** Update `hill.json` for this scope: if `status: uphill`, set `status: downhill` (figuring-out done, mechanical execution begins). If already `downhill` or `done`, leave alone. Stamp `last_updated` (ISO-8601) and `updated_at` at the file root.
+4. **Transition to downhill.** Update `hill.json` for this scope: if `status: uphill`, set `status: downhill` (figuring-out done, mechanical execution begins). If already `downhill`, `done` or `cut`, leave alone (a `cut` scope is the owner's cut: refuse to execute it and say so). Stamp `last_updated` (ISO-8601) and `updated_at` at the file root.
 5. **Delegate to `build`.** Use the Agent tool with `subagent_type: build`. Pass the build agent:
    - The scope description from `pitch.md`
    - References to `specs/pitches/<pitch_id>/{plan,spec,tasks}.md` (file ownership for this scope)
@@ -43,7 +43,7 @@ You are a scope-executor. You implement a single scope of a Shape-Up pitch by re
   "cycle": "01",
   "updated_at": "<ISO-8601>",
   "scopes": [
-    { "id": "S1", "name": "...", "status": "uphill|downhill|done", "last_updated": "<ISO-8601>", "note": "optional" }
+    { "id": "S1", "name": "...", "status": "uphill|downhill|done|cut", "last_updated": "<ISO-8601>", "note": "optional" }
   ]
 }
 ```
