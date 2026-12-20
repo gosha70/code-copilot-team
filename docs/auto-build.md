@@ -449,19 +449,24 @@ nothing and carries the marker stops the same way, not as `git_anomaly`.
 <!-- cut: tasks 19,20,22 (owner, 2026-12-16) -->
 ```
 
-The task numbers are those of the `#` column, separated by commas or
-spaces; the rest of the line is free text. A cut line counts when `tasks.md`
-had it when the phase started, or when a commit after the phase's build
-commit added it. One the build session wrote itself does not count. A file a
-cut task names is not asked for, unless another task of the group names it
-too.
+The task numbers are those of the `#` column, as numbers or `N-M` ranges
+separated by commas or spaces; anything else ends the list, and a task the
+list misses stays required. The rest of the line is free text. A cut line
+counts when `tasks.md` had it when the phase started, or when the owner's
+commit after the phase's build commit added it (the line as added, even if
+it repeats one the session wrote). One the build session wrote itself does
+not count. The driver freezes the accepted set in the ledger
+(`accepted_cuts`) at the check and at the owner's resume, so a cut line a
+review-fix session writes later is never accepted. A file a cut task names
+is not asked for, unless another task of the group names it too.
 
 **Resuming a park.** Either build the missing tasks or commit the cut line,
 then `--resume`. With the phase's commit in place, `--resume` needs a clean
 working tree and a passing `test.command`, and runs the file check again with
 the cut lines that now count; it refuses, naming the files, while any is
 still unchanged. Resuming is the owner's decision on anything the session
-said with the marker. The phase then goes on to its review, which covers the
+said with the marker; the reviewer and the summary are told the owner
+resumed over it. The phase then goes on to its review, which covers the
 owner's commits as well. When the session changed nothing, `--resume` runs
 the phase's build session again, and the prompt lists the cuts now in force.
 

@@ -210,6 +210,10 @@ OUT=$(run_validator_in "$FAKE" --all 2>&1); RC=$?
 assert_fail "a hill.json scope status outside uphill|downhill|done|cut fails" $RC
 [[ "$OUT" == *"S2=dropped"* ]]
 assert_ok "the failure names the scope and its status" $?
+echo '{"pitch_id": "0001-foo", "cycle": "01", "updated_at": "2026-12-19T00:00:00Z", "scopes": []}' \
+  > "$FAKE/specs/pitches/0001-foo/hill.json"
+run_validator_in "$FAKE" --all >/dev/null 2>&1
+assert_fail "a hill.json with no scopes fails" $?
 
 # 12. bash -n syntax check
 echo "--- 12. Validator script syntax ---"

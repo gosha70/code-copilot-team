@@ -10083,8 +10083,8 @@ assert_exit "#609: a phase that builds every task completes under pr (exit 0)" 0
 assert_contains "#609: the prompt says to build every task of the group" "$BP" "Build EVERY task of this phase's group"
 assert_contains "#609: ...that a cut is the owner's decision alone" "$BP" "is the owner's decision alone"
 assert_contains "#609: ...never taken on the session's own reading of a trigger" "$BP" "Never take one on your own reading"
-assert_contains "#609: ...and names the marker for a task the session will not build" "$BP" "end your final message with one line that starts
-  'AUTO-BUILD-INCOMPLETE:'"
+assert_contains "#609: ...and asks for a final line for a task the session will not build" "$BP" "end your final message with one line that starts"
+assert_contains "#609: ...which starts with the marker" "$BP" "'AUTO-BUILD-INCOMPLETE:' and names the task numbers and the reason"
 assert_contains "#609: ...and the cuts in force (none here)" "$BP" "Owner-stated cuts in force for this phase: tasks none."
 assert_eq "#609: the check passed and is in the ledger" "passed" \
     "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
@@ -10154,7 +10154,61 @@ BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_L
 MOCK_CLAUDE_SCRIPT="$SELF_CUT_SCRIPT" run_driver "$P"
 assert_exit "#609: a self-written cut line still parks (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+# The owner agrees and states the same cut: the identical line, added after
+# the build commit, is the owner's (review round 1 of the PR).
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: take cut 2"
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_CAPTURE_PROFILE" MOCK_CLAUDE_SCRIPT="$SELF_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: ...the owner restating the session's line resumes it (exit 0)" 0 "$RC"
+assert_contains "#609: ...and the reviewer is told the cut is accepted" "$(cat "$CUT_REQ_CAPTURE")" "Owner-stated cuts the driver accepts for this phase: tasks 2."
 rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: an owner cut line may name a range"
+P=$(setup_project); cut_fixture "$P"
+sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2-3 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: cut 2-3 before the run"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
+assert_exit "#609: a cut stated before the phase started is accepted (exit 0)" 0 "$RC"
+assert_contains "#609: ...the prompt lists the range's tasks" \
+    "$(cat "$P/.cct/auto-build/demo-feat/phase-1/build-prompt.md")" "Owner-stated cuts in force for this phase: tasks 2, 3."
+assert_eq "#609: ...and the ledger freezes them" "[2,3]" \
+    "$(jq -c '.phases["1"].accepted_cuts' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: a cut line a review-fix session writes is never accepted"
+CUT_FAILONCE_PROFILE=$(mktemp)
+cat > "$CUT_FAILONCE_PROFILE" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cp {review_request} $CUT_REQ_CAPTURE && if [ -f $MOCK_REVIEWED_MARKER ]; then printf '### Summary\nFixed.\n\n### Findings\n\n### Verdict\nPASS\n'; else touch $MOCK_REVIEWED_MARKER && printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|top|Missing check|Add check\n\n### Verdict\nFAIL\n'; fi"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+FIX_CUT_SCRIPT=$(mktemp)
+cat > "$FIX_CUT_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -n "$latest" ]]; then
+    round=$(basename "$latest" | sed 's/findings-round-\([0-9]*\).json/\1/')
+    echo '<!-- cut: tasks 1 (owner, 2026-12-19) -->' >> specs/demo-feat/tasks.md
+    jq '{round: .round, dispositions: [.findings[]? | {id: .id, disposition: "fixed", rationale: "mock", commit_ref: ""}]}' \
+        "$latest" > ".cct/review/resolution-round-$round.json"
+else
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    mkdir -p docs; echo guide > docs/guide.md; echo readme > README.md
+fi
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_FAILONCE_PROFILE" MOCK_CLAUDE_SCRIPT="$FIX_CUT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) a FAIL-then-PASS review completes (exit 0)" 0 "$RC"
+assert_contains "#609: ...round 2's request lists no accepted cut, though the fix session wrote one" \
+    "$(cat "$CUT_REQ_CAPTURE")" "Owner-stated cuts the driver accepts for this phase: tasks none."
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$CUT_FAILONCE_PROFILE" "$FIX_CUT_SCRIPT"
 
 echo "--- #609: the session's marker stops a phase whose files are all touched"
 P=$(setup_project); cut_fixture "$P"
@@ -10168,6 +10222,10 @@ assert_contains "#609: ...quoting the session's line" "$(jq -r '.detail' "$E")" 
 # The owner's resume is the decision on what the session said.
 run_driver "$P" --resume
 assert_exit "#609: ...and the owner's resume lands it (exit 0)" 0 "$RC"
+assert_contains "#609: ...the reviewer is told the owner resumed over the session's line" \
+    "$(cat "$P/.cct/auto-build/demo-feat/phase-1/review-context.md")" "the owner resumed it. The build session had said: AUTO-BUILD-INCOMPLETE: task 2 needs the owner"
+assert_contains "#609: ...and so is the summary" \
+    "$(cat "$P/specs/demo-feat/automation-summary.md")" "the build session had said: AUTO-BUILD-INCOMPLETE: task 2 needs the owner"
 rm -rf "$P" "$BARE" "$GH_LOG"
 
 echo "--- #609: a session that changed nothing and says why is not a git anomaly"

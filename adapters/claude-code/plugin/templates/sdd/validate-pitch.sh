@@ -187,8 +187,9 @@ validate_hill_chart() {
     echo "  [SKIP] $id: hill.json not checked (jq is not installed)"
     return 0
   fi
-  if ! statuses="$(jq -r '.scopes[] | "\(.id)=\(.status)"' "$hill" 2>/dev/null)"; then
-    fail "$id: hill.json is not a readable hill chart (see hill-chart.json)"
+  if ! statuses="$(jq -er '.scopes | if type == "array" and length > 0 then .[] else error("no scopes") end
+                      | "\(.id)=\(.status // "(missing)")"' "$hill" 2>/dev/null)"; then
+    fail "$id: hill.json is not a readable hill chart with at least one scope (see hill-chart.json)"
     return
   fi
   while IFS= read -r status; do

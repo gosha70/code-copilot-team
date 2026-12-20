@@ -4652,11 +4652,30 @@ phase_group_text() {  # <n>; tasks.md on stdin -> its '## US<n>:' group
 }
 
 cut_tasks_in() {  # tasks.md on stdin -> the task numbers of its cut lines (lexical order)
-    { grep -oE '<!--[[:space:]]*cut:[[:space:]]*tasks?[[:space:]]+[0-9][0-9, ]*' || true; } \
-        | sed -E 's/.*tasks?[[:space:]]+//' | tr ', ' '\n\n' | { grep -E '^[0-9]+$' || true; } | sort -u
+    # The list is numbers and N-M ranges separated by commas or spaces;
+    # anything else ends it. A short read is fail-closed: a task it misses
+    # stays required, and the refusal names that task's files.
+    local item a b
+    { grep -oE '<!--[[:space:]]*cut:[[:space:]]*tasks?[[:space:]]+[0-9][0-9, -]*' || true; } \
+        | sed -E 's/.*tasks?[[:space:]]+//' | tr ', ' '\n\n' \
+        | while IFS= read -r item; do
+            if [[ "$item" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+                a=$((10#${BASH_REMATCH[1]})); b=$((10#${BASH_REMATCH[2]}))
+                (( b - a <= 1000 )) || continue
+                while (( a <= b )); do echo "$a"; a=$((a + 1)); done
+            elif [[ "$item" =~ ^[0-9]+$ ]]; then
+                echo "$((10#$item))"
+            fi
+        done | sort -u
 }
 
 phase_cut_tasks() {  # <n> -> the owner-stated cut task numbers that count for phase n
+    # Live reading, used at the build prompt, the task check and the
+    # owner's resume: the cut lines tasks.md had when the phase started,
+    # plus the lines added after the phase's build commit (at those points
+    # only the owner has committed since). The reviewer and the summary
+    # read the set frozen at the check or the resume (accepted_cuts), so a
+    # cut line a review-fix session adds later never counts.
     local base build
     base=$(state_get ".phases[\"$1\"].phase_base_ref // empty" 2>/dev/null)
     build=$(state_get ".phases[\"$1\"].build_commit // empty" 2>/dev/null)
@@ -4667,8 +4686,22 @@ phase_cut_tasks() {  # <n> -> the owner-stated cut task numbers that count for p
         return 0
     fi
     { tasks_md_at "${base:-HEAD}" | cut_tasks_in
-      comm -23 <(tasks_md_at HEAD | cut_tasks_in) <(tasks_md_at "$build" | cut_tasks_in)
+      git -C "$PROJECT_DIR" diff -U0 "$build" HEAD -- "$SPEC_REL/tasks.md" 2>/dev/null \
+        | { grep -E '^\+' || true; } | { grep -vE '^\+\+\+' || true; } | sed 's/^+//' | cut_tasks_in
     } | sort -nu
+}
+
+phase_accepted_cuts() {  # <n> -> the cut set frozen for phase n ("2, 5"), else the live reading
+    if [[ "$(state_get ".phases[\"$1\"] | has(\"accepted_cuts\")" 2>/dev/null)" == "true" ]]; then
+        state_get ".phases[\"$1\"].accepted_cuts | map(tostring) | join(\", \")"
+        return 0
+    fi
+    phase_cut_tasks "$1" | paste -sd, - | sed 's/,/, /g'
+}
+
+freeze_accepted_cuts() {  # <n>: record the cut set that counts now
+    state_set '.phases[$p].accepted_cuts = ($c | split("\n") | map(select(length > 0) | tonumber))' \
+        --arg p "$1" --arg c "$(phase_cut_tasks "$1")"
 }
 
 phase_task_rows() {  # <n>; tasks.md on stdin -> "<task><TAB><File(s) cell>" per task row
@@ -4688,7 +4721,7 @@ phase_task_rows() {  # <n>; tasks.md on stdin -> "<task><TAB><File(s) cell>" per
             }
             if (trim(line) ~ /^[|: -]+$/) next
             id = trim(c[2])
-            if (fcol == 0 || id !~ /^[0-9]+$/) next
+            if (fcol == 0 || id !~ /^[0-9]+$/ || k - fcol <= 2) next
             print id "\t" trim(c[k - fcol])
         }'
 }
@@ -4751,9 +4784,9 @@ session_incomplete_note() {  # <result-file>... -> the session's first $PHASE_IN
         else
             text=$(session_result_obj "$f" | jq -r '.result? | strings' 2>/dev/null || true)
         fi
-        line=$(grep -m1 -E "^[[:space:]>*_\`]*${PHASE_INCOMPLETE_MARKER}" <<< "$text" || true)
+        line=$(grep -m1 -E "^[[:space:]>*_\`-]*${PHASE_INCOMPLETE_MARKER}" <<< "$text" || true)
         if [[ -n "$line" ]]; then
-            printf '%s' "$(sed -E "s/^[[:space:]>*_\`]*//" <<< "$line" | cut -c1-500)"
+            printf '%s' "$(sed -E "s/^[[:space:]>*_\`-]*//" <<< "$line" | cut -c1-500)"
             return 0
         fi
     done
@@ -4774,6 +4807,7 @@ phase_task_check() {
     # disposes incomplete_phase (fail-closed).
     local n="$1" base="$2" pd="$LEDGER_DIR/phase-$1" note out gaps list detail
     [[ -z "$(state_get ".phases[\"$n\"].task_check // empty")" ]] || return 0
+    freeze_accepted_cuts "$n"
     note=$(session_incomplete_note "$pd/build-result-1.json" "$pd/build-result-2.json") || note=""
     out=$(phase_task_gaps "$n" "$base")
     gaps=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "gap" { printf "task %s: %s\n", $2, $3 }')
@@ -4813,7 +4847,10 @@ phase_task_line() {  # <n> -> the summary line for phase n's task check
         passed) echo "Tasks: every file the task rows name was changed." ;;
         skipped) echo "Tasks: not checked (the task rows name no files)." ;;
         noted) echo "Tasks: INCOMPLETE — $(state_get ".phases[\"$1\"].task_gaps | ([.session_note // empty | select(length > 0)] + (.untouched // [])) | join(\"; \")"); the reviewer was told and the hill chart scope is held." ;;
-        owner_resolved) echo "Tasks: stopped as incomplete_phase and resumed by the owner (owner-stated cuts: $(phase_cut_tasks "$1" | paste -sd, - | sed 's/,/, /g' | grep . || echo none)); the hill chart scope is held." ;;
+        owner_resolved)
+            local said
+            said=$(state_get ".phases[\"$1\"].task_gaps.session_note // empty")
+            echo "Tasks: stopped as incomplete_phase and resumed by the owner (owner-stated cuts: $(phase_accepted_cuts "$1" | grep . || echo none)${said:+; the build session had said: $said}); the hill chart scope is held." ;;
     esac
 }
 
@@ -4824,7 +4861,7 @@ write_review_context() {  # <n> -> path of the phase's review context (nothing w
     [[ -n "$group" ]] || return 0
     f="$LEDGER_DIR/phase-$n/review-context.md"
     mkdir -p "$LEDGER_DIR/phase-$n"
-    cuts=$(phase_cut_tasks "$n" | paste -sd, - | sed 's/,/, /g')
+    cuts=$(phase_accepted_cuts "$n")
     {
         echo "The phase's task group, as $SPEC_REL/tasks.md had it when the phase started:"
         echo
@@ -4835,6 +4872,11 @@ write_review_context() {  # <n> -> path of the phase's review context (nothing w
             echo
             echo "The driver's task check found this phase incomplete:"
             state_get ".phases[\"$n\"].task_gaps | ([.session_note // empty | select(length > 0)] + (.untouched // [])) | .[] | \"- \" + ."
+        elif [[ "$(state_get ".phases[\"$n\"].task_check // empty")" == "owner_resolved" ]]; then
+            local said
+            said=$(state_get ".phases[\"$n\"].task_gaps.session_note // empty")
+            echo
+            echo "The driver's task check stopped this phase; the owner resumed it.${said:+ The build session had said: $said}"
         fi
     } > "$f" || return 0
     printf '%s' "$f"
@@ -6317,6 +6359,7 @@ resume_parked() {
                 [[ -z "$ip_gaps" ]] \
                     || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume"
                 state_set '.phases[$p].task_check = "owner_resolved"' --arg p "$phase"
+                freeze_accepted_cuts "$phase"
             fi
             resolve_escalation "$esc_file" "incomplete_phase resolved by the owner (phase $phase; owner-stated cuts: $(phase_cut_tasks "$phase" | paste -sd, - | grep . || echo none))"
             ;;
