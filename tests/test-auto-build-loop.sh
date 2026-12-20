@@ -10451,6 +10451,18 @@ SCRIPTLET
 MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a rerun that builds the rest, on a fresh ledger, lands (exit 0)" 0 "$RC"
 assert_eq "#609: ...its check passed" "passed" "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# The owner reverts the earlier attempt: its files no longer count, since
+# they no longer differ from the branch's base (review of 77e7956).
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the first attempt builds only demo.sh and stops (exit 4)" 4 "$RC"
+git -C "$P" revert -q --no-edit "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a rerun after the owner reverted the earlier attempt does not count its files (exit 4)" 4 "$RC"
+assert_contains "#609: ...it names the reverted file" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 1: demo.sh"
 rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$REST_SCRIPT"
 
 echo "--- #609 review: the owner's correction of a task row counts on resume; a session's does not"
@@ -10472,8 +10484,11 @@ assert_exit "#609: (setup) the guide written under another name stops the phase 
 assert_contains "#609: ...naming the path the row gives" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 2: docs/guide.md"
 sed -i.bak 's#`docs/guide.md`#`docs/user-guide.md`#' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
 git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 2's guide is docs/user-guide.md"
-MOCK_CLAUDE_SCRIPT="$USER_GUIDE_SCRIPT" run_driver "$P" --resume
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_CAPTURE_PROFILE" MOCK_CLAUDE_SCRIPT="$USER_GUIDE_SCRIPT" run_driver "$P" --resume
 assert_exit "#609: the owner's path correction, committed, lets --resume land the phase (exit 0)" 0 "$RC"
+assert_contains "#609: ...and the reviewer is shown the corrected row (review of 77e7956)" \
+    "$(cat "$CUT_REQ_CAPTURE")" "- task 2: File(s) now \`docs/user-guide.md\`, \`README.md\` (the table above has \`docs/guide.md\`, \`README.md\`)"
 assert_eq "#609: ...with no cut taken" "[]" "$(jq -c '.phases["1"].accepted_cuts' "$P/.cct/auto-build/demo-feat/state.json")"
 rm -rf "$P" "$BARE" "$GH_LOG"
 P=$(setup_project); cut_fixture "$P"
