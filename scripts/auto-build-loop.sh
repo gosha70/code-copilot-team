@@ -2177,8 +2177,12 @@ derive_close_ids() {
     # "driver fault" branch could never run. Nonzero here now means the
     # target could not be READ; empty-with-zero means there genuinely is
     # none.
+    #
+    # `pr.closes: "none"` is a target too: the PR closes no issue (an
+    # origin issue that must stay open). It prints "none", which every
+    # caller passes on as pre-pr-check's `--closes none`.
     local ids jq_rc=0
-    ids=$(jq -r '(.pr.closes // []) | map(tostring) | join(",")' "$CONFIG_SNAPSHOT" 2>/dev/null) || jq_rc=$?
+    ids=$(jq -r '(.pr.closes // []) | if . == "none" then "none" else map(tostring) | join(",") end' "$CONFIG_SNAPSHOT" 2>/dev/null) || jq_rc=$?
     if [[ "$jq_rc" -ne 0 ]]; then
         echo "derive_close_ids: jq could not read $CONFIG_SNAPSHOT (exit $jq_rc)" >&2
         return 2
@@ -6208,9 +6212,13 @@ compose_pr_body() {
         echo
         # #471: GitHub links a closing keyword only from the PR body and
         # commit messages, never the title; one line per close target.
-        for id in ${closes//,/ }; do
-            echo "Closes #$id"
-        done
+        if [[ "$closes" == "none" ]]; then
+            echo "This PR closes no issue (\`pr.closes: \"none\"\`)."
+        else
+            for id in ${closes//,/ }; do
+                echo "Closes #$id"
+            done
+        fi
         echo
         echo "Built by \`scripts/auto-build-loop.sh\` under the \`$PROFILE\` profile."
         # #404: a bypassed phase is reported as bypassed, never folded
@@ -6263,7 +6271,7 @@ open_or_update_pr() {
     compose_pr_body "$body" "$closes"
     first_close="${closes%%,*}"
     title=$(cfg '.pr.title' "feat($FEATURE_ID): autonomous build")
-    title="$title (Closes #$first_close)"
+    [[ "$closes" == "none" ]] || title="$title (Closes #$first_close)"
 
     PR_NUMBER=$(state_get '.pr.number')
     PR_URL=$(state_get '.pr.url')
@@ -6342,14 +6350,23 @@ verify_closing_issues() {
     # the plan's origin issue): a PR that merges without closing its issue,
     # or closes another, is not a finished PR. The PR is already in the
     # ledger, so --resume adopts and re-edits it, then checks again.
+    # "none" (pr.closes: "none") expects GitHub to link no issue at all.
     local want got="" out default attempt read_ok=0
-    want=$(printf '%s\n' ${1//,/ } | sort -nu | paste -sd, -)
+    if [[ "$1" == "none" ]]; then
+        want=""
+    else
+        want=$(printf '%s\n' ${1//,/ } | sort -nu | paste -sd, -)
+    fi
 
     # GitHub links closing keywords only for a PR into the default branch.
     # Into any other base there is nothing to check: warn and go on. An
     # unreadable default branch is not a reason to skip the check.
     default=$( ( cd "$PROJECT_DIR" && "$GH_BIN" repo view --json defaultBranchRef ) 2>/dev/null \
         | jq -r '.defaultBranchRef.name // empty' 2>/dev/null || true )
+    if [[ -z "$want" && -n "$default" && "$default" != "$BRANCH_BASE" ]]; then
+        # Nothing should be linked, and off the default branch nothing is.
+        return 0
+    fi
     if [[ -n "$default" && "$default" != "$BRANCH_BASE" ]]; then
         echo "[auto-build] WARNING: PR #$PR_NUMBER targets '$BRANCH_BASE', not the default branch '$default'; GitHub links closing keywords only on the default branch, so merging it will not close #${want//,/, #}" >&2
         journal "pr_closes_not_linked" "#$PR_NUMBER targets $BRANCH_BASE, not the default branch $default: merging it will not close #${want//,/, #}"
@@ -6365,17 +6382,21 @@ verify_closing_issues() {
            && got=$(printf '%s' "$out" | jq -er '[.closingIssuesReferences[].number] | unique | map(tostring) | join(",")' 2>/dev/null); then
             read_ok=1
             if [[ "$got" == "$want" ]]; then
-                journal "pr_closes_verified" "#$PR_NUMBER closes #${want//,/, #}"
+                if [[ -z "$want" ]]; then
+                    journal "pr_closes_verified" "#$PR_NUMBER closes no issue (pr.closes: none)"
+                else
+                    journal "pr_closes_verified" "#$PR_NUMBER closes #${want//,/, #}"
+                fi
                 return 0
             fi
         fi
     done
 
     if (( read_ok == 0 )); then
-        dispose "pr_error" "could not read the closing issues of PR #$PR_NUMBER after $PR_CLOSES_READ_ATTEMPTS attempts (gh pr view failed) — cannot confirm merging it closes #${want//,/, #}" "null"
+        dispose "pr_error" "could not read the closing issues of PR #$PR_NUMBER after $PR_CLOSES_READ_ATTEMPTS attempts (gh pr view failed) — cannot confirm $(if [[ -z "$want" ]]; then echo "merging it closes no issue"; else echo "merging it closes #${want//,/, #}"; fi)" "null"
         return 1
     fi
-    dispose "pr_error" "PR #$PR_NUMBER links closing issue(s) [${got:-none}] but its close targets are [$want] — merging it would not close exactly those. GitHub links closing keywords only from the body and commit messages; fix the PR's body or linked issues, then --resume" \
+    dispose "pr_error" "PR #$PR_NUMBER links closing issue(s) [${got:-none}] but its close targets are [${want:-none}] — merging it would not close exactly those. GitHub links closing keywords only from the body and commit messages; fix the PR's body or linked issues, then --resume" \
         "$(jq -n --arg got "$got" --arg want "$want" '{closing_issues_linked: $got, closing_issues_expected: $want}')"
     return 1
 }

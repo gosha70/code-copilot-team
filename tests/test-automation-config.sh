@@ -118,6 +118,20 @@ assert_rejects "caps as a string is a violation, not a crash" "$TMP/r18.json" "c
 w r19.json '{"schema_version":2,"profile":"unattended","caps":{"cost_usd":"100","wall_clock_sec":1}}'
 assert_rejects "string-typed cap is a violation" "$TMP/r19.json" "number > 0"
 
+# pr.closes: a list of issue numbers, or "none" for a PR that closes no issue.
+w pc1.json '{"schema_version":2,"profile":"pr","pr":{"closes":"none"}}'
+assert "pr.closes \"none\" is valid (the PR closes no issue)" bash "$V" "$TMP/pc1.json"
+w pc2.json '{"schema_version":2,"profile":"pr","pr":{"closes":[12,"34"]}}'
+assert "pr.closes as a list of issue numbers is valid" bash "$V" "$TMP/pc2.json"
+w pc3.json '{"schema_version":2,"profile":"pr","pr":{"closes":"nothing"}}'
+assert_rejects "pr.closes as another string is a violation" "$TMP/pc3.json" 'pr.closes must be a list of issue numbers or "none"'
+w pc4.json '{"schema_version":2,"profile":"pr","pr":{"closes":[0,"#5"]}}'
+assert_rejects "pr.closes with a non-issue entry is a violation" "$TMP/pc4.json" 'pr.closes must be a list of issue numbers or "none"'
+w pc5.json '{"schema_version":2,"profile":"pr","pr":{"closes":12}}'
+assert_rejects "pr.closes as a bare number is a violation" "$TMP/pc5.json" 'pr.closes must be a list of issue numbers or "none"'
+assert "schema: pr.closes is \"none\" or a list" \
+    jq -e '.properties.pr.properties.closes.oneOf | (.[0].const == "none") and (.[1].type == "array")' "$REPO_DIR/shared/schemas/automation.schema.json"
+
 # The schema file itself is valid JSON and pins the A-increment enums.
 assert "schema file is valid JSON" jq -e . "$REPO_DIR/shared/schemas/automation.schema.json"
 assert "schema pins on_* enums to terminate" \

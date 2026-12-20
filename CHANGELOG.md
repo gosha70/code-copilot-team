@@ -46,6 +46,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   and runs the next review round over the same head with those
   dispositions. A no-change session with no dispositions, or one that calls
   a finding fixed, still parks as `git_anomaly`.
+- **The `pr` profile can open a pull request that closes nothing.**
+  `pr.closes: "none"` in `automation.json` (validated by
+  `validate-automation-config.sh` and the schema) leaves the closing
+  keyword out of the PR's title and body, audits it with
+  `pre-pr-check.sh --closes none`, and requires `closingIssuesReferences` to
+  be empty after the PR is opened. Without the key, the close target is
+  still `pr.closes` or the plan's origin issue.
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or

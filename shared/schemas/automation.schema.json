@@ -142,6 +142,27 @@
       }
     },
     "notify": { "type": "object" },
+    "pr": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "The PR title (default `feat(<feature-id>): autonomous build`); the driver appends `(Closes #N)` for the first close target." },
+        "closes": {
+          "description": "The issues the PR closes: a list of issue numbers, or \"none\" for a PR that closes no issue (no closing keyword in its title or body, and GitHub must link none). Absent or [] falls back to the issue in plan.md's frontmatter.",
+          "oneOf": [
+            { "const": "none" },
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  { "type": "integer", "minimum": 1 },
+                  { "type": "string", "pattern": "^[1-9][0-9]*$" }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    },
     "merge": { "type": "object" },
     "routing": {
       "type": "object",

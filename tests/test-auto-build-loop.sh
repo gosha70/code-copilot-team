@@ -1477,6 +1477,34 @@ assert_contains "#471: the body closes the origin issue" "$(cat "$GH_PR_STATE.bo
 assert_contains "#471: the origin issue is what the linked issues are checked against" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "closes #4242"
 rm -rf "$P" "$BARE" "$GH_LOG"
 
+# A7: pr.closes "none" — the PR closes nothing (wiki-studio: an origin issue
+#     that must stay open). No closing keyword in the title or the body, the
+#     plan's origin issue is not used, and the check after opening expects an
+#     empty closingIssuesReferences.
+P=$(setup_project)
+cfg_set "$P" '.profile="pr" | .phases.milestone_every=0 | .pr={closes:"none",title:"demo-feat"}'
+printf -- '---\nspec_mode: lightweight\nfeature_id: demo-feat\nstatus: approved\ndate: 2026-07-13\nissue: 4242\norigin:\n  type: internal\n  reason: driver test fixture\n  origin_claim: |\n    Toy feature for auto-build driver tests.\n---\n# Plan: demo\n' > "$P/specs/demo-feat/plan.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "plan names its issue"
+BARE=$(add_remote "$P")
+GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+run_driver "$P"
+assert_exit "pr.closes \"none\": a PR that closes nothing completes" 0 "$RC"
+assert_eq "...the body has no close keyword" "0" "$(grep -ciE '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]' "$GH_PR_STATE.body" | tr -d ' ')"
+assert_eq "...the title has no close marker" "0" "$(grep '^pr create' "$GH_LOG" | grep -c 'Closes' | tr -d ' ')"
+assert_contains "...the title is the configured one" "$(grep '^pr create' "$GH_LOG")" "--title demo-feat --body-file"
+assert_contains "...the empty link set is read and verified" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "closes no issue"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# ...and a PR GitHub links to an issue anyway parks, naming it.
+P=$(setup_project)
+cfg_set "$P" '.profile="pr" | .phases.milestone_every=0 | .pr={closes:"none",title:"demo-feat"}'
+BARE=$(add_remote "$P")
+GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+GH_CLOSING_REFS='[4242]' CCT_PR_CLOSES_RETRY_SEC=0 run_driver "$P"
+assert_exit "pr.closes \"none\": a PR that links an issue anyway parks" 4 "$RC"
+assert_contains "...naming the linked issue and the empty target" \
+    "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "links closing issue(s) [4242] but its close targets are [none]"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
 # B: resume detects the existing PR and edits — no duplicate create
 P=$(setup_project)
 cfg_set "$P" '.profile="pr" | .phases.milestone_every=0 | .pr={closes:[99],title:""}'

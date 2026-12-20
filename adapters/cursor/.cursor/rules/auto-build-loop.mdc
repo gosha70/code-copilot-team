@@ -87,7 +87,9 @@ auto-merge at finalize (the driver never merges locally):
   a merged one parks `pr_error`. A closed PR on the branch is never
   adopted. The driver never merges.
 - **Close target**: config `pr.closes` (a list), else the spec's `origin:`
-  issue number; missing → parks `pr_config`. The PR body carries one
+  issue number; missing → parks `pr_config`. `pr.closes: "none"` opens a PR
+  that closes no issue: no closing keyword in its title or body, and
+  `closingIssuesReferences` must come back empty. The PR body carries one
   `Closes #N` line per target, since GitHub links closing keywords only from
   the body and commit messages; the title gets a `(Closes #N)` marker for the
   first. After `gh pr create` or `gh pr edit` the driver reads
