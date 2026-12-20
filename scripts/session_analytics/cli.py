@@ -318,20 +318,42 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     p_exp = sub.add_parser(
-        "export", help="Export the relational store to CSV/Parquet (E7)."
+        "export", help="Export the relational store to CSV/Parquet (E7), or one Studio view to an HTML file (#571)."
     )
     p_exp.add_argument("--db", "--dsn", dest="dsn", default=None, help="Database: sqlite:////abs/path.db or postgresql://… (else .env CCT_SA_DB).")
     p_exp.add_argument(
         "--format",
         choices=C.EXPORT_FORMATS,
         default=C.EXPORT_FORMAT_CSV,
-        help="Output format (default: csv). Parquet needs 'pyarrow' (pip install pyarrow).",
+        help=(
+            "Output format (default: csv). Parquet needs 'pyarrow' (pip install pyarrow). "
+            "html writes one self-contained page and needs --view."
+        ),
     )
     p_exp.add_argument(
         "--table",
         choices=C.EXPORT_TABLES,
-        default=C.EXPORT_TABLE_SESSIONS,
+        default=None,
         help="Table to export, or 'all' for one file per table (default: sessions).",
+    )
+    p_exp.add_argument(
+        "--view", choices=C.SNAPSHOT_VIEWS, default=None,
+        help="With --format html: the Studio view to write. Totals leave out projects opted out since ingest.",
+    )
+    p_exp.add_argument(
+        "--id", default=None,
+        help="With --format html: one session, run or evidence set, by the id its page shows.",
+    )
+    p_exp.add_argument(
+        "--limit", type=_positive_int, default=None,
+        help=f"With --view sessions: how many sessions to list, newest first (default: {C.SEARCH_DEFAULT_LIMIT}).",
+    )
+    p_exp.add_argument(
+        "--with-text", action="store_true",
+        help=(
+            "With --view sessions --id: add each turn's stored preview, under its project's current "
+            "redaction mode. Without it the file has no session text."
+        ),
     )
     p_exp.add_argument(
         "--out",
@@ -716,9 +738,94 @@ def _cmd_graph(args: argparse.Namespace) -> int:
     return C.EXIT_OK
 
 
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _snapshot_usage(args: argparse.Namespace) -> Optional[str]:
+    """Why these options cannot go together, or None (#571 FR-003)."""
+    if args.format != C.EXPORT_FORMAT_HTML:
+        given = [flag for flag, on in (("--view", args.view), ("--id", args.id), ("--limit", args.limit),
+                                       ("--with-text", args.with_text)) if on]
+        return f"{given[0]} needs --format html" if given else None
+    if args.view is None:
+        return f"--format html needs --view ({', '.join(C.SNAPSHOT_VIEWS)})"
+    if args.table is not None or args.raw:
+        return f"--format html writes a view, and takes no {'--raw' if args.raw else '--table'}"
+    if args.id is not None and args.view == C.SNAPSHOT_BENCHMARK:
+        return "--view benchmark takes no --id"
+    if args.limit is not None and (args.view != C.SNAPSHOT_SESSIONS or args.id is not None):
+        return "--limit is for the list of --view sessions"
+    if args.with_text and (args.view != C.SNAPSHOT_SESSIONS or args.id is None):
+        return "--with-text needs --view sessions and --id: only one session's page can hold text"
+    if args.out is not None and args.out.is_dir():
+        return f"--out must be a file path for --format html, got a directory: {args.out}"
+    return None
+
+
+def _write_private(dest: Path, text: str) -> None:
+    """Whole or not at all, readable by its owner only (#571 FR-017)."""
+    import os
+    import tempfile
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=dest.parent, prefix=f".{dest.name}.")  # mode 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            fp.write(text)
+        os.replace(tmp, dest)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _cmd_snapshot(args: argparse.Namespace) -> int:
+    from . import snapshot
+    from .relational.db import Database, apply_ddl
+
+    cfg = load_config(dsn=args.dsn)
+    if not cfg.dsn:
+        print("error: no database configured (see --db or run setup).", file=sys.stderr)
+        return C.EXIT_USAGE
+    opts = snapshot.Options(id=args.id, limit=args.limit or C.SEARCH_DEFAULT_LIMIT, with_text=args.with_text)
+    try:
+        db = Database.connect(cfg.dsn)
+        try:
+            apply_ddl(db)
+            made = snapshot.build(db, cfg, args.view, opts)
+        finally:
+            db.close()
+        if args.out is None:
+            sys.stdout.write(made.html)
+        else:
+            _write_private(args.out, made.html)
+    except (SchemaMismatch, StoreUnavailable):
+        raise  # the store predates the schema; main() prints the remedy
+    except snapshot.SnapshotError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return C.EXIT_RUNTIME
+    except Exception as exc:  # noqa: BLE001
+        _log.exception("snapshot failed")
+        print(f"error: export failed: {exc}", file=sys.stderr)
+        return C.EXIT_RUNTIME
+    print(made.summary, file=sys.stderr)
+    return C.EXIT_OK
+
+
 def _cmd_export(args: argparse.Namespace) -> int:
     from . import export as exp
     from .relational.db import Database, apply_ddl
+
+    refusal = _snapshot_usage(args)
+    if refusal:
+        print(f"error: {refusal}.", file=sys.stderr)
+        return C.EXIT_USAGE
+    if args.format == C.EXPORT_FORMAT_HTML:
+        return _cmd_snapshot(args)
+    args.table = args.table or C.EXPORT_TABLE_SESSIONS
 
     # ── validate the output semantics BEFORE touching the DB (FR-1, FR-5) ──
     if args.format == C.EXPORT_FORMAT_PARQUET and args.out is None:

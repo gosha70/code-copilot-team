@@ -1,0 +1,342 @@
+"""#571: one Studio view as one HTML file. What may be in it, what the page
+is made of, that its figures are the API's, and how the command fails."""
+
+from __future__ import annotations
+
+import io
+import json
+import stat
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from pathlib import Path
+from unittest import mock
+
+from session_analytics import constants as C
+from session_analytics import routing_calibration, routing_evidence, snapshot
+from session_analytics.api import auto_build, dashboard
+from session_analytics.cli import main
+from session_analytics.config import NoiseConfig, load_config
+from session_analytics.ingest.redaction import OutboundPolicy
+from session_analytics.mcp import tools
+from session_analytics.relational.db import Database, apply_ddl
+from session_analytics.snapshot import Options, SnapshotError, page, views
+from session_analytics.tests import canary as K
+from session_analytics.tests import test_auto_build_runs as R
+from session_analytics.tests import test_routing_evidence as E
+from session_analytics.tests.support import RegistryResetTestCase, packaged_config
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+NO_NOISE = NoiseConfig(min_turns=0, min_duration_seconds=0, path_patterns=())
+HOSTILE = "</pre></script><script>alert(1)</script><img src=x onerror=alert(1)>&quot;"
+
+
+class _Page(HTMLParser):
+    """The elements of a page, and the text of its JSON block."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__(convert_charrefs=True)
+        self.tags: list[tuple[str, dict]] = []
+        self._in_data = False
+        self._data = ""
+        self.feed(text)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, dict(attrs)))
+        self._in_data = self._in_data or dict(attrs).get("id") == page.DATA_ID
+
+    def handle_endtag(self, tag):
+        if tag == "pre":
+            self._in_data = False
+
+    def handle_data(self, data):
+        if self._in_data:
+            self._data += data
+
+    @property
+    def document(self) -> dict:
+        return json.loads(self._data)
+
+
+def assert_inert(test: unittest.TestCase, text: str) -> _Page:
+    """SC-005: no script, nothing fetched, no link but an https pull request."""
+    parsed = _Page(text)
+    names = {t for t, _ in parsed.tags}
+    test.assertEqual(names & {"script", "img", "link", "iframe", "object", "embed", "form", "base", "svg"}, set())
+    for name, attrs in parsed.tags:
+        test.assertNotIn("src", attrs)
+        test.assertFalse([a for a in attrs if a.startswith("on")], f"{name} has a handler")
+        if "href" in attrs:
+            test.assertEqual(name, "a")
+            test.assertTrue(attrs["href"].startswith("https://"), attrs["href"])
+    policies = [a["content"] for t, a in parsed.tags if t == "meta" and a.get("http-equiv") == "Content-Security-Policy"]
+    test.assertEqual(policies, [page.CSP])
+    test.assertNotIn("url(", text)
+    test.assertNotIn("@import", text)
+    return parsed
+
+
+class ThePick(unittest.TestCase):
+    def test_a_field_that_is_not_listed_is_left_out(self) -> None:
+        self.assertEqual(views.pick({"a": 1, "new": "secret"}, {"a": views.LEAF}), {"a": 1})
+
+    def test_a_listed_field_that_is_missing_or_nested_is_an_error(self) -> None:
+        for value in ({}, {"a": {"b": 1}}, {"a": [{"b": 1}]}):
+            with self.subTest(value=value), self.assertRaises(SnapshotError):
+                views.pick(value, {"a": views.LEAF})
+        self.assertEqual(views.pick({}, {"a": views.Opt(views.LEAF)}), {})
+
+
+class _Built(RegistryResetTestCase):
+    def build(self, db, cfg, view, **opts):
+        made = snapshot.build(db, cfg, view, Options(**opts), now=NOW)
+        return made, assert_inert(self, made.html)
+
+
+class Sessions(_Built):
+    def corpus(self, body, **config):
+        dsn = self.sqlite_dsn()
+        with K.corpus() as (source, project), K.user_config(
+            # Globally too: a planted project path no longer names the project.
+            K.config_for(project, project_mode=C.REDACT_NONE, global_mode=C.REDACT_NONE)
+        ):
+            sid = K.ingest_corpus(dsn, source)
+            db = Database.connect(dsn)
+            try:
+                # The corpus lives in a temp dir, which the noise rule leaves out.
+                cfg = replace(load_config(dsn=dsn), noise=NO_NOISE)
+                return body(db, cfg, sid)
+            finally:
+                db.close()
+
+    def test_the_figures_are_the_apis_and_the_bytes_are_stable(self) -> None:
+        def body(db, cfg, sid):
+            made, parsed = self.build(db, cfg, C.SNAPSHOT_SESSIONS)
+            listed = parsed.document["data"]["sessions"]
+            api = tools.search_sessions(db, limit=50, noise=cfg.noise, idle_cutoff_seconds=cfg.idle_cutoff_seconds)
+            self.assertEqual([s["id"] for s in listed], [sid])
+            for name in set(listed[0]) - {"project_path"}:
+                self.assertEqual(listed[0][name], json.loads(json.dumps(api[0][name] if name != "cost_coverage" else {
+                    k: api[0][name][k] for k in listed[0][name]})), name)
+            self.assertEqual(made.html, self.build(db, cfg, C.SNAPSHOT_SESSIONS)[0].html)
+            _, one = self.build(db, cfg, C.SNAPSHOT_SESSIONS, id=str(sid))
+            detail = tools.get_session_details(db, sid, idle_cutoff_seconds=cfg.idle_cutoff_seconds)
+            turns = one.document["data"]["session"]["turns"]
+            self.assertEqual([t["latency_seconds"] for t in turns], [t["latency_seconds"] for t in detail["turns"]])
+            self.assertNotIn("content_preview", turns[0])
+
+        self.corpus(body)
+
+    def test_planted_values_do_not_reach_the_file(self) -> None:
+        secret = "ghp_" + "A1b2C3d4E5" * 4
+        root = "/srv/planted-evidence-root/sets"
+
+        def body(db, cfg, sid):
+            planted = f"{Path.home()}/code {secret} {cfg.dsn} {root}/a {HOSTILE}"
+            for table, columns in {
+                "copilot_session": ("project_path", "model", "phase", "developer_id", "cli_version", "cct_version"),
+                "copilot_turn": ("content_preview", "role", "slash_command"),
+                "copilot_tool_call": ("tool_name", "tool_name_raw", "input_preview"),
+                "copilot_error": ("error_type", "error_message", "tool_name"),
+            }.items():
+                for column in columns:
+                    db.execute(f"UPDATE {table} SET {column} = ?", (f"{column}-mark {planted}",))
+            db.commit()
+            cfg = replace(cfg, routing_evidence_roots=(root,))
+            for opts in ({}, {"id": str(sid)}, {"id": str(sid), "with_text": True}):
+                with self.subTest(opts=opts):
+                    made, _ = self.build(db, cfg, C.SNAPSHOT_SESSIONS, **opts)
+                    for value in (str(Path.home()), secret, cfg.dsn, cfg.dsn.split(":", 1)[1].lstrip("/"), root):
+                        self.assertNotIn(value, made.html)
+                    for never in ("developer_id", "input_preview", "error_message", "error_type", "slash_command", "tool_name_raw"):
+                        self.assertNotIn(f"{never}-mark", made.html)
+                    self.assertEqual("content_preview-mark" in made.html, bool(opts.get("with_text")))
+                    self.assertIn("project_path-mark", made.html)  # the plant was there to be seen
+
+        self.corpus(body)
+
+    def test_the_limit_is_applied_after_the_opted_out_sessions_are_left_out(self) -> None:
+        def body(db, cfg, sid):
+            for i in range(4):
+                db.execute(
+                    "INSERT INTO copilot_session (copilot, session_id, project_path, started_at) VALUES (?, ?, ?, ?)",
+                    (C.COPILOT_CLAUDE_CODE, f"extra-{i}", f"/work/p{i}", f"2030-01-0{i + 1}T00:00:00Z"),
+                )
+            db.commit()
+            newest = int(db.query_one("SELECT MAX(id) FROM copilot_session")[0])
+            policy = OutboundPolicy(skip_ids=frozenset({newest}))
+            view = views.sessions(db, cfg, policy, Options(limit=2), NOW)
+            self.assertEqual([s["id"] for s in view.data["sessions"]], [newest - 1, newest - 2])
+            self.assertEqual((view.data["shown"], view.data["total"], view.left_out), (2, 4, 1))
+            self.assertIn("Showing 2 of 4", page.sessions(view.data))
+            with self.assertRaisesRegex(SnapshotError, "opted out"):
+                views.sessions(db, cfg, policy, Options(id=str(newest)), NOW)
+
+        self.corpus(body)
+
+
+class Runs(R._Ledgers, _Built):
+    def setUp(self) -> None:
+        super().setUp()
+        with packaged_config():
+            self.full = replace(load_config(dsn=self.dsn), auto_build=self.cfg)
+
+    def test_the_figures_are_the_apis_without_the_error_text(self) -> None:
+        made, parsed = self.build(self.db, self.full, C.SNAPSHOT_RUNS)
+        data, api = parsed.document["data"], auto_build.list_runs(self.db, self.cfg, now=NOW)
+        self.assertEqual([r["key"] for r in data["runs"]], [r["key"] for r in api["runs"]])
+        self.assertEqual([r["cost"] for r in data["runs"]], [r["cost"] for r in api["runs"]])
+        self.assertEqual(data["summary"]["by_outcome"], api["summary"]["by_outcome"])
+        self.assertIn("provider_unavailable", made.html)
+        one, _ = self.build(self.db, self.full, C.SNAPSHOT_RUNS, id=R.TERMINATED_KEY)
+        self.assertIn("artifact_skipped", one.html)
+        for text in ("failed (exit 1)", "termination commit failed", "Triage report", str(self.root)):
+            self.assertNotIn(text, made.html + one.html)
+
+    def test_a_field_studio_gains_stays_out(self) -> None:
+        real = auto_build.list_runs
+
+        def grown(*args, **kwargs):
+            payload = real(*args, **kwargs)
+            for run in payload["runs"]:
+                run["new_field"] = "published-by-default"
+                run["phases"]["items"] = [{**p, "log": "published-by-default"} for p in run["phases"]["items"]]
+            return payload
+
+        with mock.patch.object(auto_build, "list_runs", grown):
+            self.assertNotIn("published-by-default", self.build(self.db, self.full, C.SNAPSHOT_RUNS)[0].html)
+
+    def test_only_an_https_pull_request_is_a_link(self) -> None:
+        state = self.root / C.AUTO_BUILD_LIVE_DIR / "team-developer-aliases" / C.LEDGER_STATE_FILE
+        for url, linked in (("https://github.com/o/r/pull/331", 1), ("javascript:alert(1)", 0)):
+            state.write_text(json.dumps(R._state(R.LANDED_KEY, pr={"number": 331, "url": url})), encoding="utf-8")
+            made, parsed = self.build(self.db, self.full, C.SNAPSHOT_RUNS)
+            self.assertEqual(sum(t == "a" for t, _ in parsed.tags), linked)
+            self.assertIn("#331", made.html)
+
+    def test_it_refuses_when_the_ledgers_project_is_opted_out(self) -> None:
+        with K.user_config(K.config_for(self.root, ingest_off=True)):
+            cfg = replace(load_config(dsn=self.dsn), auto_build=self.cfg)
+        with self.assertRaisesRegex(SnapshotError, "opted out"):
+            snapshot.build(self.db, cfg, C.SNAPSHOT_RUNS, Options(), now=NOW)
+
+
+class Benchmark(_Built):
+    def test_the_figures_are_the_apis_and_leave_opted_out_sessions_out(self) -> None:
+        db = Database.connect(self.sqlite_dsn())
+        self.addCleanup(db.close)
+        apply_ddl(db)
+        for i, cost in ((1, 1.25), (2, 100.0625)):
+            db.execute(
+                "INSERT INTO copilot_session (id, copilot, session_id, project_path, duration_seconds, benchmark_run_dir) "
+                "VALUES (?, ?, ?, ?, ?, ?)", (i, C.COPILOT_CLAUDE_CODE, f"s{i}", f"/work/p{i}", 60 * i, f"/runs/r{i}"))
+            db.execute("INSERT INTO copilot_turn (session_id, sequence_num, role, cost_usd) VALUES (?, 1, 'assistant', ?)", (i, cost))
+            db.execute(
+                f"INSERT INTO {C.TBL_BENCHMARK_RESULT} (run_dir, benchmark_id, task_id, backend_id, run_id, attempt, "
+                "result, session_ref, ingested_at) VALUES (?, 'b', 't', 'k', 'r', ?, 'pass', ?, '2026-12-20')", (f"/runs/r{i}", i, i))
+        db.commit()
+        with packaged_config():
+            cfg = load_config()
+        cfg = replace(cfg, noise=NO_NOISE)
+        open_to_all = views.benchmark(db, cfg, OutboundPolicy(), Options(), NOW).data
+        self.assertEqual(open_to_all, {**dashboard.benchmark_correlation(db, noise=cfg.noise), **dashboard.benchmark_outcomes(db)})
+        self.assertEqual(open_to_all["by_result"][0]["total_cost_usd"], 101.3125)
+        view = views.benchmark(db, cfg, OutboundPolicy(skip_ids=frozenset({2})), Options(), NOW)
+        row = view.data["by_result"][0]
+        self.assertEqual((view.data["sessions_total"], row["linked_sessions"], row["total_cost_usd"], row["avg_duration_seconds"]),
+                         (1, 1, 1.25, 60.0))
+        self.assertEqual((row["attempts"], view.left_out), (2, 1))
+
+
+class Routing(_Built):
+    def test_the_list_and_one_set_carry_the_served_figures(self) -> None:
+        base = Path(tempfile.mkdtemp(prefix="cct-snapshot-evidence-"))
+        E.TestEvidenceLoading._publish_fixture(self, base)
+        db = Database.connect(self.sqlite_dsn())
+        self.addCleanup(db.close)
+        apply_ddl(db)
+        with packaged_config():
+            cfg = replace(load_config(), routing_evidence_roots=(str(base / "out"),))
+        entries = routing_evidence.load_evidence_sets(cfg.routing_evidence_roots)
+        made, parsed = self.build(db, cfg, C.SNAPSHOT_ROUTING)
+        data = parsed.document["data"]
+        self.assertEqual(data["sets"], [dict(s) for s in routing_evidence.evidence_index(entries)["sets"]])
+        served = routing_calibration.calibration_payload(entries, cfg)
+        self.assertEqual([(g["id"], g["measured"], g["threshold"]) for g in data["calibration"]["report"]["gates"]],
+                         [(g["id"], g["measured"], g["threshold"]) for g in served["report"]["gates"]])
+        set_id = data["sets"][0]["set_id"]
+        one, parsed = self.build(db, cfg, C.SNAPSHOT_ROUTING, id=set_id)
+        report = parsed.document["data"]["report"]
+        loaded = routing_evidence.find_evidence_set(entries, set_id)
+        for arm, served_arm in loaded.report["arms"].items():
+            self.assertEqual(report["arms"][arm]["quality"], served_arm["quality"])
+            self.assertEqual(report["arms"][arm]["tasks"], served_arm["tasks"])
+        self.assertTrue(parsed.document["data"]["recommendations"])
+        self.assertNotIn("endpoint", one.html)
+        self.assertNotIn(str(base), made.html + one.html)
+        with self.assertRaisesRegex(SnapshotError, "no routing evidence set"):
+            self.build(db, cfg, C.SNAPSHOT_ROUTING, id="nope")
+
+
+class TheCommand(RegistryResetTestCase):
+    def run_cli(self, *args: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with packaged_config(), redirect_stdout(out), redirect_stderr(err):
+            code = main(["export", "--db", self.dsn, *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.dsn = self.sqlite_dsn()
+        self.out = Path(tempfile.mkdtemp(prefix="cct-snapshot-")) / "deep" / "report.html"
+
+    def test_options_that_do_not_go_together_are_refused(self) -> None:
+        html = ("--format", "html")
+        for args in (
+            html, ("--view", "sessions"), ("--id", "1"), ("--limit", "5"), ("--with-text",),
+            (*html, "--view", "sessions", "--table", "turns"), (*html, "--view", "sessions", "--raw"),
+            (*html, "--view", "benchmark", "--id", "1"), (*html, "--view", "runs", "--limit", "5"),
+            (*html, "--view", "sessions", "--with-text"), (*html, "--view", "runs", "--id", "x", "--with-text"),
+        ):
+            with self.subTest(args=args):
+                code, out, err = self.run_cli(*args, "--out", str(self.out))
+                self.assertEqual((code, out), (C.EXIT_USAGE, ""))
+                self.assertTrue(err.startswith("error: "), err)
+                self.assertFalse(self.out.exists())
+
+    def test_it_writes_one_private_file_and_says_what_was_left_out(self) -> None:
+        code, out, err = self.run_cli("--format", "html", "--view", "benchmark", "--out", str(self.out))
+        self.assertEqual((code, out), (C.EXIT_OK, ""), err)
+        self.assertEqual(err, "export: benchmark snapshot: 0 sessions left out (project opted out); session text left out\n")
+        self.assertEqual(stat.S_IMODE(self.out.stat().st_mode), 0o600)
+        self.assertEqual([p.name for p in self.out.parent.iterdir()], ["report.html"])
+        assert_inert(self, self.out.read_text(encoding="utf-8"))
+        code, out, _ = self.run_cli("--format", "html", "--view", "benchmark")
+        self.assertEqual((code, out[:15]), (C.EXIT_OK, "<!DOCTYPE html>"))
+
+    def test_every_view_of_an_empty_store_is_a_page(self) -> None:
+        empty = tempfile.mkdtemp(prefix="cct-no-ledgers-")
+        for view in C.SNAPSHOT_VIEWS:
+            with self.subTest(view=view), mock.patch.object(auto_build, "resolve_root", lambda cfg: Path(empty) / "none"):
+                code, out, err = self.run_cli("--format", "html", "--view", view)
+                self.assertEqual(code, C.EXIT_OK, err)
+                assert_inert(self, out)
+
+    def test_a_failure_leaves_the_file_that_was_there(self) -> None:
+        self.out.parent.mkdir()
+        self.out.write_text("before", encoding="utf-8")
+        args = ("--format", "html", "--view", "sessions", "--out", str(self.out))
+        self.assertEqual(self.run_cli(*args, "--id", "999")[0], C.EXIT_RUNTIME)
+        self.assertEqual(self.run_cli(*args, "--id", "abc")[0], C.EXIT_RUNTIME)
+        with mock.patch("os.replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.run_cli(*args)[0], C.EXIT_RUNTIME)
+        self.assertEqual(self.out.read_text(encoding="utf-8"), "before")
+        self.assertEqual([p.name for p in self.out.parent.iterdir()], ["report.html"])
+
+
+if __name__ == "__main__":
+    unittest.main()

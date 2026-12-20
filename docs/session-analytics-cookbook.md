@@ -737,12 +737,33 @@ runs); the default is this repository's own `.cct`.
 ./scripts/session-analytics export --table sessions --format csv --out sessions.csv   # applies each project's current settings
 ./scripts/session-analytics export --table all --format parquet --out ./export/
 ./scripts/session-analytics export --table all --raw --out ./export-raw/             # the store as it is
+./scripts/session-analytics export --format html --view runs --out runs.html          # one page to share (below)
 ./scripts/session-analytics correlate --runs-root runs             # same as Analysis pipeline → Link benchmark runs
 ./scripts/session-analytics runs                                   # auto-build runs and their verdicts (§8.6)
 ./scripts/session-analytics gaps                                   # inter-turn gaps and active hours by cutoff (§5.4)
 ./scripts/session-analytics mcp                                    # MCP server over the store
 ./scripts/session-analytics list                                   # adapters + judges registered
 ```
+
+**Share a page without sharing the store.** `export --format html` writes one
+Studio view as a single file that opens in any browser with no network:
+
+```bash
+./scripts/session-analytics export --format html --view sessions --limit 100 --out sessions.html
+./scripts/session-analytics export --format html --view sessions --id 42 --out session.html
+./scripts/session-analytics export --format html --view runs --id 47908-474720888 --out run.html
+./scripts/session-analytics export --format html --view routing --out routing.html
+./scripts/session-analytics export --format html --view benchmark --out benchmark.html
+```
+
+It is a snapshot: a banner says when it was taken, and it does not refresh.
+Only a fixed list of fields can be in it. Session text is left out unless you
+add `--with-text` to one session's page, which adds the stored previews under
+each project's current redaction mode. Error messages, tool inputs and
+outputs, archived text, feedback and developer ids are never in it. Projects
+you opted out are left out of the totals too, so those can differ from
+Studio's; the banner says how many sessions that is. Project paths are in it,
+with your home directory written as `~`: read the file before you send it.
 
 PostgreSQL instead of SQLite:
 
