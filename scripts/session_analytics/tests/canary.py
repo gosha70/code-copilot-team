@@ -23,6 +23,7 @@ import asyncio
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -429,6 +430,10 @@ def capture_snapshot(dsn: str, session_id: int) -> dict[str, str]:
 
     one = ["--view", C.SNAPSHOT_SESSIONS, "--id", str(session_id)]
     captured = {}
+    # The default noise rule drops the corpus (it lives under /tmp, and is
+    # short): kept here, so the list and benchmark pages carry the session.
+    keep = {cfgmod.ENV_NOISE_MIN_TURNS: "0", cfgmod.ENV_NOISE_MIN_DURATION: "0",
+            cfgmod.ENV_NOISE_PATH_PATTERNS: "/no-path-is-noise-here/"}
     for label, args in {
         "snapshot sessions": ["--view", C.SNAPSHOT_SESSIONS],
         "snapshot session": one,
@@ -437,7 +442,7 @@ def capture_snapshot(dsn: str, session_id: int) -> dict[str, str]:
         "snapshot routing": ["--view", C.SNAPSHOT_ROUTING],
     }.items():
         out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
+        with redirect_stdout(out), redirect_stderr(err), mock.patch.dict(os.environ, keep):
             main(["export", "--db", dsn, "--format", C.EXPORT_FORMAT_HTML, *args])
         captured[label] = out.getvalue() + err.getvalue()
     return captured

@@ -22,7 +22,7 @@ _PREVIEW_TEXT = {"user_prose", "user_fence", "assistant_fence", "assistant_prose
 
 
 def _unscrubbed(dsn: str, session_id: int) -> dict[str, str]:
-    with mock.patch("session_analytics.snapshot.scrub", lambda value, **_: value):
+    with mock.patch("session_analytics.snapshot._clean", lambda value, _secrets: value):
         return K.capture_snapshot(dsn, session_id)
 
 
@@ -34,6 +34,11 @@ class SnapshotCanaries(K.FamilyCases, RegistryResetTestCase):
         for mode in (C.REDACT_NONE, C.REDACT_CODE, C.REDACT_METADATA_ONLY):
             captured = self.run_family(mode)
             self.assertEqual(len(captured), 5)
+            # The pages hold the session, so a leak could show (the noise rule
+            # would otherwise drop the corpus, which lives under /tmp).
+            self.assertIn("Showing 1 of 1", captured["snapshot sessions"])
+            self.assertIn("canaryproj", captured["snapshot sessions"])
+            self.assertIn("<dt>Sessions</dt><dd>1</dd>", captured["snapshot benchmark"])
             for path, text in captured.items():
                 with self.subTest(mode=mode, path=path):
                     self.assertIn("Snapshot, does not refresh", text)

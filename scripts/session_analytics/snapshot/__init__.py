@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,10 @@ from . import page
 from .views import VIEWS, Options, SnapshotError
 
 __all__ = ["Options", "Snapshot", "SnapshotError", "build"]
+
+# Any home folder, not only the exporter's: a shared store holds other
+# people's project paths, and the name in one says who they are.
+_ANY_HOME = re.compile(r"(?<![\w./\\-])(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\s\"'<>]+(?![^\\/\s\"'<>])")
 
 
 @dataclass(frozen=True)
@@ -60,6 +65,18 @@ def _locations(cfg: Any) -> list[str]:
     return sorted(out - {""})
 
 
+def _clean(value: Any, secrets: list[str]) -> Any:
+    """``scrub`` over every string, dict keys included (a view can key by
+    data), then any home folder written as ``~``."""
+    if isinstance(value, dict):
+        return {_clean(k, secrets): _clean(v, secrets) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v, secrets) for v in value]
+    if isinstance(value, str):
+        return _ANY_HOME.sub("~", scrub(value, secret_values=secrets))
+    return value
+
+
 def build(db: Database, cfg: Any, view: str, opts: Options, *, now: Optional[datetime] = None) -> Snapshot:
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     policy = OutboundPolicy.load(db, cfg)
@@ -74,7 +91,7 @@ def build(db: Database, cfg: Any, view: str, opts: Options, *, now: Optional[dat
         "sessions_left_out": made.left_out,
     }
     secrets = _locations(cfg)
-    html = page.render(scrub(meta, secret_values=secrets), scrub(made.data, secret_values=secrets))
+    html = page.render(_clean(meta, secrets), _clean(made.data, secrets))
     summary = (
         f"export: {view} snapshot: {made.left_out} session{'' if made.left_out == 1 else 's'} left out "
         f"(project opted out); session text {'included' if opts.with_text else 'left out'}"

@@ -763,7 +763,8 @@ each project's current redaction mode. Error messages, tool inputs and
 outputs, archived text, feedback and developer ids are never in it. Projects
 you opted out are left out of the totals too, so those can differ from
 Studio's; the banner says how many sessions that is. Project paths are in it,
-with your home directory written as `~`: read the file before you send it.
+with every home folder written as `~`, yours and anyone else's on a shared
+store: read the file before you send it.
 
 PostgreSQL instead of SQLite:
 

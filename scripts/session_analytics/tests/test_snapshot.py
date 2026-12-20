@@ -136,7 +136,8 @@ class Sessions(_Built):
         root = "/srv/planted-evidence-root/sets"
 
         def body(db, cfg, sid):
-            planted = f"{Path.home()}/code {secret} {cfg.dsn} {root}/a {HOSTILE}"
+            planted = (f"{Path.home()}/code {secret} {cfg.dsn} {root}/a {HOSTILE} "
+                       f"/Users/alice/proj /home/bob/x C:\\Users\\carol\\y")
             for table, columns in {
                 "copilot_session": ("project_path", "model", "phase", "developer_id", "cli_version", "cct_version"),
                 "copilot_turn": ("content_preview", "role", "slash_command"),
@@ -150,14 +151,23 @@ class Sessions(_Built):
             for opts in ({}, {"id": str(sid)}, {"id": str(sid), "with_text": True}):
                 with self.subTest(opts=opts):
                     made, _ = self.build(db, cfg, C.SNAPSHOT_SESSIONS, **opts)
-                    for value in (str(Path.home()), secret, cfg.dsn, cfg.dsn.split(":", 1)[1].lstrip("/"), root):
+                    for value in (str(Path.home()), secret, cfg.dsn, cfg.dsn.split(":", 1)[1].lstrip("/"), root,
+                                  "alice", "bob", "carol"):
                         self.assertNotIn(value, made.html)
                     for never in ("developer_id", "input_preview", "error_message", "error_type", "slash_command", "tool_name_raw"):
                         self.assertNotIn(f"{never}-mark", made.html)
                     self.assertEqual("content_preview-mark" in made.html, bool(opts.get("with_text")))
                     self.assertIn("project_path-mark", made.html)  # the plant was there to be seen
+                    self.assertIn("~/proj ~/x ~\\y", made.html.replace("\\\\", "\\"))
 
         self.corpus(body)
+
+    def test_keys_are_cleaned_too_and_other_text_is_kept(self) -> None:
+        from session_analytics import snapshot
+        self.assertEqual(
+            snapshot._clean({"/Users/alice/a": ["/home/bob", "https://x.example/home/page", "~/mine"]}, []),
+            {"~/a": ["~", "https://x.example/home/page", "~/mine"]},
+        )
 
     def test_the_limit_is_applied_after_the_opted_out_sessions_are_left_out(self) -> None:
         def body(db, cfg, sid):
