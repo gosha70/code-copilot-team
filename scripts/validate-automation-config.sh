@@ -466,7 +466,9 @@ fi
 
 # pr.closes: a list of issue numbers, or "none" for a PR that closes no
 # issue. Absent or [] falls back to the plan's origin issue.
-if [[ "$(q '.pr | type')" == "object" && "$(q '.pr | has("closes")')" == "true" ]]; then
+if [[ "$(q 'has("pr")')" == "true" && "$(q '.pr | type')" != "object" ]]; then
+    violation "pr must be an object (got $(q '.pr | type'))"
+elif [[ "$(q '.pr | type')" == "object" && "$(q '.pr | has("closes")')" == "true" ]]; then
     if is_type '.pr.closes' string; then
         [[ "$(q '.pr.closes')" == "none" ]] \
             || violation "pr.closes must be a list of issue numbers or \"none\" (got \"$(q '.pr.closes')\")"

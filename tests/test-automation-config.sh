@@ -129,6 +129,8 @@ w pc4.json '{"schema_version":2,"profile":"pr","pr":{"closes":[0,"#5"]}}'
 assert_rejects "pr.closes with a non-issue entry is a violation" "$TMP/pc4.json" 'pr.closes must be a list of issue numbers or "none"'
 w pc5.json '{"schema_version":2,"profile":"pr","pr":{"closes":12}}'
 assert_rejects "pr.closes as a bare number is a violation" "$TMP/pc5.json" 'pr.closes must be a list of issue numbers or "none"'
+w pc6.json '{"schema_version":2,"profile":"pr","pr":"none"}'
+assert_rejects "a pr block that is not an object is a violation" "$TMP/pc6.json" "pr must be an object"
 assert "schema: pr.closes is \"none\" or a list" \
     jq -e '.properties.pr.properties.closes.oneOf | (.[0].const == "none") and (.[1].type == "array")' "$REPO_DIR/shared/schemas/automation.schema.json"
 
