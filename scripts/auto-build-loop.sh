@@ -4688,6 +4688,9 @@ record_session_commits() {  # <HEAD before the session>: the commits a session m
     local before="$1" after commits
     after=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
     [[ -n "$before" && -n "$after" && "$before" != "$after" && -f "${STATE:-}" ]] || return 0
+    if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$before" "$after" 2>/dev/null; then
+        journal "session_rewrote_history" "a session moved HEAD from ${before:0:12} to ${after:0:12}, which does not descend from it"
+    fi
     commits=$(git -C "$PROJECT_DIR" rev-list "$before..$after" 2>/dev/null || true)
     [[ -n "$commits" ]] || return 0
     state_set '.session_commits = ((.session_commits // []) + ($c | split("\n") | map(select(length > 0))) | unique)' \
@@ -4832,6 +4835,7 @@ phase_owner_rows() {  # <n> -> "<task><TAB><File(s) cell>": the rows as the owne
     # each owner commit since: a row it added or changed takes its new
     # cell, a row it removed goes. A session's edit to a row never counts;
     # an owner's correction of a path does, on the check and on --resume.
+    # An owner commit that deletes tasks.md leaves the rows as they were.
     local n="$1" hb c rows before after
     hb=$(phase_history_base)
     rows=$(tasks_md_at "${hb:-HEAD}" | phase_task_rows "$n")
@@ -4949,7 +4953,7 @@ phase_task_gaps() {
     hb=$(phase_history_base)
     if [[ -n "$hb" ]]; then
         while IFS=$'\t' read -r c subj; do
-            [[ "$subj" == "feat($FEATURE_ID): phase $n — "*"[auto-build]" ]] || continue
+            [[ "$subj" == "feat($FEATURE_ID): phase $n "*"[auto-build]"* ]] || continue
             changed="$changed"$'\n'"$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" "$c" 2>/dev/null || true)"
         done < <(git -C "$PROJECT_DIR" log --format='%H%x09%s' "$hb..$base" 2>/dev/null || true)
     fi
@@ -5007,6 +5011,14 @@ phase_task_check() {
     local n="$1" base="$2" pd="$LEDGER_DIR/phase-$1" note out gaps list detail
     [[ -z "$(state_get ".phases[\"$n\"].task_check // empty")" ]] || return 0
     freeze_accepted_cuts "$n"
+    # A cut line that names no task is read as no cut: say so.
+    local unparsed
+    unparsed=$(tasks_md_at HEAD | { grep -E '<!--[[:space:]]*cut:' || true; } | while IFS= read -r line; do
+        [[ -n "$(cut_tasks_in <<< "$line")" ]] || printf '%s\n' "$line"; done)
+    if [[ -n "$unparsed" ]]; then
+        echo "[auto-build] phase $n: a cut line in $SPEC_REL/tasks.md names no task and cuts nothing: $(head -1 <<< "$unparsed" | cut -c1-200)" >&2
+        journal "cut_line_unparsed" "phase $n: $(head -1 <<< "$unparsed" | cut -c1-200) (write '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->')"
+    fi
     note=$(session_incomplete_note "$pd/build-result-1.json" "$pd/build-result-2.json") || note=""
     out=$(phase_task_gaps "$n" "$base")
     gaps=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "gap" { printf "task %s: %s\n", $2, $3 }')
@@ -6563,6 +6575,8 @@ resume_parked() {
                 ip_log=$(mktemp)
                 run_tests "$ip_log" || refuse_resume "test.command failing (log: $ip_log) — fix, commit, then --resume"
                 ip_base=$(state_get ".phases[\"$phase\"].phase_base_ref // empty")
+                # The live reading of rows and cuts; freeze_accepted_cuts below
+                # records the same cut set for the reviewer and the summary.
                 ip_gaps=$(phase_task_gaps "$phase" "$ip_base" | awk -F'\t' '$1 == "gap" { printf "task %s: %s; ", $2, $3 }')
                 [[ -z "$ip_gaps" ]] \
                     || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume"

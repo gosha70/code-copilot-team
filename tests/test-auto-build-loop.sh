@@ -10202,6 +10202,7 @@ rm -rf "$P" "$BARE" "$GH_LOG"
 echo "--- #609: an owner cut line may name a range"
 P=$(setup_project); cut_fixture "$P"
 sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2-3 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+echo '<!-- cut: task two (owner) -->' >> "$P/specs/demo-feat/tasks.md"
 git -C "$P" add -A && git -C "$P" commit -q -m "owner: cut 2-3 before the run"
 BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
 MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
@@ -10210,6 +10211,8 @@ assert_contains "#609: ...the prompt lists the range's tasks" \
     "$(cat "$P/.cct/auto-build/demo-feat/phase-1/build-prompt.md")" "Owner-stated cuts in force for this phase: tasks 2, 3."
 assert_eq "#609: ...and the ledger freezes them" "[2,3]" \
     "$(jq -c '.phases["1"].accepted_cuts' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_contains "#609: ...a cut line naming no task is journaled, not read as a cut" \
+    "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "cut_line_unparsed"
 rm -rf "$P" "$BARE" "$GH_LOG"
 
 echo "--- #609: a cut line a review-fix session writes is never accepted"

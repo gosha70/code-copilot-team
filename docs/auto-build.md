@@ -427,7 +427,9 @@ backticked paths, or comma-separated items without backticks; a directory
 entry matches any file under it and an entry with `*` is a glob. A bare name
 after a full path in the same cell is that path's sibling
 (`` `src/x/config.py`, `tools.py` `` asks for `src/x/tools.py`), and a changed
-file with that name anywhere also satisfies it. The phase stops when the
+file with that name anywhere also satisfies it: a deliberate leniency (a
+planner's bare name may mean a file elsewhere), so a same-named file in
+another directory can satisfy the row. The phase stops when the
 session's result carries the marker, or when a file a task row names was not
 changed at all between the phase's start and its commit. A session that
 changed nothing and carries the marker stops the same way, not as
@@ -471,7 +473,8 @@ its own commit.
 
 The task numbers are those of the `#` column, as numbers or `N-M` ranges
 separated by commas or spaces; anything else ends the list, and a task the
-list misses stays required. The rest of the line is free text. Cut lines follow
+list misses stays required. A cut line that names no task is journaled
+(`cut_line_unparsed`) when the phase is checked. The rest of the line is free text. Cut lines follow
 the same rule as the rows: those `tasks.md` had where the branch left its
 base, then each owner commit's, oldest first (the cut lines it removes come
 off, the ones it adds go on, even a line repeating one a session wrote). A
@@ -500,8 +503,9 @@ The driver passes the section to `review-round-runner.sh` as a file named by
 `CCT_REVIEW_PHASE_CONTEXT`.
 
 **The hill chart.** A phase the check stopped (and the owner resumed) or
-flagged under `advisory` never marks its scopes `done`, and neither does any
-other phase, earlier or later, that names the same scope; they stay `downhill` until the owner
+flagged under `advisory` never marks any of its scopes `done` (one gap holds
+every scope the phase names), and neither does any other phase, earlier or
+later, that names the same scope; they stay `downhill` until the owner
 sets them with `/hill`. A scope the owner cut with `/hill <scope> cut` is
 never moved.
 
