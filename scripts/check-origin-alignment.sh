@@ -180,6 +180,7 @@ is_older() {
     git -C "$dir" merge-base --is-ancestor "$ca" "$cb" 2>/dev/null && return 0
     git -C "$dir" merge-base --is-ancestor "$cb" "$ca" 2>/dev/null && return 1
     # Neither is an ancestor of the other (merged branches): commit times.
+    # Equal times are not older, the same tie rule as mtimes below.
     [[ "$(git -C "$dir" log -1 --format=%ct "$ca" 2>/dev/null || echo 0)" \
        -lt "$(git -C "$dir" log -1 --format=%ct "$cb" 2>/dev/null || echo 0)" ]]
     return

@@ -147,6 +147,7 @@
       "properties": {
         "title": { "type": "string", "description": "The PR title (default `feat(<feature-id>): autonomous build`); the driver appends `(Closes #N)` for the first close target." },
         "closes": {
+          "type": ["string", "array"],
           "description": "The issues the PR closes: a list of issue numbers, or \"none\" for a PR that closes no issue (no closing keyword in its title or body, and GitHub must link none). Absent or [] falls back to the issue in plan.md's frontmatter.",
           "oneOf": [
             { "const": "none" },

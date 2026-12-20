@@ -2182,7 +2182,7 @@ derive_close_ids() {
     # origin issue that must stay open). It prints "none", which every
     # caller passes on as pre-pr-check's `--closes none`.
     local ids jq_rc=0
-    ids=$(jq -r '(.pr.closes // []) | if . == "none" then "none" else map(tostring) | join(",") end' "$CONFIG_SNAPSHOT" 2>/dev/null) || jq_rc=$?
+    ids=$(jq -r '(.pr.closes // []) | if type == "string" and . == "none" then "none" else map(tostring) | join(",") end' "$CONFIG_SNAPSHOT" 2>/dev/null) || jq_rc=$?
     if [[ "$jq_rc" -ne 0 ]]; then
         echo "derive_close_ids: jq could not read $CONFIG_SNAPSHOT (exit $jq_rc)" >&2
         return 2
@@ -5230,6 +5230,7 @@ run_review_loop() {
                     # Anything else is still an empty fix.
                     if _fx_why=$(fix_dispositions_without_change "$findings" "$PROJECT_DIR/.cct/review/resolution-round-$round.json"); then
                         journal "fix_no_change" "phase $n: the fix session for round $round changed nothing and disposed of every blocking finding ($_fx_why) — the next round reviews the same head with its dispositions"
+                        # No commit, so no commit_ref to inject below.
                         set_status "in-review"
                         continue
                     fi
@@ -6368,7 +6369,9 @@ verify_closing_issues() {
     default=$( ( cd "$PROJECT_DIR" && "$GH_BIN" repo view --json defaultBranchRef ) 2>/dev/null \
         | jq -r '.defaultBranchRef.name // empty' 2>/dev/null || true )
     if [[ -z "$want" && -n "$default" && "$default" != "$BRANCH_BASE" ]]; then
-        # Nothing should be linked, and off the default branch nothing is.
+        # Nothing should be linked, and off the default branch nothing is;
+        # journaled, so the unread check is on record.
+        journal "pr_closes_not_linked" "#$PR_NUMBER targets $BRANCH_BASE, not the default branch $default: GitHub links no closing issue there, as pr.closes: none asks"
         return 0
     fi
     if [[ -n "$default" && "$default" != "$BRANCH_BASE" ]]; then

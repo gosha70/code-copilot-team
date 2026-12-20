@@ -85,7 +85,7 @@ accepted.
 | `notify` | object |  |  |
 | `pr` | object |  |  |
 | `pr.title` | string |  | The PR title (default `feat(<feature-id>): autonomous build`); the driver appends `(Closes #N)` for the first close target. |
-| `pr.closes` | — |  | The issues the PR closes: a list of issue numbers, or "none" for a PR that closes no issue (no closing keyword in its title or body, and GitHub must link none). Absent or [] falls back to the issue in plan.md's frontmatter. |
+| `pr.closes` | string \| array |  | The issues the PR closes: a list of issue numbers, or "none" for a PR that closes no issue (no closing keyword in its title or body, and GitHub must link none). Absent or [] falls back to the issue in plan.md's frontmatter. |
 | `merge` | object |  |  |
 | `routing` | object |  | #248 (increment A of #109): TRUST-ASYMMETRIC by construction — a repository may only NARROW what the user-level registry (~/.cct/routing.toml) permits. There is deliberately NO field here that could define a profile, credential, endpoint, protocol, or capability; the validator additionally refuses those keys by name; `tier2` was promoted with #254 T6 and `recovery` with #257 D T3 (both restriction-only). Cross-checks against the registry (unknown ids, unknown route class) happen in the effective-policy merge. |
 | `routing.enabled` | boolean |  |  |

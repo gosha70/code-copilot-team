@@ -1504,6 +1504,17 @@ assert_exit "pr.closes \"none\": a PR that links an issue anyway parks" 4 "$RC"
 assert_contains "...naming the linked issue and the empty target" \
     "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "links closing issue(s) [4242] but its close targets are [none]"
 rm -rf "$P" "$BARE" "$GH_LOG"
+# ...into a base that is not the default branch GitHub links nothing, so
+#    the read is skipped, and the skip is journaled.
+P=$(setup_project)
+cfg_set "$P" '.profile="pr" | .phases.milestone_every=0 | .pr={closes:"none",title:"demo-feat"}'
+BARE=$(add_remote "$P")
+GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+GH_DEFAULT_BRANCH=trunk run_driver "$P"
+assert_exit "pr.closes \"none\": a PR into a non-default base completes" 0 "$RC"
+assert_eq "...without a closing-issues read" "0" "$(grep -c 'closingIssuesReferences' "$GH_LOG" | tr -d ' ')"
+assert_contains "...and the skip is journaled" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "links no closing issue there, as pr.closes: none asks"
+rm -rf "$P" "$BARE" "$GH_LOG"
 
 # B: resume detects the existing PR and edits — no duplicate create
 P=$(setup_project)
