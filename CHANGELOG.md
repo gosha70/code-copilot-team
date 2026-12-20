@@ -39,6 +39,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   usage error (exit 2) instead of a silent pass. The script still never
   fetches. The auto-build driver, which passes a bare branch name, gets the
   same fix (issue #608).
+- **A dead app no longer counts as alive until it is reaped.** The auto-build
+  driver's readiness gate checked the app's process group with `kill -0`,
+  which also succeeds for a zombie. In a container whose process 1 reaps
+  late, the gate could accept an answer from another process for a second or
+  two after the app had died. A group whose members are all zombies is now
+  gone; where `ps` cannot answer, the group still counts as alive (#605).
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or
