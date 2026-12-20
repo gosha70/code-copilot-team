@@ -583,6 +583,76 @@ assert_eq "matching: launches that named their own providers each claim the sess
     "10=1 20=2|0" \
     "$(jq -r '"\([.sessions[] | "\(.created_at[17:19])=\(.session_id[-1:])"] | sort | join(" "))|\(.unmatched_launches | length)"' <<< "$OUT")"
 
+# A launch is settled once its codex process has ended and a match finds
+# nothing new for it (#565): its session folders are not read again. The
+# codex here exits without starting a session, as a failed start does.
+ST=$(home settle "$GW_PORT"); STD="$ST/.cct/llm-sessions/codex"; mkdir -p "$ST/.codex/sessions"
+mkdir -p "$TMP/pid-bin"
+printf '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli 0.147.0"; exit 0; fi\necho "$$" > "%s/codex-pid"\n' "$TMP" > "$TMP/pid-bin/codex"
+chmod +x "$TMP/pid-bin/codex"
+run launcher "$ST" PATH="$TMP/pid-bin:$OTHER_PATH" -- --llm pm@cx --allow-unverified
+ST_FILE=$(ls "$STD"/launch-*.json | head -1); ST_STAMP=$(cat "$ST_FILE")
+st_json() { run cct "$ST" "$@" -- llm sessions --harness codex --json; }
+st_got() { jq -r '"\(.sessions | length)|\([.unmatched_launches[].ended] | join(" "))"' <<< "$OUT"; }
+st_settled() { jq -r 'if .settled_at then "settled" else "open" end' "$1"; }   # <stamp file>
+st_stamp() {  # <launch id> <jq filter>: that launch's stamp alone, under its own provider; ST_FILE
+    rm -f "$STD"/*.json; find "$ST/.codex/sessions" -name 'rollout-*.jsonl' -exec rm -f {} +
+    ST_FILE="$STD/launch-$1.json"
+    jq -c --arg l "$1" "del(.settled_at) | .launch_id = \$l | .codex_provider = \"cct-cx-\" + \$l | $2" <<< "$ST_STAMP" > "$ST_FILE"
+}
+st_session_json() {  # <session id> <launch id>: the first record of a session that launch started
+    jq -nc --arg id "$1" --arg cwd "$PROJ" --arg p "cct-cx-$2" '{timestamp: "2026-12-20T12:00:00.000Z", type: "session_meta",
+        payload: {id: $id, timestamp: "2026-12-20T12:00:00.000Z", cwd: $cwd, model_provider: $p}}'
+}
+ST_DAY="$ST/.codex/sessions/$(date -u +%Y/%m/%d)"; mkdir -p "$ST_DAY"
+SL="b0000000-0000-4000-8000-000000000001"; SS="b1000000-0000-4000-8000-00000000000"
+assert_eq "settle: a launch's stamp records the process that codex runs in" "$(cat "$TMP/codex-pid")" "$(jq -r '.codex_process.pid' <<< "$ST_STAMP")"
+st_json; SETTLED="$OUT"
+assert_eq "settle: a launch whose codex ended without a session is settled, and stays listed as ended" "0|true settled" "$(st_got) $(st_settled "$ST_FILE")"
+run cct "$ST" -- llm sessions --harness codex
+assert_contains "settle: ...the text says so" "$OUT" "Codex ended without starting a session"
+st_session_json "${SS}1" "$(jq -r .launch_id "$ST_FILE")" > "$ST_DAY/rollout-x-${SS}1.jsonl"
+st_json
+assert_eq "settle: ...and its folders are not read again" "0|true" "$(st_got)"
+# An interactive launch that has claimed a session is settled too, after a
+# match that claims nothing new, so one written as codex ended is not lost.
+st_stamp "$SL" '.'
+st_session_json "${SS}1" "$SL" > "$ST_DAY/rollout-x-${SS}1.jsonl"
+st_json
+assert_eq "settle: a match that claims a session leaves its ended launch open" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+st_json
+assert_eq "settle: ...and the next one, finding nothing new, settles it" "1| settled" "$(st_got) $(st_settled "$ST_FILE")"
+# The session appears while ps is asked: the folders are read after it.
+mkdir -p "$TMP/psbin"; REAL_PS=$(command -v ps)
+printf '#!/bin/sh\ncp "%s" "%s"\nexec "%s" "$@"\n' "$TMP/late.jsonl" "$ST_DAY/rollout-x-${SS}2.jsonl" "$REAL_PS" > "$TMP/psbin/ps"; chmod +x "$TMP/psbin/ps"
+st_session_json "${SS}2" "$SL" > "$TMP/late.jsonl"
+st_stamp "$SL" '.'
+st_json PATH="$TMP/psbin:$MOCK_BIN:$PATH"
+assert_eq "settle: a session written just before its codex ended is claimed, not missed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+# A process still there keeps its launch open; the same id on a process that
+# started long after the stamp is another process.
+sleep 120 & ST_PID=$!
+st_stamp "$SL" ".codex_process.pid = $ST_PID | .created_at = \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\""
+st_json
+assert_eq "settle: a launch whose codex still runs stays open" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+st_stamp "$SL" ".codex_process.pid = $ST_PID | .created_at = \"2026-11-30T12:00:10Z\""
+st_json
+assert_eq "settle: ...a reused process id does not keep one open" "0|true settled" "$(st_got) $(st_settled "$ST_FILE")"
+kill "$ST_PID" 2>/dev/null; wait "$ST_PID" 2>/dev/null
+# What cannot be proven leaves the launch open.
+st_open() {  # <name> <jq filter> [VAR=value]
+    local name="$1"; st_stamp "$SL" "$2"; shift 2; st_json "$@"
+    assert_eq "settle: $name" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+}
+st_open "a launch stamped on another host stays open" '.codex_process.host = "elsewhere"'
+st_open "a launch under another CODEX_HOME stays open" '.codex_process.codex_home = "/elsewhere"'
+st_open "a launch stamped before it recorded its process stays open" 'del(.codex_process)'
+printf '#!/bin/sh\nexit 1\n' > "$TMP/psbin/ps"
+st_open "a ps that fails proves nothing" '.' PATH="$TMP/psbin:$MOCK_BIN:$PATH"
+# This ps shows the asking shell, its first id, and garbles the launch's line.
+printf '#!/bin/sh\necho "${6%%%%,*} Sun Dec 20 12:00:00 2026"\nfor p in $(echo "${6#*,}" | tr , " "); do echo "$p ?"; done\n' > "$TMP/psbin/ps"
+st_open "a start time that cannot be read proves nothing" '.' PATH="$TMP/psbin:$MOCK_BIN:$PATH"
+
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="
 gateway_stop
@@ -684,7 +754,7 @@ PY_SCHEMA=""
 for py in python3.13 python3.12 python3.11 python3; do
     if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import jsonschema' >/dev/null 2>&1; then PY_SCHEMA="$py"; break; fi
 done
-SCHEMA_DOCS="PLAN SESSIONS AMB TEST_PASS"
+SCHEMA_DOCS="PLAN SESSIONS AMB SETTLED TEST_PASS"
 if [[ -n "$PY_SCHEMA" ]]; then
     for doc in $SCHEMA_DOCS; do
         if printf '%s' "${!doc}" | "$PY_SCHEMA" -c '

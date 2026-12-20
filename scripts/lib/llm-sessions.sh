@@ -292,21 +292,40 @@ lss_effective_model() {
 # that session is its one candidate and it is that session's one claimant,
 # so two launches never claim one session, and an ambiguous match claims
 # nothing.
+#
+# Only the launch's own process names its provider id (a resume names
+# cct-<binding>), so once that process has ended and a match finds nothing
+# new for it, the launch is settled (settled_at) and its folders are not read
+# again (#565). What cannot be proven leaves it open.
 
 LSS_LAUNCH_PREFIX="launch-"
+# A process that started this much later than a launch's stamp is another one
+# under a reused id. Generous: a launch wrongly kept open costs a scan.
+LSS_PID_REUSE_SEC=60
 
 lss_codex_home() { printf '%s\n' "${CODEX_HOME:-$HOME/.codex}"; }
 
+# lss_process_host: where a process id means something: the host's name and,
+# on Linux, the process namespace, which a container has of its own.
+lss_process_host() {
+    local ns
+    ns=$(readlink /proc/self/ns/pid 2>/dev/null) || ns=""
+    printf '%s%s\n' "$(uname -n)" "${ns:+ $ns}"
+}
+
 # lss_stamp_launch <harness> <launch-id> [<forked-from>] [<codex-provider>]
 # [<codex-launch>]: the stamp of a session the harness will name, under the
-# launch's own id, with the provider id a Codex launch named and whether it
-# runs `exec` (one session) or is interactive (above). 1 with LSS_ERR.
+# launch's own id, with the provider id a Codex launch named, whether it
+# runs `exec` (one session) or is interactive (above), and the process:
+# codex-code execs codex, so this one's id is Codex's. 1 with LSS_ERR.
 lss_stamp_launch() {
     local json
     LSS_ERR=""
     if ! json=$(_lss_stamp_json "$1" "$2" attempted "${3:-}"); then LSS_ERR="$json"; return 1; fi
-    json=$(jq -c --arg l "$2" --arg cp "${4:-}" --arg cl "${5:-}" '.session_id = null | .launch_id = $l
-        | if $cp == "" then . else .codex_provider = $cp end
+    json=$(jq -c --arg l "$2" --arg cp "${4:-}" --arg cl "${5:-}" --argjson pid "$$" --arg host "$(lss_process_host)" \
+        --arg home "$(lss_codex_home)" '.session_id = null | .launch_id = $l
+        | if $cp == "" then . else .codex_provider = $cp
+            | .codex_process = {pid: $pid, host: $host, codex_home: $home} end
         | if $cl == "" then . else .codex_launch = $cl end' <<< "$json")
     sf_dir "$(lss_dir "$1")" || { LSS_ERR="$SF_ERR"; return 1; }
     sf_write "$(lss_path "$1" "$LSS_LAUNCH_PREFIX$2")" "$json" || { LSS_ERR="$SF_ERR"; return 1; }
@@ -409,6 +428,37 @@ _lss_claimed_update() {  # an sf_update command: <session id>, a launch's stamp 
     jq -c --arg s "$1" '.claimed_sessions = (((.claimed_sessions // []) + [$s]) | unique)' <<< "$cur"
 }
 
+_lss_settle_update() {  # an sf_update command: <time>, a launch's stamp on stdin
+    local cur
+    cur=$(cat)
+    if [[ -z "$cur" ]]; then printf 'the launch stamp went missing'; return 1; fi
+    jq -c --arg t "$1" '.settled_at = $t' <<< "$cur"
+}
+
+# _lss_codex_ended <stamps>: the open launches whose codex process is proven
+# to have ended, as a JSON array of launch ids. Only for this host and this
+# CODEX_HOME, whose sessions are there to be read; and only on one answer of
+# ps that shows this shell: a ps that fails, or sees no processes, proves
+# nothing, and a start time it cannot read leaves its process running.
+_lss_codex_ended() {
+    local home pids seen stamps
+    home="$(lss_codex_home)"
+    [[ -d "$home/sessions" ]] || { echo '[]'; return 0; }
+    stamps=$(jq -c --arg host "$(lss_process_host)" --arg home "$home" '[.[]
+        | select(.sid == null and .lid != null and .settled == null and .proc.host == $host and .proc.codex_home == $home
+                 and (.proc.pid | type == "number" and . > 0 and . == floor))]' <<< "$1" 2>/dev/null) || stamps='[]'
+    pids=$(jq -r '[.[].proc.pid] | unique | join(",")' <<< "$stamps")
+    [[ -n "$pids" ]] || { echo '[]'; return 0; }
+    seen=$(TZ=UTC0 LC_ALL=C ps -o pid= -o lstart= -p "$$,$pids" 2>/dev/null) || true
+    jq -c --arg seen "$seen" --arg self "$$" --argjson slack "$LSS_PID_REUSE_SEC" '
+        ([$seen | split("\n")[] | [splits(" +")] | map(select(. != "")) | select(length > 0)
+          | {key: .[0], value: (try (.[1:] | join(" ") | strptime("%a %b %d %H:%M:%S %Y") | mktime) catch null)}] | from_entries) as $procs
+        | if $procs | has($self) | not then [] else
+            [.[] | (.proc.pid | tostring) as $p | (try ((.created + "Z") | fromdateiso8601) catch null) as $made
+             | select(($procs | has($p) | not)
+                      or ($procs[$p] != null and $made != null and $procs[$p] > $made + $slack)) | .lid] end' <<< "$stamps" 2>/dev/null || echo '[]'
+}
+
 # lss_codex_match: match the stamps still under a launch id to the sessions
 # they started, as above: each claimed session's stamp is written under its
 # id, and promoted when its file holds a reply. Every session recorded under
@@ -416,10 +466,12 @@ _lss_claimed_update() {  # an sf_update command: <session id>, a launch's stamp 
 # session's own record; an interactive launch's stamp stays, listing what it
 # claimed, so later conversations are claimed too, while an `exec` launch,
 # which runs one session, and a launch stamped before are removed once
-# their claim is written (the owner's ruling of 2026-12-04). LSS_AMBIGUOUS
+# their claim is written (the owner's ruling of 2026-12-04). A launch whose
+# process had ended before the sessions were read, and that claims nothing
+# new, is settled and not scanned for again (#565). LSS_AMBIGUOUS
 # lists the launch ids whose candidates were ambiguous.
 lss_codex_match() {
-    local h="${LLM_CX_HARNESS:-codex}" dir f stamps ranges sessions claims kind lid sid file forked settle how stamp json model settled=""
+    local h="${LLM_CX_HARNESS:-codex}" dir f stamps ranges ended sessions claims kind lid sid file forked settle how stamp json model settled=""
     LSS_AMBIGUOUS=""
     dir=$(lss_dir "$h")
     set -- "$dir/$LSS_LAUNCH_PREFIX"*.json
@@ -428,6 +480,7 @@ lss_codex_match() {
                  sf_read "$f" 2>/dev/null | jq -c --arg f "$f" 'select(type == "object")
                      | {file: $f, lid: (.launch_id // null), sid: (.session_id // null), binding: (.binding // ""),
                         cp: (.codex_provider // null), cl: (.codex_launch // null), project: (.project // ""),
+                        proc: (.codex_process // null | if type == "object" then . else null end), settled: (.settled_at // null),
                         created: ((.created_at // "") | tostring | .[0:19])}' 2>/dev/null
              done | jq -sc .)
     # The day folders each launch still unmatched can find its session in,
@@ -435,18 +488,19 @@ lss_codex_match() {
     # open-ended for a launch that named its own provider, whose session may
     # start at any later first message, and for an older launch while no
     # later stamp of its binding and project closes its window, a day wider
-    # then. So a launch that never finds its session (one that failed to
-    # start) keeps the folders since its day read (#565). A time that cannot
-    # be read widens the range, never narrows it.
-    ranges=$(jq -r '. as $st | .[] | select(.sid == null and .lid != null) as $l
+    # then. A settled launch has none. A time that cannot be read widens the
+    # range, never narrows it.
+    ranges=$(jq -r '. as $st | .[] | select(.sid == null and .lid != null and .settled == null) as $l
         | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created] | min) as $next
         | [(try (($l.created + "Z") | fromdateiso8601 - 86400 | strftime("%Y%m%d")) catch "00000000"),
            (if $next == null or $l.cp != null then "99999999"
             else (try (($next + "Z") | fromdateiso8601 + 86400 | strftime("%Y%m%d")) catch "99999999") end)]
         | join(" ")' <<< "$stamps" 2>/dev/null)
     [[ -n "$ranges" ]] || return 0
+    # Before the sessions are read: one written as its process ended is seen.
+    ended=$(_lss_codex_ended "$stamps")
     sessions=$(_lss_codex_sessions "$ranges" | jq -sc .)
-    claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" --arg pre "${LLM_CX_PROVIDER_PREFIX:-cct-}" '
+    claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" --argjson ended "$ended" --arg pre "${LLM_CX_PROVIDER_PREFIX:-cct-}" '
         [$st[] | select(.sid != null) | .sid] as $taken
         | [$st[] | select(.sid == null and .lid != null) as $l
             | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created]
@@ -462,7 +516,8 @@ lss_codex_match() {
         | (reduce ($launches[] | select(.own | not) | .cands[].id) as $c ({}; .[$c] += 1)) as $claimants
         | $launches[]
         | (if .settle then "1" else "0" end) as $settle
-        | if .own then (.file as $f | .lid as $lid | .cands[] | ["claim", $lid, .id, $f, .forked, $settle, "own"])
+        | if .own and (.cands | length) == 0 and (.lid as $l | any($ended[]; . == $l)) then ["ended", .lid, "-", .file, "-", "-", "-"]
+          elif .own then (.file as $f | .lid as $lid | .cands[] | ["claim", $lid, .id, $f, .forked, $settle, "own"])
           elif (.cands | length) == 1 and $claimants[.cands[0].id] == 1 then ["claim", .lid, .cands[0].id, .file, "-", $settle, "time"]
           elif (.cands | length) == 0 then empty
           else ["ambiguous", .lid, "-", .file, "-", "-", "-"] end
@@ -471,13 +526,14 @@ lss_codex_match() {
     while IFS=$'\t' read -r kind lid sid file forked settle how; do
         [[ -n "$kind" ]] || continue
         if [[ "$kind" == ambiguous ]]; then LSS_AMBIGUOUS="${LSS_AMBIGUOUS:+$LSS_AMBIGUOUS }$lid"; continue; fi
+        if [[ "$kind" == ended ]]; then sf_update "$file" _lss_settle_update "$(lss_now)" || true; continue; fi
         [[ "$sid" =~ $LSS_UUID_RE ]] || continue
         stamp=$(sf_read "$file" 2>/dev/null) || continue
         if [[ "$how" == own ]]; then
             stamp=$(jq -c --arg f "$forked" '.forked_from = (if $f == "-" then null else $f end)' <<< "$stamp") || continue
         fi
         model=$(lss_codex_effective_model "$sid" "$(jq -r '.forked_from // ""' <<< "$stamp")") || model=""
-        json=$(jq -c --arg s "$sid" --arg m "$model" --arg t "$(lss_now)" '.session_id = $s | del(.claimed_sessions)
+        json=$(jq -c --arg s "$sid" --arg m "$model" --arg t "$(lss_now)" '.session_id = $s | del(.claimed_sessions, .codex_process, .settled_at)
             | if $m == "" then . else .status = "established" | .effective_model = $m | .established_at = $t end' <<< "$stamp") || continue
         sf_update "$(lss_path "$h" "$sid")" _lss_claim_update "$json" || continue
         if [[ "$settle" == 1 ]]; then settled="${settled}${file}"$'\n'

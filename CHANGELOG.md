@@ -36,6 +36,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **A finished Codex launch is no longer searched for.** Each resume and
+  `cct llm sessions --harness codex` read the first line of every Codex
+  session file since the oldest `codex-code --llm` launch still open, and an
+  interactive launch, or one that failed to start, stayed open for good. A
+  launch now records its process, and is settled once that has ended and
+  nothing new is found for it. One that started no session is listed as
+  ended (`ended` in the JSON). Launches stamped earlier stay open (#565).
 - **A dead app no longer counts as alive until it is reaped.** The auto-build
   driver's readiness gate checked the app's process group with `kill -0`,
   which also succeeds for a zombie. In a container whose process 1 reaps
