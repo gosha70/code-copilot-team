@@ -157,8 +157,8 @@ gating reviewer + N advisory (non-gating) reviewers**:
    it, tells the reviewer and holds the hill scope. A group with no File(s)
    column is skipped with a note. **The owner states a cut** with a line in
    tasks.md: `<!-- cut: tasks 19,20,22 (owner, YYYY-MM-DD) -->`; it counts
-   when present at the phase's start or committed after the build commit,
-   never when the build session wrote it. Every review request carries the
+   when present at the phase's start or added by a commit that is not the
+   driver's (`[auto-build]`), never when a session wrote it. Every review request carries the
    group and the accepted cuts; an omitted task without one is blocking.
 5. **Review**: driver initializes `.cct/review/state.json` and invokes
    `review-round-runner.sh` with `CCT_REVIEW_BASE_REF=<phase-base>` so the

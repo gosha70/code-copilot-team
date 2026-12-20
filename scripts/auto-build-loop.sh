@@ -4672,22 +4672,25 @@ cut_tasks_in() {  # tasks.md on stdin -> the task numbers of its cut lines (lexi
 phase_cut_tasks() {  # <n> -> the owner-stated cut task numbers that count for phase n
     # Live reading, used at the build prompt, the task check and the
     # owner's resume: the cut lines tasks.md had when the phase started,
-    # plus the lines added after the phase's build commit (at those points
-    # only the owner has committed since). The reviewer and the summary
-    # read the set frozen at the check or the resume (accepted_cuts), so a
-    # cut line a review-fix session adds later never counts.
-    local base build
+    # plus the lines a commit since then added when that commit is not the
+    # driver's (every driver commit's subject ends "[auto-build]"; the
+    # sessions never commit). So a cut line a build or fix session writes
+    # never counts, and an owner's counts whenever it was committed,
+    # including before a rerun of the phase's build session. The reviewer
+    # and the summary read the set frozen at the check or the resume
+    # (accepted_cuts).
+    local base c subj
     base=$(state_get ".phases[\"$1\"].phase_base_ref // empty" 2>/dev/null)
-    build=$(state_get ".phases[\"$1\"].build_commit // empty" 2>/dev/null)
-    if [[ -z "$build" ]]; then
-        # No session work is committed: every cut line at HEAD was there
-        # at the start or is the owner's.
-        tasks_md_at HEAD | cut_tasks_in | sort -nu
-        return 0
-    fi
-    { tasks_md_at "${base:-HEAD}" | cut_tasks_in
-      git -C "$PROJECT_DIR" diff -U0 "$build" HEAD -- "$SPEC_REL/tasks.md" 2>/dev/null \
-        | { grep -E '^\+' || true; } | { grep -vE '^\+\+\+' || true; } | sed 's/^+//' | cut_tasks_in
+    {
+        tasks_md_at "${base:-HEAD}" | cut_tasks_in
+        if [[ -n "$base" ]]; then
+            git -C "$PROJECT_DIR" log --format='%H%x09%s' "$base..HEAD" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+                | while IFS=$'\t' read -r c subj; do
+                    [[ "$subj" == *"[auto-build]"* ]] && continue
+                    git -C "$PROJECT_DIR" show -U0 --format= "$c" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+                        | { grep -E '^\+' || true; } | { grep -vE '^\+\+\+' || true; } | sed 's/^+//'
+                done | cut_tasks_in
+        fi
     } | sort -nu
 }
 
@@ -4754,6 +4757,9 @@ path_touched() {  # <entry> <changed paths, one per line>: a file, a directory o
 phase_task_gaps() {
     # <n> <base_ref> -> "skip<TAB><why>" when there is nothing to compare,
     # else "gap<TAB><task><TAB><file>" per named file the phase never touched.
+    # <base_ref> is the phase's phase_base_ref (HEAD when the phase first
+    # started); the comparison runs to HEAD, so the owner's commits after
+    # the build commit count. Never pass the build commit as the base.
     local n="$1" base="$2" rows changed cuts id cell f any=0
     rows=$(tasks_md_at "$base" | phase_task_rows "$n")
     if [[ -z "$rows" ]]; then
@@ -4788,6 +4794,13 @@ session_incomplete_note() {  # <result-file>... -> the session's first $PHASE_IN
         if [[ -n "$line" ]]; then
             printf '%s' "$(sed -E "s/^[[:space:]>*_\`-]*//" <<< "$line" | cut -c1-500)"
             return 0
+        fi
+        # Only a line that starts with the marker stops the phase (a session
+        # quoting or negating it mid-sentence must not end a correct run);
+        # one found mid-line is made visible instead.
+        if [[ "$text" == *"$PHASE_INCOMPLETE_MARKER"* ]]; then
+            echo "[auto-build] note: $f mentions $PHASE_INCOMPLETE_MARKER mid-line only; not read as the session's stop line" >&2
+            journal "task_marker_midline" "$f mentions $PHASE_INCOMPLETE_MARKER mid-line only; not read as the session's stop line"
         fi
     done
     return 1

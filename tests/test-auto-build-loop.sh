@@ -10234,6 +10234,16 @@ BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_L
 MOCK_CLAUDE_SCRIPT="$NOTHING_SCRIPT" MOCK_CLAUDE_RESULT='AUTO-BUILD-INCOMPLETE: tasks 1 and 2 wait for the owner.' run_driver "$P"
 assert_exit "#609: it parks (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase, not git_anomaly" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+# The owner cuts task 2 before the phase's build session runs again: that
+# commit precedes the rerun's build commit and still counts (DeepSeek round 2).
+sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: take cut 2"
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: ...the owner's resume reruns the build session and lands the phase (exit 0)" 0 "$RC"
+assert_contains "#609: ...whose prompt lists the owner's cut" \
+    "$(cat "$P/.cct/auto-build/demo-feat/phase-1/build-prompt.md")" "Owner-stated cuts in force for this phase: tasks 2."
+assert_eq "#609: ...and the ledger freezes it at the check" "[2]" \
+    "$(jq -c '.phases["1"].accepted_cuts' "$P/.cct/auto-build/demo-feat/state.json")"
 rm -rf "$P" "$BARE" "$GH_LOG"
 
 echo "--- #609: task rows that name no files are skipped with a note"

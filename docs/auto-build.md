@@ -452,12 +452,13 @@ nothing and carries the marker stops the same way, not as `git_anomaly`.
 The task numbers are those of the `#` column, as numbers or `N-M` ranges
 separated by commas or spaces; anything else ends the list, and a task the
 list misses stays required. The rest of the line is free text. A cut line
-counts when `tasks.md` had it when the phase started, or when the owner's
-commit after the phase's build commit added it (the line as added, even if
-it repeats one the session wrote). One the build session wrote itself does
-not count. The driver freezes the accepted set in the ledger
-(`accepted_cuts`) at the check and at the owner's resume, so a cut line a
-review-fix session writes later is never accepted. A file a cut task names
+counts when `tasks.md` had it when the phase started, or when a commit since
+then that is not the driver's added it (every driver commit's subject ends
+`[auto-build]`, and sessions never commit): the line as added, even if it
+repeats one the session wrote. So a cut line a build or review-fix session
+writes never counts. The driver also freezes the accepted set in the ledger
+(`accepted_cuts`) at the check and at the owner's resume; the reviewer and
+the summary read that set. A file a cut task names
 is not asked for, unless another task of the group names it too.
 
 **Resuming a park.** Either build the missing tasks or commit the cut line,
