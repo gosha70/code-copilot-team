@@ -854,8 +854,8 @@ latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
 if [[ -n "$latest" ]]; then
     round=$(basename "$latest" | sed 's/findings-round-\([0-9]*\).json/\1/')
     if [[ "${MOCK_NOCHANGE_DISPOSITION:-disputed}" != "none" ]]; then
-        jq --arg d "${MOCK_NOCHANGE_DISPOSITION:-disputed}" \
-            '{round: .round, resolutions: [.findings[]? | {finding_id: .id, disposition: $d, detail: "the check exists at demo.sh:1", commit_ref: ""}]}' \
+        jq --arg d "${MOCK_NOCHANGE_DISPOSITION:-disputed}" --arg other "${MOCK_NOCHANGE_OTHER_ID:-}" \
+            '{round: .round, resolutions: [.findings[]? | {finding_id: (if $other != "" then $other else .id end), disposition: $d, detail: "the check exists at demo.sh:1", commit_ref: ""}]}' \
             "$latest" > ".cct/review/resolution-round-$round.json"
     fi
 elif [[ ! -f demo.sh ]]; then
@@ -883,6 +883,11 @@ MOCK_NOCHANGE_DISPOSITION=fixed MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PRO
 assert_exit "a no-change fix session that calls a finding fixed parks (exit 4)" 4 "$RC"
 assert_eq "...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
 assert_contains "...naming the claim" "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "fixed"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+MOCK_NOCHANGE_OTHER_ID=f-00000000 MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+assert_exit "a no-change fix session that leaves a blocking finding undisposed parks (exit 4)" 4 "$RC"
+assert_contains "...naming the open finding" "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "for blocking finding(s) f-"
 rm -rf "$P"; rm -f "$NOCHANGE_SCRIPT"
 
 echo ""
