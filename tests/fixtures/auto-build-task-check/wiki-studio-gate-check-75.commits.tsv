@@ -1,0 +1,18 @@
+06fe5d1	feat(wiki-studio-gate-check-75): phase 1 — US1: The mapping, reviewed before code (S1) [auto-build]	eval/composition/gate-check-mapping.md,specs/wiki-studio-gate-check-75/hill.json
+f538019	docs(wiki-studio-gate-check-75): phase 1 review artifact [auto-build]	specs/wiki-studio-gate-check-75/automation-summary.md,specs/wiki-studio-gate-check-75/collaboration/build-review-phase-1.md,specs/wiki-studio-gate-check-75/collaboration/build-review.md
+b284840	docs(wiki-studio-gate-check-75): phase 1 hill chart [auto-build]	specs/wiki-studio-gate-check-75/hill.json
+3c8fe73	docs(wiki-studio-gate-check-75): milestone sign-off [auto-build]	specs/wiki-studio-gate-check-75/automation-summary.md
+24e41ba	feat(wiki-studio-gate-check-75): phase 2 — US2: The close condition's draft sentence (S4) [auto-build]	eval/composition/issue-75-when-this-can-close.md,specs/wiki-studio-gate-check-75/hill.json
+c712ca4	docs(wiki-studio-gate-check-75): phase 2 review artifact [auto-build]	specs/wiki-studio-gate-check-75/automation-summary.md,specs/wiki-studio-gate-check-75/collaboration/build-review-phase-2.md,specs/wiki-studio-gate-check-75/collaboration/build-review.md
+1747578	feat(wiki-studio-gate-check-75): phase 3 — US3: The function and its tests (S2, S3) [auto-build]	specs/wiki-studio-gate-check-75/hill.json,src/wiki_studio/contract.py
+7e3e768	docs(wiki-studio-gate-check-75): phase 3 review artifact [auto-build]	specs/wiki-studio-gate-check-75/automation-summary.md,specs/wiki-studio-gate-check-75/collaboration/build-review-phase-3.md,specs/wiki-studio-gate-check-75/collaboration/build-review.md
+428d859	docs(wiki-studio-gate-check-75): phase 3 hill chart [auto-build]	specs/wiki-studio-gate-check-75/hill.json
+cc6e9d0	feat(wiki-studio-gate-check-75): phase 3 — US3: The function and its tests (S2, S3) [auto-build]	src/wiki_studio/api.py,src/wiki_studio/gate_check.py,tests/test_gate_check.py
+1ffa771	docs(wiki-studio-gate-check-75): phase 3 review artifact [auto-build]	specs/wiki-studio-gate-check-75/automation-summary.md,specs/wiki-studio-gate-check-75/collaboration/build-review.md
+384a2cf	feat(wiki-studio-gate-check-75): phase 4 — US4: The CHANGELOG entry, the contract section and the design's status line (S2, S4) [auto-build]	CHANGELOG.md,docs/knowledge-contract.md,eval/composition/design.md,tests/test_gate_check.py
+cbf7181	docs(wiki-studio-gate-check-75): phase 4 review artifact [auto-build]	specs/wiki-studio-gate-check-75/automation-summary.md,specs/wiki-studio-gate-check-75/collaboration/build-review-phase-4.md,specs/wiki-studio-gate-check-75/collaboration/build-review.md
+6c6acd1	docs(wiki-studio-gate-check-75): phase 4 hill chart [auto-build]	specs/wiki-studio-gate-check-75/hill.json
+1407781	feat(wiki-studio-gate-check-75): phase 5 — US5: The `info` advertisement and the layout line (S5) [auto-build]	CLAUDE.md,docs/knowledge-contract.md,specs/wiki-studio-gate-check-75/hill.json,src/wiki_studio/contract.py,tests/test_info_contract.py
+55087f8	docs(wiki-studio-gate-check-75): phase 5 review artifact [auto-build]	specs/wiki-studio-gate-check-75/automation-summary.md,specs/wiki-studio-gate-check-75/collaboration/build-review-phase-5.md,specs/wiki-studio-gate-check-75/collaboration/build-review.md
+acd624a	docs(wiki-studio-gate-check-75): phase 5 hill chart [auto-build]	specs/wiki-studio-gate-check-75/hill.json
+1518848	feat(wiki-studio-gate-check-75): phase 6 — US6: The owner texts (S6) [auto-build]	eval/composition/issue-75-status-comment-2.md,eval/composition/memkernel-168-note.md,specs/wiki-studio-gate-check-75/hill.json

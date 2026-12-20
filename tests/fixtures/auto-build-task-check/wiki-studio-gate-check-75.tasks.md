@@ -1,0 +1,51 @@
+## US1: The mapping, reviewed before code (S1)
+<!-- milestone -->
+<!-- This phase writes no code: src/wiki_studio/gate_check.py does not exist and api.py is unchanged. memkernel is read only with `git -C ../memkernel` rev-parse, log, show, ls-tree, diff and grep on commits (spec FR-007); never its working tree, never fetch, checkout, switch, stash, reset or any write. If git cannot reach ../memkernel, stop and report; never write a row from memory or from the pitch alone. -->
+| # | [P] | Task | File(s) | Owner | Done |
+|---|-----|------|---------|-------|------|
+| 1 | | Record `git -C ../memkernel status --porcelain \| shasum -a 256` and `git -C ../memkernel rev-parse HEAD`. Resolve the commits read: `git rev-parse --verify HEAD^{commit}`, `git rev-parse --verify v0.10.0^{commit}`, `git -C ../memkernel rev-parse --verify 5b354b8^{commit}` and its `log -1 --format=%cs`, `git -C ../memkernel rev-parse --verify origin/main^{commit}`. Record `git -C ../memkernel diff --stat <pin> origin/main -- eval/lifecycle-suite/memkernel_ops.py` and `git diff --stat v0.10.0 HEAD -- src/wiki_studio/promoter.py src/wiki_studio/review.py src/wiki_studio/lint.py src/wiki_studio/schema/audit-rules.md` (FR-001, FR-007) | `eval/composition/gate-check-mapping.md` | build | [ ] |
+| 2 | | The mapping's opening per FR-001 (issue 75, the pitch, the four commits in full, that it is the spec for FR-010-FR-015, wiki-studio's definition wins with a reason, the function never imports or copies memkernel, no claim about any arm, finding 8's re-check, the change-after-pin note per FR-007) | `eval/composition/gate-check-mapping.md` | build | [ ] |
+| 3 | | The clause table per FR-002, every row in its order with memkernel's file:line read by `git -C ../memkernel show <pin>:<path>` (`eval/lifecycle-suite/memkernel_ops.py`, `runner.py`, `report.py`, `src/memkernel/wiki/sync.py`, `tests/integration/test_lifecycle_corrections_governed.py`), wiki-studio's record at HEAD, the function rule (the spec FR) and the verdict `same` or `differs: <reason>`; the integration test's six cases named, with the four reproduced and why two do not apply (FR-002) | `eval/composition/gate-check-mapping.md` | build | [ ] |
+| 4 | | The page-set check per FR-003: the governed fixture wiki found with `ls-tree -r --name-only <pin> -- eval/lifecycle-suite`, its listing with modes, both rules applied by reading, both counts, one row per page in one set only (FR-003). Condition 1 against `qualify.py` per FR-004. The limits per FR-005 | `eval/composition/gate-check-mapping.md` | build | [ ] |
+| 5 | | The S1-settled values per FR-006: memkernel's JSON types for `landed`, `approved`, `unreviewed_drafts`, `breaches`, `lint_violations`; one or many breach reasons and the order; what its lint count counts; each beside the spec's default, a difference stated for the owner (FR-006) | `eval/composition/gate-check-mapping.md` | build | [ ] |
+| 6 | | Re-record task 1's memkernel status hash and HEAD; both equal the recorded values, or stop and report (FR-007) | — | build | [ ] |
+
+## US2: The close condition's draft sentence (S4)
+| # | [P] | Task | File(s) | Owner | Done |
+|---|-----|------|---------|-------|------|
+| 7 | | Requirement 2 gains D4's sentence exactly as FR-009 gives it, after its last sentence and before its link; the HTML comment names `wiki-studio-gate-check-75` FR-009 beside `wiki-studio-memkernel-gate-150` FR-009 and says the owner replaces the issue's section; the first paragraph and requirement 1 byte-identical; nothing else changes (FR-009) | `eval/composition/issue-75-when-this-can-close.md` | build | [ ] |
+
+## US3: The function and its tests (S2, S3)
+| # | [P] | Task | File(s) | Owner | Done |
+|---|-----|------|---------|-------|------|
+| 8 | | `contract.py`: `GATE_CHECK_FORMAT_VERSION = 1` after `NIGHTLY_FORMAT_VERSION`, with the comment that it is advertised in `FORMATS` only when it ships; `FORMATS` and `CAPABILITIES` unchanged (FR-016) | `src/wiki_studio/contract.py` | build | [ ] |
+| 9 | | `src/wiki_studio/gate_check.py` (EGOGE header; standard library and `wiki_studio` only; no forbidden layout string): the constants of plan "Interfaces"; the landed pages from one `review_states(paths)` call and the optional baseline through `default_review_pages(paths.with_wiki_dir(baseline_dir))` and contained reads (FR-010); the receipt directories, entries, no-follow reads and unusable reasons (FR-011); coverage (FR-012); the archive verdict and the delta rule from `promoter.SNAPSHOT_DIR_NAME` and `audit.PREVIEW_DIR_NAME`, several covering receipts (FR-013); FR-014's classes in order; `CoveringReceipt`, `GatePage`, `UnusableReceipt`, `GateCheckResult` and `as_dict()` with FR-015's keys; `run(...)`; module docstring per FR-017. No import of `api`, `backends`, `ingestor*`, `querier`, `nightly`, `prompt`, `discovery` or `search_index`; no write call, `WikiLock` or `sqlite3` (FR-010-FR-015, FR-017) | `src/wiki_studio/gate_check.py` | build | [ ] |
+| 10 | | `api.py`, additions only: `gate_check(paths, *, baseline_dir=None, receipt_dirs=None) -> GateCheckResult` per FR-016 (7 and 5 checks on each given directory before any read; `lint(paths)` and `len(result.violations)`; `gate_check.run`), its docstring per FR-017, `"gate_check"` and `"GateCheckResult"` in `__all__` (FR-016, FR-017) | `src/wiki_studio/api.py` | build | [ ] |
+| 11 | | `tests/test_gate_check.py` (EGOGE header, unittest style): FR-018 in full: cases 1-15 on `ApprovalCase` wikis (`set_policy(approval_required=True)` for governed) and the bridge helpers; hand-written records only for the corrupt, `committing`, incomplete and malformed receipts, the receipts without or with two archive paths (`no_plan_path`), the unreadable `receipt.json` and `.applied`, and the symlink; the delta agreement test; memkernel's four reproduced cases named as the mapping names them; the invariants (root snapshot, no lock file, no cache file, backend resolution patched to fail, the signature, the AST scan of imports and write names, the key sets, the JSON round trip, the version constant, `__all__`) (FR-018) | `tests/test_gate_check.py` | build | [ ] |
+
+## US4: The CHANGELOG entry, the contract section and the design's status line (S2, S4)
+| # | [P] | Task | File(s) | Owner | Done |
+|---|-----|------|---------|-------|------|
+| 12 | [P] | `CHANGELOG.md` `[Unreleased]` → `### Added`: one entry after the existing one per FR-019 (the signature, issue 75, §3.4, drafts apart, breaches by kind, `gate_check_version: 1`, read-only, model-free, no lock, a library function and not a CLI verb, findings kind or MCP tool, a link to the contract section); no version section, no date, no other heading, no closing keyword (FR-019) | `CHANGELOG.md` | build | [ ] |
+| 13 | | `docs/knowledge-contract.md`: `## Gate check` after `## Nightly` and before `## Reserved edits`, per FR-020 (signature, inputs and errors, receipt rules, archive and delta rule by reference, classes in order, breach kinds, result keys with a JSON example, additive within version 1, the limits, the superseded-page difference with the close condition, a pinned earlier release cannot call it); no other section changes (FR-020) | `docs/knowledge-contract.md` | build | [ ] |
+| 14 | | `tests/test_gate_check.py`: the JSON example's test per FR-021 (the block parses; its top-level keys and its first page entry's keys equal a real result's) (FR-021) | `tests/test_gate_check.py` | build | [ ] |
+| 15 | | `eval/composition/design.md`: FR-022's one sentence at the end of the status paragraph, with the phase's date; no section changes (FR-022) | `eval/composition/design.md` | build | [ ] |
+
+## US5: The `info` advertisement and the layout line (S5)
+<!-- Under cut 2 (spec FR-029), task 16 is dropped and tasks 17-18 stay. -->
+| # | [P] | Task | File(s) | Owner | Done |
+|---|-----|------|---------|-------|------|
+| 16 | | `contract.py`: `FORMATS` gains `"gate_check": GATE_CHECK_FORMAT_VERSION` last; `CAPABILITY_GATE_CHECK = "gate-check"` after `CAPABILITY_NIGHTLY`, appended last to `CAPABILITIES`. `docs/knowledge-contract.md` `info` table: `gate_check: 1` in the `formats` row and `gate-check` in the `capabilities` row, no version marker. `tests/test_info_contract.py`: the pinned formats and capabilities and the resolver `"gate-check"` per FR-023; no other test edited (FR-023) | `src/wiki_studio/contract.py`, `docs/knowledge-contract.md`, `tests/test_info_contract.py` | build | [ ] |
+| 17 | | `CLAUDE.md`: the `gate_check.py` Layout line after the `review.py` line, and the no-model convention naming `gate_check`, exactly as FR-024 gives them (FR-024) | `CLAUDE.md` | build | [ ] |
+| 18 | | The invariant audit per FR-025, against the run base: allowed paths; the untouched-files `git diff` empty; `api.py` additions only; `contract.py` only the five additions (two under cut 2); CHANGELOG, close-condition and design diffs as FR-025 says; both closing-keyword greps (added lines, commit messages) find nothing. Any other path or finding is removed before the phase ends, or the run stops (FR-025) | — | build | [ ] |
+
+## US6: The owner texts (S6)
+<!-- milestone -->
+<!-- Under cut 1 taken before the run, this group is removed at approval and the milestone moves to US5 (spec FR-029). -->
+| # | [P] | Task | File(s) | Owner | Done |
+|---|-----|------|---------|-------|------|
+| 19 | [P] | `eval/composition/issue-75-status-comment-2.md` per FR-026: the HTML header (this feature id, not posted by the build, posted by the owner after the merge, `{build_pr}` and `{date}`, issue 75 stays open) and the four numbered points; no claim about any arm (FR-026) | `eval/composition/issue-75-status-comment-2.md` | build | [ ] |
+| 20 | [P] | `eval/composition/memkernel-168-note.md` per FR-027: the HTML header (not posted by the build, `{build_pr}` and `{mapping_permalink}`, the owner's 2026-12-07 comment not repeated, as `plan.md` "Main-session fill-ins" records it), the mapping's verdict counts and each differing clause in one line, the draft rule as the amended condition words it, the function on main and in no release, nothing asked of memkernel's code; no claim about any arm (FR-027) | `eval/composition/memkernel-168-note.md` | build | [ ] |
+
+## Final Verification
+
