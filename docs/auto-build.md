@@ -27,8 +27,8 @@ inheriting it.
 ```
 
 Unmetered reviewer invocations are debited as flagged conservative estimates,
-and the line says so when any estimate is included. The final
-`automation-summary.md` repeats the metered/estimated split.
+and the line says so when any estimate is included. The
+[run report](#the-run-report) repeats the metered/estimated split.
 
 **Reviewer fallback at round time (#190 D1).** A reviewer that passes its
 healthcheck and the probe can still produce no review on the real request
@@ -485,6 +485,30 @@ flagged under `advisory` never marks its scopes `done`, and neither does a
 later phase that names the same scope; they stay `downhill` until the owner
 sets them with `/hill`. A scope the owner cut with `/hill <scope> cut` is
 never moved.
+
+## The Run Report
+
+Every stop of a run (landed, parked, paused at a milestone, terminated or
+aborted) writes one report to `.cct/auto-build/<feature-id>/run-report.md`,
+and the terminal line and the notification name it. It gives the outcome and
+whether `--resume` can continue the run; each phase's review, cost and elapsed
+time; the total cost against the cap; the verification results; each
+escalation and who resolved it; and what is left for a person to do. It is
+rendered from the ledger alone, with no LLM call.
+
+A landed run also carries the report in `automation-summary.md`, which the PR
+links, between two `run-report` marker comments. So does a termination that
+`--resume` refuses, when the driver owns the branch. A park, a pause and a
+resumable termination leave that file alone: `--resume` needs a clean worktree
+and an unmoved branch head.
+
+The committed copy gives the reason for a stop but not the recorded error
+text, which can hold provider output and local paths; that stays in the ledger
+copy. A phase's cost is the difference between the run's totals when it
+started and when it finished, so the phases and the "outside phases" line add
+up to what the cap counted. A ledger from before the report has no such
+record, and the report says "not recorded". A report that cannot be written is
+journaled as `artifact_error` and changes nothing else.
 
 ## Landing Test Gate
 
