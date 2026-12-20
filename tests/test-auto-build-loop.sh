@@ -10458,7 +10458,7 @@ P=$(setup_project); cut_fixture "$P"
 BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
 MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
 assert_exit "#609: (setup) the first attempt builds only demo.sh and stops (exit 4)" 4 "$RC"
-git -C "$P" revert -q --no-edit "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")"
+git -C "$P" revert --no-edit "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")" >/dev/null
 rm -rf "$P/.cct/auto-build/demo-feat"
 MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a rerun after the owner reverted the earlier attempt does not count its files (exit 4)" 4 "$RC"
