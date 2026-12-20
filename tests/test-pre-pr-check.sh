@@ -5,8 +5,10 @@
 #
 # The script scans the branch's commit messages, the body file and the
 # title for GitHub's nine close-keyword forms and compares every match
-# with --closes; `--closes none` declares a PR that closes nothing. These
-# assertions drive it against a throwaway repository, so no real branch
+# with --closes; `--closes none` declares a PR that closes nothing. A bare
+# --base resolves to its remote-tracking ref, so a local base branch behind
+# its remote does not put already-merged commits in the audit (#608). These
+# assertions drive it against throwaway repositories, so no real branch
 # is read.
 #
 # Run from the repo root:
@@ -94,6 +96,78 @@ assert_contains "...naming the commit" "$OUTPUT" "[FAIL] commit"
 run_check 7 "fix(x): the earlier slice (Closes #7)" "The commit message carries the keyword."
 assert_eq "#471: a close keyword only in a commit message fails (a squash merge drops it)" 1 "$RC"
 assert_contains "...with a warning that only a commit message closes it" "$OUTPUT" "#7 is closed only by a commit message"
+
+echo "=== pre-pr-check: --base against a remote ==="
+# The repository above has no remote: a bare --base is the local branch.
+run_check none "docs(rules): audit" "Clean body."
+assert_contains "with no remote, a bare --base audits the local branch" "$OUTPUT" "base: master (local branch"
+
+# A local base branch behind its remote (wiki-studio, 2026-12-17): an earlier
+# PR merged on the remote with "(Closes #154)" in its merge commit, the
+# feature branch starts from origin/master, and local master was never
+# fast-forwarded. Only the feature commit is part of this PR.
+gitc() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}"; }
+ORIGIN="$WORK/origin.git"
+SEED="$WORK/seed"
+CLONE="$WORK/clone"
+git init -q --bare "$ORIGIN"
+git init -q "$SEED"
+gitc "$SEED" checkout -q -b master
+gitc "$SEED" commit -q --allow-empty -m "root"
+gitc "$SEED" push -q "$ORIGIN" master
+git clone -q -b master "$ORIGIN" "$CLONE"
+gitc "$SEED" commit -q --allow-empty -m "Merge pull request #9 from o/earlier (Closes #154)"
+gitc "$SEED" push -q "$ORIGIN" master
+gitc "$CLONE" fetch -q origin
+gitc "$CLONE" checkout -q -b feature/y origin/master
+gitc "$CLONE" commit -q --allow-empty -m "feat(y): the change"
+
+run_check_in() {
+  # run_check_in <dir> <base> <closes> <title> <body text> → RC, OUTPUT
+  local body="$WORK/body.md"
+  printf '%s\n' "$5" > "$body"
+  RC=0
+  OUTPUT=$(cd "$1" && bash "$CHECK" --closes "$3" --title "$4" --body-file "$body" --base "$2" 2>&1) || RC=$?
+}
+
+run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_eq "a local base behind its upstream: a close keyword already on the remote passes" 0 "$RC"
+assert_contains "...the audit names the upstream ref it used" "$OUTPUT" "base: origin/master (upstream of master"
+assert_contains "...and the range" "$OUTPUT" "range: origin/master..HEAD"
+if [[ "$OUTPUT" == *"#154"* ]]; then
+  echo "  FAIL: ...and never reads the merged commit's #154"; FAIL=$((FAIL + 1))
+else
+  echo "  PASS: ...and never reads the merged commit's #154"; PASS=$((PASS + 1))
+fi
+
+gitc "$CLONE" branch -q --unset-upstream master
+run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_eq "with no upstream configured, origin/<base> is used" 0 "$RC"
+assert_contains "...and named" "$OUTPUT" "base: origin/master (origin"
+
+run_check_in "$CLONE" origin/master 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_eq "an explicit --base origin/master is accepted" 0 "$RC"
+assert_contains "...and the proposed gh pr create names the branch" "$OUTPUT" "--base master "
+
+gitc "$CLONE" commit -q --allow-empty -m "docs(y): this also fixes #77"
+run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_eq "a stray close keyword in a PR commit still fails" 1 "$RC"
+assert_contains "...naming that issue" "$OUTPUT" "#77 NOT in --closes"
+
+# Only a local branch, behind a remote that is not the default: it is used
+# as before, with a warning.
+gitc "$CLONE" remote rename origin fork
+run_check_in "$CLONE" master 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_contains "a local-only base behind a known remote ref is used" "$OUTPUT" "base: master (local branch"
+assert_contains "...with a warning naming the remote ref" "$OUTPUT" "behind fork/master"
+
+gitc "$CLONE" push -q fork feature/y:release/1.x
+run_check_in "$CLONE" fork/release/1.x 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_eq "an explicit remote ref with a slash in the branch passes" 0 "$RC"
+assert_contains "...and gh pr create gets the whole branch name" "$OUTPUT" "--base release/1.x "
+
+run_check_in "$CLONE" no-such-branch 5 "feat(y): the change (Closes #5)" "Closes #5."
+assert_eq "a --base that resolves to nothing is a usage error (exit 2)" 2 "$RC"
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed"

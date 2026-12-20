@@ -3,7 +3,7 @@ page_type: playbook
 slug: pre-pr-close-keyword-audit
 title: Pre-PR Close-Keyword Audit
 status: stable
-last_reviewed: 2026-11-19
+last_reviewed: 2026-12-19
 sources:
   - pr: 53
   - pr: 54
@@ -11,6 +11,7 @@ sources:
   - pr: 57
   - pr: 428
   - pr: 472
+  - issue: 608
   - path: scripts/pre-pr-check.sh
 ---
 
@@ -21,10 +22,10 @@ sources:
 ## The one-line audit
 
 ```bash
-git log master..HEAD --format='%B' | grep -niE '(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
+git log origin/master..HEAD --format='%B' | grep -niE '(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
 ```
 
-The `-i` flag is load-bearing — GitHub's parser is fully case-insensitive (`CLOSES`, `Closed`, `ReSoLvEs` all fire). The keyword set covers all nine forms GitHub accepts; the v2 of this script used only `Closes` / `Fixes` / `Resolves` (the plural-present-tense subset) and missed `closed #34` in past-tense narrative on its own commit body — the v3 incident.
+Range it from the remote-tracking ref (`origin/master`), not the local `master`: a local base branch that is behind its remote lists commits that already merged (see "A stale local base branch" below). The `-i` flag is load-bearing — GitHub's parser is fully case-insensitive (`CLOSES`, `Closed`, `ReSoLvEs` all fire). The keyword set covers all nine forms GitHub accepts; the v2 of this script used only `Closes` / `Fixes` / `Resolves` (the plural-present-tense subset) and missed `closed #34` in past-tense narrative on its own commit body — the v3 incident.
 
 Every match — whether inside backticks, fenced code blocks, or plain prose — must be the PR's intended close ID(s). Exception: an epic-closing sub-issue PR (e.g. sub-issue E on the LLM-judge work, where both `Closes #52` and `Closes #34` are intended) — multiple IDs allowed when explicitly intended.
 
@@ -46,7 +47,7 @@ Examples that FIRE on GitHub's parser (do NOT use these in commit messages or PR
 
 Use `scripts/pre-pr-check.sh` before opening any PR. It bundles four recurring PR-mechanics failures into one gate:
 
-1. **Commit-message close-keyword audit (strict mode, full nine-keyword set, case-insensitive)** — every token matching `(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[whitespace]+#<digits>` in the raw commit message text must have its ID in `--closes`. NO code-span stripping; backticked and fenced occurrences are scanned identically to plain text, because GitHub's parser does the same. The scanner iterates over EVERY match on a line (not just the first) and extracts the ID from each match. Case-insensitive at the grep level — `CLOSES`, `Closed`, `ReSoLvEs` all match.
+1. **Commit-message close-keyword audit (strict mode, full nine-keyword set, case-insensitive)** — every token matching `(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[whitespace]+#<digits>` in the raw commit message text must have its ID in `--closes`. NO code-span stripping; backticked and fenced occurrences are scanned identically to plain text, because GitHub's parser does the same. The scanner iterates over EVERY match on a line (not just the first) and extracts the ID from each match. Case-insensitive at the grep level — `CLOSES`, `Closed`, `ReSoLvEs` all match. The commits audited are the ones the PR adds: `--base` resolves to its remote-tracking ref (issue #608), and the base, merge-base and range used are printed with the audit.
 2. **PR body file readable in the same shell that runs `gh`** — guards the PR #41 failure where `--body-file` pointed at a path `gh` couldn't read; the script verifies existence + readability + non-emptiness (non-whitespace content) immediately before printing the suggested `gh pr create` command. Body lines scanned by the same strict per-match scanner as commit messages.
 3. **Title set inline in `gh pr create` AND carries the repo's `(Closes #N)` convention** — the script requires `--title` (so the PR never opens with the auto-generated branch-name title, the PR #41 / PR #55 failure mode) AND requires the title to contain a close-keyword marker whose ID is in `--closes`. Both are hard failures, not warnings. The script then prints the exact `gh pr create --title "..." --body-file ...` command for the caller to run next; never a follow-up edit.
 4. **Every `--closes` issue has a close keyword in the PR body** (#471, PR #472) — GitHub links closing keywords from the body and commit messages, never from the title, so a title marker alone closes nothing. A keyword only in a commit message does not count either: a repository that squash-merges with "PR title and description" drops the commit messages. A missing body keyword is a hard failure; when a commit message carries it, the failure adds a `[WARN]` line saying so.
@@ -78,14 +79,18 @@ The audit is intentionally strict: it must succeed before you invoke `gh`, not a
 
 The PATTERN has no leading word-boundary anchor. A substring like `forecloses #34` matches `closes #34` and the audit flags it as a stray. GitHub's parser MAY or may not require a word boundary before the keyword — that property has not been empirically verified, so the audit defaults to the stricter behavior. False positives like `forecloses` resolve trivially: paraphrase or add the ID to `--closes` if intended.
 
-### Operational note: stale local `master` makes the default `--base` misleading
+### A stale local base branch (issue #608)
 
-The script's `--base` defaults to the literal branch name `master`. If your local `master` is stale (e.g., you've been working without `git fetch` and an upstream PR has merged), `git log master..HEAD` includes commits that already landed on `origin/master`, and the audit flags references in them as if they were new. The fix is operational:
+A checkout that works on feature branches usually has a local `master` (or `main`) that is behind its remote. Up to issue #608 the script ranged the audit from the local branch, so `git log master..HEAD` listed commits that had already merged on `origin/master`, and the audit failed on them: in wiki-studio on 2026-12-17 the merge commit of an earlier PR, titled with that PR's `(Closes #154)` marker, failed a `--closes none` check.
 
-- `git fetch origin` and then re-run, OR
-- pass `--base origin/master` explicitly to `pre-pr-check.sh`.
+The script now audits only the commits the PR would add:
 
-This is not a defect in the audit's scanning logic — the commits it surfaces are real commit messages on the current branch — but it can produce confusing "FAIL" output for commits that are already merged. Fast-forward your local `master` (or use the remote-tracking ref) before treating an audit FAIL as a blocker.
+- A bare `--base <branch>` resolves to the branch's configured upstream, else `origin/<branch>`. The range is `<ref>..HEAD`, the same commits as `<merge-base>..HEAD`.
+- An explicit ref such as `--base origin/main` is used as given; the printed `gh pr create --base` names the branch (`main`, or `release/1.x` for `origin/release/1.x`).
+- With only a local branch (no upstream, no `origin/<branch>`) the local branch is used as before, with a one-line `[WARN]` when it is behind a ref of another remote (for example `fork/master`).
+- A `--base` that names nothing is a usage error (exit 2). Before, `git log` failed, the audit saw no commits and the check passed.
+
+The script never fetches. When the remote-tracking ref is itself behind (the branch carries commits that merged on the remote after the last `git fetch`), those commits are audited; `git fetch origin` and re-run.
 
 ## Incident history (two failures, one correction)
 

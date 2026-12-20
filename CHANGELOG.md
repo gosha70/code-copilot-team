@@ -27,6 +27,18 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **`scripts/pre-pr-check.sh` audits only the commits the PR adds.** The
+  commit-message close-keyword audit ranged from the local `--base` branch,
+  so a local `master` or `main` behind its remote put already-merged
+  commits into the audit, and the merge commit of an earlier PR failed the
+  check with its own issue number. A bare `--base` now resolves to the
+  branch's configured upstream, else `origin/<base>`; an explicit ref such
+  as `origin/main` is used as given; the base, merge-base and range used are
+  printed. With only a local branch it is used as before, with a warning
+  when it is behind another remote's ref. A `--base` that names nothing is a
+  usage error (exit 2) instead of a silent pass. The script still never
+  fetches. The auto-build driver, which passes a bare branch name, gets the
+  same fix (issue #608).
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or

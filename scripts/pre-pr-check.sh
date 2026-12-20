@@ -25,6 +25,11 @@
 #      verified in the same shell that will run `gh`, immediately
 #      before invocation.
 #
+#   5. A local base branch behind its remote put commits that were
+#      already merged into the audit, and a merge commit titled
+#      "(Closes #154)" from an earlier PR failed the check (wiki-studio,
+#      2026-12-17). --base now resolves to the remote-tracking ref.
+#
 # This script does NOT call `gh` itself. It runs the audits, prints
 # the exact `gh pr create` command the caller should run next (with
 # the verified arguments), and exits 0 only if every check passed.
@@ -44,6 +49,17 @@
 #       [--base <branch>]
 #
 # Defaults: --base master.
+#
+# The commit audit covers only the commits the PR would add: those on
+# HEAD and not on the base branch as the remote has it. A bare branch
+# name resolves to its remote-tracking ref (the branch's configured
+# upstream, else origin/<base>), so a local base branch that is behind
+# its remote does not pull already-merged commits into the audit. An
+# explicit ref such as origin/main is used as given. With no
+# remote-tracking ref the local branch is used, with a warning when it
+# is behind a ref of another remote. The script never fetches: it
+# reads the remote-tracking refs as they are. The base ref, merge-base
+# and range it used are printed with the audit.
 #
 # `--closes none` is for a PR that closes nothing (docs, chores, one
 # slice of an issue a later PR closes): every close keyword in the
@@ -219,10 +235,85 @@ scan_line() {
 OVERALL_OK=1
 ANY_FAIL_REASON=""
 
+# ── Resolve --base to the ref the PR is opened against ────────────────
+#
+# Sets BASE_REF (the ref the commit audit is ranged from), BASE_HOW (how
+# it was chosen, printed with the audit), PR_BASE (the branch name for
+# the printed `gh pr create --base`) and BASE_WARNING. Offline: reads
+# the remote-tracking refs as they are and never fetches.
+BASE_REF=""
+BASE_HOW=""
+PR_BASE=""
+BASE_WARNING=""
+if [[ -z "$BASE" || "$BASE" == -* ]]; then
+  echo "pre-pr-check: --base must name a branch or ref; got '$BASE'" >&2
+  exit 2
+fi
+if git show-ref --verify --quiet "refs/heads/$BASE"; then
+  PR_BASE="$BASE"
+  upstream_full="$(git rev-parse --symbolic-full-name "${BASE}@{upstream}" 2>/dev/null || true)"
+  upstream_merge="$(git config "branch.${BASE}.merge" 2>/dev/null || true)"
+  if [[ "$upstream_full" == refs/remotes/* ]] \
+     && git rev-parse --verify --quiet "${upstream_full}^{commit}" >/dev/null; then
+    BASE_REF="${upstream_full#refs/remotes/}"
+    BASE_HOW="upstream of $BASE"
+    [[ "$upstream_merge" == refs/heads/* ]] && PR_BASE="${upstream_merge#refs/heads/}"
+  elif git show-ref --verify --quiet "refs/remotes/origin/$BASE"; then
+    BASE_REF="origin/$BASE"
+    BASE_HOW="origin; $BASE has no upstream"
+  else
+    BASE_REF="$BASE"
+    BASE_HOW="local branch; no remote-tracking ref"
+    # A ref of another remote this branch is behind: the audit then reads
+    # commits that are already there.
+    while IFS=' ' read -r remote_full remote_ref; do
+      [[ -z "$remote_full" ]] && continue
+      behind="$(git rev-list --count "refs/heads/${BASE}..${remote_full}" 2>/dev/null || echo 0)"
+      if [[ "$behind" -gt 0 ]]; then
+        BASE_WARNING+="  [WARN] local $BASE is $behind commit(s) behind $remote_ref, so commits already there are audited; pass --base $remote_ref to audit only this PR's commits"$'\n'
+      fi
+    done < <(git for-each-ref --format='%(refname) %(refname:short)' "refs/remotes/*/$BASE")
+  fi
+elif git show-ref --verify --quiet "refs/remotes/origin/$BASE"; then
+  BASE_REF="origin/$BASE"
+  BASE_HOW="origin; no local $BASE"
+  PR_BASE="$BASE"
+elif git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null; then
+  BASE_REF="$BASE"
+  BASE_HOW="as given"
+  # gh expects the base BRANCH on the remote: strip the remote name from
+  # a remote-tracking ref (origin/release/1.x is release/1.x).
+  base_full="$(git rev-parse --symbolic-full-name "$BASE" 2>/dev/null || true)"
+  if [[ "$base_full" == refs/remotes/* ]]; then
+    while IFS= read -r remote_name; do
+      if [[ -n "$remote_name" && "$base_full" == "refs/remotes/$remote_name/"* ]]; then
+        PR_BASE="${base_full#refs/remotes/"$remote_name"/}"
+      fi
+    done < <(git remote)
+  fi
+  [[ -z "$PR_BASE" ]] && PR_BASE="${BASE##*/}"
+else
+  echo "pre-pr-check: --base '$BASE' is not a local branch, origin/$BASE or a ref in this repository (the script does not fetch)" >&2
+  exit 2
+fi
+
 # ── Check 1: commit-message close-keyword audit ───────────────────────
 
 echo "=== pre-pr-check: commit-message close-keyword audit ==="
-COMMIT_BODIES="$(git log "${BASE}..HEAD" --format='COMMIT %h%n%B%n---END---')"
+# BASE_REF..HEAD lists the commits on HEAD that are not on BASE_REF: the
+# commits the PR adds, the same set as <merge-base>..HEAD.
+if ! COMMIT_BODIES="$(git log "${BASE_REF}..HEAD" --format='COMMIT %h%n%B%n---END---')"; then
+  echo "pre-pr-check: git log ${BASE_REF}..HEAD failed" >&2
+  exit 2
+fi
+MERGE_BASE="$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)"
+[[ -z "$MERGE_BASE" ]] && MERGE_BASE="none"
+printf '  base: %s (%s); range: %s..HEAD, merge-base %s, %s commit(s)\n' \
+  "$BASE_REF" "$BASE_HOW" "$BASE_REF" "${MERGE_BASE:0:12}" \
+  "$(git rev-list --count "${BASE_REF}..HEAD" 2>/dev/null || echo '?')"
+if [[ -n "$BASE_WARNING" ]]; then
+  printf '%s' "$BASE_WARNING" >&2
+fi
 PRE_SCAN_OK="$OVERALL_OK"
 current_sha=""
 while IFS= read -r line; do
@@ -339,13 +430,9 @@ if [[ "$OVERALL_OK" -eq 1 ]]; then
   echo
   echo "Proposed gh pr create command (run this NEXT, in the same shell):"
   echo
-  # Normalize a remote-tracking ref (e.g. ``origin/master``) to the
-  # branch name (``master``) for the printed gh pr create command —
-  # gh expects the base BRANCH on the remote, not the local
-  # remote-tracking ref. The audit-time --base value remains useful
-  # in its original form (it points git log at the right merge
-  # base); only the printed gh command needs normalization.
-  PR_BASE="${BASE##*/}"
+  # PR_BASE is the branch name on the remote (``origin/master`` is
+  # ``master``), set where --base was resolved: gh expects the base
+  # BRANCH, not the local remote-tracking ref.
   printf '  gh pr create \\\n'
   printf '      --base %s \\\n' "$PR_BASE"
   printf '      --title %q \\\n' "$TITLE"
