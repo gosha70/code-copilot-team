@@ -1,9 +1,10 @@
 """The one place in Python that knows where CCT keeps a user's files (#411).
 
-The home is ``${CCT_HOME:-~/.cct}``. Until #594 removes the fallback, a
-top-level entry that is absent from the home but present in the legacy home
-``~/.code-copilot-team`` is served from there, reads and writes alike, so a
-directory is never split between the two. Nothing here moves a file: ``cct home migrate`` is the only mover.
+The home is ``${CCT_HOME:-~/.cct}``, and nothing else is read or written. An
+entry left in the old home ``~/.code-copilot-team`` and absent from the home
+is UNMIGRATED (#594): a command that needs it, or would create it, stops with
+``unmigrated_note`` instead, so a new file never shadows the old one. Nothing
+here moves a file: ``cct home migrate`` is the only mover.
 
 Mirrors ``scripts/lib/cct-home.sh`` (bash) and
 ``adapters/pi/runtime/config/home.ts`` (TypeScript) rule for rule.
@@ -17,7 +18,7 @@ ENV_HOME = "CCT_HOME"
 HOME_DEFAULT_REL = ".cct"
 MIGRATE_ASIDE_PREFIX = ".cct-migrate-aside."  # an entry `cct home migrate` set aside; reported there, never listed here
 MIGRATE_STAGE_PREFIX = ".cct-migrate."  # a staging directory `cct home migrate` creates in the home
-HOME_LEGACY_REL = ".code-copilot-team"  # served as a fallback until #594 removes it
+HOME_LEGACY_REL = ".code-copilot-team"  # no longer read: named in messages, and moved by `cct home migrate`
 
 
 def cct_home() -> Path:
@@ -36,23 +37,41 @@ def _present(path: Path) -> bool:
 
 
 def cct_home_path(relative: str) -> Path:
-    """The path to read, write or create ``relative`` at.
-
-    ``CCT_HOME`` set: that directory, no fallback. Otherwise the TOP-LEVEL
-    entry (the first segment of ``relative``) decides: the legacy home when
-    that entry exists only there, else the home. ``pi/audit.log`` therefore
-    goes wherever ``pi/`` lives and never splits the directory. Presence does
-    not follow a final symlink: a dangling home entry still selects the home
-    rather than silently reviving a stale legacy copy.
-    """
-    entry = Path(relative).parts[0]
-    if not os.environ.get(ENV_HOME) and not _present(cct_home() / entry) and _present(legacy_home() / entry):
-        return legacy_home() / relative
+    """The path to read, write or create ``relative`` at."""
     return cct_home() / relative
 
 
+def unmigrated(path: Path) -> Path | None:
+    """The old path of the entry ``path`` belongs to, while that entry is
+    unmigrated; else None.
+
+    The TOP-LEVEL entry decides: ``pi/audit.log`` is unmigrated while ``pi/``
+    is only in the old home. A path outside the home (a ``CCT_*`` override)
+    is never unmigrated.
+    """
+    if os.environ.get(ENV_HOME):
+        return None
+    try:
+        parts = Path(path).relative_to(cct_home()).parts
+    except ValueError:
+        return None
+    if not parts or _present(cct_home() / parts[0]):
+        return None
+    old = legacy_home() / parts[0]
+    return old if _present(old) else None
+
+
+def unmigrated_note(path: Path) -> str | None:
+    """The one message for an unmigrated entry, else None."""
+    old = unmigrated(path)
+    if old is None:
+        return None
+    return (f"{old.name} is still in the old home, at {old}, which CCT no longer reads. "
+            f"Move it with: cct home migrate")
+
+
 def legacy_hits() -> list[str]:
-    """Entries still served from the legacy home (absent from the home)."""
+    """The unmigrated entries."""
     if os.environ.get(ENV_HOME):
         return []
     legacy = legacy_home()

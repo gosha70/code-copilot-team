@@ -167,8 +167,8 @@ jobs:
       - name: cct CLI tests
         run: bash tests/test-cct-cli.sh
 
-      # The CCT home resolver (${CCT_HOME:-~/.cct}, legacy fallback until
-      # #594) and `cct home migrate`, against throwaway HOMEs (#411).
+      # The CCT home resolver (${CCT_HOME:-~/.cct}), what is
+      # unmigrated in the old home (#594) and `cct home migrate`, against throwaway HOMEs (#411).
       - name: cct home tests
         run: bash tests/test-cct-home.sh
 

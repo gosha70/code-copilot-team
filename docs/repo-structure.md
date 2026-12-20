@@ -47,7 +47,7 @@ code-copilot-team/
 │   ├── auto-build-loop.sh               Autonomous build driver (advisory|pr|merge; unattended policy core)
 │   ├── providers-health.sh              Peer provider availability diagnostics
 │   ├── cct-home.sh                      `cct home [show|migrate]`: the one mover between the legacy home and ~/.cct (#411)
-│   ├── lib/cct-home.sh                  The CCT home resolver, ${CCT_HOME:-~/.cct} with the legacy fallback (#411, #594)
+│   ├── lib/cct-home.sh                  The CCT home resolver, ${CCT_HOME:-~/.cct}, and what is unmigrated in the old home (#411, #594)
 │   ├── llm-cli.sh                       `cct llm list|show|validate|compatibility|sessions|test` and `cct harness explain`: the LLM catalog's views and its probe, `--json` (#479, #400)
 │   ├── lib/run-report.sh                The report of an auto-build run, rendered from its ledger (#570)
 │   ├── lib/llm-catalog.sh               The LLM catalog ${CCT_HOME:-~/.cct}/llms.toml: parse, validate, resolve a `--llm` target (#479)
@@ -69,10 +69,10 @@ code-copilot-team/
 │   ├── test-hooks.sh                    198 hook tests
 │   ├── test-generate.sh                 341 generation + adapter tests
 │   ├── test-shared-structure.sh         937 structure + content tests
-│   ├── test-sync.sh                     156 sync + init metadata tests
+│   ├── test-sync.sh                     160 sync + init metadata tests
 │   ├── test-litellm-proxy-deps.sh       13 benchmark proxy pin tests (+11 with --online)
 │   ├── test-coverage-parse.sh           46 coverage parser + safety tests
-│   ├── test-verification-spec.sh      146 verification-spec tests
+│   ├── test-verification-spec.sh      147 verification-spec tests
 │   ├── test-automation-config.sh      199 automation-config tests
 │   ├── test-verification-preset.sh      43 preset resolution tests
 │   ├── test-peer-review.sh             99 peer-review runner tests
@@ -88,8 +88,8 @@ code-copilot-team/
 │   ├── test-routing-recovery.sh       426 probe-state + timing + probe + tick-wake tests (#257 D)
 │   ├── test-pre-pr-check.sh           17 close-keyword audit tests (#408)
 │   ├── test-github-hardening.sh       14 hardening audit tests (classic + ruleset sources)
-│   ├── test-cct-home.sh               146 home resolver + `cct home` tests (#411)
-│   ├── test-llm-catalog.sh            151 LLM catalog, project policy + `cct llm` tests (#479, #400)
+│   ├── test-cct-home.sh               371 home resolver + `cct home` tests (#411)
+│   ├── test-llm-catalog.sh            153 LLM catalog, project policy + `cct llm` tests (#479, #400)
 │   ├── test-llm-launch.sh             428 `claude-code --llm` launch, stamp, resume and gate tests (#479, #400)
 │   ├── test-llm-cli.sh                245 `cct llm show`, `cct llm sessions`, `cct llm test`, `cct llm edit`, `cct harness explain` and `--json` tests (#400)
 │   ├── test-cct-statefile.sh          64 state-file tests: modes, locks, killed and concurrent writers (#400)

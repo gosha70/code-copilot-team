@@ -526,7 +526,9 @@ validate_admission() {
       if [[ -z "$conf_eval" ]]; then
         fail "$id: verification.conformance.evaluator is missing — admission cannot screen an unnamed evaluator"
       elif [[ ! -f "$profile_toml" ]]; then
-        fail "$id: provider profile not found ($profile_toml) — evaluator '$conf_eval' cannot resolve"
+        local home_note
+        home_note="$(cct_home_unmigrated_note "$profile_toml")" || home_note="provider profile not found ($profile_toml)"
+        fail "$id: $home_note — evaluator '$conf_eval' cannot resolve"
       elif ! grep -o '^\[providers\.[^]]*' "$profile_toml" 2>/dev/null | sed 's/^\[providers\.//' | grep -qxF "$conf_eval"; then
         fail "$id: evaluator '$conf_eval' does not resolve in providers.toml"
       else

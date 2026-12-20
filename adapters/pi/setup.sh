@@ -2,10 +2,10 @@
 # setup.sh — Install the Code Copilot Team Pi adapter (ENFORCED mode)
 #
 # Installs:
-#   ~/.cct/pi/runtime/      Enforcement runtime (authored)   (the CCT home, #411;
-#   ~/.cct/pi/resources/    Generated advisory resources     an install still under
-#   ~/.cct/pi/permissions/  Reused Claude permission profiles the legacy
-#   ~/.cct/pi/compat.env    Pi version compatibility         ~/.code-copilot-team is found)
+#   ~/.cct/pi/runtime/      Enforcement runtime (authored)   (the CCT home, #411)
+#   ~/.cct/pi/resources/    Generated advisory resources
+#   ~/.cct/pi/permissions/  Reused Claude permission profiles
+#   ~/.cct/pi/compat.env    Pi version compatibility
 #   ~/.local/bin/pi-code                  Launcher
 #
 # Usage:
@@ -42,6 +42,14 @@ for arg in "$@"; do
     *) echo "[WARN] Unknown flag: $arg" ;;
   esac
 done
+
+# An install still in the old home (#594) is moved first: a second one beside
+# it would split pi/, audit log included, and migrate never overwrites.
+if HOME_NOTE="$(cct_home_unmigrated_note "$MANAGED_DIR")"; then
+  echo "[ERROR] $HOME_NOTE" >&2
+  echo "        Then run this again. Nothing was changed." >&2
+  exit 1
+fi
 
 launcher_is_ours() {
   # Only manage a pi-code we installed (marker in header) — never

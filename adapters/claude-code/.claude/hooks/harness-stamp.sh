@@ -43,12 +43,11 @@ SESSION_ID=$(echo "$INPUT" | jq -r '.session_id // empty' 2>/dev/null) || exit 0
 CWD=$(echo "$INPUT" | jq -r '.cwd // empty' 2>/dev/null) || CWD=""
 
 CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-# The CCT home (#411): ${CCT_HOME:-~/.cct}, with the legacy
-# ~/.code-copilot-team served as a fallback until #594 removes it. This hook runs from its installed
+# The CCT home (#411): ${CCT_HOME:-~/.cct}. This hook runs from its installed
 # copy with no checkout, so it carries the resolver verbatim.
 # >>> cct-home resolver (verbatim copies: adapters/claude-code/.claude/hooks/harness-stamp.sh, adapters/claude-code/claude-code, adapters/pi/bin/pi-code)
 CCT_HOME_DEFAULT_REL=".cct"
-CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback until #594 removes it
+CCT_HOME_LEGACY_REL=".code-copilot-team"   # no longer read: named in messages, and moved by `cct home migrate`
 
 cct_home() {  # -> the home directory (it may not exist yet)
   printf '%s\n' "${CCT_HOME:-$HOME/$CCT_HOME_DEFAULT_REL}"
@@ -59,19 +58,30 @@ _cct_home_present() {  # <path>: true if the entry exists, a dangling symlink in
 }
 
 cct_home_path() {  # <relative> -> the path to read, write, or create
-  # The TOP-LEVEL ENTRY decides the home, never the full path: pi/audit.log
-  # goes wherever pi/ lives, so a first write can never create ~/.cct/pi and
-  # shadow a legacy pi/ that holds everything else. Presence does not follow
-  # a final symlink: a dangling ~/.cct/<entry> still selects the home (and
-  # fails loudly there) instead of silently reviving a stale legacy copy.
-  local rel="$1" entry="${1%%/*}"
-  if [[ -z "${CCT_HOME:-}" ]] && ! _cct_home_present "$(cct_home)/$entry" && _cct_home_present "$HOME/$CCT_HOME_LEGACY_REL/$entry"; then
-    printf '%s\n' "$HOME/$CCT_HOME_LEGACY_REL/$rel"; return 0
-  fi
-  printf '%s\n' "$(cct_home)/$rel"
+  printf '%s\n' "$(cct_home)/$1"
 }
 
-cct_home_legacy_hits() {  # -> entries still served from the legacy home, one per line
+cct_home_unmigrated() {  # <path> -> the old path of the entry it belongs to; 1 and no output if that entry needs no migrate
+  # The TOP-LEVEL ENTRY decides: pi/audit.log is unmigrated while pi/ is only
+  # in the old home, so nothing may create ~/.cct/pi and shadow it. A path
+  # outside the home (a CCT_* override) is never unmigrated.
+  local home entry
+  [[ -z "${CCT_HOME:-}" ]] || return 1
+  home="$(cct_home)"
+  [[ "$1" == "$home"/?* ]] || return 1
+  entry="${1#"$home"/}"; entry="${entry%%/*}"
+  _cct_home_present "$home/$entry" && return 1
+  _cct_home_present "$HOME/$CCT_HOME_LEGACY_REL/$entry" || return 1
+  printf '%s\n' "$HOME/$CCT_HOME_LEGACY_REL/$entry"
+}
+
+cct_home_unmigrated_note() {  # <path> -> the one message for an unmigrated entry; 1 and no output otherwise
+  local old
+  old="$(cct_home_unmigrated "$1")" || return 1
+  printf '%s\n' "${old##*/} is still in the old home, at $old, which CCT no longer reads. Move it with: cct home migrate"
+}
+
+cct_home_legacy_hits() {  # -> the unmigrated entries, one per line
   [[ -z "${CCT_HOME:-}" && -d "$HOME/$CCT_HOME_LEGACY_REL" ]] || return 0
   local entry name
   for entry in "$HOME/$CCT_HOME_LEGACY_REL"/* "$HOME/$CCT_HOME_LEGACY_REL"/.[!.]* "$HOME/$CCT_HOME_LEGACY_REL"/..?*; do
@@ -84,6 +94,9 @@ cct_home_legacy_hits() {  # -> entries still served from the legacy home, one pe
 }
 # <<< cct-home resolver
 LEDGER="${CCT_HARNESS_STAMPS:-$(cct_home_path harness-stamps.jsonl)}"
+# A new ledger would shadow one still in the old home (#594): no stamp, and
+# no word, since a hook must not disturb the session.
+cct_home_unmigrated "$LEDGER" >/dev/null && exit 0
 HARNESS_JSON="$(cct_home_path harness.json)"
 PROFILE="${CCT_PROVIDER_PROFILE:-$(cct_home_path providers.toml)}"
 

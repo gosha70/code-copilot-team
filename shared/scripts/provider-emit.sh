@@ -47,6 +47,7 @@ if ! printf '%s ' $COPILOTS | grep -qw "$COPILOT"; then
   exit 2
 fi
 if [[ ! -f "$PROFILE_FILE" ]]; then
+  if HOME_NOTE="$(cct_home_unmigrated_note "$PROFILE_FILE")"; then err "$HOME_NOTE"; exit 2; fi
   err "provider profile not found: $PROFILE_FILE"
   exit 2
 fi

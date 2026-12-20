@@ -69,12 +69,11 @@ SELF_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 
 # Managed install layout (populated by adapters/pi/setup.sh). When running
 # from the repo checkout, fall back to the adapter directory itself.
-# The CCT home (#411): ${CCT_HOME:-~/.cct}, with the legacy
-# ~/.code-copilot-team served as a fallback until #594 removes it. The launcher runs from its
+# The CCT home (#411): ${CCT_HOME:-~/.cct}. The launcher runs from its
 # installed copy with no checkout, so it carries the resolver verbatim.
 # >>> cct-home resolver (verbatim copies: adapters/claude-code/.claude/hooks/harness-stamp.sh, adapters/claude-code/claude-code, adapters/pi/bin/pi-code)
 CCT_HOME_DEFAULT_REL=".cct"
-CCT_HOME_LEGACY_REL=".code-copilot-team"   # served as a fallback until #594 removes it
+CCT_HOME_LEGACY_REL=".code-copilot-team"   # no longer read: named in messages, and moved by `cct home migrate`
 
 cct_home() {  # -> the home directory (it may not exist yet)
   printf '%s\n' "${CCT_HOME:-$HOME/$CCT_HOME_DEFAULT_REL}"
@@ -85,19 +84,30 @@ _cct_home_present() {  # <path>: true if the entry exists, a dangling symlink in
 }
 
 cct_home_path() {  # <relative> -> the path to read, write, or create
-  # The TOP-LEVEL ENTRY decides the home, never the full path: pi/audit.log
-  # goes wherever pi/ lives, so a first write can never create ~/.cct/pi and
-  # shadow a legacy pi/ that holds everything else. Presence does not follow
-  # a final symlink: a dangling ~/.cct/<entry> still selects the home (and
-  # fails loudly there) instead of silently reviving a stale legacy copy.
-  local rel="$1" entry="${1%%/*}"
-  if [[ -z "${CCT_HOME:-}" ]] && ! _cct_home_present "$(cct_home)/$entry" && _cct_home_present "$HOME/$CCT_HOME_LEGACY_REL/$entry"; then
-    printf '%s\n' "$HOME/$CCT_HOME_LEGACY_REL/$rel"; return 0
-  fi
-  printf '%s\n' "$(cct_home)/$rel"
+  printf '%s\n' "$(cct_home)/$1"
 }
 
-cct_home_legacy_hits() {  # -> entries still served from the legacy home, one per line
+cct_home_unmigrated() {  # <path> -> the old path of the entry it belongs to; 1 and no output if that entry needs no migrate
+  # The TOP-LEVEL ENTRY decides: pi/audit.log is unmigrated while pi/ is only
+  # in the old home, so nothing may create ~/.cct/pi and shadow it. A path
+  # outside the home (a CCT_* override) is never unmigrated.
+  local home entry
+  [[ -z "${CCT_HOME:-}" ]] || return 1
+  home="$(cct_home)"
+  [[ "$1" == "$home"/?* ]] || return 1
+  entry="${1#"$home"/}"; entry="${entry%%/*}"
+  _cct_home_present "$home/$entry" && return 1
+  _cct_home_present "$HOME/$CCT_HOME_LEGACY_REL/$entry" || return 1
+  printf '%s\n' "$HOME/$CCT_HOME_LEGACY_REL/$entry"
+}
+
+cct_home_unmigrated_note() {  # <path> -> the one message for an unmigrated entry; 1 and no output otherwise
+  local old
+  old="$(cct_home_unmigrated "$1")" || return 1
+  printf '%s\n' "${old##*/} is still in the old home, at $old, which CCT no longer reads. Move it with: cct home migrate"
+}
+
+cct_home_legacy_hits() {  # -> the unmigrated entries, one per line
   [[ -z "${CCT_HOME:-}" && -d "$HOME/$CCT_HOME_LEGACY_REL" ]] || return 0
   local entry name
   for entry in "$HOME/$CCT_HOME_LEGACY_REL"/* "$HOME/$CCT_HOME_LEGACY_REL"/.[!.]* "$HOME/$CCT_HOME_LEGACY_REL"/..?*; do
@@ -249,11 +259,10 @@ scaffold_ext_file() {
 # ── per-project Pi files (#460) ─────────────────────────────────────
 # <repo>/.cct.toml (committed config), <repo>/.cct.local.toml (personal,
 # never committed), <repo>/.cct-init.json (init manifest); <repo>/.cct/
-# stays runtime state. While the fallback lasts (spec FR-9: through the
-# minor release after the one #460 ships in), a file absent at its new path
-# but present in the legacy <repo>/.code-copilot-team/ is read from there.
-# Each file resolves on its own and the new file wins when both exist.
-# Mirrors adapters/pi/runtime/config/project.ts rule for rule.
+# stays runtime state. A file left in the old <repo>/.code-copilot-team/ is
+# not read (#594): one that is absent at its new path is UNMIGRATED, and
+# stops a launch that would run without it. Mirrors
+# adapters/pi/runtime/config/project.ts rule for rule.
 PROJECT_LEGACY_DIR=".code-copilot-team"
 project_new_name() {     # <kind> -> path relative to the project root
   case "$1" in config) echo ".cct.toml" ;; local) echo ".cct.local.toml" ;; manifest) echo ".cct-init.json" ;; esac
@@ -262,12 +271,30 @@ project_legacy_name() {  # <kind> -> path relative to the project root
   case "$1" in config) echo "$PROJECT_LEGACY_DIR/config.toml" ;; local) echo "$PROJECT_LEGACY_DIR/config.local.toml" ;; manifest) echo "$PROJECT_LEGACY_DIR/.cct-init.json" ;; esac
 }
 project_present() { [[ -e "$1" || -L "$1" ]]; }
-project_file() {         # <project> <kind> -> the path to read, or to create
-  local proj="$1" new legacy
-  new="$proj/$(project_new_name "$2")"; legacy="$proj/$(project_legacy_name "$2")"
-  if project_present "$new"; then echo "$new"
-  elif project_present "$legacy"; then echo "$legacy"
-  else echo "$new"; fi
+project_unmigrated() {   # <project> <kind>: the file is only in the old directory
+  ! project_present "$1/$(project_new_name "$2")" && project_present "$1/$(project_legacy_name "$2")"
+}
+
+# Settings and data in the old places (#594): one line each on stderr, and 1.
+# Pi would otherwise run without them, security settings included, and say
+# nothing: the runtime reports a configuration error but does not stop on it.
+home_migrated() {
+  local entry note rc=0
+  for entry in config.toml pi; do
+    if note="$(cct_home_unmigrated_note "$(cct_home_path "$entry")")"; then err "$note"; rc=1; fi
+  done
+  return "$rc"
+}
+project_migrated() {  # <project>
+  local kind rc=0
+  for kind in config local; do
+    if project_unmigrated "$1" "$kind"; then
+      err "$(project_legacy_name "$kind") is in the old place, which pi-code no longer reads. Move it with: pi-code migrate"
+      rc=1
+    fi
+  done
+  [[ "$rc" -eq 0 ]] || err "Or start without the project's settings: pi-code --no-project-config"
+  return "$rc"
 }
 project_in_git() { git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
 project_ignored() { git -C "$1" check-ignore -q -- "$2" 2>/dev/null; }   # <project> <relpath>
@@ -385,7 +412,7 @@ project_doctor() {  # <project>
       echo "[ok]   project $kind: $new"
       project_present "$proj/$legacy" && echo "[warn] $legacy is ignored because $new exists. Compare them and remove the legacy file."
     elif project_present "$proj/$legacy"; then
-      echo "[warn] project $kind read from the legacy $legacy. Run pi-code migrate to move it to $new."
+      echo "[warn] project $kind not read: it is in the old place, $legacy. Run pi-code migrate to move it to $new."
     fi
   done
   if project_in_git "$proj"; then
@@ -418,10 +445,14 @@ cct_init() {
   [[ -d "$proj" ]] || { err "init: project directory not found: $proj"; return 2; }
   local cfg mani
   cfg="$proj/$(project_new_name config)"; mani="$proj/$(project_new_name manifest)"
-  if [[ ! -e "$cfg" ]] && project_present "$proj/$(project_legacy_name config)"; then
-    echo "[pi-code] this project still uses $(project_legacy_name config). Nothing was created."
-    echo "  run pi-code migrate to move it to .cct.toml (init never clobbers your config)."
-    return 1
+  local kind
+  if [[ ! -e "$cfg" ]]; then
+    for kind in config local manifest; do
+      project_unmigrated "$proj" "$kind" || continue
+      echo "[pi-code] this project still has $(project_legacy_name "$kind"). Nothing was created."
+      echo "  run pi-code migrate to move it to $(project_new_name "$kind") (init never clobbers your config)."
+      return 1
+    done
   fi
   if [[ -f "$cfg" ]]; then
     echo "[pi-code] already initialized — $cfg preserved (init never clobbers your config)."
@@ -589,16 +620,21 @@ cct_worktree_run() {
   # --no-cct would disable enforcement. Only the launcher-consumed portion (up to
   # the first `--`, after which args go to pi) is scanned. The locked-path check
   # in the child (defense 2) is the authoritative backstop.
-  local pa
+  local pa no_project=false
   for pa in ${pia[@]+"${pia[@]}"}; do
     [[ "$pa" == "--" ]] && break
     case "$pa" in
+      --no-project-config|--global) no_project=true ;;
       --project|--project=*|--no-cct)
         err "worktree run: forwarded option '$pa' is not allowed — it would break worktree isolation."
         err "Provide pi arguments after '--'; the worktree cwd and enforcement are fixed."
         return 64 ;;
     esac
   done
+  # The launch in the worktree would stop on these (#594); stop before one
+  # is provisioned.
+  home_migrated || return 78
+  if ! $no_project; then project_migrated "$PWD" || return 78; fi
   # #173 (FR-4/FR-5): resolve the scrub list BEFORE provisioning, so a
   # scrub-list failure refuses the handoff with NO git side effects (same
   # invariant as the pre-provision escape checks above). The list comes from
@@ -719,6 +755,8 @@ case "${1:-}" in
   config|features|export|resources|provenance|continuity|worktree|team|env)
     # Diagnostics run outside a Pi session; the runtime CLI resolves and
     # reports configuration and capability state (fail-closed on trust).
+    # Unmigrated settings would be reported as defaults (#594).
+    home_migrated || exit 78
     if [[ -z "$RUNTIME_ENTRY" ]]; then
       err "enforcement runtime not found — run ./scripts/setup.sh --pi"
       exit 78
@@ -771,6 +809,12 @@ case "${1:-}" in
       echo "[fail] enforcement runtime not found (run ./scripts/setup.sh --pi)"
       STATUS=1
     fi
+    for entry in config.toml pi; do
+      if HOME_NOTE="$(cct_home_unmigrated_note "$(cct_home_path "$entry")")"; then
+        echo "[fail] $HOME_NOTE"
+        STATUS=1
+      fi
+    done
     if [[ -d "$MANAGED_DIR/resources/skills" ]]; then
       echo "[ok]   advisory resources: $MANAGED_DIR/resources"
     else
@@ -976,7 +1020,8 @@ pi_classify() {
 # and 4), so a --session-id naming a stamped session is a resume by its id.
 pi_given_is_resume() {  # after pi_classify, with the libraries loaded
   [[ "$PI_SESSION_MODE" == given && -n "$PI_SESSION_ID" ]] || return 1
-  [[ -e "$(lss_path "$LLM_PI_HARNESS" "$PI_SESSION_ID")" ]]
+  [[ -e "$(lss_path "$LLM_PI_HARNESS" "$PI_SESSION_ID")" ]] \
+    || cct_home_unmigrated "$(lss_dir "$LLM_PI_HARNESS")" >/dev/null   # it may be one: lss_read says so
 }
 
 # FR-12, D7 (S3): the gate, in the environment the session runs in.
@@ -1016,6 +1061,7 @@ llm_prepare() {
   llm_load_libs "$repo"
   catalog="$(lc_catalog_path)"
   if [[ ! -e "$catalog" ]]; then
+    if line=$(cct_home_unmigrated_note "$catalog"); then llm_refuse "$line"; fi
     llm_refuse "there is no LLM catalog at $catalog" \
       "Copy shared/templates/llm/llms.toml.example from your checkout there and edit it (docs/llm-catalog.md)."
   fi
@@ -1085,7 +1131,7 @@ llm_restore_target() {
   case "$PI_SESSION_MODE" in exact|continue|picker|given) ;; *) return 0 ;; esac
   repo=$(llm_repo) || return 0
   llm_load_libs "$repo"
-  [[ -d "$(lss_dir "$LLM_PI_HARNESS")" ]] || return 0
+  lss_exist "$LLM_PI_HARNESS" || return 0
   # A --session prefix that names one session alone, a stamped one, is a
   # resume by its id: its full id replaces the prefix (#569's review).
   if [[ "$PI_SESSION_MODE" == picker && "$PI_SESSION_FLAG" == --session && "$PI_SESSION_AT" -ge 0 ]] \
@@ -1130,6 +1176,13 @@ fi
 
 if [[ -n "$PROJECT_PATH" ]]; then
   cd "$PROJECT_PATH" || { err "cannot cd to project: $PROJECT_PATH"; exit 66; }
+fi
+
+# Not for --no-cct, where a plain pi reads none of these, or for a lone
+# --version, which starts no session.
+if ! $NO_CCT && [[ "${PI_ARGS[*]:-}" != "--version" ]]; then
+  home_migrated || exit 78
+  if ! $NO_PROJECT_CONFIG; then project_migrated "$PWD" || exit 78; fi
 fi
 
 # --llm, or a resume that restores a stamped session's target (#400 S7).

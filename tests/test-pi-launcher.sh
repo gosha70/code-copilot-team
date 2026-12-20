@@ -668,7 +668,47 @@ assert "init on a legacy project creates nothing and exits 1" "[[ '$RC' == '1' &
 assert "...and names pi-code migrate" "echo \"\$OUT\" | grep -q 'pi-code migrate'"
 DOC=$( cd "$LEG" && PATH="$BASE_PATH" "$LAUNCHER" doctor 2>&1 || true )
 assert "doctor names a legacy project file and the migrate command" \
-  "echo \"\$DOC\" | grep -q 'read from the legacy .code-copilot-team/config.toml. Run pi-code migrate'"
+  "echo \"\$DOC\" | grep -q 'not read: it is in the old place, .code-copilot-team/config.toml. Run pi-code migrate'"
+# ── #594: settings in the old places stop the launch ──
+launch() {  # <dir> <args...>: RC, OUT; capture.txt only if pi started
+  local dir="$1"; shift
+  rm -f "$TMP/capture.txt"; RC=0
+  OUT=$(cd "$dir" && HOME="$OLD_HOME" CCT_HOME= PATH="$TMP/bin-new:$BASE_PATH" "$LAUNCHER" "$@" 2>&1 </dev/null) || RC=$?
+}
+OLD_HOME="$TMP/old-home"; mkdir -p "$OLD_HOME"
+launch "$LEG" -p hi
+assert "a project file only in the old directory stops the launch" "[[ '$RC' == '78' && ! -e '$TMP/capture.txt' ]]"
+assert "...naming both files, the command, and the way past it" \
+  "echo \"\$OUT\" | grep -q 'config.toml is in the old place.*pi-code migrate' && echo \"\$OUT\" | grep -q 'config.local.toml is in' && echo \"\$OUT\" | grep -q -- '--no-project-config'"
+launch "$LEG" --no-project-config -p hi
+assert "--no-project-config starts without it" "[[ '$RC' == '0' ]] && grep -q 'CCT_RUNTIME:1' '$TMP/capture.txt'"
+launch "$LEG" --no-cct -p hi
+assert "--no-cct reads none of it, and starts" "[[ '$RC' == '0' ]] && grep -q 'CCT_RUNTIME:unset' '$TMP/capture.txt'"
+git -C "$LEG" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+launch "$LEG" worktree run w1 --branch feat/w1 -- -p hi
+assert "worktree run stops before it provisions a worktree" \
+  "[[ '$RC' == '78' ]] && [[ \"\$(git -C '$LEG' worktree list | wc -l | tr -d ' ')\" == 1 ]] && ! git -C '$LEG' rev-parse -q --verify feat/w1 >/dev/null"
+CLEAN="$TMP/proj-clean"; mkdir -p "$CLEAN" "$OLD_HOME/.code-copilot-team/pi"
+printf '[security]\ndeny_network = true\n' > "$OLD_HOME/.code-copilot-team/config.toml"
+launch "$CLEAN" -p hi
+assert "a global config and pi/ only in the old home stop the launch" "[[ '$RC' == '78' && ! -e '$TMP/capture.txt' ]]"
+assert "...naming each, and cct home migrate" \
+  "echo \"\$OUT\" | grep -q 'config.toml is still in the old home.*cct home migrate' && echo \"\$OUT\" | grep -q 'pi is still in the old home'"
+launch "$CLEAN" config
+assert "pi-code config stops too, instead of showing defaults" "[[ '$RC' == '78' ]]"
+for cmd in --version --help version doctor "doctor --json" "migrate --dry-run"; do
+  launch "$CLEAN" $cmd
+  assert "pi-code $cmd still runs" "[[ '$RC' != '78' ]] && ! echo \"\$OUT\" | grep -q 'ERROR'"
+done
+launch "$CLEAN" doctor
+assert "pi-code doctor names both" "[[ '$RC' == '1' ]] && [[ \"\$(echo \"\$OUT\" | grep -c 'still in the old home')\" == 2 ]]"
+assert "none of them created the new home" "[[ ! -e '$OLD_HOME/.cct' ]]"
+HOME="$OLD_HOME" CCT_HOME= bash "$REPO_DIR/scripts/cct" home migrate >/dev/null
+launch "$CLEAN" -p hi
+assert "after cct home migrate it starts" "[[ '$RC' == '0' ]] && grep -q 'CCT_RUNTIME:1' '$TMP/capture.txt'"
+NOCFG="$TMP/proj-manifest"; mkdir -p "$NOCFG/.code-copilot-team"; printf '{}\n' > "$NOCFG/.code-copilot-team/.cct-init.json"
+RC=0; OUT=$(PATH="$BASE_PATH" "$LAUNCHER" init "$NOCFG" 2>&1) || RC=$?
+assert "init creates nothing beside an old manifest either" "[[ '$RC' == '1' && ! -e '$NOCFG/.cct.toml' && ! -e '$NOCFG/.cct-init.json' ]]"
 RC=0; DRY=$(PATH="$BASE_PATH" "$LAUNCHER" migrate "$LEG" --dry-run 2>&1) || RC=$?
 assert "migrate --dry-run reports and moves nothing" \
   "[[ '$RC' == '0' && -f '$LEG/.code-copilot-team/config.toml' && ! -e '$LEG/.cct.toml' ]] && echo \"\$DRY\" | grep -q 'would move .code-copilot-team/config.toml to .cct.toml'"

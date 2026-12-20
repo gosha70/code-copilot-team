@@ -56,6 +56,15 @@ RS_SKELETON='{"schema_version":1,"profiles":{},"pools":{},"applied":{}}'
 
 rs_now() { date -u +%s; }
 
+# rs_unmigrated: 0, said on stderr, while the store is still in the old home
+# (#594). Its circuit state is then unknown, not empty, and a new file would
+# shadow it, so every read and every lock refuses.
+rs_unmigrated() {
+    local note
+    note=$(cct_home_unmigrated_note "$RS_FILE") || return 1
+    echo "routing-state: $note" >&2
+}
+
 # rs_journal is overridable by the embedding supervisor; standalone it
 # writes to stderr so nothing is silent.
 if ! declare -F rs_journal >/dev/null 2>&1; then
@@ -87,6 +96,7 @@ _rs_reclaim() {
 }
 rs_lock() {
     local dir="${RS_FILE}.lock" waited=0 rc stale_dead
+    if rs_unmigrated; then return 2; fi
     while :; do
         stale_dead=0
         rc=0
@@ -155,6 +165,7 @@ rs_lock() {
 # scheduler fails closed and names the lock for operator recovery.
 rs_trylock() {
     local dir="${RS_FILE}.lock" rc=0
+    if rs_unmigrated; then return 2; fi
     mkdir -p "$(dirname "$RS_FILE")" 2>/dev/null || true
     sf_dir_lock "$dir" pid "$$"$'\n' || rc=$?
     [[ "$rc" -eq 2 ]] && echo "routing-state: $SF_ERR" >&2
@@ -166,6 +177,7 @@ rs_trylock() {
 # invocations refuse instead of both operating on different snapshots.
 rs_tick_trylock() {  # rc 1 held by another tick; rc 2 its owner cannot be recorded (said)
     local dir="$RS_TICK_LOCK" rc=0
+    if rs_unmigrated; then return 2; fi
     mkdir -p "$(dirname "$dir")" 2>/dev/null || return 1
     sf_dir_lock "$dir" pid "$$"$'\n' || rc=$?
     if [[ "$rc" -ne 0 ]]; then
@@ -207,6 +219,7 @@ rs_unlock() {
 # guidance — never silently treated as empty.
 rs_read() {
     if [[ ! -e "$RS_FILE" ]]; then
+        if rs_unmigrated; then return 2; fi
         printf '%s' "$RS_SKELETON"
         return 0
     fi

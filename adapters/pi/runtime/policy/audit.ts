@@ -9,7 +9,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { cctHomePath } from "../config/home.ts";
+import { cctHomePath, unmigrated } from "../config/home.ts";
 
 export interface AuditRecord {
   ts: string;
@@ -43,6 +43,8 @@ export function auditLogPath(): string {
 export function audit(record: Omit<AuditRecord, "ts">): void {
   try {
     const file = auditLogPath();
+    // The log is still in the old home (#594): one begun here would split it.
+    if (unmigrated(file) !== null) return;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const full: AuditRecord = {
       ts: new Date().toISOString(),

@@ -1018,17 +1018,25 @@ assert_eq "a positional project dir is still accepted" "0" "$PW_RC"
 assert_contains "--playwright is documented in --help" \
   "$(cd "$PW_STUB" && bash scripts/setup.sh --help 2>&1)" "--playwright"
 
-# The CCT home notice (#411 FR-6): one line when a legacy home has entries,
-# nothing at all otherwise. The stub gets the resolver the summary sources.
+# The old CCT home (#411, #594): setup stops before it installs while an
+# entry is only there; one in both homes is listed at the end, as not read;
+# otherwise nothing at all. The stub gets the resolver and the command.
 mkdir -p "$PW_STUB/scripts/lib"
 cp "$REPO_DIR/scripts/lib/cct-home.sh" "$PW_STUB/scripts/lib/cct-home.sh"
+cp "$REPO_DIR/scripts/cct-home.sh" "$PW_STUB/scripts/cct-home.sh"
 HOME_STUB=$(mktemp -d)
 PW_OUT=$(cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setup.sh --claude-code 2>&1 || true)
 assert_eq "a fresh home prints no Home line" "0" "$(grep -c 'Home:' <<<"$PW_OUT")"
 mkdir -p "$HOME_STUB/.code-copilot-team"; printf 'x\n' > "$HOME_STUB/.code-copilot-team/providers.toml"
-PW_OUT=$(cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setup.sh --claude-code 2>&1 || true)
-assert_contains "a legacy home prints the notice with the migrate command" "$PW_OUT" "cct home migrate"
-assert_contains "...naming the entry" "$PW_OUT" "providers.toml"
+PW_RC=0; PW_OUT=$(cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setup.sh --claude-code 2>&1) || PW_RC=$?
+assert_eq "an entry only in the old home stops setup" "1" "$PW_RC"
+assert_contains "...naming the migrate command" "$PW_OUT" "cct home migrate"
+assert_contains "...and the entry" "$PW_OUT" "providers.toml"
+assert_eq "...before an adapter runs" "0" "$(grep -c 'Setup complete' <<<"$PW_OUT")"
+mkdir -p "$HOME_STUB/.cct"; printf 'y\n' > "$HOME_STUB/.cct/providers.toml"
+PW_RC=0; PW_OUT=$(cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setup.sh --claude-code 2>&1) || PW_RC=$?
+assert_eq "an entry in both homes does not stop it" "0" "$PW_RC"
+assert_contains "...and is listed as not read in the old one" "$(tr '\n' ' ' <<<"$PW_OUT")" "where they are not read:     providers.toml "
 rm -r "$HOME_STUB"
 
 # ══════════════════════════════════════════════════════════════

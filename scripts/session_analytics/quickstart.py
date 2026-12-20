@@ -113,6 +113,8 @@ def ensure_config() -> str:
         _say(f"writing {cfgmod.ENV_FILE} with defaults")
         run_setup(interactive=False)
     cfg = cfgmod.load_config()
+    if not cfg.dsn:
+        cfgmod.refuse_old_store(DEFAULT_DSN)
     return cfg.dsn or DEFAULT_DSN
 
 
