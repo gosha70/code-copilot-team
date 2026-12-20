@@ -6372,8 +6372,10 @@ resume_parked() {
                 [[ -z "$ip_gaps" ]] \
                     || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume"
                 state_set '.phases[$p].task_check = "owner_resolved"' --arg p "$phase"
-                freeze_accepted_cuts "$phase"
             fi
+            # Frozen on every resume (the check freezes again after a rerun
+            # build session; DeepSeek round 3).
+            freeze_accepted_cuts "$phase"
             resolve_escalation "$esc_file" "incomplete_phase resolved by the owner (phase $phase; owner-stated cuts: $(phase_cut_tasks "$phase" | paste -sd, - | grep . || echo none))"
             ;;
         cost_accounting_failed)
