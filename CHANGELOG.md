@@ -34,8 +34,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   check with its own issue number. A bare `--base` now resolves to the
   branch's configured upstream, else `origin/<base>`; an explicit ref such
   as `origin/main` is used as given; the base, merge-base and range used are
-  printed. With only a local branch it is used as before, with a warning
-  when it is behind another remote's ref. A `--base` that names nothing is a
+  printed. With only a local branch it is used as before. A warning names
+  any remote's ref of the same branch that is ahead of the base used (in a
+  fork checkout, `upstream/master` ahead of `origin/master`), with the
+  `--base` to pass instead. A `--base` that names nothing is a
   usage error (exit 2) instead of a silent pass. The script still never
   fetches. The auto-build driver, which passes a bare branch name, gets the
   same fix (issue #608).

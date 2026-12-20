@@ -190,6 +190,45 @@ gitc "$CLONE" checkout -q feature/y
 run_check_in "$CLONE" no-such-branch 5 "feat(y): the change (Closes #5)" "Closes #5."
 assert_eq "a --base that resolves to nothing is a usage error (exit 2)" 2 "$RC"
 
+echo "=== pre-pr-check: a fork checkout ==="
+# Repositories of its own, independent of $CLONE above. origin is the fork
+# and upstream is the real repository (PR 615 review, 2026-12-20): upstream
+# gains a merged PR whose commit carries "(Closes #154)", the feature branch
+# starts from upstream/master, and local master and origin/master (the fork)
+# are one commit behind. --base master still resolves to origin/master; the
+# audit then reads the merged commit, and a warning names upstream/master.
+UPSTREAM="$WORK/upstream.git"
+UPSEED="$WORK/upseed"
+FORK="$WORK/fork.git"
+FORKWORK="$WORK/forkwork"
+git init -q --bare "$UPSTREAM"
+git init -q "$UPSEED"
+gitc "$UPSEED" checkout -q -b master
+gitc "$UPSEED" commit -q --allow-empty -m "root"
+gitc "$UPSEED" push -q "$UPSTREAM" master
+git clone -q --bare "$UPSTREAM" "$FORK"
+git clone -q -b master "$FORK" "$FORKWORK"
+gitc "$FORKWORK" remote add upstream "$UPSTREAM"
+gitc "$UPSEED" commit -q --allow-empty -m "Merge pull request #11 from o/earlier (Closes #154)"
+gitc "$UPSEED" push -q "$UPSTREAM" master
+gitc "$FORKWORK" fetch -q upstream
+gitc "$FORKWORK" checkout -q -b feature/z upstream/master
+gitc "$FORKWORK" commit -q --allow-empty -m "feat(z): the change"
+
+run_check_in "$FORKWORK" master 5 "feat(z): the change (Closes #5)" "Closes #5."
+assert_eq "a fork's stale origin/<base>: the merged commit is still audited (the rule is unchanged)" 1 "$RC"
+assert_contains "...the base is the fork's ref" "$OUTPUT" "base: origin/master (upstream of master"
+assert_contains "...with a warning naming the remote ref that is ahead" "$OUTPUT" "[WARN] origin/master is 1 commit(s) behind upstream/master"
+assert_contains "...and the --base to pass" "$OUTPUT" "pass --base upstream/master"
+
+run_check_in "$FORKWORK" master "5,154" "feat(z): the change (Closes #5)" "Closes #5. Closes #154."
+assert_eq "the warning alone does not fail the check" 0 "$RC"
+assert_contains "...and is still printed" "$OUTPUT" "behind upstream/master"
+
+run_check_in "$FORKWORK" upstream/master 5 "feat(z): the change (Closes #5)" "Closes #5."
+assert_eq "--base upstream/master passes in a fork checkout" 0 "$RC"
+assert_not_contains "...with no warning, since no ref is ahead of it" "$OUTPUT" "[WARN]"
+
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed"
 echo "========================================="

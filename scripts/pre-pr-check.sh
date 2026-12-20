@@ -56,8 +56,10 @@
 # upstream, else origin/<base>), so a local base branch that is behind
 # its remote does not pull already-merged commits into the audit. An
 # explicit ref such as origin/main is used as given. With no
-# remote-tracking ref the local branch is used, with a warning when it
-# is behind a ref of another remote. The script never fetches: it
+# remote-tracking ref the local branch is used. Whatever base is used,
+# a warning names any remote's ref of the same branch that is ahead of
+# it (in a fork checkout, upstream/<base> ahead of origin/<base>); the
+# warning does not change the exit code. The script never fetches: it
 # reads the remote-tracking refs as they are. The base ref, merge-base
 # and range it used are printed with the audit.
 #
@@ -245,6 +247,7 @@ BASE_REF=""
 BASE_HOW=""
 PR_BASE=""
 BASE_WARNING=""
+BRANCH_KNOWN=1
 if [[ -z "$BASE" || "$BASE" == -* ]]; then
   echo "pre-pr-check: --base must name a branch or ref; got '$BASE'" >&2
   exit 2
@@ -268,15 +271,6 @@ if git show-ref --verify --quiet "refs/heads/$BASE"; then
   else
     BASE_REF="$BASE"
     BASE_HOW="local branch; no remote-tracking ref"
-    # A ref of another remote this branch is behind: the audit then reads
-    # commits that are already there.
-    while IFS=' ' read -r remote_full remote_ref; do
-      [[ -z "$remote_full" ]] && continue
-      behind="$(git rev-list --count "refs/heads/${BASE}..${remote_full}" 2>/dev/null || echo 0)"
-      if [[ "$behind" -gt 0 ]]; then
-        BASE_WARNING+="  [WARN] local $BASE is $behind commit(s) behind $remote_ref, so commits already there are audited; pass --base $remote_ref to audit only this PR's commits"$'\n'
-      fi
-    done < <(git for-each-ref --format='%(refname) %(refname:short)' "refs/remotes/*/$BASE")
   fi
 elif git show-ref --verify --quiet "refs/remotes/origin/$BASE"; then
   BASE_REF="origin/$BASE"
@@ -295,10 +289,35 @@ elif git rev-parse --verify --quiet "${BASE}^{commit}" >/dev/null; then
       fi
     done < <(git remote)
   fi
-  [[ -z "$PR_BASE" ]] && PR_BASE="${BASE##*/}"
+  if [[ -z "$PR_BASE" ]]; then
+    PR_BASE="${BASE##*/}"
+    # A tag or a SHA names no branch to compare against other remotes.
+    BRANCH_KNOWN=0
+  fi
 else
   echo "pre-pr-check: --base '$BASE' is not a local branch, origin/$BASE or a ref in this repository (the script does not fetch)" >&2
   exit 2
+fi
+
+# A ref of the same branch on any remote that is ahead of BASE_REF: the
+# audit then reads commits that are already there. In a fork checkout
+# origin/<base> is the fork and can be as stale as the local branch while
+# upstream/<base> has the merged commits. Warns only; the rule above and
+# the exit code are unchanged.
+base_ref_full="$(git rev-parse --symbolic-full-name "$BASE_REF" 2>/dev/null || true)"
+if [[ "$BRANCH_KNOWN" -eq 1 && "$base_ref_full" == refs/* ]]; then
+  if [[ "$base_ref_full" == refs/heads/* ]]; then
+    base_label="local $BASE_REF"
+  else
+    base_label="$BASE_REF"
+  fi
+  while IFS=' ' read -r remote_full remote_ref; do
+    [[ -z "$remote_full" || "$remote_full" == "$base_ref_full" ]] && continue
+    behind="$(git rev-list --count "${base_ref_full}..${remote_full}" 2>/dev/null || echo 0)"
+    if [[ "$behind" -gt 0 ]]; then
+      BASE_WARNING+="  [WARN] $base_label is $behind commit(s) behind $remote_ref, so commits already there are audited; pass --base $remote_ref to audit only this PR's commits"$'\n'
+    fi
+  done < <(git for-each-ref --format='%(refname) %(refname:short)' "refs/remotes/*/$PR_BASE")
 fi
 
 # ── Check 1: commit-message close-keyword audit ───────────────────────
