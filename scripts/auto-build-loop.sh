@@ -3686,15 +3686,19 @@ hill_phase_start() {  # <n>: mapped scopes uphill -> downhill
 }
 
 hill_phase_landed() {
-    # <n>: mapped scopes -> done unless a phase not yet landed also
+    # <n>: mapped scopes -> done unless a LATER phase not yet landed also
     # names them; then the chart's own scoped commit, retried once.
+    # Earlier phases never hold a scope back: phases run in order, so an
+    # earlier phase this ledger has not marked done was skipped by
+    # --start-phase (built by another run). Waiting for it left a scope
+    # at "phase N started" for good (wiki-studio cycle 14).
     hill_active || return 0
     local n="$1" sha s m scopes pending moved=0 rc
     sha=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "")
     for s in $(hill_scopes_of_phase "$n"); do
         pending=0
         while IFS=$'\t' read -r m scopes; do
-            [[ "$m" == "$n" ]] && continue
+            [[ "$m" -gt "$n" ]] || continue
             [[ " $scopes " == *" $s "* ]] || continue
             [[ "$(state_get ".phases[\"$m\"].status // empty")" == "done" ]] || pending=1
         done <<< "$HILL_MAP"

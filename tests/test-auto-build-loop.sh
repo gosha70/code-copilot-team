@@ -9707,6 +9707,21 @@ assert_eq "#405: ...S1 landed exactly once" "1" "$(grep -c 'S1 -> done' "$P/.cct
 assert_eq "#405: ...final chart" "S1=done S2=done S3=uphill" "$(hill_state "$P/specs/pitches/demo-pitch/hill.json")"
 rm -rf "$P"
 
+echo "--- a scope is done when its last mapped phase lands, though an earlier one is not in this ledger"
+# wiki-studio cycle 14: the second run started with --start-phase 3, so the
+# earlier phase naming S4 was never in its ledger; when the last phase naming
+# S4 landed, the driver still waited for that earlier phase, and S4 stayed
+# downhill with the note "phase 2 started".
+P=$(setup_pitch)
+HJ="$P/specs/pitches/demo-pitch/hill.json"
+jq '.scopes |= map(if .id == "S2" then .status = "downhill" | .note = "auto-build: phase 2 started" else . end)' "$HJ" > "$HJ.tmp" && mv "$HJ.tmp" "$HJ"
+git -C "$P" commit -qam "fixture: an earlier run started phase 2"
+run_driver_id "$P" demo-pitch --start-phase 3
+assert_exit "a --start-phase 3 run lands phase 3" 0 "$RC"
+assert_eq "...S2, last named by phase 3, is done" "done" "$(jq -r '.scopes[1].status' "$HJ")"
+assert_matches "...and its note names phase 3" "$(jq -r '.scopes[1].note' "$HJ")" '^auto-build: phase 3 landed [0-9a-f]{7,}$'
+rm -rf "$P"
+
 echo "--- #405: the mapping is frozen for the run; drift refuses a resume"
 P=$(setup_pitch)
 REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver_id "$P" demo-pitch

@@ -53,6 +53,11 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `pre-pr-check.sh --closes none`, and requires `closingIssuesReferences` to
   be empty after the PR is opened. Without the key, the close target is
   still `pr.closes` or the plan's origin issue.
+- **A hill-chart scope is `done` when the last phase naming it lands.** The
+  driver waited for every other phase naming the scope, including earlier
+  ones a `--start-phase` run never had in its ledger, so the scope stayed
+  `downhill` with the note "phase N started". Only later phases are waited
+  for now, and the note names the phase that landed.
 - **`cct start` runs Claude in whatever terminal you start it from.** cmux is
   a terminal of its own, so the launcher no longer sends a session out of
   iTerm2, Terminal or an editor's terminal because `cmux` is the saved (or
