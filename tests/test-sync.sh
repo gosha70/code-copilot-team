@@ -1038,6 +1038,18 @@ PW_RC=0; PW_OUT=$(cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setu
 assert_eq "an entry in both homes does not stop it" "0" "$PW_RC"
 assert_contains "...and is listed as not read in the old one" "$(tr '\n' ' ' <<<"$PW_OUT")" "where they are not read:     providers.toml "
 rm -r "$HOME_STUB"
+# Finder writes .DS_Store into a folder it shows, after a migrate too.
+HOME_STUB=$(mktemp -d); mkdir -p "$HOME_STUB/.code-copilot-team"
+printf 'x\n' > "$HOME_STUB/.code-copilot-team/.DS_Store"
+PW_RC=0; (cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setup.sh --claude-code >/dev/null 2>&1) || PW_RC=$?
+assert_eq "a .DS_Store left in the old home does not stop it" "0" "$PW_RC"
+mkdir -p "$HOME_STUB/.cct"; printf 'x\n' > "$HOME_STUB/.cct/.DS_Store"
+PW_OUT=$(cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setup.sh --claude-code 2>&1 || true)
+assert_eq "...nor, in both homes, is it listed as not read" "0" "$(grep -c 'DS_Store' <<<"$PW_OUT")"
+printf 'p\n' > "$HOME_STUB/.code-copilot-team/providers.toml"
+PW_RC=0; (cd "$PW_STUB" && HOME="$HOME_STUB" CCT_HOME= bash scripts/setup.sh --claude-code >/dev/null 2>&1) || PW_RC=$?
+assert_eq "...while a real entry beside it still does" "1" "$PW_RC"
+rm -r "$HOME_STUB"
 
 # ══════════════════════════════════════════════════════════════
 # setup.sh prompts when nobody can answer (#214 Phase 6.2)

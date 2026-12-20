@@ -117,11 +117,12 @@ fi
 # An entry still in the old home (#594) is moved before anything is
 # installed: a template or a new install in the home would shadow it, and
 # `cct home migrate` never overwrites. A partial copy of the checkout without
-# the lib (the test stubs) has no home to check.
+# the lib (the test stubs) has no home to check. Finder's .DS_Store is not
+# CCT's, and Finder writes one into a folder it shows, emptied or not.
 if [[ -f "$REPO_DIR/scripts/lib/cct-home.sh" ]]; then
   # shellcheck source=lib/cct-home.sh
   source "$REPO_DIR/scripts/lib/cct-home.sh"
-  HOME_UNMIGRATED="$(cct_home_legacy_hits)"
+  HOME_UNMIGRATED="$(cct_home_legacy_hits | grep -vxF .DS_Store || true)"
   if [[ -n "$HOME_UNMIGRATED" ]]; then
     echo "[ERROR] $HOME/$CCT_HOME_LEGACY_REL still holds files that CCT no longer reads:" >&2
     printf '%s\n' "$HOME_UNMIGRATED" | sed 's/^/          /' >&2
@@ -311,7 +312,7 @@ echo "  Wiki tooling: $WIKI_STATUS"
 # Entries in both homes (#594): the old copy is not read. The check above
 # stopped the run when one was only in the old home.
 if [[ -f "$REPO_DIR/scripts/cct-home.sh" ]] \
-   && HOME_BOTH="$(bash "$REPO_DIR/scripts/cct-home.sh" | grep ' conflict: ')"; then
+   && HOME_BOTH="$(bash "$REPO_DIR/scripts/cct-home.sh" | grep ' conflict: ' | grep -v '^ *\.DS_Store ')"; then
   echo "  Home: $(cct_home); also in $HOME/$CCT_HOME_LEGACY_REL, where they are not read:"
   printf '%s\n' "$HOME_BOTH" | sed 's/ *conflict: .*//; s/^ */    /'
 fi

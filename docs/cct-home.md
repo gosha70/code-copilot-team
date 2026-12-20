@@ -51,7 +51,7 @@ providers.toml is still in the old home, at /Users/you/.code-copilot-team/provid
 
 | Command | While an entry it uses is unmigrated |
 |---|---|
-| `setup.sh` | stops before it installs anything (any entry) |
+| `setup.sh` | stops before it installs anything (any entry but Finder's `.DS_Store`) |
 | Session Analytics, Studio | stop: without your `session-analytics.json`, projects you opted out would be ingested |
 | `pi-code` | stops: without your `config.toml`, your security settings would not apply. `--no-cct` still starts plain `pi` |
 | peer review, `cct routing`, auto-build, `--llm` | stop where they would have said "not found"; resuming a session by its id also stops while the `--llm` session records are unmigrated |
