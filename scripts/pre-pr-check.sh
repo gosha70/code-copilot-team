@@ -29,6 +29,8 @@
 #      already merged into the audit, and a merge commit titled
 #      "(Closes #154)" from an earlier PR failed the check (wiki-studio,
 #      2026-12-17). --base now resolves to the remote-tracking ref.
+#      The script reads the remote-tracking refs as they are, so run
+#      `git fetch` first.
 #
 # This script does NOT call `gh` itself. It runs the audits, prints
 # the exact `gh pr create` command the caller should run next (with
@@ -60,8 +62,8 @@
 # a warning names any remote's ref of the same branch that is ahead of
 # it (in a fork checkout, upstream/<base> ahead of origin/<base>); the
 # warning does not change the exit code. The script never fetches: it
-# reads the remote-tracking refs as they are. The base ref, merge-base
-# and range it used are printed with the audit.
+# reads the remote-tracking refs as they are, so run `git fetch` first.
+# The base ref, merge-base and range it used are printed with the audit.
 #
 # `--closes none` is for a PR that closes nothing (docs, chores, one
 # slice of an issue a later PR closes): every close keyword in the

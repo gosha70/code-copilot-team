@@ -92,7 +92,7 @@ The script now audits only the commits the PR would add:
 - A `--base` that names nothing is a usage error (exit 2). Before, `git log` failed, the audit saw no commits and the check passed.
 - A base that shares no history with HEAD is audited as before (every commit on HEAD), with a `[WARN]` to check `--base`.
 
-The script never fetches. When the remote-tracking ref is itself behind (the branch carries commits that merged on the remote after the last `git fetch`), those commits are audited; `git fetch origin` and re-run.
+The script never fetches: it reads the remote-tracking refs as they are, so run `git fetch` (for a fork, `git fetch upstream` too) before it. When a remote-tracking ref is itself behind (the branch carries commits that merged on the remote after the last fetch), those commits are audited.
 
 ## Incident history (two failures, one correction)
 
