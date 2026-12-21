@@ -233,6 +233,23 @@ class ConfigUsesTheResolver(unittest.TestCase):
             load_config(dsn="sqlite:///.code-copilot-team/store.db")
         self.assertFalse((self.tmp / ".code-copilot-team" / "store.db").exists())
 
+    def test_a_sqlite_dsn_with_symlink_dotdot_is_resolved_physically_to_the_old_home(self) -> None:
+        # SQLite resolves symlinks before "..": link -> legacy/sub makes
+        # link/../store.db land inside the old home, though a lexical
+        # abspath would name a path outside it.
+        from session_analytics.config import ConfigError, load_config
+        legacy = self.tmp / ".code-copilot-team"
+        (legacy / "sub").mkdir(parents=True)
+        (self.tmp / "link").symlink_to(legacy / "sub")
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.tmp)
+        for dsn in (f"sqlite:///{self.tmp}/link/../store.db", "sqlite:///link/../store.db"):
+            with self.subTest(dsn=dsn):
+                with self.assertRaisesRegex(ConfigError, "is in the old home.*cct home migrate"):
+                    load_config(dsn=dsn)
+                self.assertFalse((legacy / "store.db").exists())
+
     def test_a_graph_directory_in_the_home_does_not_shadow_an_unmigrated_graph(self) -> None:
         # CCT_SA_KUZU_PATH=~/.cct means ~/.cct/session-analytics-graph: the
         # guard checks the expanded store file, not the directory.

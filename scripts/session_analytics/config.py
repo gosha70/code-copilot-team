@@ -906,9 +906,10 @@ def refuse_old_store(dsn: str) -> None:
     target = sqlite_target(dsn)
     if target == SQLITE_MEMORY:
         return
-    # sqlite3 opens a relative path against the working directory; validate
-    # the path it actually opens, normalized, not the relative text.
-    refuse_old_home(ENV_DB, Path(os.path.abspath(target)))
+    # sqlite3 resolves symlinks and ".." in physical order from the working
+    # directory; refuse_old_home compares real paths, so pass the path as
+    # given (not a lexically collapsed abspath).
+    refuse_old_home(ENV_DB, Path(target))
 
 
 def load_config(
@@ -994,7 +995,7 @@ def load_config(
         or str(cct_home_path(C.KUZU_STORE_NAME))
     ).expanduser()
     if not resolved_kuzu.is_absolute():
-        resolved_kuzu = Path(os.path.abspath(resolved_kuzu))
+        resolved_kuzu = Path(os.path.realpath(resolved_kuzu))
     # Kùzu refuses a directory ("Database path cannot be a directory"),
     # and a user who sets CCT_SA_KUZU_PATH=~/.cct means "keep the graph
     # there". Resolve a directory to the store file inside it instead of

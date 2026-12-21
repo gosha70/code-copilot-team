@@ -716,6 +716,27 @@ OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$DIAG_PATH" \
   "$LAUNCHER" worktree run wm --branch feat/wm --base migrated -- -p hi 2>&1 </dev/null) || RC=$?
 assert "a legacy controller targeting a migrated base launches in the worker tree" \
   "[[ '$RC' == 0 ]] && grep -q 'CCT_WORKER_ID:wm' '$TMP/capture.txt'"
+# A named base that moves after validation is pinned to the commit the
+# preflight checked, so provisioning cannot swap in a legacy tree.
+MOVE_BIN="$TMP/move-git-bin"; mkdir -p "$MOVE_BIN"
+REAL_GIT=$(command -v git)
+LEGACY_SHA=$(git -C "$WT_BASE" rev-parse master)
+cat > "$MOVE_BIN/git" <<GITWRAP
+#!/usr/bin/env bash
+if [[ " \$* " == *" worktree add "* ]]; then
+  "$REAL_GIT" -C "$WT_BASE" update-ref refs/heads/migrated "$LEGACY_SHA"
+fi
+exec "$REAL_GIT" "\$@"
+GITWRAP
+chmod +x "$MOVE_BIN/git"
+rm -f "$TMP/capture.txt"
+RC=0
+OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$MOVE_BIN:$DIAG_PATH" \
+  "$LAUNCHER" worktree run wm2 --branch feat/wm2 --base migrated -- -p hi 2>&1 </dev/null) || RC=$?
+assert "a moved base ref is pinned to the validated commit for provisioning" \
+  "[[ '$RC' == 0 ]] && grep -q 'CCT_WORKER_ID:wm2' '$TMP/capture.txt'"
+assert "...the named ref did move during provisioning" \
+  "[[ \"\$(git -C '$WT_BASE' rev-parse migrated)\" == '$LEGACY_SHA' ]]"
 CLEAN="$TMP/proj-clean"; mkdir -p "$CLEAN" "$OLD_HOME/.code-copilot-team/pi"
 printf '[security]\ndeny_network = true\n' > "$OLD_HOME/.code-copilot-team/config.toml"
 launch "$CLEAN" -p hi

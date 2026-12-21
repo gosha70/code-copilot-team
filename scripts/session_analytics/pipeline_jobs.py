@@ -297,13 +297,13 @@ def start_all(
     start(STEP_ALL, _sequence)
 
 
-def benchmark_runs_root() -> dict[str, Any]:
+def benchmark_runs_root(cfg: Any = None) -> dict[str, Any]:
     """The configured benchmark runs root and whether it can be read:
     {path, configured, is_dir}. One reader for the Analysis blurb, the
     Benchmark page and the step itself."""
     from pathlib import Path as _P
 
-    path = load_config().benchmark_runs_root
+    path = (cfg if cfg is not None else load_config()).benchmark_runs_root
     return {
         "path": path,
         "configured": bool(path),
@@ -314,7 +314,7 @@ def benchmark_runs_root() -> dict[str, Any]:
 # ── what has actually been done ────────────────────────────────────────
 
 
-def status(dsn: str, kuzu_path: str) -> dict[str, Any]:
+def status(dsn: str, kuzu_path: str, cfg: Any = None) -> dict[str, Any]:
     """Per-step completion, derived from the data — not from a flag.
 
     Whether a step has run is a QUESTION ABOUT THE STORE, so it is
@@ -337,7 +337,7 @@ def status(dsn: str, kuzu_path: str) -> dict[str, Any]:
             # `sessions` is the count worth showing — the same figure the
             # Dashboard and the Sessions page use — and `excluded_noise`
             # is what the funnel's first cell says was left out (#307).
-            noise = load_config().noise
+            noise = (cfg if cfg is not None else load_config()).noise
             keep_sql, keep_params = keep_clause(noise, "s")
             noise_sql, noise_params = noise_clause(noise, "s")
             counts["sessions"] = int(
@@ -440,9 +440,9 @@ def status(dsn: str, kuzu_path: str) -> dict[str, Any]:
         from pathlib import Path as _P
 
         register_all()
-        cfg = load_config()
+        use_cfg = cfg if cfg is not None else load_config()
         for copilot in list_adapter_ids():
-            root = cfg.source_root(copilot)
+            root = use_cfg.source_root(copilot)
             if root and _P(root).expanduser().is_dir():
                 sources.append(f"{copilot}: {root}")
     except Exception:  # noqa: BLE001 — detection must never break status
@@ -461,7 +461,7 @@ def status(dsn: str, kuzu_path: str) -> dict[str, Any]:
         STEP_JUDGE: counts["labels"] > 0,
         STEP_KPIS: counts["kpis"] > 0,
     }
-    runs_root = benchmark_runs_root()
+    runs_root = benchmark_runs_root(cfg)
     return {
         "steps": [
             {

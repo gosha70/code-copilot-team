@@ -1525,6 +1525,16 @@ class TestStudioStartupConfig(RegistryResetTestCase):
              mock.patch.object(cfgmod, "parse_env_file", lambda *a, **k: saved):
             self.assertEqual(cfgmod.load_config(dsn=new).dsn, new)
             app = create_app(new)
+            from fastapi.testclient import TestClient
+
+            client = TestClient(app, base_url="http://127.0.0.1:8765")
+            for path in (
+                "/api/config", "/api/settings", "/api/dashboard/kpis",
+                "/api/dashboard/latency", "/api/dashboard/benchmark", "/api/pipeline/status",
+            ):
+                with self.subTest(path=path):
+                    r = client.get(path)
+                    self.assertEqual(r.status_code, 200, (path, r.text[:200]))
         self.assertEqual(app.title, "session-analytics Studio API")
 
 

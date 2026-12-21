@@ -296,14 +296,24 @@ project_migrated() {  # <project>
   [[ "$rc" -eq 0 ]] || err "Or start without the project's settings: pi-code --no-project-config"
   return "$rc"
 }
+worktree_primary_root() {  # the checkout owning the shared .git (where worktree create runs)
+  local common
+  common=$(git -C "$PWD" rev-parse --git-common-dir 2>/dev/null) || return 1
+  case "$common" in /*) ;; *) common="$PWD/$common" ;; esac
+  (cd "$common/.." 2>/dev/null && pwd -P)
+}
+worktree_base_commit() {  # <ref or empty>: the commit a worker will start from
+  local root ref="${1:-HEAD}"
+  root="$(worktree_primary_root)" || return 1
+  [[ "$ref" != -* ]] || return 1
+  git -C "$root" rev-parse --verify -q "$ref^{commit}" 2>/dev/null
+}
 project_tree_migrated() {  # <ref>: the project files in the Git tree a worker will start from
   # The controller's checkout may differ from the worker's base tree
   # (--base, or the primary repo's HEAD when none): check what the worker
   # will actually get before any branch, worktree or ledger entry exists.
-  local ref="$1" common root kind new legacy rc=0
-  common=$(git -C "$PWD" rev-parse --git-common-dir 2>/dev/null) || return 0
-  case "$common" in /*) ;; *) common="$PWD/$common" ;; esac
-  root=$(cd "$common/.." 2>/dev/null && pwd -P) || return 0
+  local ref="$1" root kind new legacy rc=0
+  root="$(worktree_primary_root)" || return 0
   [[ -n "$ref" ]] || ref="HEAD"
   [[ "$ref" != -* ]] || return 0
   git -C "$root" rev-parse --verify -q "$ref^{tree}" >/dev/null 2>&1 || return 0
@@ -656,9 +666,24 @@ cct_worktree_run() {
   # The launch in the worktree would stop on these (#594); stop before one
   # is provisioned. The project files are those of the base tree the worker
   # starts from, not the controller's checkout; the child checks the
-  # materialized worktree itself.
+  # materialized worktree itself. Pin the validated commit so a ref that
+  # moves before provisioning cannot swap the tree under the check.
+  local base_sha=""
+  base_sha=$(worktree_base_commit "$wbase") || base_sha=""
   home_migrated || return 78
-  if ! $no_project; then project_tree_migrated "$wbase" || return 78; fi
+  if ! $no_project; then project_tree_migrated "${base_sha:-$wbase}" || return 78; fi
+  if [[ -n "$base_sha" ]]; then
+    local pinned=() _i=0 _saw_base=false
+    while [[ $_i -lt ${#prov[@]} ]]; do
+      if [[ "${prov[$_i]}" == "--base" ]]; then
+        pinned+=("--base" "$base_sha"); _saw_base=true; _i=$((_i + 2))
+      else
+        pinned+=("${prov[$_i]}"); _i=$((_i + 1))
+      fi
+    done
+    $_saw_base || pinned+=("--base" "$base_sha")
+    prov=(${pinned[@]+"${pinned[@]}"})
+  fi
   # #173 (FR-4/FR-5): resolve the scrub list BEFORE provisioning, so a
   # scrub-list failure refuses the handoff with NO git side effects (same
   # invariant as the pre-provision escape checks above). The list comes from
