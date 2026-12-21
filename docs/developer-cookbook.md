@@ -182,7 +182,7 @@ silently folded into "green" and never used to excuse a new regression.
 
   ```bash
   # commits, before opening the PR:
-  git log master..HEAD --format='%B' | grep -niE '(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
+  git log origin/master..HEAD --format='%B' | grep -niE '(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+'
   # the PR body FILE, before `gh pr create --body-file pr-body.md`:
   grep -niE '(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]+#[0-9]+' pr-body.md
   # optionally re-verify the published body afterwards:
