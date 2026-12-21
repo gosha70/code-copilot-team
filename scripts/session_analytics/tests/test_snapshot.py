@@ -91,6 +91,34 @@ class ThePick(unittest.TestCase):
         self.assertEqual(views.pick({}, {"a": views.Opt(views.LEAF)}), {})
 
 
+class TheLocations(unittest.TestCase):
+    def test_store_paths_and_top_level_roots_are_all_collected(self) -> None:
+        import os
+
+        from session_analytics import snapshot as snap
+
+        tmp = Path(tempfile.mkdtemp(prefix="cct-snap-loc-"))
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(tmp)
+        cfg = replace(
+            load_config(dsn="sqlite:///:memory:"),
+            dsn="SQLITE:///rel/store.db",
+            benchmark_runs_root="/data",
+            routing_calibration={"root": "/cal"},
+            routing_evidence_roots=("/ev",),
+            auto_build=replace(load_config(dsn="sqlite:///:memory:").auto_build, ledger_root="/led"),
+        )
+        abspath = str(Path(os.path.abspath("rel/store.db")))
+        locs = snap._locations(cfg)
+        for want in (
+            "SQLITE:///rel/store.db", "rel/store.db", abspath, str(Path(abspath).resolve()),
+            "/data", "/cal", "/ev", "/led",
+        ):
+            self.assertIn(want, locs)
+        self.assertNotIn("/", locs)
+
+
 class _Built(RegistryResetTestCase):
     def build(self, db, cfg, view, **opts):
         made = snapshot.build(db, cfg, view, Options(**opts), now=NOW)
@@ -159,6 +187,44 @@ class Sessions(_Built):
                     self.assertEqual("content_preview-mark" in made.html, bool(opts.get("with_text")))
                     self.assertIn("project_path-mark", made.html)  # the plant was there to be seen
                     self.assertIn("~/proj ~/x ~\\y", made.html.replace("\\\\", "\\"))
+
+        self.corpus(body)
+
+    def test_a_session_committed_after_the_policy_read_is_not_exported(self) -> None:
+        from session_analytics.config import ProjectOverride
+
+        def body(db, cfg, sid):
+            db.execute("PRAGMA journal_mode=WAL")
+            db.commit()
+            opted_out_cfg = replace(
+                cfg,
+                projects={"/work/secret": ProjectOverride(ingest=C.INGEST_OFF)},
+            )
+            real_load = OutboundPolicy.load.__func__
+            dsn = cfg.dsn
+
+            def racing_load(cls, db_arg, cfg_arg=None, *, session_id=None):
+                policy = real_load(cls, db_arg, cfg_arg, session_id=session_id)
+                other = Database.connect(dsn)
+                try:
+                    other.execute(
+                        "INSERT INTO copilot_session (copilot, session_id, project_path, started_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        (C.COPILOT_CLAUDE_CODE, "late-opted-out", "/work/secret",
+                         "2030-01-01T00:00:00Z"),
+                    )
+                    other.commit()
+                finally:
+                    other.close()
+                return policy
+
+            with mock.patch.object(OutboundPolicy, "load", classmethod(racing_load)):
+                made, parsed = self.build(db, opted_out_cfg, C.SNAPSHOT_SESSIONS)
+            data = parsed.document["data"]
+            self.assertEqual([s["id"] for s in data["sessions"]], [sid])
+            self.assertEqual((data["shown"], data["total"]), (1, 1))
+            self.assertNotIn("late-opted-out", made.html)
+            self.assertTrue(made.summary.startswith("export: sessions snapshot: 0 session"), made.summary)
 
         self.corpus(body)
 
@@ -303,6 +369,70 @@ class TheCommand(RegistryResetTestCase):
         super().setUp()
         self.dsn = self.sqlite_dsn()
         self.out = Path(tempfile.mkdtemp(prefix="cct-snapshot-")) / "deep" / "report.html"
+        # An empty store still exists before an export reads it: the export
+        # opens it read-only and never initializes it.
+        db = Database.connect(self.dsn)
+        try:
+            apply_ddl(db)
+        finally:
+            db.close()
+
+    def test_a_missing_or_empty_store_is_never_created_or_initialized(self) -> None:
+        base = Path(tempfile.mkdtemp(prefix="cct-snap-missing-"))
+        self.dsn = f"sqlite:///{base / 'missing.db'}"
+        code, out, err = self.run_cli("--format", "html", "--view", "sessions", "--id", "999")
+        self.assertEqual((code, out), (C.EXIT_RUNTIME, ""), err)
+        self.assertFalse((base / "missing.db").exists())
+        empty = base / "empty.db"
+        empty.write_bytes(b"")
+        self.dsn = f"sqlite:///{empty}"
+        code, out, err = self.run_cli("--format", "html", "--view", "sessions")
+        self.assertEqual((code, out), (C.EXIT_RUNTIME, ""), err)
+        self.assertEqual(empty.read_bytes(), b"")
+
+    def test_an_old_schema_is_refused_without_applying_ddl(self) -> None:
+        import sqlite3
+
+        path = Path(tempfile.mkdtemp(prefix="cct-snap-old-")) / "old.db"
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE copilot_session (id INTEGER PRIMARY KEY)")
+        conn.commit()
+        conn.close()
+        before = path.read_bytes()
+        self.dsn = f"sqlite:///{path}"
+        code, out, err = self.run_cli("--format", "html", "--view", "sessions")
+        self.assertEqual((code, out), (C.EXIT_RUNTIME, ""), err)
+        self.assertIn("schema version", err)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_out_must_not_resolve_to_the_source_database(self) -> None:
+        import os
+
+        from session_analytics.relational.db import sqlite_target
+
+        source = Path(sqlite_target(self.dsn))
+        before = source.read_bytes()
+        for label, out_path in (
+            ("absolute", str(source)),
+            ("relative", os.path.relpath(source)),
+        ):
+            with self.subTest(label=label):
+                code, out, err = self.run_cli(
+                    "--format", "html", "--view", "benchmark", "--out", out_path)
+                self.assertEqual((code, out), (C.EXIT_USAGE, ""))
+                self.assertIn("source database", err)
+                self.assertEqual(source.read_bytes(), before)
+        link = source.parent / "link.html"
+        link.symlink_to(source)
+        hard = source.parent / "hard.html"
+        os.link(source, hard)
+        for label, out_path in (("symlink", str(link)), ("hard link", str(hard))):
+            with self.subTest(label=label):
+                code, out, err = self.run_cli(
+                    "--format", "html", "--view", "benchmark", "--out", out_path)
+                self.assertEqual((code, out), (C.EXIT_USAGE, ""))
+                self.assertIn("source database", err)
+                self.assertEqual(source.read_bytes(), before)
 
     def test_options_that_do_not_go_together_are_refused(self) -> None:
         html = ("--format", "html")

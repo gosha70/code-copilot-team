@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +20,7 @@ from benchmark_runner.routing_eval.redaction import scrub
 
 from .. import constants as C
 from ..ingest.redaction import OutboundPolicy
-from ..relational.db import Database
+from ..relational.db import DIALECT_SQLITE, Database
 from . import page
 from .views import VIEWS, Options, SnapshotError
 
@@ -47,22 +49,53 @@ def _cct_version() -> str:
 
 def _locations(cfg: Any) -> list[str]:
     """The store and the configured roots, in the forms a string could carry
-    them (FR-015). No listed field holds one; this is the second guard. Only
-    absolute ones: a default like ``.cct`` names nothing about this machine."""
+    them (FR-015). No listed field holds one; this is the second guard. Each
+    path is resolved the way its reader opens it (relative paths against the
+    working directory); only the filesystem root itself names nothing."""
     from ..api.auto_build import resolve_root
+    from ..relational.db import SQLITE_MEMORY, is_sqlite_dsn, sqlite_target
 
-    roots = [
+    out = {str(cfg.dsn)} if cfg.dsn else set()
+    paths: list[str] = []
+    if is_sqlite_dsn(cfg.dsn):
+        target = sqlite_target(cfg.dsn)
+        if target != SQLITE_MEMORY:
+            paths.append(target)
+    paths.extend(str(root) for root in (
         cfg.benchmark_runs_root, cfg.routing_calibration.get("root"), *cfg.routing_evidence_roots,
         str(resolve_root(cfg.auto_build)),
-    ]
-    if cfg.dsn.startswith("sqlite:"):
-        roots.append("/" + cfg.dsn.split(":", 1)[1].lstrip("/"))
-    out = {cfg.dsn}
-    for root in roots:
-        # A root of "/" or "/tmp" would blank out unrelated text.
-        if root and Path(str(root)).is_absolute() and len(Path(str(root)).parts) > 2:
-            out.update((str(root), str(Path(str(root)).resolve())))
+    ) if root)
+    for raw in paths:
+        p = Path(raw).expanduser()
+        if not p.is_absolute():
+            p = Path(os.path.abspath(p))
+        if len(p.parts) <= 1:   # "/" alone would blank every slash in the file
+            continue
+        out.update((raw, str(p), str(p.resolve())))
     return sorted(out - {""})
+
+
+@contextmanager
+def _read_snapshot(db: Database):
+    """One consistent database snapshot for the policy and the view (FR-011):
+    a session committed between the two reads must not enter the file."""
+    if db.dialect == DIALECT_SQLITE:
+        started = False
+        if not getattr(db.conn, "in_transaction", False):
+            db.execute("BEGIN")
+            started = True
+        try:
+            yield
+        finally:
+            if started:
+                db.rollback()
+        return
+    db.rollback()
+    db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+    try:
+        yield
+    finally:
+        db.rollback()
 
 
 def _clean(value: Any, secrets: list[str]) -> Any:
@@ -79,8 +112,9 @@ def _clean(value: Any, secrets: list[str]) -> Any:
 
 def build(db: Database, cfg: Any, view: str, opts: Options, *, now: Optional[datetime] = None) -> Snapshot:
     now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    policy = OutboundPolicy.load(db, cfg)
-    made = VIEWS[view](db, cfg, policy, opts, now)
+    with _read_snapshot(db):
+        policy = OutboundPolicy.load(db, cfg)
+        made = VIEWS[view](db, cfg, policy, opts, now)
     meta = {
         "view": view,
         "id": opts.id,

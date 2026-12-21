@@ -782,19 +782,53 @@ def _write_private(dest: Path, text: str) -> None:
         raise
 
 
+def _sqlite_store_path(dsn: str) -> Optional[Path]:
+    """The file a SQLite DSN opens, resolved the way sqlite3 opens it."""
+    import os
+    from .relational.db import SQLITE_MEMORY, is_sqlite_dsn, sqlite_target
+
+    if not is_sqlite_dsn(dsn):
+        return None
+    target = sqlite_target(dsn)
+    if target == SQLITE_MEMORY:
+        return None
+    return Path(os.path.abspath(target))
+
+
+def _same_path(a: Path, b: Path) -> bool:
+    """Whether two paths name one file (symlinks and hard links included)."""
+    import os
+
+    try:
+        if a.resolve() == b.resolve():
+            return True
+    except OSError:
+        pass
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _cmd_snapshot(args: argparse.Namespace) -> int:
     from . import snapshot
-    from .relational.db import Database, apply_ddl
+    from .relational.db import SQLITE_MODE_RO, Database, check_schema
 
     cfg = load_config(dsn=args.dsn)
     if not cfg.dsn:
         print("error: no database configured (see --db or run setup).", file=sys.stderr)
         return C.EXIT_USAGE
+    source = _sqlite_store_path(cfg.dsn)
+    if args.out is not None and source is not None and _same_path(args.out, source):
+        print(f"error: --out must not be the source database: {args.out}", file=sys.stderr)
+        return C.EXIT_USAGE
     opts = snapshot.Options(id=args.id, limit=args.limit or C.SEARCH_DEFAULT_LIMIT, with_text=args.with_text)
     try:
-        db = Database.connect(cfg.dsn)
+        # Read-only: the export never creates or initializes a store. Validate
+        # the existing schema instead of applying DDL.
+        db = Database.connect(cfg.dsn, sqlite_mode=SQLITE_MODE_RO)
         try:
-            apply_ddl(db)
+            check_schema(db)
             made = snapshot.build(db, cfg, args.view, opts)
         finally:
             db.close()
