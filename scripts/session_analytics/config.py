@@ -883,9 +883,14 @@ def refuse_old_home(key: str, path: Path) -> None:
     home. Setup before 2.1 wrote such a path into .env, and after a migrate
     opening it would create it there again, empty."""
     refuse_unmigrated(path)
-    if os.environ.get(ENV_HOME) or not path.is_relative_to(legacy_home()):
+    if os.environ.get(ENV_HOME):
         return
-    moved = cct_home() / path.relative_to(legacy_home())
+    legacy = legacy_home()
+    try:
+        rel = Path(os.path.realpath(path)).relative_to(Path(os.path.realpath(legacy)))
+    except ValueError:
+        return
+    moved = cct_home() / rel
     raise ConfigError(
         f"{path} is in the old home, which CCT no longer reads. "
         f"Move it with: cct home migrate, then use its new path, {moved} ({key} in .env)"
@@ -894,10 +899,16 @@ def refuse_old_home(key: str, path: Path) -> None:
 
 def refuse_old_store(dsn: str) -> None:
     """``refuse_old_home`` for a SQLite DSN, wherever it was given."""
-    from .relational.db import is_sqlite_dsn, sqlite_target
+    from .relational.db import SQLITE_MEMORY, is_sqlite_dsn, sqlite_target
 
-    if is_sqlite_dsn(dsn):
-        refuse_old_home(ENV_DB, Path(sqlite_target(dsn)))
+    if not is_sqlite_dsn(dsn):
+        return
+    target = sqlite_target(dsn)
+    if target == SQLITE_MEMORY:
+        return
+    # sqlite3 opens a relative path against the working directory; validate
+    # the path it actually opens, normalized, not the relative text.
+    refuse_old_home(ENV_DB, Path(os.path.abspath(target)))
 
 
 def load_config(
@@ -982,13 +993,18 @@ def load_config(
         kuzu_path or env(ENV_KUZU_PATH) or data.get(C.CFG_KUZU_PATH)
         or str(cct_home_path(C.KUZU_STORE_NAME))
     ).expanduser()
-    refuse_old_home(ENV_KUZU_PATH, resolved_kuzu)
+    if not resolved_kuzu.is_absolute():
+        resolved_kuzu = Path(os.path.abspath(resolved_kuzu))
     # Kùzu refuses a directory ("Database path cannot be a directory"),
     # and a user who sets CCT_SA_KUZU_PATH=~/.cct means "keep the graph
     # there". Resolve a directory to the store file inside it instead of
     # letting the graph step crash.
     if resolved_kuzu.is_dir():
         resolved_kuzu = resolved_kuzu / C.KUZU_STORE_NAME
+    # Validate the effective graph path (normalized and directory-expanded):
+    # ~/.cct names ~/.cct/session-analytics-graph, which can shadow the old
+    # graph just as the full path can.
+    refuse_old_home(ENV_KUZU_PATH, resolved_kuzu)
     raw_runs_root = env(ENV_BENCHMARK_RUNS_ROOT) or data.get(C.CFG_BENCHMARK_RUNS_ROOT) or ""
     runs_root = str(Path(raw_runs_root).expanduser()) if raw_runs_root else ""
     stamps_override = os.environ.get(ENV_HARNESS_STAMPS)

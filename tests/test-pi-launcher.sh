@@ -684,10 +684,38 @@ launch "$LEG" --no-project-config -p hi
 assert "--no-project-config starts without it" "[[ '$RC' == '0' ]] && grep -q 'CCT_RUNTIME:1' '$TMP/capture.txt'"
 launch "$LEG" --no-cct -p hi
 assert "--no-cct reads none of it, and starts" "[[ '$RC' == '0' ]] && grep -q 'CCT_RUNTIME:unset' '$TMP/capture.txt'"
-git -C "$LEG" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$LEG" add -A && git -C "$LEG" -c user.name=t -c user.email=t@t commit -q -m init
 launch "$LEG" worktree run w1 --branch feat/w1 -- -p hi
 assert "worktree run stops before it provisions a worktree" \
   "[[ '$RC' == '78' ]] && [[ \"\$(git -C '$LEG' worktree list | wc -l | tr -d ' ')\" == 1 ]] && ! git -C '$LEG' rev-parse -q --verify feat/w1 >/dev/null"
+# The worktree preflight checks the selected base tree, not the controller
+# checkout (review of 7273a76).
+WT_BASE="$TMP/proj-wtbase"; mkdir -p "$WT_BASE"
+git -C "$WT_BASE" init -q -b master
+git -C "$WT_BASE" config user.email t@e.com
+git -C "$WT_BASE" config user.name T
+mkdir -p "$WT_BASE/.code-copilot-team"
+printf '[limits]\ntimeout_sec = 1\n' > "$WT_BASE/.code-copilot-team/config.toml"
+git -C "$WT_BASE" add -A; git -C "$WT_BASE" commit -q -m "legacy base"
+git -C "$WT_BASE" checkout -q -b migrated
+git -C "$WT_BASE" rm -q -r .code-copilot-team
+printf '[limits]\ntimeout_sec = 2\n' > "$WT_BASE/.cct.toml"
+git -C "$WT_BASE" add -A; git -C "$WT_BASE" commit -q -m "migrated"
+WT_BASE_HOME="$TMP/wtbase-home"; mkdir -p "$WT_BASE_HOME"
+RC=0
+OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$TMP/bin-new:$BASE_PATH" \
+  "$LAUNCHER" worktree run wl --branch feat/wl --base master -- -p hi 2>&1 </dev/null) || RC=$?
+assert "a migrated controller targeting a legacy base stops before provisioning" \
+  "[[ '$RC' == '78' ]] && [[ \"\$(git -C '$WT_BASE' worktree list | wc -l | tr -d ' ')\" == 1 ]] && ! git -C '$WT_BASE' rev-parse -q --verify feat/wl >/dev/null && ! grep -q '\"workerId\": \"wl\"' '$WT_BASE/.cct/worktrees.json' 2>/dev/null"
+assert "...and names the old file the base tree has" \
+  "echo \"\$OUT\" | grep -q '.code-copilot-team/config.toml is in the old place'"
+git -C "$WT_BASE" checkout -q master
+rm -f "$TMP/capture.txt"
+RC=0
+OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$TMP/bin-new:$BASE_PATH" \
+  "$LAUNCHER" worktree run wm --branch feat/wm --base migrated -- -p hi 2>&1 </dev/null) || RC=$?
+assert "a legacy controller targeting a migrated base launches in the worker tree" \
+  "[[ '$RC' == 0 ]] && grep -q 'CCT_WORKER_ID:wm' '$TMP/capture.txt'"
 CLEAN="$TMP/proj-clean"; mkdir -p "$CLEAN" "$OLD_HOME/.code-copilot-team/pi"
 printf '[security]\ndeny_network = true\n' > "$OLD_HOME/.code-copilot-team/config.toml"
 launch "$CLEAN" -p hi

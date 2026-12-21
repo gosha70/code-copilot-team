@@ -210,6 +210,39 @@ class ConfigUsesTheResolver(unittest.TestCase):
         with self.assertRaisesRegex(ConfigError, "graph is in the old home.*CCT_SA_KUZU_PATH in .env"):
             load_config(dsn="sqlite:///:memory:")
 
+    def test_a_relative_sqlite_dsn_in_the_old_home_is_refused(self) -> None:
+        # sqlite3 opens a relative path against the working directory; the
+        # guard must validate the path it opens, not the relative text.
+        from session_analytics.config import ConfigError, load_config
+        old_dir = self.tmp / ".code-copilot-team"
+        old_dir.mkdir()
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(old_dir)
+        with self.assertRaisesRegex(ConfigError, "is in the old home.*cct home migrate"):
+            load_config(dsn="sqlite:///session-analytics.db")
+        self.assertFalse((old_dir / "session-analytics.db").exists())
+
+    def test_a_relative_sqlite_dsn_into_the_old_home_is_refused(self) -> None:
+        from session_analytics.config import ConfigError, load_config
+        (self.tmp / ".code-copilot-team").mkdir()
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(self.tmp)
+        with self.assertRaisesRegex(ConfigError, "is in the old home.*cct home migrate"):
+            load_config(dsn="sqlite:///.code-copilot-team/store.db")
+        self.assertFalse((self.tmp / ".code-copilot-team" / "store.db").exists())
+
+    def test_a_graph_directory_in_the_home_does_not_shadow_an_unmigrated_graph(self) -> None:
+        # CCT_SA_KUZU_PATH=~/.cct means ~/.cct/session-analytics-graph: the
+        # guard checks the expanded store file, not the directory.
+        from session_analytics.config import ConfigError, load_config
+        self.old("session-analytics-graph", "graph")
+        (self.tmp / ".cct").mkdir()
+        (self.tmp / "dotenv").write_text("CCT_SA_KUZU_PATH=~/.cct\n")
+        with self.assertRaisesRegex(ConfigError, "session-analytics-graph is still in the old home.*cct home migrate"):
+            load_config(dsn="sqlite:///:memory:")
+
     def test_cct_home_set_skips_the_old_home(self) -> None:
         from session_analytics.config import load_config
         self.old("session-analytics.json", '{"redaction_mode": "none"}')

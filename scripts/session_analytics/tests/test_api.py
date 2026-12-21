@@ -1498,6 +1498,36 @@ class TestApi(RegistryResetTestCase):
         self.assertNotIn("CCT_SA_JUDGE_API_KEY", captured)  # not overwritten with blank
 
 
+@unittest.skipUnless(_FASTAPI, "fastapi/httpx not installed; API tests skipped (covered in CI)")
+class TestStudioStartupConfig(RegistryResetTestCase):
+    def test_an_explicit_dsn_replaces_a_stale_saved_store_at_startup(self) -> None:
+        # serve --db NEW validates NEW; the Studio's own startup check must
+        # validate the same effective store, not reload an old saved DSN.
+        import os
+        import shutil
+
+        from session_analytics import config as cfgmod
+        from session_analytics.api.server import create_app
+
+        tmp = Path(tempfile.mkdtemp(prefix="cct-sa-start-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = tmp / ".code-copilot-team" / "session-analytics.db"
+        old.parent.mkdir()
+        old.write_text("store")
+        new = f"sqlite:///{tmp / 'new.db'}"
+        env = dict(os.environ)
+        env["HOME"] = env["USERPROFILE"] = str(tmp)
+        for k in ("CCT_HOME", "CCT_SA_DB", "CCT_SA_DSN", "CCT_SA_KUZU_PATH"):
+            env.pop(k, None)
+        saved = {cfgmod.ENV_DB: f"sqlite:///{old}"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(cfgmod, "_USER_CONFIG", tmp / "none.json"), \
+             mock.patch.object(cfgmod, "parse_env_file", lambda *a, **k: saved):
+            self.assertEqual(cfgmod.load_config(dsn=new).dsn, new)
+            app = create_app(new)
+        self.assertEqual(app.title, "session-analytics Studio API")
+
+
 if __name__ == "__main__":
     unittest.main()
 

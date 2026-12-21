@@ -51,11 +51,15 @@ def unmigrated(path: Path) -> Path | None:
     """
     if os.environ.get(ENV_HOME):
         return None
+    home = cct_home()
     try:
-        parts = Path(path).relative_to(cct_home()).parts
+        # Compare canonical paths: a relative path (resolved against the
+        # working directory) or a symlinked temp root names the same entry.
+        parts = Path(os.path.realpath(Path(path))).relative_to(
+            Path(os.path.realpath(home))).parts
     except ValueError:
         return None
-    if not parts or _present(cct_home() / parts[0]):
+    if not parts or _present(home / parts[0]):
         return None
     old = legacy_home() / parts[0]
     return old if _present(old) else None

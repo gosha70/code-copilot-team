@@ -296,6 +296,28 @@ project_migrated() {  # <project>
   [[ "$rc" -eq 0 ]] || err "Or start without the project's settings: pi-code --no-project-config"
   return "$rc"
 }
+project_tree_migrated() {  # <ref>: the project files in the Git tree a worker will start from
+  # The controller's checkout may differ from the worker's base tree
+  # (--base, or the primary repo's HEAD when none): check what the worker
+  # will actually get before any branch, worktree or ledger entry exists.
+  local ref="$1" common root kind new legacy rc=0
+  common=$(git -C "$PWD" rev-parse --git-common-dir 2>/dev/null) || return 0
+  case "$common" in /*) ;; *) common="$PWD/$common" ;; esac
+  root=$(cd "$common/.." 2>/dev/null && pwd -P) || return 0
+  [[ -n "$ref" ]] || ref="HEAD"
+  [[ "$ref" != -* ]] || return 0
+  git -C "$root" rev-parse --verify -q "$ref^{tree}" >/dev/null 2>&1 || return 0
+  for kind in config local; do
+    new="$(project_new_name "$kind")"; legacy="$(project_legacy_name "$kind")"
+    if ! git -C "$root" cat-file -e "$ref:$new" 2>/dev/null \
+       && git -C "$root" cat-file -e "$ref:$legacy" 2>/dev/null; then
+      err "$legacy is in the old place, which pi-code no longer reads. Move it with: pi-code migrate"
+      rc=1
+    fi
+  done
+  [[ "$rc" -eq 0 ]] || err "Or start without the project's settings: pi-code --no-project-config"
+  return "$rc"
+}
 project_in_git() { git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
 project_ignored() { git -C "$1" check-ignore -q -- "$2" 2>/dev/null; }   # <project> <relpath>
 
@@ -632,9 +654,11 @@ cct_worktree_run() {
     esac
   done
   # The launch in the worktree would stop on these (#594); stop before one
-  # is provisioned.
+  # is provisioned. The project files are those of the base tree the worker
+  # starts from, not the controller's checkout; the child checks the
+  # materialized worktree itself.
   home_migrated || return 78
-  if ! $no_project; then project_migrated "$PWD" || return 78; fi
+  if ! $no_project; then project_tree_migrated "$wbase" || return 78; fi
   # #173 (FR-4/FR-5): resolve the scrub list BEFORE provisioning, so a
   # scrub-list failure refuses the handoff with NO git side effects (same
   # invariant as the pre-provision escape checks above). The list comes from

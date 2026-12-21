@@ -109,7 +109,11 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     from .._register import register_all
     register_all()
 
-    idle_cutoff = int(load_config().idle_cutoff_seconds)
+    # The startup check validates the SAME effective store and graph the
+    # launcher passed (an explicit --db/--graph-path replaces a stale saved
+    # path instead of being second-guessed by a bare load_config()).
+    startup_cfg = load_config(dsn=dsn or None, kuzu_path=kuzu_path or None)
+    idle_cutoff = int(startup_cfg.idle_cutoff_seconds)
 
     app = FastAPI(title="session-analytics Studio API", version="1.0")
     allowed_origins = studio_origins(ui_port)
