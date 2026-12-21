@@ -677,6 +677,32 @@ if denied -r "$ST_DAY/rollout-x-${SS}1.jsonl" "$T" "settle: ...and once it can b
     st_json
     assert_eq "settle: ...and once it can be read the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
 fi
+# An unreadable year or month folder in the range makes the scan
+# incomplete too, so the launch stays open and the session is claimed once
+# the folder can be traversed.
+ST_YEAR="$ST/.codex/sessions/$(date -u +%Y)"; ST_MONTH="$ST_YEAR/$(date -u +%m)"
+T="settle: an unreadable year folder leaves its ended launch open"
+st_stamp "$SL" '.'
+st_session_json "${SS}1" "$SL" > "$ST_DAY/rollout-x-${SS}1.jsonl"
+chmod 000 "$ST_YEAR"
+if denied -r "$ST_YEAR" "$T" "settle: ...and once the year folder can be read the session is claimed"; then
+    st_json
+    assert_eq "$T" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+    chmod 755 "$ST_YEAR"
+    st_json
+    assert_eq "settle: ...and once the year folder can be read the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+fi
+T="settle: an unreadable month folder leaves its ended launch open"
+st_stamp "$SL" '.'
+st_session_json "${SS}1" "$SL" > "$ST_DAY/rollout-x-${SS}1.jsonl"
+chmod 000 "$ST_MONTH"
+if denied -r "$ST_MONTH" "$T" "settle: ...and once the month folder can be read the session is claimed"; then
+    st_json
+    assert_eq "$T" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+    chmod 755 "$ST_MONTH"
+    st_json
+    assert_eq "settle: ...and once the month folder can be read the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+fi
 
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="

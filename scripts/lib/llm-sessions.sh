@@ -337,10 +337,11 @@ lss_stamp_launch() {
 # cwd, forked (the source a fork names, or "")}. Only a file's first record
 # is read, by bash itself, so no awk's dialect matters; a first line Codex
 # is still writing is skipped. A fresh home with no sessions folder holds
-# none; a session folder or file that cannot be read exits non-zero with no
-# output, so no launch is settled on an incomplete scan.
+# none; a relevant session folder (year, month, day) or file that cannot be
+# read exits non-zero with no output, so no launch is settled on an
+# incomplete scan.
 _lss_codex_sessions() {
-    local ranges="$1" home root d day from to hit f line raw=""
+    local ranges="$1" home root yr yrname mo moname d first last day from to hit f line raw=""
     home="$(lss_codex_home)"
     root="$home/sessions"
     if [[ ! -e "$root" ]]; then
@@ -348,22 +349,46 @@ _lss_codex_sessions() {
         return 0
     fi
     [[ -d "$root" && -r "$root" && -x "$root" ]] || return 2
-    for d in "$root"/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]; do
-        [[ -d "$d" ]] || continue
-        day=$(printf '%s' "${d#"$root"/}" | tr -d /)
+    for yr in "$root"/[0-9][0-9][0-9][0-9]; do
+        [[ -d "$yr" ]] || continue
+        yrname="${yr##*/}"
         hit=0
         while read -r from to; do
             [[ -n "$from" ]] || continue
-            if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
+            if [[ "$yrname" -ge "${from:0:4}" && "$yrname" -le "${to:0:4}" ]]; then hit=1; break; fi
         done <<< "$ranges"
         [[ "$hit" -eq 1 ]] || continue
-        [[ -r "$d" && -x "$d" ]] || return 2
-        for f in "$d"/rollout-*.jsonl; do
-            [[ -f "$f" ]] || continue
-            if ! exec 3<"$f" 2>/dev/null; then return 2; fi
-            line=""
-            if IFS= read -r line <&3 || [[ -n "$line" ]]; then raw+="$line"$'\n'; fi
-            exec 3<&-
+        [[ -r "$yr" && -x "$yr" ]] || return 2
+        for mo in "$yr"/[0-9][0-9]; do
+            [[ -d "$mo" ]] || continue
+            moname="${mo##*/}"
+            first="${yrname}${moname}01"
+            last="${yrname}${moname}31"
+            hit=0
+            while read -r from to; do
+                [[ -n "$from" ]] || continue
+                if [[ "$first" -le "$to" && "$last" -ge "$from" ]]; then hit=1; break; fi
+            done <<< "$ranges"
+            [[ "$hit" -eq 1 ]] || continue
+            [[ -r "$mo" && -x "$mo" ]] || return 2
+            for d in "$mo"/[0-9][0-9]; do
+                [[ -d "$d" ]] || continue
+                day=$(printf '%s' "${d#"$root"/}" | tr -d /)
+                hit=0
+                while read -r from to; do
+                    [[ -n "$from" ]] || continue
+                    if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
+                done <<< "$ranges"
+                [[ "$hit" -eq 1 ]] || continue
+                [[ -r "$d" && -x "$d" ]] || return 2
+                for f in "$d"/rollout-*.jsonl; do
+                    [[ -f "$f" ]] || continue
+                    if ! exec 3<"$f" 2>/dev/null; then return 2; fi
+                    line=""
+                    if IFS= read -r line <&3 || [[ -n "$line" ]]; then raw+="$line"$'\n'; fi
+                    exec 3<&-
+                done
+            done
         done
     done
     jq -Rc 'fromjson? | select(type == "object" and .type == "session_meta") | .payload
