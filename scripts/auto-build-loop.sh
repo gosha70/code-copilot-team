@@ -4747,7 +4747,7 @@ archive_phase_review_artifact() {
     local n="$1" mode="${2:-pass}" src="$SPEC_DIR/collaboration/build-review.md"
     local dst="$SPEC_DIR/collaboration/build-review-phase-$n.md"
     local rdir="$LEDGER_DIR/phase-$n/review" rec k=1
-    mkdir -p "$SPEC_DIR/collaboration"
+    mkdir -p "$SPEC_DIR/collaboration" || { journal "phase_review_archive_failed" "phase $n: could not create $SPEC_DIR/collaboration"; return 1; }
     # Written once per run. A later recovery review (coverage or artifact
     # recovery) rewrites build-review.md for the delta it reviewed; the
     # phase's own record stays and the summary line keeps naming it.
@@ -4768,7 +4768,11 @@ archive_phase_review_artifact() {
         dst="$SPEC_DIR/collaboration/build-review-phase-$n-rerun-$k.md"
     fi
     if [[ "$mode" == "pass" && -f "$src" ]]; then
-        cp "$src" "$dst"
+        if ! cp "$src" "$dst"; then
+            rm -f "$dst" 2>/dev/null
+            journal "phase_review_archive_failed" "phase $n: could not copy the review to $dst"
+            return 1
+        fi
         state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
         return 0
     fi
@@ -4777,10 +4781,13 @@ archive_phase_review_artifact() {
     # between phases, so whatever build-review.md holds at a bypass is an
     # earlier phase's PASS (wiki-studio 0.8.1 phase 2 took phase 1's). The
     # same composition covers a PASS whose runner wrote no artifact.
-    [[ -f "$rdir/loop-summary.json" ]] || return 0
+    if [[ ! -f "$rdir/loop-summary.json" ]]; then
+        journal "phase_review_archive_failed" "phase $n: no archived loop-summary.json to compose a review record from"
+        return 1
+    fi
     local findings
     findings=$(ls "$rdir"/findings-round-*.json 2>/dev/null | sort | tail -1)
-    {
+    if ! {
         echo "---"
         echo "feature_id: $FEATURE_ID"
         echo "phase: $n"
@@ -4802,17 +4809,28 @@ archive_phase_review_artifact() {
         else
             echo "No findings file was written before the breaker tripped."
         fi
-    } > "$dst"
+    } > "$dst"; then
+        rm -f "$dst" 2>/dev/null
+        journal "phase_review_archive_failed" "phase $n: could not write the composed review record to $dst"
+        return 1
+    fi
     state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
 }
 
 # The phase's review record, relative to the project: the one the ledger
-# names, else (an older ledger) the per-phase file or build-review.md.
+# names, else (an older ledger) the per-phase file or build-review.md. A
+# record the ledger names that is missing is an error (rc 1): never
+# resolved back to an older review.
 phase_review_record_rel() {
     local n="$1" rec
     rec=$(state_get ".phases[\"$n\"].review_record // empty")
-    if [[ -n "$rec" && -f "$PROJECT_DIR/$rec" ]]; then
-        echo "$rec"
+    if [[ -n "$rec" ]]; then
+        if [[ -f "$PROJECT_DIR/$rec" ]]; then
+            echo "$rec"
+        else
+            echo "phase $n: the review record '$rec' named by the ledger is missing" >&2
+            return 1
+        fi
     elif [[ -f "$SPEC_DIR/collaboration/build-review-phase-$n.md" ]]; then
         echo "$SPEC_REL/collaboration/build-review-phase-$n.md"
     else
@@ -4826,7 +4844,7 @@ phase_review_record_rel() {
 phase_review_line() {
     local n="$1" summary="$LEDGER_DIR/phase-$n/review/loop-summary.json"
     local artifact earlier=""
-    artifact=$(phase_review_record_rel "$n")
+    artifact=$(phase_review_record_rel "$n") || return 1
     # A rerun record says where the earlier run's review of the phase is.
     [[ "$artifact" == *"/build-review-phase-$n-rerun-"* ]] \
         && earlier="; an earlier run's review of this phase is kept in $SPEC_REL/collaboration/build-review-phase-$n.md"
@@ -5102,7 +5120,8 @@ run_review_loop() {
             if [[ -n "$appr" && "$appr" != "null" ]]; then
                 mkdir -p "$phase_dir"
                 mv "$PROJECT_DIR/.cct/review" "$phase_dir/review"
-                archive_phase_review_artifact "$n" bypass
+                archive_phase_review_artifact "$n" bypass \
+                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" "null"
                 journal "review_bypass_accepted" "phase $n via $appr"
                 return 0
             fi
@@ -5222,7 +5241,8 @@ run_review_loop() {
                 verify_pass_gate
                 mkdir -p "$phase_dir"
                 mv "$PROJECT_DIR/.cct/review" "$phase_dir/review"
-                archive_phase_review_artifact "$n" pass
+                archive_phase_review_artifact "$n" pass \
+                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" "null"
                 journal "review_pass" "phase $n after $round round(s)"
                 return 0
                 ;;
@@ -5388,10 +5408,15 @@ phase_gate() {
         dispose "origin_gate" "check-origin-alignment.sh exit $origin_exit after phase $n" \
             "{\"origin_check_exit\": $origin_exit}"
     fi
+    local review_line _rl_rc=0
+    review_line=$(phase_review_line "$n") || _rl_rc=$?
+    if [[ $_rl_rc -ne 0 ]]; then
+        dispose "git_anomaly" "phase $n review record is missing — refusing to report an older review as this run's" "null"
+    fi
     {
         echo ""
         echo "### Phase $n complete — $title ($(now_iso))"
-        phase_review_line "$n"
+        echo "$review_line"
     } >> "$SUMMARY_MD"
     # rc 1 (no diff) is tolerable on an idempotent re-entry; rc 2 is a real
     # git failure and the review artifact is REQUIRED — a run that pushes
@@ -6336,7 +6361,7 @@ compose_pr_body() {
         # into "reviewed to PASS".
         # Counted from the ledger: DONE_COUNT is this run's phases, and a
         # --start-phase run would otherwise go negative.
-        local bypassed reviewed completed p
+        local bypassed reviewed completed p rec
         bypassed=$(jq -r '[.phases | to_entries[] | select(.value.status == "done" and ((.value.bypass_approved // "") != "")) | .key] | sort_by(tonumber) | .[]' "$STATE" 2>/dev/null)
         completed=$(jq -r '[.phases[] | select(.status == "done")] | length' "$STATE" 2>/dev/null)
         [[ "$completed" =~ ^[0-9]+$ ]] || completed="$DONE_COUNT"
@@ -6350,7 +6375,8 @@ compose_pr_body() {
             echo "by the gating reviewer; the rest accepted on a human-approved bypass"
             echo "(\`/review-decide approve\`), each with its own record:"
             for p in $bypassed; do
-                echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`$(phase_review_record_rel "$p")\`"
+                rec=$(phase_review_record_rel "$p") || return 1
+                echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`$rec\`"
             done
         fi
         echo
@@ -6379,7 +6405,8 @@ open_or_update_pr() {
     if [[ -z "$closes" ]]; then
         dispose "pr_config" "no PR close target — set pr.closes in $CONFIG_PATH or an origin issue in plan.md frontmatter" "null"
     fi
-    compose_pr_body "$body" "$closes"
+    compose_pr_body "$body" "$closes" \
+        || dispose "git_anomaly" "PR body could not name every bypassed phase's review record — refusing to open or update the PR" "null"
     first_close="${closes%%,*}"
     title=$(cfg '.pr.title' "feat($FEATURE_ID): autonomous build")
     title="$title (Closes #$first_close)"

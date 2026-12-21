@@ -10189,6 +10189,37 @@ assert_contains "#610: ...as is one this run committed, named in the ledger from
     "b:phase review:0:specs/f/collaboration/build-review-phase-1.md"
 rm -rf "$RR_TMP"
 
+# A failed archive write is an error that records nothing; a record the
+# ledger names that is missing is an error, never resolved back to an older
+# review.
+AF_TMP=$(mktemp -d)
+AF_OUT=$(cd "$AF_TMP" && bash -c '
+    set -u
+    PROJECT_DIR=$PWD SPEC_DIR=$PWD/specs/f SPEC_REL=specs/f LEDGER_DIR=$PWD/ledger FEATURE_ID=f DRY_RUN=false
+    STATE=$LEDGER_DIR/state.json
+    mkdir -p "$SPEC_DIR/collaboration" "$LEDGER_DIR"
+    journal() { :; }
+    eval "$(sed -n "/^state_get()/,/^}/p; /^state_set()/,/^}/p" "$0")"
+    eval "$(sed -n "/^phase_review_record_owned()/,/^}/p; /^archive_phase_review_artifact()/,/^}/p; /^phase_review_record_rel()/,/^}/p; /^phase_review_line()/,/^}/p" "$0")"
+    jq -n "{phases: {\"1\": {}}}" > "$STATE"
+    echo "current review" > "$SPEC_DIR/collaboration/build-review.md"
+    echo "older review" > "$SPEC_DIR/collaboration/build-review-phase-1.md"
+    cp() { return 1; }
+    rc=0; archive_phase_review_artifact 1 pass 2>/dev/null || rc=$?
+    echo "fail:$rc:$(jq -r ".phases[\"1\"].review_record // \"unset\"" "$STATE"):$(ls "$SPEC_DIR/collaboration" | grep -c rerun)"
+    unset -f cp
+    jq ".phases[\"1\"].review_record = \"specs/f/collaboration/build-review-phase-1-rerun-1.md\"" "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+    out=$(phase_review_record_rel 1 2> "$PROJECT_DIR/rel.err"); rc=$?
+    echo "missing:$rc:$out:$(cat "$PROJECT_DIR/rel.err")"
+    line=$(phase_review_line 1 2>/dev/null); lrc=$?
+    echo "line:$lrc:$line"
+' "$DRIVER" 2>&1)
+assert_contains "#610: a failed archive copy returns an error and records nothing" "$AF_OUT" "fail:1:unset:0"
+assert_contains "#610: a missing named record is an error, not an older review" "$AF_OUT" \
+    "missing:1::phase 1: the review record 'specs/f/collaboration/build-review-phase-1-rerun-1.md' named by the ledger is missing"
+assert_contains "#610: ...and the phase summary line fails rather than citing an older review" "$AF_OUT" "line:1:"
+rm -rf "$AF_TMP"
+
 echo ""
 echo "=== #570: one report per run, from its ledger ==="
 # ══════════════════════════════════════════════════════════════
