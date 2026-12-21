@@ -703,7 +703,7 @@ printf '[limits]\ntimeout_sec = 2\n' > "$WT_BASE/.cct.toml"
 git -C "$WT_BASE" add -A; git -C "$WT_BASE" commit -q -m "migrated"
 WT_BASE_HOME="$TMP/wtbase-home"; mkdir -p "$WT_BASE_HOME"
 RC=0
-OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$TMP/bin-new:$BASE_PATH" \
+OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$DIAG_PATH" \
   "$LAUNCHER" worktree run wl --branch feat/wl --base master -- -p hi 2>&1 </dev/null) || RC=$?
 assert "a migrated controller targeting a legacy base stops before provisioning" \
   "[[ '$RC' == '78' ]] && [[ \"\$(git -C '$WT_BASE' worktree list | wc -l | tr -d ' ')\" == 1 ]] && ! git -C '$WT_BASE' rev-parse -q --verify feat/wl >/dev/null && ! grep -q '\"workerId\": \"wl\"' '$WT_BASE/.cct/worktrees.json' 2>/dev/null"
@@ -712,7 +712,7 @@ assert "...and names the old file the base tree has" \
 git -C "$WT_BASE" checkout -q master
 rm -f "$TMP/capture.txt"
 RC=0
-OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$TMP/bin-new:$BASE_PATH" \
+OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$DIAG_PATH" \
   "$LAUNCHER" worktree run wm --branch feat/wm --base migrated -- -p hi 2>&1 </dev/null) || RC=$?
 assert "a legacy controller targeting a migrated base launches in the worker tree" \
   "[[ '$RC' == 0 ]] && grep -q 'CCT_WORKER_ID:wm' '$TMP/capture.txt'"
