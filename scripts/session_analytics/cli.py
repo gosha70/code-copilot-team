@@ -783,7 +783,11 @@ def _write_private(dest: Path, text: str) -> None:
 
 
 def _sqlite_store_path(dsn: str) -> Optional[Path]:
-    """The file a SQLite DSN opens, resolved the way sqlite3 opens it."""
+    """The file a SQLite DSN opens, resolved the way sqlite3 opens it.
+
+    Symlinks are resolved before ".." is applied (physical order), so no
+    lexical normalization happens first.
+    """
     import os
     from .relational.db import SQLITE_MEMORY, is_sqlite_dsn, sqlite_target
 
@@ -792,7 +796,25 @@ def _sqlite_store_path(dsn: str) -> Optional[Path]:
     target = sqlite_target(dsn)
     if target == SQLITE_MEMORY:
         return None
-    return Path(os.path.abspath(target))
+    return Path(os.path.realpath(target))
+
+
+def _opened_sqlite_path(db) -> Optional[Path]:
+    """The file SQLite actually opened, from PRAGMA database_list."""
+    from .relational.db import DIALECT_SQLITE, SQLITE_MEMORY
+
+    if db.dialect != DIALECT_SQLITE:
+        return None
+    try:
+        rows = db.query("PRAGMA database_list")
+    except Exception:  # noqa: BLE001 — an unreadable list cannot name a source
+        return None
+    for row in rows:
+        if len(row) >= 3 and row[1] == "main":
+            target = str(row[2] or "")
+            if target and target != SQLITE_MEMORY:
+                return Path(target)
+    return None
 
 
 def _same_path(a: Path, b: Path) -> bool:
@@ -829,6 +851,11 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
         db = Database.connect(cfg.dsn, sqlite_mode=SQLITE_MODE_RO)
         try:
             check_schema(db)
+            if args.out is not None:
+                actual = _opened_sqlite_path(db)
+                if actual is not None and _same_path(args.out, actual):
+                    print(f"error: --out must not be the source database: {args.out}", file=sys.stderr)
+                    return C.EXIT_USAGE
             made = snapshot.build(db, cfg, args.view, opts)
         finally:
             db.close()

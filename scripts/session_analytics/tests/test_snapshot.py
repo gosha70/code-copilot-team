@@ -118,6 +118,23 @@ class TheLocations(unittest.TestCase):
             self.assertIn(want, locs)
         self.assertNotIn("/", locs)
 
+    def test_path_redaction_resolves_symlinks_before_dotdot(self) -> None:
+        import os
+
+        from session_analytics import snapshot as snap
+
+        base = Path(tempfile.mkdtemp(prefix="cct-snap-loc-link-"))
+        (base / "real" / "sub").mkdir(parents=True)
+        (base / "link").symlink_to(base / "real" / "sub")
+        dsn_path = f"{base}/link/../store.db"
+        cfg = replace(load_config(dsn="sqlite:///:memory:"), dsn=f"sqlite:///{dsn_path}")
+        physical = str(Path(os.path.realpath(dsn_path)))
+        self.assertIn(physical, snap._locations(cfg))
+        cleaned = snap._clean(
+            f"store {physical}/side and {dsn_path}", [], tuple(snap._path_patterns(cfg)))
+        self.assertNotIn(physical, cleaned)
+        self.assertNotIn(dsn_path, cleaned)
+
 
 class _Built(RegistryResetTestCase):
     def build(self, db, cfg, view, **opts):
@@ -294,6 +311,18 @@ class Runs(R._Ledgers, _Built):
             self.assertEqual(sum(t == "a" for t, _ in parsed.tags), linked)
             self.assertIn("#331", made.html)
 
+    def test_a_relative_runs_root_keeps_renderer_identifiers_intact(self) -> None:
+        from session_analytics import snapshot as snap
+
+        cfg = replace(self.full, benchmark_runs_root="runs")
+        made, parsed = self.build(self.db, cfg, C.SNAPSHOT_RUNS)
+        self.assertEqual(parsed.document["snapshot"]["view"], "runs")
+        self.assertIn("runs", parsed.document["data"])
+        self.assertIn("View: runs", made.html)
+        cleaned = snap._clean(
+            {"runs": "runs/run-a", "view": "runs"}, [], tuple(snap._path_patterns(cfg)))
+        self.assertEqual(cleaned, {"runs": "[REDACTED]/run-a", "view": "runs"})
+
     def test_it_refuses_when_the_ledgers_project_is_opted_out(self) -> None:
         with K.user_config(K.config_for(self.root, ingest_off=True)):
             cfg = replace(load_config(dsn=self.dsn), auto_build=self.cfg)
@@ -433,6 +462,36 @@ class TheCommand(RegistryResetTestCase):
                 self.assertEqual((code, out), (C.EXIT_USAGE, ""))
                 self.assertIn("source database", err)
                 self.assertEqual(source.read_bytes(), before)
+
+    def test_out_guard_uses_the_database_sqlite_actually_opens(self) -> None:
+        # link -> base/real/sub: link/../store.db is base/real/store.db to
+        # SQLite (symlink first, then ".."), though a lexical abspath says
+        # base/store.db. The physical database is the one that must be refused.
+        import os
+        import sqlite3
+
+        base = Path(tempfile.mkdtemp(prefix="cct-snap-link-"))
+        (base / "real" / "sub").mkdir(parents=True)
+        (base / "link").symlink_to(base / "real" / "sub")
+        physical = base / "real" / "store.db"
+        lexical = base / "store.db"
+        for path in (physical, lexical):
+            conn = sqlite3.connect(path)
+            conn.execute("CREATE TABLE IF NOT EXISTS t(x)")
+            conn.commit()
+            conn.close()
+        db = Database.connect(f"sqlite:///{physical}")
+        try:
+            apply_ddl(db)
+        finally:
+            db.close()
+        before = physical.read_bytes()
+        self.dsn = f"sqlite:///{base}/link/../store.db"
+        code, out, err = self.run_cli(
+            "--format", "html", "--view", "benchmark", "--out", str(physical))
+        self.assertEqual((code, out), (C.EXIT_USAGE, ""))
+        self.assertIn("source database", err)
+        self.assertEqual(physical.read_bytes(), before)
 
     def test_options_that_do_not_go_together_are_refused(self) -> None:
         html = ("--format", "html")

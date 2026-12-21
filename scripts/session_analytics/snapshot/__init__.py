@@ -11,12 +11,13 @@ import json
 import os
 import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from benchmark_runner.routing_eval.redaction import scrub
+from benchmark_runner.routing_eval.redaction import REDACTED, scrub
 
 from .. import constants as C
 from ..ingest.redaction import OutboundPolicy
@@ -47,32 +48,79 @@ def _cct_version() -> str:
         return "unknown"
 
 
-def _locations(cfg: Any) -> list[str]:
-    """The store and the configured roots, in the forms a string could carry
-    them (FR-015). No listed field holds one; this is the second guard. Each
-    path is resolved the way its reader opens it (relative paths against the
-    working directory); only the filesystem root itself names nothing."""
+def _path_forms(cfg: Any) -> list[str]:
+    """The store path and configured roots, in the forms a string can carry
+    them (FR-015). Paths resolve in the reader's physical order (symlinks
+    before "..", relative paths against the working directory); only the
+    filesystem root itself names nothing."""
     from ..api.auto_build import resolve_root
     from ..relational.db import SQLITE_MEMORY, is_sqlite_dsn, sqlite_target
 
-    out = {str(cfg.dsn)} if cfg.dsn else set()
-    paths: list[str] = []
+    raws: list[tuple[str, bool]] = []
     if is_sqlite_dsn(cfg.dsn):
         target = sqlite_target(cfg.dsn)
         if target != SQLITE_MEMORY:
-            paths.append(target)
-    paths.extend(str(root) for root in (
+            raws.append((target, False))   # sqlite3 does not expand ~
+    for root in (
         cfg.benchmark_runs_root, cfg.routing_calibration.get("root"), *cfg.routing_evidence_roots,
         str(resolve_root(cfg.auto_build)),
-    ) if root)
-    for raw in paths:
-        p = Path(raw).expanduser()
-        if not p.is_absolute():
-            p = Path(os.path.abspath(p))
-        if len(p.parts) <= 1:   # "/" alone would blank every slash in the file
+    ):
+        if root:
+            raws.append((str(root), True))
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(form: str) -> None:
+        if form and form not in seen:
+            seen.add(form)
+            out.append(form)
+
+    for raw, expand in raws:
+        p = Path(raw).expanduser() if expand else Path(raw)
+        physical = Path(os.path.realpath(p))
+        if len(physical.parts) <= 1:
             continue
-        out.update((raw, str(p), str(p.resolve())))
-    return sorted(out - {""})
+        add(str(physical))
+        spelled = str(p)
+        if p.is_absolute() or "/" in spelled or "\\" in spelled:
+            add(spelled)
+        else:
+            add(spelled)   # a single-component relative root, matched only as a path prefix
+    return out
+
+
+def _locations(cfg: Any) -> list[str]:
+    """The literals the redaction list names: the DSN and the path forms."""
+    forms = list(_path_forms(cfg))
+    if cfg.dsn:
+        forms.append(str(cfg.dsn))
+    return sorted(set(forms))
+
+
+def _path_pattern(form: str) -> re.Pattern[str]:
+    """A path-aware matcher for one form: never a bare word or identifier."""
+    esc = re.escape(form.rstrip("/\\") or form)
+    absolute = form.startswith("/") or (len(form) > 2 and form[1] == ":" and form[2] in "\\/")
+    if absolute or "/" in form or "\\" in form:
+        return re.compile(r"(?<![\w.-])" + esc + r"(?![A-Za-z0-9_.-])")
+    # single-component relative root: "runs" matches runs/... but never "runs"
+    return re.compile(r"(?<![\w.-])" + esc + r"(?=[\\/])")
+
+
+def _path_patterns(cfg: Any) -> list[re.Pattern[str]]:
+    return [_path_pattern(f) for f in sorted(_path_forms(cfg), key=len, reverse=True)]
+
+
+_PATH_CONTEXT: ContextVar[tuple[re.Pattern[str], ...]] = ContextVar("snapshot_path_patterns", default=())
+
+
+@contextmanager
+def _path_scope(cfg: Any):
+    token = _PATH_CONTEXT.set(tuple(_path_patterns(cfg)))
+    try:
+        yield
+    finally:
+        _PATH_CONTEXT.reset(token)
 
 
 @contextmanager
@@ -98,15 +146,19 @@ def _read_snapshot(db: Database):
         db.rollback()
 
 
-def _clean(value: Any, secrets: list[str]) -> Any:
-    """``scrub`` over every string, dict keys included (a view can key by
-    data), then any home folder written as ``~``."""
+def _clean(value: Any, secrets: list[str], path_patterns: Optional[list[re.Pattern[str]]] = None) -> Any:
+    """Path-aware location redaction, then ``scrub`` over every string, dict
+    keys included (a view can key by data), then any home folder as ``~``."""
+    patterns = _PATH_CONTEXT.get() if path_patterns is None else tuple(path_patterns)
     if isinstance(value, dict):
-        return {_clean(k, secrets): _clean(v, secrets) for k, v in value.items()}
+        return {_clean(k, secrets, patterns): _clean(v, secrets, patterns) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_clean(v, secrets) for v in value]
+        return [_clean(v, secrets, patterns) for v in value]
     if isinstance(value, str):
-        return _ANY_HOME.sub("~", scrub(value, secret_values=secrets))
+        text = value
+        for pattern in patterns:
+            text = pattern.sub(REDACTED, text)
+        return _ANY_HOME.sub("~", scrub(text, secret_values=secrets))
     return value
 
 
@@ -124,8 +176,9 @@ def build(db: Database, cfg: Any, view: str, opts: Options, *, now: Optional[dat
         "session_text": opts.with_text,
         "sessions_left_out": made.left_out,
     }
-    secrets = _locations(cfg)
-    html = page.render(_clean(meta, secrets), _clean(made.data, secrets))
+    secrets = [str(cfg.dsn)] if cfg.dsn else []
+    with _path_scope(cfg):
+        html = page.render(_clean(meta, secrets), _clean(made.data, secrets))
     summary = (
         f"export: {view} snapshot: {made.left_out} session{'' if made.left_out == 1 else 's'} left out "
         f"(project opted out); session text {'included' if opts.with_text else 'left out'}"
