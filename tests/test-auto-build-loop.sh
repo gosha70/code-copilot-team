@@ -10463,7 +10463,27 @@ rm -rf "$P/.cct/auto-build/demo-feat"
 MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a rerun after the owner reverted the earlier attempt does not count its files (exit 4)" 4 "$RC"
 assert_contains "#609: ...it names the reverted file" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 1: demo.sh"
-rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$REST_SCRIPT"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# Reverting to a pre-phase placeholder: the file still differs from the
+# branch's history base, but not from the earlier attempt's own starting
+# tree, so nothing of the attempt survived (review of 3e31760).
+P=$(setup_project); cut_fixture "$P"
+git -C "$P" checkout -q -b feature/demo-feat main-dev
+printf 'placeholder\n' > "$P/demo.sh"
+git -C "$P" add demo.sh && git -C "$P" commit -q -m "owner: placeholder before the phase"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+IMPL_SCRIPT=$(mktemp)
+cat > "$IMPL_SCRIPT" << 'SCRIPTLET'
+printf 'implementation\n' > demo.sh
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$IMPL_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the attempt replaces the placeholder and stops (exit 4)" 4 "$RC"
+git -C "$P" revert --no-edit "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")" >/dev/null
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a revert to a pre-phase placeholder is not credited (exit 4)" 4 "$RC"
+assert_contains "#609: ...it names the placeholder file" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 1: demo.sh"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$REST_SCRIPT" "$IMPL_SCRIPT"
 
 echo "--- #609 review: the owner's correction of a task row counts on resume; a session's does not"
 USER_GUIDE_SCRIPT=$(mktemp)
@@ -10543,6 +10563,21 @@ MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a fresh-ledger rerun still refuses the earlier session's cut (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
 assert_contains "#609: ...naming the files task 2 still asks for" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 2: docs/guide.md; task 2: README.md"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# A temporary write failure in the Git common directory falls back to the
+# durable log beside the ledger root, so the fresh-ledger rerun still
+# attributes the session's cut (review of 3e31760).
+P=$(setup_project); cut_fixture "$P"
+mkdir -p "$P/.git/auto-build-session-commits"   # the primary log cannot be written
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the session's cut parks with the fallback log (exit 4)" 4 "$RC"
+assert_eq "#609: ...the fallback log holds the session's commit" "1" \
+    "$(grep -qxF -- "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" "$P/.cct/auto-build-session-commits" 2>/dev/null && echo 1 || echo 0)"
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun after the git-dir write failure still refuses the cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
 rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$RERUN_CUT_SCRIPT" "$SESSION_COMMIT_SCRIPT" "$ERR_COMMIT_SCRIPT"
 
 # A retry after the owner's cut must not park on an earlier attempt's

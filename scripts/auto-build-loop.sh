@@ -4674,7 +4674,8 @@ run_session() {
     esac
     local _rs_head0="$RS_OPEN_HEAD"
     RS_OPEN_HEAD=""
-    record_session_commits "$_rs_head0"
+    record_session_commits "$_rs_head0" \
+        || dispose "git_anomaly" "the session's commits could not be recorded durably — refusing to continue without session attribution" "null"
     # ONE publication point for every backend, so the routed aggregate
     # cannot drift between dispatch branches.
     #
@@ -4708,8 +4709,15 @@ session_commits_log() {
     printf '%s' "$gd/auto-build-session-commits"
 }
 
+# A second durable location, outside the git directory and outside the run
+# ledger: a temporary write failure in the git dir must not lose the
+# attribution (a fresh ledger on the branch still finds it).
+session_commits_fallback() {
+    printf '%s' "$PROJECT_DIR/.cct/auto-build-session-commits"
+}
+
 record_session_commits() {  # <HEAD before the session>: the commits a session made, into the ledger
-    local before="$1" after commits scl
+    local before="$1" after commits scl wrote=0
     after=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
     [[ -n "$before" && -n "$after" && "$before" != "$after" && -f "${STATE:-}" ]] || return 0
     if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$before" "$after" 2>/dev/null; then
@@ -4719,9 +4727,12 @@ record_session_commits() {  # <HEAD before the session>: the commits a session m
     [[ -n "$commits" ]] || return 0
     state_set '.session_commits = ((.session_commits // []) + ($c | split("\n") | map(select(length > 0))) | unique)' \
         --arg c "$commits"
-    scl=$(session_commits_log)
-    if ! { mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; }; then
-        journal "session_commits_unrecorded" "could not record the session's commits in $scl; a fresh ledger on this branch would read them as the owner's"
+    for scl in "$(session_commits_log)" "$(session_commits_fallback)"; do
+        if mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; then wrote=1; fi
+    done
+    if [[ "$wrote" -ne 1 ]]; then
+        journal "session_commits_unrecorded" "could not record the session's commits in $(session_commits_log) or $(session_commits_fallback); a fresh ledger on this branch would read them as the owner's"
+        return 1
     fi
     journal "session_commits" "a session committed $(printf '%s\n' "$commits" | wc -l | tr -d ' ') commit(s) itself ($(printf '%s' "$commits" | head -c 12)...); recorded as the session's"
 }
@@ -4826,8 +4837,10 @@ is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a s
     [[ "$2" == *"[auto-build]"* ]] && return 0
     [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1 && return 0
     local scl
-    scl=$(session_commits_log)
-    [[ -f "$scl" ]] && grep -qxF -- "$1" "$scl"
+    for scl in "$(session_commits_log)" "$(session_commits_fallback)"; do
+        [[ -f "$scl" ]] && grep -qxF -- "$1" "$scl" && return 0
+    done
+    return 1
 }
 
 owner_task_commits() {  # -> oldest first, the owner's commits since the history base that change tasks.md
@@ -4991,7 +5004,14 @@ phase_task_gaps() {
         while IFS=$'\t' read -r c subj; do
             [[ "$subj" == "feat($FEATURE_ID): phase $n "*"[auto-build]"* ]] || continue
             while IFS= read -r f; do
-                [[ -n "$f" ]] && grep -qxF -- "$f" <<< "$live" && changed="$changed"$'\n'"$f"
+                [[ -n "$f" ]] || continue
+                grep -qxF -- "$f" <<< "$live" || continue
+                # The file must still differ from the tree the earlier
+                # attempt started from: a revert to a pre-phase placeholder
+                # (which may itself differ from the branch's history base)
+                # is not implementation.
+                [[ -n "$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" HEAD -- "$f" 2>/dev/null)" ]] \
+                    && changed="$changed"$'\n'"$f"
             done < <(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" "$c" 2>/dev/null || true)
         done < <(git -C "$PROJECT_DIR" log --format='%H%x09%s' "$hb..$base" 2>/dev/null || true)
     fi

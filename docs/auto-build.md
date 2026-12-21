@@ -445,8 +445,9 @@ before and after every build and fix session, and a session that commits
 itself is caught there (`session_commits`, journaled), also when the session
 ends in a stop (an error result, a usage limit), which records it first. Those
 commits are also kept in `auto-build-session-commits` in the repository's git
-directory, so a fresh ledger on the same branch (an earlier ledger archived)
-still reads them as the session's. Every other commit is
+directory, with a fallback at `.cct/auto-build-session-commits` when that
+write fails, so a fresh ledger on the same branch (an earlier ledger
+archived) still reads them as the session's. Every other commit is
 the owner's. So an owner who corrects a wrong path in a row and commits is
 heard by the check and by `--resume`; a session that rewrites a row is not.
 Each build attempt starts with fresh result files: a retry never reads an
@@ -456,8 +457,8 @@ earlier attempt's `build-result-*.json`.
 an earlier run's attempt) has its earlier attempts' build commits on the same
 branch, `feat(<id>): phase <n> — … [auto-build]`. The files those commits
 changed count as done for the rerun, as long as they still differ from the
-branch's base at HEAD (an attempt the owner reverted counts for nothing); the
-first attempt itself is judged on its own commit.
+tree the earlier attempt started from at HEAD (an attempt the owner reverted
+counts for nothing); the first attempt itself is judged on its own commit.
 
 - A row whose File(s) cell is empty or `—` asks for nothing (an audit task,
   say), and a group with no table that has a File(s) column is skipped with a
