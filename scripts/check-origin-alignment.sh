@@ -266,11 +266,13 @@ fi
 if is_older "$LATEST_RECORD" "$PLAN"; then
   echo "  ✗ $FEATURE_ID: alignment record older than plan.md (stale)" >&2
   echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
+  echo "    Run /origin-check $FEATURE_ID to produce a fresh record." >&2
   exit 4
 fi
 if [[ -f "$SPEC" ]] && is_older "$LATEST_RECORD" "$SPEC"; then
   echo "  ✗ $FEATURE_ID: alignment record older than spec.md (stale)" >&2
   echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
+  echo "    Run /origin-check $FEATURE_ID to produce a fresh record." >&2
   exit 4
 fi
 
