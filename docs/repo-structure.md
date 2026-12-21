@@ -94,7 +94,7 @@ code-copilot-team/
 │   ├── test-llm-cli.sh                245 `cct llm show`, `cct llm sessions`, `cct llm test`, `cct llm edit`, `cct harness explain` and `--json` tests (#400)
 │   ├── test-cct-statefile.sh          64 state-file tests: modes, locks, killed and concurrent writers (#400)
 │   ├── test-llm-compat.sh             84 compatibility state, record, `cct llm compatibility` and doctor tests (#400)
-│   ├── test-llm-codex.sh              152 Codex on the catalog: `codex-code --llm`, stamps matched to Codex's sessions, `cct llm test --harness codex` (#400)
+│   ├── test-llm-codex.sh              155 Codex on the catalog: `codex-code --llm`, stamps matched to Codex's sessions, `cct llm test --harness codex` (#400)
 │   ├── test-llm-pi.sh                 123 Pi on the catalog: `pi-code --llm` through a one-launch extension, stamps keyed by the launcher's session id, `cct llm test --harness pi` (#400)
 │   ├── test-llm-kiro.sh               78 Kiro on the catalog: `kiro-code --llm` with Kiro's own models, stamps matched to Kiro's sessions, `cct llm test --harness kiro` (#400)
 │   ├── test-wiki-setup.sh             54 managed wiki-studio install tests (#384)
