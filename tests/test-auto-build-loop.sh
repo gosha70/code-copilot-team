@@ -10220,6 +10220,45 @@ assert_contains "#610: a missing named record is an error, not an older review" 
 assert_contains "#610: ...and the phase summary line fails rather than citing an older review" "$AF_OUT" "line:1:"
 rm -rf "$AF_TMP"
 
+# A failed archive parks with the review dir already moved; resuming must
+# finish that archive before the gate instead of reporting an older review.
+# The copy fails only for a phase-record destination.
+CPFAIL=$(mktemp -d); REAL_CP=$(command -v cp)
+cat > "$CPFAIL/cp" <<EOF
+#!/usr/bin/env bash
+for a in "\$@"; do last="\$a"; done
+case "\$last" in *"/build-review-phase-"*) echo "cp: simulated failure" >&2; exit 1 ;; esac
+exec "$REAL_CP" "\$@"
+EOF
+chmod +x "$CPFAIL/cp"
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/specs/demo-feat/collaboration"
+echo "older review" > "$P/specs/demo-feat/collaboration/build-review-phase-1.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "an earlier review record"
+OLD_PATH="$PATH"; PATH="$CPFAIL:$PATH"
+run_driver "$P"
+PATH="$OLD_PATH"
+assert_exit "#610: a failed archive write parks (exit 4)" 4 "$RC"
+assert_eq "#610: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json | head -1)" 2>/dev/null)"
+assert_eq "#610: ...with no review record recorded" "unset" \
+    "$(jq -r '.phases["1"].review_record // "unset"' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+# The review runner's artifact is uncommitted when the archive failed; the
+# owner commits it to make the worktree clean before resuming.
+git -C "$P" add specs/demo-feat/collaboration/build-review.md
+git -C "$P" commit -q -m "the review written before the failed archive"
+run_driver "$P" --resume
+assert_exit "#610: resuming finishes the pending archive and lands (exit 0)" 0 "$RC"
+assert_eq "#610: ...naming this run's record in the ledger" "specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md" \
+    "$(jq -r '.phases["1"].review_record // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+assert_eq "#610: ...whose file is the current review, not the older one" "0" \
+    "$(cmp -s "$P/specs/demo-feat/collaboration/build-review.md" "$P/specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md"; echo $?)"
+assert_eq "#610: ...and the older review record is untouched" "older review" \
+    "$(cat "$P/specs/demo-feat/collaboration/build-review-phase-1.md" 2>/dev/null)"
+assert_contains "#610: ...and the summary names this run's record" \
+    "$(grep '^Review:' "$P/specs/demo-feat/automation-summary.md" | tail -1)" \
+    "build-review-phase-1-rerun-1.md"
+rm -rf "$P" "$CPFAIL"
+
 echo ""
 echo "=== #570: one report per run, from its ledger ==="
 # ══════════════════════════════════════════════════════════════

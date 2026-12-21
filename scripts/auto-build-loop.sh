@@ -4817,6 +4817,22 @@ archive_phase_review_artifact() {
     state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
 }
 
+# complete_phase_review_archive <phase>: an archive interrupted after the
+# review dir was moved into the ledger (a failed write parked the run) is
+# finished here before the phase gate reports the review. An archive that
+# already recorded its file is left as it is; with no review summary there
+# is nothing pending.
+complete_phase_review_archive() {
+    local n="$1" rec rdir="$LEDGER_DIR/phase-$n/review" summary mode
+    rec=$(state_get ".phases[\"$n\"].review_record // empty")
+    [[ -n "$rec" && -f "$PROJECT_DIR/$rec" ]] && return 0
+    summary="$rdir/loop-summary.json"
+    [[ -f "$summary" ]] || return 0
+    mode=pass
+    if [[ "$(jq -r '.bypass // false' "$summary" 2>/dev/null)" == "true" ]]; then mode=bypass; fi
+    archive_phase_review_artifact "$n" "$mode"
+}
+
 # The phase's review record, relative to the project: the one the ledger
 # names, else (an older ledger) the per-phase file or build-review.md. A
 # record the ledger names that is missing is an error (rc 1): never
@@ -5408,6 +5424,8 @@ phase_gate() {
         dispose "origin_gate" "check-origin-alignment.sh exit $origin_exit after phase $n" \
             "{\"origin_check_exit\": $origin_exit}"
     fi
+    complete_phase_review_archive "$n" \
+        || dispose "git_anomaly" "phase $n review record could not be archived — refusing to pass the gate without this run's record" "null"
     local review_line _rl_rc=0
     review_line=$(phase_review_line "$n") || _rl_rc=$?
     if [[ $_rl_rc -ne 0 ]]; then
