@@ -40,6 +40,12 @@ assert_not_contains() {
     if echo "$haystack" | grep -qF -- "$needle"; then FAIL=$((FAIL+1)); echo "  FAIL: $name (must not contain '$needle')";
     else PASS=$((PASS+1)); echo "  PASS: $name"; fi
 }
+denied() {  # <test flag: -r | -x> <path> <assertion name>...: 0 when chmod took the permission away
+    test "$1" "$2" || return 0
+    local name; shift 2
+    for name in "$@"; do SKIPPED=$((SKIPPED+1)); echo "  SKIP: $name (chmod has no effect here, as when run as root)"; done
+    return 1
+}
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -652,6 +658,25 @@ st_open "a ps that fails proves nothing" '.' PATH="$TMP/psbin:$MOCK_BIN:$PATH"
 # This ps shows the asking shell, its first id, and garbles the launch's line.
 printf '#!/bin/sh\necho "${6%%%%,*} Sun Dec 20 12:00:00 2026"\nfor p in $(echo "${6#*,}" | tr , " "); do echo "$p ?"; done\n' > "$TMP/psbin/ps"
 st_open "a start time that cannot be read proves nothing" '.' PATH="$TMP/psbin:$MOCK_BIN:$PATH"
+# A fresh Codex home with no sessions folder yet holds no session for the
+# launch; the end is proven, so it settles as ended.
+mkdir -p "$TMP/fresh-home/.codex"
+st_stamp "$SL" ".codex_process.codex_home = \"$TMP/fresh-home/.codex\""
+st_json CODEX_HOME="$TMP/fresh-home/.codex"
+assert_eq "settle: a fresh Codex home with no sessions folder still settles an ended launch" "0|true settled" "$(st_got) $(st_settled "$ST_FILE")"
+# A session file that cannot be read makes the scan incomplete: the launch
+# stays open, and the session is claimed once the file can be read.
+st_stamp "$SL" '.'
+st_session_json "${SS}1" "$SL" > "$ST_DAY/rollout-x-${SS}1.jsonl"
+chmod 000 "$ST_DAY/rollout-x-${SS}1.jsonl"
+T="settle: a session file that cannot be read leaves its ended launch open"
+if denied -r "$ST_DAY/rollout-x-${SS}1.jsonl" "$T" "settle: ...and once it can be read the session is claimed"; then
+    st_json
+    assert_eq "$T" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+    chmod 644 "$ST_DAY/rollout-x-${SS}1.jsonl"
+    st_json
+    assert_eq "settle: ...and once it can be read the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+fi
 
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="

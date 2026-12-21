@@ -939,8 +939,10 @@ catalog.sh` and `tests/test-llm-launch.sh`.
   (`settled_at`): its folders are not read again, and it stays listed, as
   ended, when it started no session. Proof is one `ps` answer that shows the
   asking shell and either not the process, or one that started over a minute
-  after the stamp (a reused id), on the same host and `CODEX_HOME`; anything
-  less leaves the launch open.
+  after the stamp (a reused id), on the same host and `CODEX_HOME`, and a
+  complete scan of the session folders: one that cannot be read leaves the
+  launch open. A fresh home with no `sessions` folder yet is an empty scan.
+  Anything less leaves the launch open.
   *S7 note (2026-12-01):* Pi creates a session with the id
   `--session-id <id>` names (`verification/pi-capture.md`, sections 3 and
   12), so a Pi launch is stamped under the id it chooses, as Claude Code's

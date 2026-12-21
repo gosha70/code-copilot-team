@@ -336,11 +336,18 @@ lss_stamp_launch() {
 # (YYYYMMDD, both included): {start (UTC, to the second), id, provider,
 # cwd, forked (the source a fork names, or "")}. Only a file's first record
 # is read, by bash itself, so no awk's dialect matters; a first line Codex
-# is still writing is skipped.
+# is still writing is skipped. A fresh home with no sessions folder holds
+# none; a session folder or file that cannot be read exits non-zero with no
+# output, so no launch is settled on an incomplete scan.
 _lss_codex_sessions() {
-    local ranges="$1" root d day from to hit f line
-    root="$(lss_codex_home)/sessions"
-    [[ -d "$root" ]] || return 0
+    local ranges="$1" home root d day from to hit f line raw=""
+    home="$(lss_codex_home)"
+    root="$home/sessions"
+    if [[ ! -e "$root" ]]; then
+        [[ -d "$home" && -r "$home" && -x "$home" ]] || return 2
+        return 0
+    fi
+    [[ -d "$root" && -r "$root" && -x "$root" ]] || return 2
     for d in "$root"/[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]; do
         [[ -d "$d" ]] || continue
         day=$(printf '%s' "${d#"$root"/}" | tr -d /)
@@ -350,16 +357,19 @@ _lss_codex_sessions() {
             if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
         done <<< "$ranges"
         [[ "$hit" -eq 1 ]] || continue
+        [[ -r "$d" && -x "$d" ]] || return 2
         for f in "$d"/rollout-*.jsonl; do
             [[ -f "$f" ]] || continue
+            if ! exec 3<"$f" 2>/dev/null; then return 2; fi
             line=""
-            IFS= read -r line < "$f" || [[ -n "$line" ]] || continue
-            printf '%s\n' "$line"
+            if IFS= read -r line <&3 || [[ -n "$line" ]]; then raw+="$line"$'\n'; fi
+            exec 3<&-
         done
-    done | jq -Rc 'fromjson? | select(type == "object" and .type == "session_meta") | .payload
+    done
+    jq -Rc 'fromjson? | select(type == "object" and .type == "session_meta") | .payload
         | {start: ((.timestamp // "") | tostring | .[0:19]), id: (.id // "" | tostring),
            provider: (.model_provider // "" | tostring), cwd: (.cwd // "" | tostring),
-           forked: (.forked_from_id // "" | tostring)}' 2>/dev/null
+           forked: (.forked_from_id // "" | tostring)}' <<< "$raw" 2>/dev/null
 }
 
 # _lss_codex_file <session-id>: Codex's session file for that id.
@@ -437,13 +447,17 @@ _lss_settle_update() {  # an sf_update command: <time>, a launch's stamp on stdi
 
 # _lss_codex_ended <stamps>: the open launches whose codex process is proven
 # to have ended, as a JSON array of launch ids. Only for this host and this
-# CODEX_HOME, whose sessions are there to be read; and only on one answer of
-# ps that shows this shell: a ps that fails, or sees no processes, proves
-# nothing, and a start time it cannot read leaves its process running.
+# CODEX_HOME, whose sessions are there to be read (or a fresh home with no
+# sessions folder yet); and only on one answer of ps that shows this shell:
+# a ps that fails, or sees no processes, proves nothing, and a start time it
+# cannot read leaves its process running.
 _lss_codex_ended() {
     local home pids seen stamps
     home="$(lss_codex_home)"
-    [[ -d "$home/sessions" ]] || { echo '[]'; return 0; }
+    [[ -d "$home" && -r "$home" && -x "$home" ]] || { echo '[]'; return 0; }
+    if [[ -e "$home/sessions" ]]; then
+        [[ -d "$home/sessions" && -r "$home/sessions" && -x "$home/sessions" ]] || { echo '[]'; return 0; }
+    fi
     stamps=$(jq -c --arg host "$(lss_process_host)" --arg home "$home" '[.[]
         | select(.sid == null and .lid != null and .settled == null and .proc.host == $host and .proc.codex_home == $home
                  and (.proc.pid | type == "number" and . > 0 and . == floor))]' <<< "$1" 2>/dev/null) || stamps='[]'
@@ -471,7 +485,7 @@ _lss_codex_ended() {
 # new, is settled and not scanned for again (#565). LSS_AMBIGUOUS
 # lists the launch ids whose candidates were ambiguous.
 lss_codex_match() {
-    local h="${LLM_CX_HARNESS:-codex}" dir f stamps ranges ended sessions claims kind lid sid file forked settle how stamp json model settled=""
+    local h="${LLM_CX_HARNESS:-codex}" dir f stamps ranges ended scan_ok sessions claims kind lid sid file forked settle how stamp json model settled=""
     LSS_AMBIGUOUS=""
     dir=$(lss_dir "$h")
     set -- "$dir/$LSS_LAUNCH_PREFIX"*.json
@@ -499,8 +513,10 @@ lss_codex_match() {
     [[ -n "$ranges" ]] || return 0
     # Before the sessions are read: one written as its process ended is seen.
     ended=$(_lss_codex_ended "$stamps")
-    sessions=$(_lss_codex_sessions "$ranges" | jq -sc .)
-    claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" --argjson ended "$ended" --arg pre "${LLM_CX_PROVIDER_PREFIX:-cct-}" '
+    if sessions=$(_lss_codex_sessions "$ranges"); then scan_ok=1; else scan_ok=0; sessions=""; fi
+    sessions=$(jq -sc . <<< "$sessions")
+    claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" --argjson ended "$ended" --argjson scan_ok "$scan_ok" \
+        --arg pre "${LLM_CX_PROVIDER_PREFIX:-cct-}" '
         [$st[] | select(.sid != null) | .sid] as $taken
         | [$st[] | select(.sid == null and .lid != null) as $l
             | ([$st[] | select(.binding == $l.binding and .project == $l.project and .created > $l.created) | .created]
@@ -516,7 +532,7 @@ lss_codex_match() {
         | (reduce ($launches[] | select(.own | not) | .cands[].id) as $c ({}; .[$c] += 1)) as $claimants
         | $launches[]
         | (if .settle then "1" else "0" end) as $settle
-        | if .own and (.cands | length) == 0 and (.lid as $l | any($ended[]; . == $l)) then ["ended", .lid, "-", .file, "-", "-", "-"]
+        | if .own and $scan_ok == 1 and (.cands | length) == 0 and (.lid as $l | any($ended[]; . == $l)) then ["ended", .lid, "-", .file, "-", "-", "-"]
           elif .own then (.file as $f | .lid as $lid | .cands[] | ["claim", $lid, .id, $f, .forked, $settle, "own"])
           elif (.cands | length) == 1 and $claimants[.cands[0].id] == 1 then ["claim", .lid, .cands[0].id, .file, "-", $settle, "time"]
           elif (.cands | length) == 0 then empty
