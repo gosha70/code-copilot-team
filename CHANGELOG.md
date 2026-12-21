@@ -36,6 +36,20 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **`scripts/pre-pr-check.sh` audits only the commits the PR adds.** The
+  commit-message close-keyword audit ranged from the local `--base` branch,
+  so a local `master` or `main` behind its remote put already-merged
+  commits into the audit, and the merge commit of an earlier PR failed the
+  check with its own issue number. A bare `--base` now resolves to the
+  branch's configured upstream, else `origin/<base>`; an explicit ref such
+  as `origin/main` is used as given; the base, merge-base and range used are
+  printed. With only a local branch it is used as before. A warning names
+  any remote's ref of the same branch that is ahead of the base used (in a
+  fork checkout, `upstream/master` ahead of `origin/master`), with the
+  `--base` to pass instead. A `--base` that names nothing is a
+  usage error (exit 2) instead of a silent pass. The script still never
+  fetches. The auto-build driver, which passes a bare branch name, gets the
+  same fix (issue #608).
 - **A dead app no longer counts as alive until it is reaped.** The auto-build
   driver's readiness gate checked the app's process group with `kill -0`,
   which also succeeds for a zombie. In a container whose process 1 reaps
