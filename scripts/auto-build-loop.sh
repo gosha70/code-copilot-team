@@ -4693,8 +4693,23 @@ run_session() {
     session_cutoff_guard "${2:-}"
 }
 
+# session_commits_log: where the session-owned commits are recorded for the
+# repository, beyond the per-run ledger. The ledger's directory is archived
+# between runs; a fresh ledger on the same branch must still read a commit a
+# session made itself as the session's, never as the owner's.
+session_commits_log() {
+    local gd
+    gd=$(git -C "$PROJECT_DIR" rev-parse --git-common-dir 2>/dev/null) || gd=""
+    if [[ -n "$gd" ]]; then
+        case "$gd" in /*) ;; *) gd="$PROJECT_DIR/$gd" ;; esac
+    else
+        gd="$PROJECT_DIR/${AUTOBUILD_ROOT:-.cct/auto-build}"
+    fi
+    printf '%s' "$gd/auto-build-session-commits"
+}
+
 record_session_commits() {  # <HEAD before the session>: the commits a session made, into the ledger
-    local before="$1" after commits
+    local before="$1" after commits scl
     after=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
     [[ -n "$before" && -n "$after" && "$before" != "$after" && -f "${STATE:-}" ]] || return 0
     if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$before" "$after" 2>/dev/null; then
@@ -4704,6 +4719,10 @@ record_session_commits() {  # <HEAD before the session>: the commits a session m
     [[ -n "$commits" ]] || return 0
     state_set '.session_commits = ((.session_commits // []) + ($c | split("\n") | map(select(length > 0))) | unique)' \
         --arg c "$commits"
+    scl=$(session_commits_log)
+    if ! { mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; }; then
+        journal "session_commits_unrecorded" "could not record the session's commits in $scl; a fresh ledger on this branch would read them as the owner's"
+    fi
     journal "session_commits" "a session committed $(printf '%s\n' "$commits" | wc -l | tr -d ' ') commit(s) itself ($(printf '%s' "$commits" | head -c 12)...); recorded as the session's"
 }
 
@@ -4800,10 +4819,15 @@ phase_history_base() {  # -> where the feature branch left its base branch (else
 
 is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a session ran
     # Every driver commit's subject has "[auto-build]" (it commits the
-    # sessions' work); a commit a session made itself is in the ledger's
-    # session_commits, recorded from HEAD before and after each session.
+    # sessions' work); a commit a session made itself is recorded from HEAD
+    # before and after each session in the ledger's session_commits and in
+    # the repository's session-commits log, so a fresh ledger on this branch
+    # still knows it.
     [[ "$2" == *"[auto-build]"* ]] && return 0
-    [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1
+    [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1 && return 0
+    local scl
+    scl=$(session_commits_log)
+    [[ -f "$scl" ]] && grep -qxF -- "$1" "$scl"
 }
 
 owner_task_commits() {  # -> oldest first, the owner's commits since the history base that change tasks.md
@@ -5861,6 +5885,10 @@ run_phase() {
     build_commit=$(state_get ".phases[\"$n\"].build_commit // empty")
     if [[ -z "$build_commit" ]]; then
         local prompt="$phase_dir/build-prompt.md" result="$phase_dir/build-result-1.json"
+        # Result files belong to the attempt that wrote them: a retry must
+        # not read an earlier attempt's result-2.json (its marker would stop
+        # a phase the owner already resolved).
+        rm -f "$phase_dir/build-result-1.json" "$phase_dir/build-result-2.json"
         hill_phase_start "$n"
         compose_build_prompt "$n" "$title" "$prompt"
         run_session "$prompt" "$result"

@@ -10527,7 +10527,52 @@ assert_eq "#609: a session that committed and then died with no result stops as 
 assert_eq "#609: ...and its commit is recorded as the session's before the stop" \
     "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" \
     "$(jq -r '.session_commits[0] // empty' "$P/.cct/auto-build/demo-feat/state.json")"
-rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$SESSION_COMMIT_SCRIPT" "$ERR_COMMIT_SCRIPT"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# Archiving the ledger and rerunning on the same branch must not read the
+# session's cut line as the owner's (review of 77e7956).
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the session's own cut parks the first run (exit 4)" 4 "$RC"
+rm -rf "$P/.cct/auto-build/demo-feat"
+RERUN_CUT_SCRIPT=$(mktemp)
+cat > "$RERUN_CUT_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n# rerun\n' > demo.sh
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun still refuses the earlier session's cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_contains "#609: ...naming the files task 2 still asks for" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 2: docs/guide.md; task 2: README.md"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$RERUN_CUT_SCRIPT" "$SESSION_COMMIT_SCRIPT" "$ERR_COMMIT_SCRIPT"
+
+# A retry after the owner's cut must not park on an earlier attempt's
+# build-result-2.json (review of 77e7956).
+P2_SCRIPT=$(mktemp)
+P2_MARK=$(mktemp -u)
+cat > "$P2_SCRIPT" << SCRIPTLET
+if [[ -f "$P2_MARK" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+elif [[ "\$MOCK_SESSION_N" == "1" ]]; then
+    MOCK_CLAUDE_SUBTYPE=error_max_turns
+else
+    touch "$P2_MARK"
+    MOCK_CLAUDE_RESULT='AUTO-BUILD-INCOMPLETE: task 2 waits for the owner.'
+fi
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$P2_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) a marker in the continuation result parks the first attempt (exit 4)" 4 "$RC"
+assert_eq "#609: ...its result-2 is kept for that attempt" "1" \
+    "$([[ -f "$P/.cct/auto-build/demo-feat/phase-1/build-result-2.json" ]] && echo 1 || echo 0)"
+sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: take cut 2"
+MOCK_CLAUDE_SCRIPT="$P2_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: a clean retry after the owner's cut lands, not parked on the old result-2 (exit 0)" 0 "$RC"
+assert_eq "#609: ...the task check passed" "passed" "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_eq "#609: ...and the retry did not inherit the earlier attempt's result-2" "0" \
+    "$([[ -f "$P/.cct/auto-build/demo-feat/phase-1/build-result-2.json" ]] && echo 1 || echo 0)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$P2_SCRIPT" "$P2_MARK"
 
 echo "--- #609 review: an earlier flagged phase holds a scope a later phase also names"
 P=$(setup_pitch)
