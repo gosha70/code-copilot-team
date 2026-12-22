@@ -50,9 +50,9 @@ read.
 
 ## Where this sits in the existing layers
 
-- **Config** — [open decision 1]: default a dedicated
-  `~/.cct/refresh.json` beside the other hand-written CCT configs, JSON
-  with a closed schema; absent file (or empty `jobs`) is off.
+- **Config** — decided: a dedicated `~/.cct/refresh.json` beside the
+  other hand-written CCT configs, JSON with a closed schema; absent file
+  (or empty `jobs`) is off.
 - **Core logic** — `scripts/session_analytics/refresh.py`: config and
   state dataclasses, validation, due/backoff/estimate math, cap
   accounting, job runner, partial writing. It imports
@@ -176,8 +176,9 @@ whole invocation (exit 2) before anything is written or spent.
   `~/.cct/refresh.lock`; a held lock refuses (exit 1), nothing queues.
 - Clock injection (`now`) for deterministic tests.
 
-[open decision 3] governs unaccountable spend: default stop and record
-the partial with `spend_unaccountable`, rather than a conservative debit.
+Decided: an invocation whose spend is neither measured nor priceable
+stops the job and records the partial with `spend_unaccountable` — no
+zero debit, no conservative estimate configuration.
 
 ## Caps and partial results
 
@@ -253,9 +254,10 @@ revision when it exposes one (`REVISION` file / `pinned_revision()`).
    versioned price table / session-analytics pricing rates), else
    unavailable → stop. Remaining wall time caps the attempt timeout.
 4. Success: run `correlate.run(db, runs_root)` so the attempts reach
-   `benchmark_result` and the Benchmark tab. [open decision 4] controls
-   whether store/Benchmark-tab provenance columns are added; default is
-   provenance in the evidence/run files and refresh ledger.
+   `benchmark_result` and the Benchmark tab. Decided: provenance
+   (harness version, provider, model) lives in the refresh ledger and
+   the existing run-record/model metadata; no `benchmark_result` column
+   or Benchmark-tab UI change.
 5. Cap or failure: mark the run directory partial and do not correlate.
 
 ## CLI
@@ -349,5 +351,6 @@ cct refresh [--dry-run] [--force] [--job <name>]
 5. Docs, example config, CHANGELOG, counts, origin/alignment refresh,
    review and PR.
 
-Open decisions 1–4 are resolved before Build starts; this plan and
-`spec.md` are approved together.
+The four open decisions were resolved by the owner on 2026-12-22 (see
+`spec.md` "Resolved decisions"); this plan and `spec.md` are approved
+together before Build starts.

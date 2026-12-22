@@ -199,25 +199,20 @@ Refresh produces evidence only and never touches live routing.
 - **Provenance** — harness version/commit (from `~/.cct/harness.json`
   else the checkout), registry digest, provider, model, task set revision.
 
-### Open decisions
+### Resolved decisions (owner, 2026-12-22)
 
-1. [NEEDS CLARIFICATION]: Where refresh jobs live — a new
-   `~/.cct/refresh.json` (default), a `refresh` block inside
-   `~/.cct/session-analytics.json`, or a `[refresh]` block inside
-   `~/.cct/routing.toml`.
-2. [NEEDS CLARIFICATION]: After a routing-evaluation job publishes a new
-   set, does the same job re-run the held-out calibration evaluation
-   automatically (default: yes), or is calibration a separate job kind?
-3. [NEEDS CLARIFICATION]: When an invocation's spend is neither measured
-   nor priceable, does the job stop and record a partial because the cost
-   cap cannot be enforced (default), or debit a configured conservative
-   per-invocation estimate (the `automation.json`
-   `unattended.budget.estimate_usd_per_invocation` shape)?
-4. [NEEDS CLARIFICATION]: Do benchmark refresh results need
-   harness-version/provider/model provenance carried into the store and
-   rendered on the Benchmark tab (an additive schema change), or is
-   provenance in the evidence-set manifest, run files, and refresh ledger
-   enough (default)?
+1. **Config location:** `~/.cct/refresh.json` — the dedicated file,
+   absent = off.
+2. **Calibration evaluation:** a successful routing-evaluation job re-runs
+   the held-out calibration evaluation in the same job, so the persisted
+   report binds the new corpus and the stale banner clears on its own.
+3. **Unaccountable spend:** when an invocation's spend is neither
+   measured nor priceable, the job stops and records a partial with
+   `spend_unaccountable`; it is never debited as zero and no estimate is
+   fabricated.
+4. **Benchmark provenance:** recorded in the refresh ledger and existing
+   run-record/model metadata; no additive `benchmark_result` columns and
+   no Benchmark-tab UI change.
 
 ## Success Criteria
 

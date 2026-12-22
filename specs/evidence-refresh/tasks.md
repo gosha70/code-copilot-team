@@ -112,5 +112,5 @@ file references them and does not restate them.
 - [ ] Run `scripts/validate-spec.sh --all`, the session-analytics suite
       (python3.11), benchmark_runner tests, affected shell suites;
       refresh the origin-alignment record (`scripts/check-origin-alignment.sh
-      evidence-refresh`); resolve open decisions and set plan/spec
-      `status: approved` before Build per the approval gate.
+      evidence-refresh`); set plan `status: approved` once the owner
+      approves the bundle (open decisions resolved 2026-12-22).
