@@ -718,6 +718,21 @@ mv "$TMP/link-target.away" "$LINK_TARGET"
 st_json CODEX_HOME="$LINK_HOME/.codex"
 assert_eq "settle: ...and once the target is back the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
 
+# A dangling year link below sessions/ is not an empty year: the scan is
+# incomplete and the launch stays open until the target returns.
+YEAR_HOME="$TMP/year-link-home"; YEAR_TARGET="$TMP/year-link-target"
+YEAR_NOW=$(date -u +%Y); YEAR_MONTH_DAY=$(date -u +%m/%d)
+mkdir -p "$YEAR_HOME/.codex/sessions" "$YEAR_TARGET/$YEAR_MONTH_DAY"
+ln -s "$YEAR_TARGET" "$YEAR_HOME/.codex/sessions/$YEAR_NOW"
+st_stamp "$SL" ".codex_process.codex_home = \"$YEAR_HOME/.codex\""
+st_session_json "${SS}1" "$SL" > "$YEAR_TARGET/$YEAR_MONTH_DAY/rollout-x-${SS}1.jsonl"
+mv "$YEAR_TARGET" "$TMP/year-link-target.away"
+st_json CODEX_HOME="$YEAR_HOME/.codex"
+assert_eq "settle: a year symlink with an unavailable target leaves its ended launch open" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+mv "$TMP/year-link-target.away" "$YEAR_TARGET"
+st_json CODEX_HOME="$YEAR_HOME/.codex"
+assert_eq "settle: ...and once the year target is back the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="
 gateway_stop

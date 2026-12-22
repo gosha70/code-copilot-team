@@ -338,8 +338,8 @@ lss_stamp_launch() {
 # is read, by bash itself, so no awk's dialect matters; a first line Codex
 # is still writing is skipped. A fresh home with no sessions folder holds
 # none; a relevant session folder (year, month, day) or file that cannot be
-# read, or a sessions link whose target is unavailable, exits non-zero with
-# no output, so no launch is settled on an incomplete scan.
+# read, or a link at any of those levels whose target is unavailable, exits
+# non-zero with no output, so no launch is settled on an incomplete scan.
 _lss_codex_sessions() {
     local ranges="$1" home root yr yrname mo moname d first last day from to hit f line raw=""
     home="$(lss_codex_home)"
@@ -351,7 +351,6 @@ _lss_codex_sessions() {
     fi
     [[ -d "$root" && -r "$root" && -x "$root" ]] || return 2
     for yr in "$root"/[0-9][0-9][0-9][0-9]; do
-        [[ -d "$yr" ]] || continue
         yrname="${yr##*/}"
         hit=0
         while read -r from to; do
@@ -359,9 +358,9 @@ _lss_codex_sessions() {
             if [[ "$yrname" -ge "${from:0:4}" && "$yrname" -le "${to:0:4}" ]]; then hit=1; break; fi
         done <<< "$ranges"
         [[ "$hit" -eq 1 ]] || continue
+        [[ -d "$yr" ]] || { [[ -L "$yr" ]] && return 2; continue; }
         [[ -r "$yr" && -x "$yr" ]] || return 2
         for mo in "$yr"/[0-9][0-9]; do
-            [[ -d "$mo" ]] || continue
             moname="${mo##*/}"
             first="${yrname}${moname}01"
             last="${yrname}${moname}31"
@@ -371,9 +370,9 @@ _lss_codex_sessions() {
                 if [[ "$first" -le "$to" && "$last" -ge "$from" ]]; then hit=1; break; fi
             done <<< "$ranges"
             [[ "$hit" -eq 1 ]] || continue
+            [[ -d "$mo" ]] || { [[ -L "$mo" ]] && return 2; continue; }
             [[ -r "$mo" && -x "$mo" ]] || return 2
             for d in "$mo"/[0-9][0-9]; do
-                [[ -d "$d" ]] || continue
                 day=$(printf '%s' "${d#"$root"/}" | tr -d /)
                 hit=0
                 while read -r from to; do
@@ -381,6 +380,7 @@ _lss_codex_sessions() {
                     if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
                 done <<< "$ranges"
                 [[ "$hit" -eq 1 ]] || continue
+                [[ -d "$d" ]] || { [[ -L "$d" ]] && return 2; continue; }
                 [[ -r "$d" && -x "$d" ]] || return 2
                 for f in "$d"/rollout-*.jsonl; do
                     [[ -f "$f" ]] || continue
