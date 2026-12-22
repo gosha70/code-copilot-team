@@ -4844,15 +4844,36 @@ phase_history_base() {  # -> where the feature branch left its base branch (else
     printf '%s' "$hb"
 }
 
+# prior_ledger_states: the state files of other ledgers beside this one and
+# in the archive (.cct/auto-build-archive/<name>, where a finished ledger
+# is moved). A session commit whose durable write failed is still recorded
+# in the prior run's ledger; a fresh run reads it there so the commit is
+# never mistaken for the owner's.
+prior_ledger_states() {
+    local root="${PROJECT_DIR}/${AUTOBUILD_ROOT:-.cct/auto-build}" f
+    for f in "$root"/*/state.json "${root%/*}/auto-build-archive"/*/state.json; do
+        [[ -f "$f" ]] || continue
+        [[ -n "${STATE:-}" && "$f" == "$STATE" ]] && continue
+        printf '%s\n' "$f"
+    done
+}
+
 is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a session ran
     # Every driver commit's subject has "[auto-build]" (it commits the
     # sessions' work); a commit a session made itself is recorded from HEAD
     # before and after each session in the ledger's session_commits and in
     # the repository's session-commits log, so a fresh ledger on this branch
-    # still knows it.
+    # still knows it. When the durable writes failed, the prior run's ledger
+    # (live or archived) is the record that still holds it.
     [[ "$2" == *"[auto-build]"* ]] && return 0
     [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1 && return 0
-    local scl
+    local scl _st
+    while IFS= read -r _st; do
+        if grep -qF -- "\"$1\"" "$_st" 2>/dev/null \
+            && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$_st" >/dev/null 2>&1; then
+            return 0
+        fi
+    done <<< "$(prior_ledger_states)"
     for scl in "$(session_commits_log)" "$(session_commits_fallback)"; do
         [[ -f "$scl" ]] && grep -qxF -- "$1" "$scl" && return 0
     done

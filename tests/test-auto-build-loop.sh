@@ -10595,6 +10595,28 @@ MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a fresh-ledger rerun after both log writes failed still refuses the cut (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
 rm -rf "$P" "$BARE" "$GH_LOG"
+# With both file logs blocked and the notes ref locked, the first run still
+# parks and keeps the session commit in its ledger; after restoring writes
+# and archiving that ledger, the fresh run recovers the attribution from
+# the archived ledger and refuses the cut.
+P=$(setup_project); cut_fixture "$P"
+mkdir -p "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits" "$P/.git/refs/notes"
+: > "$P/.git/refs/notes/auto-build-session-commits.lock"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) with all attribution writes blocked the run parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and the session's commit stays in the ledger" \
+    "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" \
+    "$(jq -r '.session_commits[0] // empty' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits" "$P/.git/refs/notes/auto-build-session-commits.lock"
+mkdir -p "$P/.cct/auto-build-archive"
+mv "$P/.cct/auto-build/demo-feat" "$P/.cct/auto-build-archive/demo-feat"
+rm -f "$P/demo.sh"   # the first run parked before its phase commit
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun after archiving the ledger still refuses the session's cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"
 # The fallback stays out of driver phase commits even when .cct is not
 # ignored as a whole.
 P=$(setup_project); cut_fixture "$P"
