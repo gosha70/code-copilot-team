@@ -367,7 +367,9 @@ def developer_aggregates(db: Database, noise: Optional[NoiseConfig] = None) -> d
     }
 
 
-def benchmark_correlation(db: Database, noise: Optional[NoiseConfig] = None) -> dict[str, Any]:
+def benchmark_correlation(
+    db: Database, noise: Optional[NoiseConfig] = None, outbound_filter: tuple[str, tuple] = ("1=1", ()),
+) -> dict[str, Any]:
     """E9 (#91): benchmark-linked vs organic session coverage.
 
     ``sessions_linked`` = sessions whose ``benchmark_run_dir`` was stamped by
@@ -376,7 +378,8 @@ def benchmark_correlation(db: Database, noise: Optional[NoiseConfig] = None) -> 
     distinct attempt directories are linked — named for what the column
     actually stores (the per-ATTEMPT dir, D-run-dir-granularity), NOT runs: a
     run with N attempts contributes up to N. Backend-only summary — no Studio
-    UI in this slice."""
+    UI in this slice. ``outbound_filter`` is SQL over ``s`` for a caller whose
+    answer leaves the machine: the snapshot leaves opted-out sessions out."""
     # Same sessions as every other total (#307); a linked session is
     # never noise, so `sessions_linked` is unaffected by the filter.
     keep_sql, keep_params = keep_clause(noise, "s") if noise else ("1=1", ())
@@ -385,9 +388,9 @@ def benchmark_correlation(db: Database, noise: Optional[NoiseConfig] = None) -> 
         SELECT COUNT(*),
                COUNT({C.COL_BENCHMARK_RUN_DIR}),
                COUNT(DISTINCT {C.COL_BENCHMARK_RUN_DIR})
-        FROM copilot_session s WHERE {keep_sql}
+        FROM copilot_session s WHERE {keep_sql} AND {outbound_filter[0]}
         """,
-        keep_params,
+        (*keep_params, *outbound_filter[1]),
     ) or (0, 0, 0)
     total = int(row[0] or 0)
     linked = int(row[1] or 0)
@@ -399,7 +402,7 @@ def benchmark_correlation(db: Database, noise: Optional[NoiseConfig] = None) -> 
     }
 
 
-def benchmark_outcomes(db: Database) -> dict[str, Any]:
+def benchmark_outcomes(db: Database, outbound_filter: tuple[str, tuple] = ("1=1", ())) -> dict[str, Any]:
     """E9 outcomes (#92): compare sessions BY benchmark result.
 
     Grouped over ``benchmark_result`` by ``result`` (pass/fail/error/timeout;
@@ -412,7 +415,9 @@ def benchmark_outcomes(db: Database) -> dict[str, Any]:
     figures aggregate through ``SELECT DISTINCT (result, session_ref)`` so a
     session referenced by MULTIPLE attempt rows (the tolerated
     duplicate-session_id case) contributes its cost/duration exactly ONCE per
-    result bucket — never once per row (that fan-out would double-count)."""
+    result bucket — never once per row (that fan-out would double-count).
+    ``outbound_filter`` (as above) narrows the session figures; an attempt is
+    the benchmark's outcome, not session data, and is always counted."""
     attempts_by = {
         r[0]: int(r[1])
         for r in db.query(
@@ -437,8 +442,10 @@ def benchmark_outcomes(db: Database) -> dict[str, Any]:
                 SELECT session_id, SUM(cost_usd) AS cost
                 FROM copilot_turn GROUP BY session_id
             ) sc ON sc.session_id = dr.session_ref
+            WHERE {outbound_filter[0]}
             GROUP BY dr.result
-            """
+            """,
+            outbound_filter[1],
         )
     }
     by_result = [

@@ -26,6 +26,14 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Share a Studio view as one HTML file.** `session-analytics export
+  --format html --view sessions|runs|routing|benchmark` writes a page that
+  opens with no network and no API, with a banner saying when it was taken
+  and that it does not refresh. Only a fixed list of fields can be in it:
+  session text only with `--with-text`, and error messages, tool inputs and
+  outputs, developer ids and the store's address never, and every home
+  folder in a path is written as `~`. Projects opted out
+  since ingest are left out, of the totals too (#571).
 - **Every auto-build run ends with one report.** A run that lands, parks,
   pauses, terminates or is aborted writes `run-report.md` in its ledger: the
   outcome and whether `--resume` can continue it, each phase's review, cost
@@ -81,6 +89,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   ones a `--start-phase` run never had in its ledger, so the scope stayed
   `downhill` with the note "phase N started". Only later phases are waited
   for now, and the note names the phase that landed.
+- **auto-build: a run's start phase, its dry run and a rerun's phase review
+  (#610).** The ledger keeps the phase a run started at, and a plain
+  `--resume` continues from it instead of going back to phase 1; an
+  explicit `--start-phase` on resume still wins and becomes the stored
+  start. A ledger from before this keeps its lowest recorded phase as the
+  start. `--dry-run` now plans what the real run does: phases before the
+  start phase and phases done in the ledger (on `--resume`) are marked
+  skipped, and a `--max-phases` cap shows where the run parks
+  (`cap_exceeded`, or a policy termination under `unattended`) instead of
+  "finalizing". A run that reviews a phase an earlier run already
+  reviewed (a fresh ledger started mid-plan) keeps the earlier
+  `build-review-phase-<n>.md` and writes its own
+  `build-review-phase-<n>-rerun-<k>.md`; the summary entry and the PR body
+  name the run's own record, and the summary says where the earlier one
+  is. Within one run the record is still written once.
+
 - **A finished Codex launch is no longer searched for.** Each resume and
   `cct llm sessions --harness codex` read the first line of every Codex
   session file since the oldest `codex-code --llm` launch still open, and an

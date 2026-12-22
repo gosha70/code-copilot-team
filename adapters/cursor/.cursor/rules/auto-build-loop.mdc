@@ -158,7 +158,9 @@ gating reviewer + N advisory (non-gating) reviewers**:
    `git_anomaly`. PASS → driver hard gate (verdict PASS, no un-approved bypass,
    `blocking_findings_open: 0`), archive `.cct/review/` into the ledger, and
    write the phase's review record to
-   `specs/<id>/collaboration/build-review-phase-<n>.md`.
+   `specs/<id>/collaboration/build-review-phase-<n>.md` (a later run that
+   reviews the phase again keeps that file and writes
+   `build-review-phase-<n>-rerun-<k>.md`; the ledger names the run's record).
 6. **Phase gate**: origin re-check (exit >= 2 or stale → park), commit the
    collaboration artifact + `automation-summary.md` update.
 7. **Milestone** (every `milestone_every` phases or `<!-- milestone -->`

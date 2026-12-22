@@ -4037,9 +4037,11 @@ write_ledger_skeleton() {
         --arg rprof "${CCT_ROUTING_PROFILE:-}" --arg rback "${CCT_ROUTING_BACKEND:-}" \
         --arg rprov "${CCT_ROUTING_PROVIDER:-}" --arg rmodel "${CCT_ROUTING_MODEL:-}" \
         --arg rpool "${CCT_ROUTING_POOL:-}" --arg rtool "${CCT_ROUTING_TOOL_PROFILE:-}" \
+        --arg start "${START_PHASE_ARG:-1}" \
         '{schema_version: 1, feature_id: $fid, profile: $profile,
           attempt_id: $attempt,
           status: "preflight", current_phase: 0,
+          start_phase: ($start | tonumber? // 1),
           branch: $branch, branch_base_ref: $base,
           phases: {},
           caps: {max_phases: $max_phases, max_fix_sessions_per_phase: $max_fix,
@@ -4734,22 +4736,54 @@ landing_test_gate() {
 # bypass survived only in commit history (wiki-studio 0.8.1; restored by
 # hand after the external reviewer held the PR). Each phase keeps its own
 # copy. build-review.md stays as the latest: the stop hook and
-# verify_pass_gate read it.
+# verify_pass_gate read it. The ledger names the copy it wrote
+# (.phases[n].review_record).
+#
+# Was this record of phase <n> written by THIS run? The ledger names it,
+# or, for a ledger from before the field, this run committed it after
+# its base or has it uncommitted (preflight starts on a clean worktree).
+phase_review_record_owned() {
+    local n="$1" file="$2" rel base
+    rel="${file#"$PROJECT_DIR"/}"
+    [[ "$(state_get ".phases[\"$n\"].review_record // empty")" == "$rel" ]] && return 0
+    base=$(state_get '.branch_base_ref // empty')
+    [[ -n "$base" ]] || return 1
+    [[ -n "$(git -C "$PROJECT_DIR" log --format=%H -1 "$base..HEAD" -- "$rel" 2>/dev/null)" ]] && return 0
+    [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]]
+}
+
 archive_phase_review_artifact() {
     # archive_phase_review_artifact <phase> <pass|bypass>
     local n="$1" mode="${2:-pass}" src="$SPEC_DIR/collaboration/build-review.md"
     local dst="$SPEC_DIR/collaboration/build-review-phase-$n.md"
-    local rdir="$LEDGER_DIR/phase-$n/review"
-    mkdir -p "$SPEC_DIR/collaboration"
-    # Written once. A later recovery review (coverage or artifact
+    local rdir="$LEDGER_DIR/phase-$n/review" rec k=1
+    mkdir -p "$SPEC_DIR/collaboration" || { journal "phase_review_archive_failed" "phase $n: could not create $SPEC_DIR/collaboration"; return 1; }
+    # Written once per run. A later recovery review (coverage or artifact
     # recovery) rewrites build-review.md for the delta it reviewed; the
     # phase's own record stays and the summary line keeps naming it.
-    if [[ -e "$dst" ]]; then
+    rec=$(state_get ".phases[\"$n\"].review_record // empty")
+    [[ -n "$rec" && -e "$PROJECT_DIR/$rec" ]] && dst="$PROJECT_DIR/$rec"
+    if [[ -e "$dst" ]] && phase_review_record_owned "$n" "$dst"; then
+        state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
         journal "phase_review_record_kept" "phase $n: $(basename "$dst") exists — not overwritten"
         return 0
     fi
+    # An earlier run's record of this phase (wiki-studio cycle 15: a
+    # second run started mid-plan on a fresh ledger kept run 1's file and
+    # its summary named it, #610). Both are kept: this run's review goes
+    # to the next free rerun file.
+    if [[ -e "$dst" ]]; then
+        while [[ -e "$SPEC_DIR/collaboration/build-review-phase-$n-rerun-$k.md" ]]; do k=$((k + 1)); done
+        journal "phase_review_rerun" "phase $n: $(basename "$dst") is an earlier run's record — kept; this run's is build-review-phase-$n-rerun-$k.md"
+        dst="$SPEC_DIR/collaboration/build-review-phase-$n-rerun-$k.md"
+    fi
     if [[ "$mode" == "pass" && -f "$src" ]]; then
-        cp "$src" "$dst"
+        if ! cp "$src" "$dst"; then
+            rm -f "$dst" 2>/dev/null
+            journal "phase_review_archive_failed" "phase $n: could not copy the review to $dst"
+            return 1
+        fi
+        state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
         return 0
     fi
     # A bypass composes its record from the archived review state, ALWAYS:
@@ -4757,10 +4791,13 @@ archive_phase_review_artifact() {
     # between phases, so whatever build-review.md holds at a bypass is an
     # earlier phase's PASS (wiki-studio 0.8.1 phase 2 took phase 1's). The
     # same composition covers a PASS whose runner wrote no artifact.
-    [[ -f "$rdir/loop-summary.json" ]] || return 0
+    if [[ ! -f "$rdir/loop-summary.json" ]]; then
+        journal "phase_review_archive_failed" "phase $n: no archived loop-summary.json to compose a review record from"
+        return 1
+    fi
     local findings
     findings=$(ls "$rdir"/findings-round-*.json 2>/dev/null | sort | tail -1)
-    {
+    if ! {
         echo "---"
         echo "feature_id: $FEATURE_ID"
         echo "phase: $n"
@@ -4782,7 +4819,50 @@ archive_phase_review_artifact() {
         else
             echo "No findings file was written before the breaker tripped."
         fi
-    } > "$dst"
+    } > "$dst"; then
+        rm -f "$dst" 2>/dev/null
+        journal "phase_review_archive_failed" "phase $n: could not write the composed review record to $dst"
+        return 1
+    fi
+    state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "${dst#"$PROJECT_DIR"/}"
+}
+
+# complete_phase_review_archive <phase>: an archive interrupted after the
+# review dir was moved into the ledger (a failed write parked the run) is
+# finished here before the phase gate reports the review. An archive that
+# already recorded its file is left as it is; with no review summary there
+# is nothing pending.
+complete_phase_review_archive() {
+    local n="$1" rec rdir summary mode
+    rdir="$LEDGER_DIR/phase-$n/review"
+    rec=$(state_get ".phases[\"$n\"].review_record // empty")
+    [[ -n "$rec" && -f "$PROJECT_DIR/$rec" ]] && return 0
+    summary="$rdir/loop-summary.json"
+    [[ -f "$summary" ]] || return 0
+    mode=pass
+    if [[ "$(jq -r '.bypass // false' "$summary" 2>/dev/null)" == "true" ]]; then mode=bypass; fi
+    archive_phase_review_artifact "$n" "$mode"
+}
+
+# The phase's review record, relative to the project: the one the ledger
+# names, else (an older ledger) the per-phase file or build-review.md. A
+# record the ledger names that is missing is an error (rc 1): never
+# resolved back to an older review.
+phase_review_record_rel() {
+    local n="$1" rec
+    rec=$(state_get ".phases[\"$n\"].review_record // empty")
+    if [[ -n "$rec" ]]; then
+        if [[ -f "$PROJECT_DIR/$rec" ]]; then
+            echo "$rec"
+        else
+            echo "phase $n: the review record '$rec' named by the ledger is missing" >&2
+            return 1
+        fi
+    elif [[ -f "$SPEC_DIR/collaboration/build-review-phase-$n.md" ]]; then
+        echo "$SPEC_REL/collaboration/build-review-phase-$n.md"
+    else
+        echo "$SPEC_REL/collaboration/build-review.md"
+    fi
 }
 
 # What the summary and the PR body say about a phase's review. A phase
@@ -4790,17 +4870,19 @@ archive_phase_review_artifact() {
 # to PASS; it was accepted by a human, and the line says so.
 phase_review_line() {
     local n="$1" summary="$LEDGER_DIR/phase-$n/review/loop-summary.json"
-    local artifact="$SPEC_REL/collaboration/build-review-phase-$n.md"
-    [[ -f "$SPEC_DIR/collaboration/build-review-phase-$n.md" ]] \
-        || artifact="$SPEC_REL/collaboration/build-review.md"
+    local artifact earlier=""
+    artifact=$(phase_review_record_rel "$n") || return 1
+    # A rerun record says where the earlier run's review of the phase is.
+    [[ "$artifact" == *"/build-review-phase-$n-rerun-"* ]] \
+        && earlier="; an earlier run's review of this phase is kept in $SPEC_REL/collaboration/build-review-phase-$n.md"
     if [[ -f "$summary" && "$(jq -r '.bypass // false' "$summary" 2>/dev/null)" == "true" ]]; then
         local esc when
         esc=$(state_get ".phases[\"$n\"].bypass_approved // empty")
         when=$(jq -r '.resolved_at // empty' "$LEDGER_DIR/escalations/${esc:-none}.json" 2>/dev/null)
-        echo "Review: bypassed — human approval via /review-decide approve (escalation ${esc:-unknown}${when:+, resolved $when}); the reviewer's findings are in $artifact."
+        echo "Review: bypassed — human approval via /review-decide approve (escalation ${esc:-unknown}${when:+, resolved $when}); the reviewer's findings are in $artifact$earlier."
         return 0
     fi
-    echo "Review: PASS (see $artifact)."
+    echo "Review: PASS (see $artifact$earlier)."
 }
 
 # ── Driver-owned commits (FR-8) ──────────────────────────────
@@ -5099,7 +5181,9 @@ run_review_loop() {
             if [[ -n "$appr" && "$appr" != "null" ]]; then
                 mkdir -p "$phase_dir"
                 mv "$PROJECT_DIR/.cct/review" "$phase_dir/review"
-                archive_phase_review_artifact "$n" bypass
+                archive_phase_review_artifact "$n" bypass \
+                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" \
+                        "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
                 journal "review_bypass_accepted" "phase $n via $appr"
                 return 0
             fi
@@ -5219,7 +5303,9 @@ run_review_loop() {
                 verify_pass_gate
                 mkdir -p "$phase_dir"
                 mv "$PROJECT_DIR/.cct/review" "$phase_dir/review"
-                archive_phase_review_artifact "$n" pass
+                archive_phase_review_artifact "$n" pass \
+                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" \
+                        "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
                 journal "review_pass" "phase $n after $round round(s)"
                 return 0
                 ;;
@@ -5401,10 +5487,19 @@ phase_gate() {
         dispose "origin_gate" "check-origin-alignment.sh exit $origin_exit after phase $n" \
             "{\"origin_check_exit\": $origin_exit}"
     fi
+    complete_phase_review_archive "$n" \
+        || dispose "git_anomaly" "phase $n review record could not be archived — refusing to pass the gate without this run's record" \
+             "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
+    local review_line _rl_rc=0
+    review_line=$(phase_review_line "$n") || _rl_rc=$?
+    if [[ $_rl_rc -ne 0 ]]; then
+        dispose "git_anomaly" "phase $n review record is missing — refusing to report an older review as this run's" \
+            "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
+    fi
     {
         echo ""
         echo "### Phase $n complete — $title ($(now_iso))"
-        phase_review_line "$n"
+        echo "$review_line"
     } >> "$SUMMARY_MD"
     # rc 1 (no diff) is tolerable on an idempotent re-entry; rc 2 is a real
     # git failure and the review artifact is REQUIRED — a run that pushes
@@ -5659,19 +5754,56 @@ if [[ "$PHASE_COUNT" -eq 0 ]]; then
 fi
 hill_preflight
 
+# The phase the loop starts at: --start-phase when given; on --resume the
+# start the run was given (the ledger keeps it), or, for a ledger from
+# before it did, the lowest phase the ledger records; otherwise 1. A
+# plain --resume of a run started mid-plan went back to phase 1
+# (wiki-studio, 2026-11-23; #610). Phases done in the ledger are skipped
+# either way.
+resolve_start_phase() {
+    local stored=""
+    if [[ -n "$START_PHASE_ARG" ]]; then
+        echo "$START_PHASE_ARG"
+        return 0
+    fi
+    if [[ "$RESUME" == "true" && -f "$STATE" ]]; then
+        stored=$(state_get '.start_phase // ([.phases // {} | keys[] | tonumber?] | min) // empty')
+    fi
+    if [[ "$stored" =~ ^[0-9]+$ ]]; then echo "$stored"; else echo 1; fi
+}
+
 if [[ "$DRY_RUN" == "true" ]]; then
     echo "auto-build-loop DRY RUN — $FEATURE_ID (profile: $PROFILE)"
     echo "Branch: $BRANCH_NAME (base: $BRANCH_BASE) | reviewer: $GATING_REVIEWER"
     echo "Caps: phases<=$MAX_PHASES fix/phase<=$MAX_FIX_SESSIONS wall<=${CAP_WALL_CLOCK}s cost<=\$$CAP_COST"
     echo ""
     echo "Planned sequence:"
-    printf '%s\n' "$PHASES" | while IFS=$'\t' read -r n title ms; do
+    # The same order of checks as the phase loop: before the start phase,
+    # past the cap (the run parks there), done in the ledger (resume). A
+    # dry run that listed every phase and "finalizing" whatever the start
+    # and the cap predicted a run that would not happen (#610).
+    DRY_START=$(resolve_start_phase)
+    DRY_CAP_STOP=""
+    while IFS=$'\t' read -r n title ms; do
+        [[ -n "$n" ]] || continue
+        if [[ "$n" -lt "$DRY_START" ]]; then
+            echo "  phase $n: skipped (before start phase $DRY_START)"
+            continue
+        fi
+        if [[ "$n" -gt "$MAX_PHASES" ]]; then
+            DRY_CAP_STOP="max_phases cap ($MAX_PHASES) reached before phase $n"
+            break
+        fi
+        if [[ "$RESUME" == "true" && -f "$STATE" && "$(state_get ".phases[\"$n\"].status")" == "done" ]]; then
+            echo "  phase $n: skipped (done in the ledger)"
+            continue
+        fi
         echo "  phase $n: building -> testing -> committing -> in-review -> phase-gate"
         echo "           ($title)"
         if [[ "$ms" == "1" ]] || { [[ "$MILESTONE_EVERY" -gt 0 ]] && [[ $((n % MILESTONE_EVERY)) -eq 0 ]]; }; then
             echo "  milestone-paused (exit 3) — human sign-off required"
         fi
-    done
+    done <<< "$PHASES"
     # A DRY RUN MUST PREDICT THE REAL RUN. preflight() is never called here,
     # so the publish capability is recomputed the same way it would be there:
     # probe gh (read-only), apply the #191 FR-5 downgrade for `unattended`,
@@ -5694,6 +5826,10 @@ if [[ "$DRY_RUN" == "true" ]]; then
     fi
     if [[ "$DRY_GH_FATAL" == "true" ]]; then
         echo "  finalizing -> REFUSED: profile '$PROFILE' requires gh, and gh is not usable here ($DRY_GH)"
+    elif [[ -n "$DRY_CAP_STOP" && "$PROFILE" == "unattended" ]]; then
+        echo "  terminated_policy: cap_exceeded — $DRY_CAP_STOP (exit 6)"
+    elif [[ -n "$DRY_CAP_STOP" ]]; then
+        echo "  parked: cap_exceeded — $DRY_CAP_STOP (exit 4)"
     elif [[ "$DRY_CAN_OPEN_PR" == "true" ]]; then
         echo "  finalizing -> done ($PROFILE: push + PR per profile)"
     elif [[ -n "$DRY_GH" && "$PROFILE" == "unattended" ]]; then
@@ -6177,10 +6313,32 @@ resume_parked() {
             if [[ -n "$ga_parked" ]]; then
                 ga_cur=$(git -C "$PROJECT_DIR" rev-parse HEAD)
                 if [[ "$ga_cur" != "$ga_parked" ]]; then
+                    # A review archive that failed after the phase review passed
+                    # is still pending: build-review.md holds the original
+                    # full-phase review. Archive it before the recovery review
+                    # rewrites build-review.md for its delta, or the phase
+                    # record would become the delta review.
+                    complete_phase_review_archive "$phase" \
+                        || refuse_resume "phase $phase has a pending review archive that could not be completed — the phase review record is not archived; fix the repository state, then --resume"
+                    local _ga_arch_rc=0
+                    driver_commit "docs($FEATURE_ID): phase $phase review record [auto-build]" "$SPEC_DIR" || _ga_arch_rc=$?
+                    if [[ $_ga_arch_rc -ge 2 ]]; then
+                        refuse_resume "could not commit the archived phase review record (git failure) — the escalation stays unresolved; fix the repository state, then --resume"
+                    fi
                     echo "[auto-build] artifact recovery: reviewing delta ${ga_parked:0:8}..${ga_cur:0:8} before the parked step reruns" >&2
                     CURRENT_PHASE="$phase"
+                    local _ga_esc _ga_attempt _ga_delta
+                    _ga_esc=$(basename "$esc_file" .json)
+                    _ga_attempt=$(state_get '.attempt_id // empty' 2>/dev/null || true)
+                    _ga_attempt=${_ga_attempt:-$ATTEMPT_ID}
+                    _ga_delta="$SPEC_DIR/collaboration/build-review-phase-$phase-artifact-recovery-$_ga_attempt-$_ga_esc.md"
                     run_review_loop "$phase" "$ga_parked" \
-                        "$LEDGER_DIR/phase-$phase/artifact-recovery-$(basename "$esc_file" .json)"
+                        "$LEDGER_DIR/phase-$phase/artifact-recovery-$_ga_esc"
+                    if [[ -f "$SPEC_DIR/collaboration/build-review.md" ]]; then
+                        cp "$SPEC_DIR/collaboration/build-review.md" "$_ga_delta" \
+                            || refuse_resume "could not archive the artifact-recovery review to ${_ga_delta#"$PROJECT_DIR"/} — the escalation stays unresolved; fix the repository state, then --resume"
+                        journal "artifact_recovery_archived" "phase $phase: delta review archived at ${_ga_delta#"$PROJECT_DIR"/}"
+                    fi
                     local _ga_commit_rc=0
                     driver_commit "docs($FEATURE_ID): artifact recovery review artifact [auto-build]" "$SPEC_DIR" || _ga_commit_rc=$?
                     if [[ $_ga_commit_rc -ge 2 ]]; then
@@ -6315,7 +6473,7 @@ compose_pr_body() {
         # into "reviewed to PASS".
         # Counted from the ledger: DONE_COUNT is this run's phases, and a
         # --start-phase run would otherwise go negative.
-        local bypassed reviewed completed p
+        local bypassed reviewed completed p rec
         bypassed=$(jq -r '[.phases | to_entries[] | select(.value.status == "done" and ((.value.bypass_approved // "") != "")) | .key] | sort_by(tonumber) | .[]' "$STATE" 2>/dev/null)
         completed=$(jq -r '[.phases[] | select(.status == "done")] | length' "$STATE" 2>/dev/null)
         [[ "$completed" =~ ^[0-9]+$ ]] || completed="$DONE_COUNT"
@@ -6329,7 +6487,8 @@ compose_pr_body() {
             echo "by the gating reviewer; the rest accepted on a human-approved bypass"
             echo "(\`/review-decide approve\`), each with its own record:"
             for p in $bypassed; do
-                echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`specs/$FEATURE_ID/collaboration/build-review-phase-$p.md\`"
+                rec=$(phase_review_record_rel "$p") || return 1
+                echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`$rec\`"
             done
         fi
         echo
@@ -6358,7 +6517,8 @@ open_or_update_pr() {
     if [[ -z "$closes" ]]; then
         dispose "pr_config" "no PR close target — set pr.closes in $CONFIG_PATH or an origin issue in plan.md frontmatter" "null"
     fi
-    compose_pr_body "$body" "$closes"
+    compose_pr_body "$body" "$closes" \
+        || dispose "git_anomaly" "PR body could not name every bypassed phase's review record — refusing to open or update the PR" "null"
     first_close="${closes%%,*}"
     title=$(cfg '.pr.title' "feat($FEATURE_ID): autonomous build")
     [[ "$closes" == "none" ]] || title="$title (Closes #$first_close)"
@@ -6814,7 +6974,13 @@ MAX=$((MAX_PHASES))
 DONE_COUNT=0
 printf '%s\n' "$PHASES" > "$LEDGER_DIR/phases.tsv"
 hill_freeze_map
-START_AT="${START_PHASE_ARG:-1}"
+START_AT=$(resolve_start_phase)
+# An explicit --start-phase on resume replaces the stored one, so a later
+# plain --resume continues from it.
+if [[ -n "$START_PHASE_ARG" && "$(state_get '.start_phase // empty')" != "$START_AT" ]]; then
+    state_set '.start_phase = ($s | tonumber)' --arg s "$START_AT"
+    journal "start_phase" "phase $START_AT (--start-phase)"
+fi
 
 while IFS=$'\t' read -r n title ms; do
     [[ "$n" -lt "$START_AT" ]] && continue
