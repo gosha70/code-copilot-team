@@ -10810,6 +10810,34 @@ assert_exit "#609: resuming after the discarded edit refuses the unbuilt task (e
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
 assert_eq "#609: ...with no cut accepted" "0" "$(jq -r '.phases["1"].accepted_cuts // [] | length' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
 rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$UNCUT_SCRIPT"
+# A session that returns normally leaves its uncommitted tasks.md edit in
+# place; a later park before the phase commit (test_failure) must still
+# discard it, so the owner's fix commit cannot turn the session's cut into
+# an owner-stated cut.
+TFAIL_SCRIPT=$(mktemp); TFAIL_MARK=$(mktemp -u)
+cat > "$TFAIL_SCRIPT" << SCRIPTLET
+if [[ ! -e "$TFAIL_MARK" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+    touch "$TFAIL_MARK"
+fi
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: failing test"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$TFAIL_SCRIPT" run_driver "$P"
+assert_exit "#609: a test_failure park after a successful session still exits 4" 4 "$RC"
+assert_eq "#609: ...as test_failure" "test_failure" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and the session's uncommitted tasks.md edit is discarded" "0" "$(git -C "$P" status --porcelain -- specs/demo-feat/tasks.md | grep -c . | tr -d ' ')"
+assert_eq "#609: ...so no cut line is left for the owner to commit" "0" "$(grep -c 'cut: tasks 2' "$P/specs/demo-feat/tasks.md" || true)"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: fix the test"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: resuming after the owner's fix still refuses the unbuilt task (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...with no cut accepted" "0" "$(jq -r '.phases["1"].accepted_cuts // [] | length' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$TFAIL_SCRIPT" "$TFAIL_MARK"
 # After SIGTERM the trap records the session's commits and clears the
 # opening HEAD, so a cut the OWNER commits after the driver exited is the
 # owner's and is accepted on --resume.
@@ -10865,6 +10893,13 @@ mv "$P/.cct/auto-build/demo-feat" "$P/.cct/auto-build-archive/demo-feat"
 MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a fresh run recovers pending attribution from an archived ledger (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and marks the archived open head reconciled and bounded" "1" \
+    "$(jq -r 'if (.session_open_head_reconciled // "") != "" and (.session_open_head == null) then 1 else 0 end' "$P/.cct/auto-build-archive/demo-feat/state.json" 2>/dev/null)"
+printf '\n<!-- cut: tasks 2 (owner, 2026-12-16) -->\n' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add specs/demo-feat/tasks.md && git -C "$P" commit -q -m "owner: cut task 2 after the fresh run started"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: an owner cut made after the fresh run started is accepted on resume (exit 0)" 0 "$RC"
+assert_eq "#609: ...and recorded as the owner's cut" "2" "$(jq -r '.phases["1"].accepted_cuts[0] // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
 rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$KSIG_SCRIPT" "$KSIG_MARK" "$KSIG_COUNTER" "$P.ksig.out"
 # The starting HEAD must be persisted before the backend launches: a failed
 # ledger write refuses to launch the session at all.
@@ -10900,12 +10935,18 @@ printf 'flag:%s\n' "$(show '`src/a.py` (adds the `--json` flag)')"
 printf 'paren:%s\n' "$(show 'src/a.py (new)')"
 printf 'twoparen:%s\n' "$(show 'src/a.py (new), src/b.py')"
 printf 'sib:%s\n' "$(show '`src/x/config.py`, `tools.py`')"
+printf 'compose:%s\n' "$(show '`docker-compose.yml`')"
+printf 'make:%s\n' "$(show '`Makefile`')"
+printf 'rootlist:%s\n' "$(show '`Dockerfile`, `docker-compose.yml`')"
 SCRIPTLET
 TC_OUT=$(bash "$TC_SCRIPT" "$DRIVER")
 assert_contains "#609: a backticked File(s) cell ignores a flag in a parenthetical" "$TC_OUT" "flag:src/a.py"
 assert_contains "#609: an unbackticked File(s) item drops its trailing parenthetical" "$TC_OUT" "paren:src/a.py"
 assert_contains "#609: ...and keeps every item of a comma-separated cell" "$TC_OUT" "twoparen:src/a.py,src/b.py"
 assert_contains "#609: a bare sibling after a full path stays that path's sibling" "$TC_OUT" "sib:src/x/config.py,src/x/tools.py	tools.py"
+assert_contains "#609: a hyphenated root file name in a backticked cell is kept" "$TC_OUT" "compose:docker-compose.yml"
+assert_contains "#609: a lone root-level backticked name without an extension is kept" "$TC_OUT" "make:Makefile"
+assert_contains "#609: a plain comma list of root-level backticked names is kept" "$TC_OUT" "rootlist:Dockerfile,docker-compose.yml"
 rm -f "$TC_SCRIPT"
 # The fallback stays out of driver phase commits even when .cct is not
 # ignored as a whole.

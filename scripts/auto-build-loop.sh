@@ -510,6 +510,13 @@ dispose() {
         RS_OPEN_HEAD=""
         record_session_commits "$_rs_open" && session_open_head_clear
         session_discard_tasks_edits
+    elif [[ -n "${CURRENT_PHASE:-}" && -f "${STATE:-}" ]]; then
+        # A session returned normally (clearing RS_OPEN_HEAD) but the phase
+        # has not committed yet: an uncommitted tasks.md edit it left is
+        # still the session's, not an owner fix to commit on resume.
+        local _phase_bc
+        _phase_bc=$(state_get ".phases[\"$CURRENT_PHASE\"].build_commit // empty" 2>/dev/null || true)
+        [[ -n "$_phase_bc" ]] || session_discard_tasks_edits
     fi
     if [[ "${PROFILE:-advisory}" != "unattended" ]]; then
         park "$@"
@@ -4798,6 +4805,38 @@ reconcile_open_session_head() {
     session_open_head_clear
 }
 
+# reconcile_prior_open_heads: bound a prior (live or archived) ledger's pending
+# session_open_head to HEAD once, at the start of this run. The commits open..HEAD
+# are written to the durable session-commits log (and this ledger's
+# session_commits); the prior ledger's open head is marked reconciled so later
+# owner commits are not attributed to the interrupted session.
+reconcile_prior_open_heads() {
+    local _st _open _cur _tmp
+    [[ -f "${STATE:-}" ]] || return 0
+    _cur=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    [[ -n "$_cur" ]] || return 0
+    while IFS= read -r _st; do
+        [[ -n "$_st" ]] || continue
+        _open=$(jq -r '.session_open_head // empty' "$_st" 2>/dev/null || true)
+        [[ -n "$_open" ]] || continue
+        git -C "$PROJECT_DIR" merge-base --is-ancestor "$_open" "$_cur" 2>/dev/null || continue
+        if [[ "$_open" != "$_cur" ]]; then
+            if ! record_session_commits "$_open"; then
+                echo "[auto-build] ERROR: could not record pending session commits from $_st ($_open..$_cur) — refusing to continue" >&2
+                exit 1
+            fi
+            journal "session_reconciled_prior" "pending session commits from $_st (${_open:0:12}..${_cur:0:12}) recorded as the session's"
+        fi
+        _tmp=$(mktemp) || { echo "[auto-build] ERROR: mktemp failed marking $_st reconciled" >&2; exit 1; }
+        if ! jq --arg h "$_open" '.session_open_head_reconciled = $h | del(.session_open_head)' "$_st" > "$_tmp" \
+            || ! mv "$_tmp" "$_st"; then
+            rm -f "$_tmp" 2>/dev/null || true
+            echo "[auto-build] ERROR: could not mark $_st's pending session head as reconciled — refusing to continue" >&2
+            exit 1
+        fi
+    done <<< "$(prior_ledger_states)"
+}
+
 record_session_commits() {  # <HEAD before the session>: the commits a session made, into the ledger
     local before="$1" after commits scl wrote=0 _c
     after=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
@@ -4949,16 +4988,10 @@ is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a s
     # (live or archived) is the record that still holds it.
     [[ "$2" == *"[auto-build]"* ]] && return 0
     [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1 && return 0
-    local scl _st _open
+    local scl _st
     while IFS= read -r _st; do
         if grep -qF -- "\"$1\"" "$_st" 2>/dev/null \
             && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$_st" >/dev/null 2>&1; then
-            return 0
-        fi
-        _open=$(jq -r '.session_open_head // empty' "$_st" 2>/dev/null || true)
-        if [[ -n "$_open" && "$_open" != "$1" ]] \
-            && git -C "$PROJECT_DIR" merge-base --is-ancestor "$_open" HEAD 2>/dev/null \
-            && git -C "$PROJECT_DIR" merge-base --is-ancestor "$_open" "$1" 2>/dev/null; then
             return 0
         fi
     done <<< "$(prior_ledger_states)"
@@ -5072,11 +5105,14 @@ task_cell_files() {
     # full path is that path's sibling: printed as "<dir>/<name><TAB><name>",
     # and a changed file with that basename anywhere also satisfies it
     # (wiki-studio cycle 16, US4).
-    local cell="$1" item dir="" rest before tok bt='`'
-    local sep_re='^[[:space:],;]*$' name_re='^[A-Za-z0-9_.*?+-]+$'
-    local file_re='^[^-[:space:]]*\.[A-Za-z0-9][A-Za-z0-9._-]*$'
+    local cell="$1" item dir="" rest before tok bt='`' ntok outside plain_list=0
+    local sep_re='^[[:space:],;]*$' name_re='^[A-Za-z0-9_.*?][A-Za-z0-9_.*?+-]*$'
+    local file_re='^(?:[^-[:space:]][^[:space:]]*)?\.[A-Za-z0-9][A-Za-z0-9._-]*$'
     if [[ "$cell" == *'`'* ]]; then
         rest="$cell"; dir=""
+        ntok=$(grep -oE '`[^`]+`' <<< "$cell" 2>/dev/null | wc -l | tr -d ' ')
+        outside=$(printf '%s' "$cell" | sed -E 's/`[^`]*`//g')
+        [[ "$outside" =~ $sep_re ]] && plain_list=1
         while [[ "$rest" =~ ^([^$bt]*)${bt}([^$bt]*)${bt}(.*)$ ]]; do
             before="${BASH_REMATCH[1]}"
             tok="${BASH_REMATCH[2]}"
@@ -5091,6 +5127,10 @@ task_cell_files() {
                 continue
             fi
             if [[ "$tok" =~ $file_re ]]; then
+                if [[ -n "$dir" ]]; then printf '%s/%s\t%s\n' "$dir" "$tok" "$tok"; else printf '%s\n' "$tok"; fi
+                continue
+            fi
+            if [[ "$tok" =~ $name_re ]] && { [[ "$ntok" -eq 1 ]] || [[ "$plain_list" -eq 1 ]]; }; then
                 if [[ -n "$dir" ]]; then printf '%s/%s\t%s\n' "$dir" "$tok" "$tok"; else printf '%s\n' "$tok"; fi
                 continue
             fi
@@ -7402,6 +7442,7 @@ fi
 #    satisfied, ledger exists with admission evidence. Clock reset
 #    happens ONCE here, using the per-path CLOCK_ORIGIN. ──
 if [[ "$RESUME" == "true" ]]; then
+    reconcile_prior_open_heads
     reconcile_open_session_head
     RESUME_STATUS=$(state_get '.status')
     case "$RESUME_STATUS" in
@@ -7500,6 +7541,7 @@ if [[ ! -f "$STATE" ]]; then
 fi
 import_preflight_result "$PREFLIGHT_RESULT_FILE"
 flush_pending_events
+reconcile_prior_open_heads
 
 MAX=$((MAX_PHASES))
 DONE_COUNT=0
