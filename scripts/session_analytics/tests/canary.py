@@ -23,6 +23,7 @@ import asyncio
 import importlib.util
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -419,6 +420,34 @@ def capture_export(dsn: str, session_id: int) -> dict[str, str]:
         shutil.rmtree(out_dir, ignore_errors=True)
 
 
+def capture_snapshot(dsn: str, session_id: int) -> dict[str, str]:
+    """Every HTML snapshot that reads the store (#571), through the real CLI.
+    The runs view reads the auto-build ledgers, which hold no session data:
+    its own tests are in test_snapshot. An opted-out session's page is a
+    refusal, so what the command printed is captured with the file. Like
+    export it writes a file here, so it is not in the coverage map."""
+    from session_analytics.cli import main
+
+    one = ["--view", C.SNAPSHOT_SESSIONS, "--id", str(session_id)]
+    captured = {}
+    # The default noise rule drops the corpus (it lives under /tmp, and is
+    # short): kept here, so the list and benchmark pages carry the session.
+    keep = {cfgmod.ENV_NOISE_MIN_TURNS: "0", cfgmod.ENV_NOISE_MIN_DURATION: "0",
+            cfgmod.ENV_NOISE_PATH_PATTERNS: "/no-path-is-noise-here/"}
+    for label, args in {
+        "snapshot sessions": ["--view", C.SNAPSHOT_SESSIONS],
+        "snapshot session": one,
+        "snapshot session with text": [*one, "--with-text"],
+        "snapshot benchmark": ["--view", C.SNAPSHOT_BENCHMARK],
+        "snapshot routing": ["--view", C.SNAPSHOT_ROUTING],
+    }.items():
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), mock.patch.dict(os.environ, keep):
+            main(["export", "--db", dsn, "--format", C.EXPORT_FORMAT_HTML, *args])
+        captured[label] = out.getvalue() + err.getvalue()
+    return captured
+
+
 def capture_all(dsn: str, session_id: int) -> dict[str, str]:
     captured = {}
     captured.update(capture_judge(dsn, session_id))
@@ -427,6 +456,7 @@ def capture_all(dsn: str, session_id: int) -> dict[str, str]:
     if HAS_MCP:
         captured.update(capture_mcp(dsn, session_id))
     captured.update(capture_export(dsn, session_id))
+    captured.update(capture_snapshot(dsn, session_id))
     return captured
 
 

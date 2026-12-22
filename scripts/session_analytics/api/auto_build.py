@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -466,6 +467,39 @@ def read_run(ledger: Path, root: Path, *, now: datetime, active_window_seconds: 
         "ledger": ledger.relative_to(root).as_posix(),
         "verdict": None,
     }
+
+
+def ledger_read_paths(root: Path) -> list[Path]:
+    """Every path an export reads from the root's ledgers: the ledger
+    directories, the files inside them, and the target of any symlink (a
+    linked ledger directory or an individual linked ledger file)."""
+    paths: list[Path] = []
+    for sub in C.AUTO_BUILD_SUBDIRS:
+        base = root / sub
+        if not base.is_dir():
+            continue
+        try:
+            entries = list(base.iterdir())
+        except OSError:
+            continue
+        for ledger in entries:
+            if not ledger.is_dir():
+                continue
+            paths.append(ledger)
+            resolved = Path(os.path.realpath(ledger))
+            paths.append(resolved)
+            try:
+                for dirpath, dirnames, filenames in os.walk(resolved, followlinks=False):
+                    for name in [*dirnames, *filenames]:
+                        p = Path(dirpath) / name
+                        paths.append(p)
+                        try:
+                            paths.append(Path(os.path.realpath(p)))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    return paths
 
 
 def scan_runs(root: Path, *, now: datetime, active_window_seconds: int) -> ScanResult:

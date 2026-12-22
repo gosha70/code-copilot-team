@@ -577,8 +577,9 @@ the PR:
   the repository's default branch only warns (`pr_closes_not_linked`):
   GitHub links closing keywords on the default branch alone.
 - **Bypassed phases** are listed as bypassed in the body, each with its
-  `collaboration/build-review-phase-<n>.md` record, never counted as
-  reviewed to PASS (#404).
+  `collaboration/build-review-phase-<n>.md` record (or, for a phase an
+  earlier run already reviewed, this run's `build-review-phase-<n>-rerun-<k>.md`),
+  never counted as reviewed to PASS (#404).
 
 The driver never merges; under `merge` it arms GitHub's auto-merge, which
 still waits for the review gate (see the `auto-build-loop` skill).
