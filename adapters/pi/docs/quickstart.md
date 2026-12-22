@@ -63,7 +63,8 @@ pi-code init [dir] --profile <name> [--dry-run]
 
 It writes `.cct.toml` and `.cct-init.json` at the project root (commit both)
 and makes sure `.cct/` and `.cct.local.toml` are git-ignored. A project that
-still has `.code-copilot-team/config.toml` moves it with `pi-code migrate`.
+still has `.code-copilot-team/config.toml` moves it with `pi-code migrate`;
+until then `pi-code` stops there (2.3.0 and later).
 
 ## Profiles at a glance
 

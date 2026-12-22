@@ -98,6 +98,7 @@ BASE_REF="${CCT_REVIEW_BASE_REF:-HEAD~1}"
 DIFF_MAX_LINES="${CCT_REVIEW_DIFF_MAX_LINES:-500}"
 
 if [[ ! -f "$PROFILE" ]]; then
+    if HOME_NOTE="$(cct_home_unmigrated_note "$PROFILE")"; then echo "Error: $HOME_NOTE" >&2; exit 1; fi
     echo "Error: Provider profile not found: $PROFILE" >&2
     exit 1
 fi

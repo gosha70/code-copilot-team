@@ -2,8 +2,8 @@
 # cct-home.sh — `cct home [show|migrate] [--dry-run]` (#411).
 #
 #   cct home            where CCT keeps this user's files, and, per entry,
-#                       whether it is in the home, still read from the
-#                       legacy home ~/.code-copilot-team, or in both
+#                       whether it is in the home, only in the old home
+#                       ~/.code-copilot-team (not read), or in both
 #   cct home migrate    move every legacy entry into the home; never
 #                       overwrites, never deletes; a name present on both
 #                       sides is left in place and reported (exit 1)
@@ -66,7 +66,7 @@ note_leftovers() {
 show() {
   echo "home: $HOME_DIR"
   if [[ -n "${CCT_HOME:-}" ]]; then
-    echo "override: CCT_HOME=$CCT_HOME (no fallback to a legacy home)"
+    echo "override: CCT_HOME=$CCT_HOME (the old home is not looked at)"
   else
     echo "override: none (set CCT_HOME to use another directory)"
   fi
@@ -90,7 +90,7 @@ show() {
       printf '  %-28s conflict: in both homes; the home copy is read, the legacy copy is ignored\n' "$name"
       conflicts=$((conflicts + 1))
     elif $in_legacy; then
-      printf '  %-28s legacy: read from %s (fallback to be removed, issue #594)\n' "$name" "$LEGACY_DIR"
+      printf '  %-28s legacy: only in %s, not read\n' "$name" "$LEGACY_DIR"
       legacy=$((legacy + 1))
     else
       printf '  %-28s home\n' "$name"

@@ -2877,7 +2877,9 @@ verifier_gate() {
         fi
         if ! grep -o '^\[providers\.[^]]*' "$ptoml" 2>/dev/null | sed 's/^\[providers\.//' | grep -qxF "$evaluator"; then
             hist=$(jq -n --argjson h "$hist" --arg e "$evaluator" '$h + {provider_scope: "evaluator", evaluator: $e}')
-            vg_finish "provider_unavailable" "frozen evaluator '$evaluator' no longer resolves in $ptoml"
+            local pnote
+            pnote=$(cct_home_unmigrated_note "$ptoml") || pnote=""
+            vg_finish "provider_unavailable" "frozen evaluator '$evaluator' no longer resolves in $ptoml${pnote:+ ($pnote)}"
             return 1
         fi
         ccmd=$(vg_toml_get "$ptoml" "providers.$evaluator" "conformance_command")
@@ -6634,7 +6636,8 @@ resume_parked() {
             if [[ "$pu_scope" == "evaluator" ]]; then
                 pu_eval=$(jq -r '.history.evaluator // empty' "$esc_file" 2>/dev/null || echo "")
                 [[ -n "$pu_eval" ]] || refuse_resume "this run's frozen contract requires runtime conformance but froze NO evaluator — a frozen contract cannot gain one; add verification.conformance and start a fresh run"
-                local pu_toml="${CCT_PROVIDER_PROFILE:-$(cct_home_path providers.toml)}"
+                local pu_toml="${CCT_PROVIDER_PROFILE:-$(cct_home_path providers.toml)}" pu_note
+                if pu_note=$(cct_home_unmigrated_note "$pu_toml"); then refuse_resume "$pu_note"; fi
                 grep -o '^\[providers\.[^]]*' "$pu_toml" 2>/dev/null | sed 's/^\[providers\.//' | grep -qxF "$pu_eval" \
                     || refuse_resume "frozen evaluator '$pu_eval' still does not resolve in $pu_toml — configure that exact provider, then --resume"
                 local pu_cmd pu_hc
@@ -6651,6 +6654,8 @@ resume_parked() {
             else
                 local health_args=(--provider "$GATING_REVIEWER")
                 [[ -n "${CCT_PROVIDER_PROFILE:-}" ]] && health_args=(--profile "$CCT_PROVIDER_PROFILE" "${health_args[@]}")
+                local hnote
+                if hnote=$(cct_home_unmigrated_note "${CCT_PROVIDER_PROFILE:-$(cct_home_path providers.toml)}"); then refuse_resume "$hnote"; fi
                 bash "$SCRIPT_DIR/providers-health.sh" "${health_args[@]}" >/dev/null 2>&1 \
                     || refuse_resume "gating reviewer chain still unhealthy — fix providers.toml or the provider service, then --resume"
                 resolve_escalation "$esc_file" "reviewer chain healthy again"

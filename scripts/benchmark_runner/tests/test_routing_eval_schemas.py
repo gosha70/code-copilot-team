@@ -311,12 +311,13 @@ class TestCompareConfigRejection(unittest.TestCase):
 
     def test_a_cct_home_registry_follows_the_home_resolver(self) -> None:
         # The shipped preset names ~/.cct/routing.toml; that must mean the
-        # operator's CCT home: CCT_HOME wins, the legacy fallback applies (#411).
+        # operator's CCT home: CCT_HOME wins (#411), and a registry still in
+        # the old home is refused with the command that moves it (#594).
         import os
         import tempfile
         from unittest import mock
         from pathlib import Path as P
-        from benchmark_runner.routing_eval.scenario_config import resolve_registry_path
+        from benchmark_runner.routing_eval.scenario_config import ScenarioConfigError, resolve_registry_path
 
         tmp = P(tempfile.mkdtemp(prefix="cct-home-reg-")).resolve()
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, True))
@@ -328,7 +329,9 @@ class TestCompareConfigRejection(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True):
             (tmp / ".code-copilot-team").mkdir()
             (tmp / ".code-copilot-team" / "routing.toml").write_text("")
-            self.assertEqual(resolve_registry_path("~/.cct/routing.toml", None), tmp / ".code-copilot-team" / "routing.toml")
+            for written in ("~/.cct/routing.toml", "~/.code-copilot-team/routing.toml"):
+                with self.assertRaisesRegex(ScenarioConfigError, "cct home migrate"):
+                    resolve_registry_path(written, None)
             (tmp / ".cct").mkdir()
             (tmp / ".cct" / "routing.toml").write_text("")
             self.assertEqual(resolve_registry_path("~/.cct/routing.toml", None), tmp / ".cct" / "routing.toml")

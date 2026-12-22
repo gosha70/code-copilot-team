@@ -50,6 +50,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ! -f "$PROFILE" ]]; then
+    if HOME_NOTE="$(cct_home_unmigrated_note "$PROFILE")"; then echo "Error: $HOME_NOTE" >&2; exit 1; fi
     echo "Error: Provider profile not found: $PROFILE" >&2
     echo "Run setup.sh to create the default profile." >&2
     exit 1

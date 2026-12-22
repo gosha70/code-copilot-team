@@ -19,7 +19,7 @@ from .. import constants as C
 from .. import home as _home
 from .. import feedback as fb
 from .. import identity as IDENT
-from ..config import load_config
+from ..config import load_config, saved_dsn
 from ..relational.db import (
     DIALECT_POSTGRES,
     DIALECT_SQLITE,
@@ -109,7 +109,15 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     from .._register import register_all
     register_all()
 
-    idle_cutoff = int(load_config().idle_cutoff_seconds)
+    # The startup check and every request-path config load validate the
+    # SAME effective store and graph the launcher passed: an explicit --db
+    # or --graph-path replaces a stale saved path instead of being
+    # second-guessed by a bare load_config().
+    def _cfg():
+        return load_config(dsn=dsn or None, kuzu_path=kuzu_path or None)
+
+    startup_cfg = _cfg()
+    idle_cutoff = int(startup_cfg.idle_cutoff_seconds)
 
     app = FastAPI(title="session-analytics Studio API", version="1.0")
     allowed_origins = studio_origins(ui_port)
@@ -194,7 +202,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     try:
         _conn = db()
         try:
-            apply_ddl(_conn)
+            apply_ddl(_conn, cfg=startup_cfg)
         finally:
             _conn.close()
     except SchemaMismatch:
@@ -328,7 +336,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
                 "secret": secret,
                 "has_value": bool(raw),
             })
-        cfg = load_config()
+        cfg = _cfg()
         _b, _m = cfg.judge.resolve(None)
 
         # READINESS IS A CAPABILITY, NOT A FILE. `is_initialized()` only
@@ -341,7 +349,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         try:
             _probe = db()
             try:
-                apply_ddl(_probe)
+                apply_ddl(_probe, cfg=cfg)
                 row = _probe.query_one("SELECT COUNT(*) FROM copilot_session")
                 sessions = int((row or (0,))[0] or 0)
                 store_ok = True
@@ -358,7 +366,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             # that cannot be reconciled with the dashboard is worse than
             # no settings screen.
             "effective_dsn": dsn,
-            "dsn_overridden": bool(dsn and dsn != (load_config().dsn or "")),
+            "dsn_overridden": bool(dsn and dsn != (saved_dsn() or "")),
             # The .env still uses the pre-rename key CCT_SA_DSN; the page
             # says so and the next Save rewrites it as CCT_SA_DB.
             "legacy_db_key": legacy_db_key,
@@ -394,7 +402,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
 
     @app.get("/api/settings")
     def settings() -> dict[str, Any]:
-        cfg = load_config()
+        cfg = _cfg()
         # Never leak the raw DSN; report dialect + redaction + sources only.
         dialect = DIALECT_SQLITE if is_sqlite_dsn(dsn) else DIALECT_POSTGRES
         from ..routing_evidence import routing_evidence_settings
@@ -419,7 +427,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # the operator saves a new one, and testing the just-saved database
         # must not require a restart (nor must a --dsn override stop being
         # testable).
-        return probe(req.dsn or dsn, configured_dsns=(load_config().dsn, dsn))
+        return probe(req.dsn or dsn, configured_dsns=(saved_dsn(), dsn))
 
     @app.get("/api/settings/projects")
     def settings_projects() -> dict[str, Any]:
@@ -444,7 +452,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         import json as _json
         import urllib.request
 
-        cfg = load_config()
+        cfg = _cfg()
         conf = _configured_judge(cfg)
         backend = conf["backend"]
         out: dict[str, Any] = {"configured": conf, "backend": backend, "models": [], "reachable": False, "url": ""}
@@ -492,7 +500,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from ..judge.contracts import JudgeTransportError
         from ..judge.registry import UnknownJudgeError, get_judge
 
-        cfg = load_config()
+        cfg = _cfg()
         conf = _configured_judge(cfg)
         backend, model = cfg.judge.resolve(None)
         started = _time.time()
@@ -552,7 +560,8 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # create_app already receives the resolved value, so re-reading
         # config here silently ignored a --db override and reported on a
         # different store than every other endpoint.
-        return pj.status(dsn, kuzu_path or load_config().kuzu_path)
+        cfg = _cfg()
+        return pj.status(dsn, kuzu_path or cfg.kuzu_path, cfg=cfg)
 
     def _load_selection(sel: Optional["LoadSelection"]):
         """Request → IngestSelection; a bad ``since`` is a 400, not a
@@ -598,7 +607,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from ..judge.registry import UnknownJudgeError, get_judge
 
         store = dsn
-        graph_path = kuzu_path or load_config().kuzu_path
+        graph_path = kuzu_path or _cfg().kuzu_path
         copilots, selection = _load_selection(opts.load if opts else None)
         judge_opts = (opts.judge if opts else None) or JudgeOptions()
         # The ANALYSIS selection (judge + KPIs): the same copilot session
@@ -617,7 +626,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             from ..judge.rubric import load_rubric
             from ..relational.db import Database as _DB
 
-            cfg = load_config()
+            cfg = _cfg()
             rubric = load_rubric(judge_opts.rubric_name)
             stats = JudgeStats()
 
@@ -714,7 +723,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             register_all()
             st = ingest(
                 dsn=store, copilots=copilots, full=False, selection=selection,
-                idle_cutoff_seconds=idle_cutoff, **configured_options(load_config()),
+                idle_cutoff_seconds=idle_cutoff, **configured_options(_cfg()),
             )
             msg = f"ingested {st.sessions_ingested} sessions"
             if st.sessions_skipped:
@@ -729,7 +738,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             from .. import correlate as cor
             from ..relational.db import Database as _DB
 
-            root = pj.benchmark_runs_root()
+            root = pj.benchmark_runs_root(_cfg())
             if not root["configured"]:
                 # Skipped BY CONFIGURATION, not failed: most stores have
                 # no benchmark runs, and Run all must not stop for that.
@@ -762,7 +771,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             # disagree with the Sessions list and the Dashboard.
             rel = _DB.connect(store)
             try:
-                st = build(rel, graph_path, rebuild=True, noise=load_config().noise)
+                st = build(rel, graph_path, rebuild=True, noise=_cfg().noise)
             finally:
                 rel.close()
             return f"graph rebuilt ({st})"
@@ -771,7 +780,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             from ..embedding.runner import EmbedStats, run_embed
             from ..relational.db import Database as _DB
 
-            cfg = load_config()
+            cfg = _cfg()
             if not cfg.embedding.model:
                 # Fail NOW with the fix, not after the probe explains it.
                 raise RuntimeError(
@@ -811,7 +820,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             from ..graph.schema import GraphDatabase
             from ..relational.db import Database as _DB
 
-            cfg = load_config()
+            cfg = _cfg()
             conn = _DB.connect(store)
             try:
                 gdb = GraphDatabase.connect(graph_path)
@@ -978,7 +987,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             # Places a store is actually likely to be, so the common case
             # is one click rather than a walk from /.
             "shortcuts": [
-                p for p in (str(_P.home()), str(_home.cct_home()), str(_home.legacy_home()))
+                p for p in (str(_P.home()), str(_home.cct_home()))
                 if _P(p).is_dir()
             ],
         }
@@ -1040,7 +1049,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     def _routing_entries(config=None):
         from ..routing_evidence import load_evidence_sets
 
-        cfg = config if config is not None else load_config()
+        cfg = config if config is not None else _cfg()
         return load_evidence_sets(cfg.routing_evidence_roots)
 
     def _routing_set_or_404(set_id: str, entries=None):
@@ -1109,7 +1118,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from ..routing_calibration import calibration_payload
 
         try:
-            cfg = load_config()
+            cfg = _cfg()
             return dict(calibration_payload(_routing_entries(cfg), cfg))
         except HTTPException:
             raise                       # deliberate, already curated
@@ -1121,7 +1130,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from ..routing_calibration import evaluation_payload
 
         try:
-            cfg = load_config()
+            cfg = _cfg()
             return dict(evaluation_payload(_routing_entries(cfg), cfg))
         except HTTPException:
             raise                       # deliberate, already curated
@@ -1138,7 +1147,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # an empty report — and it would pay the (complete) loading
         # cost twice.
         try:
-            cfg = load_config()
+            cfg = _cfg()
             entries = _routing_entries(cfg)
             _routing_set_or_404(set_id, entries)
             return dict(knn_payload(entries, set_id, cfg))
@@ -1152,7 +1161,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     def dashboard_kpis() -> dict[str, Any]:
         conn = db()
         try:
-            return dashboard.kpis(conn, noise=load_config().noise, idle_cutoff_seconds=idle_cutoff)
+            return dashboard.kpis(conn, noise=_cfg().noise, idle_cutoff_seconds=idle_cutoff)
         finally:
             conn.close()
 
@@ -1164,7 +1173,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         one over 12,000."""
         conn = db()
         try:
-            return dashboard.latency(conn, noise=load_config().noise)
+            return dashboard.latency(conn, noise=_cfg().noise)
         finally:
             conn.close()
 
@@ -1172,7 +1181,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     def dashboard_labels() -> dict[str, Any]:
         conn = db()
         try:
-            return dashboard.label_distribution(conn, noise=load_config().noise)
+            return dashboard.label_distribution(conn, noise=_cfg().noise)
         finally:
             conn.close()
 
@@ -1226,7 +1235,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         column name from the caller."""
         conn = db()
         try:
-            return dashboard.harness_aggregates(conn, noise=load_config().noise, by=by)
+            return dashboard.harness_aggregates(conn, noise=_cfg().noise, by=by)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         finally:
@@ -1238,7 +1247,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # dashboard.developer_aggregates for why it is ordered by id.
         conn = db()
         try:
-            return dashboard.developer_aggregates(conn, noise=load_config().noise)
+            return dashboard.developer_aggregates(conn, noise=_cfg().noise)
         finally:
             conn.close()
 
@@ -1255,7 +1264,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from pathlib import Path
 
         try:
-            cfg = load_config()
+            cfg = _cfg()
             base = cfg.source_root(C.COPILOT_PI)
             if base is None or not Path(base).exists():
                 return {
@@ -1312,7 +1321,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         conn = db()
         try:
             return predict.effort_estimate(
-                conn, project_path or None, noise=load_config().noise
+                conn, project_path or None, noise=_cfg().noise
             )
         finally:
             conn.close()
@@ -1333,7 +1342,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     def dashboard_cost() -> dict[str, Any]:
         conn = db()
         try:
-            return dashboard.cost_by_outcome(conn, noise=load_config().noise)
+            return dashboard.cost_by_outcome(conn, noise=_cfg().noise)
         finally:
             conn.close()
 
@@ -1347,7 +1356,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # from "nothing archived yet".
         if not q.strip():
             raise HTTPException(status_code=400, detail="empty search query")
-        noise = load_config().noise
+        noise = _cfg().noise
         conn = db()
         try:
             return {
@@ -1368,7 +1377,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from . import auto_build as auto_build_mod
         from . import team as team_mod
 
-        cfg = load_config()
+        cfg = _cfg()
         seconds = cfg.team.active_window_seconds if window is None else int(window)
         if seconds <= 0:
             raise HTTPException(status_code=400, detail="window must be a positive number of seconds")
@@ -1395,7 +1404,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         outcome is the driver's word; nothing here collapses it."""
         from . import auto_build as auto_build_mod
 
-        cfg = load_config()
+        cfg = _cfg()
         conn = db()
         try:
             return auto_build_mod.list_runs(conn, cfg.auto_build)
@@ -1407,7 +1416,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         """One run with every ledger event and its triage report."""
         from . import auto_build as auto_build_mod
 
-        cfg = load_config()
+        cfg = _cfg()
         conn = db()
         try:
             run = auto_build_mod.run_detail(conn, cfg.auto_build, key)
@@ -1422,7 +1431,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         """Record what the human did with the run's PR; returns the run."""
         from . import auto_build as auto_build_mod
 
-        cfg = load_config()
+        cfg = _cfg()
         conn = db()
         try:
             return auto_build_mod.set_verdict(conn, cfg.auto_build, key, req.verdict, req.note)
@@ -1438,7 +1447,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         """Remove the verdict; returns the run."""
         from . import auto_build as auto_build_mod
 
-        cfg = load_config()
+        cfg = _cfg()
         conn = db()
         try:
             return auto_build_mod.clear_verdict(conn, cfg.auto_build, key)
@@ -1454,7 +1463,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from . import auto_build as auto_build_mod
         from . import team as team_mod
 
-        cfg = load_config()
+        cfg = _cfg()
         conn = db()
         try:
             # The same fold as /api/team/status: a per-developer budget
@@ -1474,7 +1483,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from ..ask.tools import AskContext
         from ..ingest.redaction import OutboundPolicy
 
-        cfg = load_config()
+        cfg = _cfg()
         return AskContext(
             db=conn, kuzu_path=kuzu_path or cfg.kuzu_path, noise=cfg.noise,
             outbound=OutboundPolicy.load(conn, cfg), idle_cutoff_seconds=idle_cutoff,
@@ -1496,7 +1505,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             conn.close()
         facts.pop("graph_questions", None)
         return {
-            "judge": _configured_judge(load_config()),
+            "judge": _configured_judge(_cfg()),
             "examples": list(spec.examples),
             "tools": [{"name": t["name"], "purpose": t["purpose"]} for t in spec.tools],
             "max_steps": spec.max_steps,
@@ -1516,7 +1525,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         question = (req.question or "").strip()
         if not question:
             raise HTTPException(status_code=400, detail="empty question")
-        cfg = load_config()
+        cfg = _cfg()
         conf = _configured_judge(cfg)
         backend, model = cfg.judge.resolve(None)
         try:
@@ -1549,12 +1558,12 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             from .. import pipeline_jobs as pj
 
             return {
-                **dashboard.benchmark_correlation(conn, noise=load_config().noise),
+                **dashboard.benchmark_correlation(conn, noise=_cfg().noise),
                 **dashboard.benchmark_outcomes(conn),
                 # Where runs would be read from, so the page can say
                 # "set it in Settings" or offer the step, without a
                 # second call.
-                "runs_root": pj.benchmark_runs_root(),
+                "runs_root": pj.benchmark_runs_root(_cfg()),
                 "link_job": pj.job_state(pj.STEP_CORRELATE),
             }
         finally:
@@ -1583,7 +1592,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             raise HTTPException(status_code=400, detail="order must be asc or desc")
         if limit < 1 or offset < 0:
             raise HTTPException(status_code=400, detail="limit must be at least 1 and offset at least 0")
-        noise = load_config().noise
+        noise = _cfg().noise
         filters = dict(
             copilot=copilot or None, date_from=date_from or None, date_to=date_to or None,
             tag=tag or None, developer=developer or None, model=model or None,
@@ -1642,7 +1651,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         uses (env/.env > config > git global email > "local"); there is
         no flag here. Resolved per request so a changed .env is honoured
         without a restart. Never the request's or the session's."""
-        cfg = load_config()
+        cfg = _cfg()
         return IDENT.derive_developer_id(
             env_value=cfg.developer_id_env, config_value=cfg.developer_id_cfg
         ).id
@@ -1716,7 +1725,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         if spec:
             family, model = (spec.split(":", 1) + [""])[:2]
         else:
-            family, model = load_config().judge.resolve(str(row[0]))
+            family, model = _cfg().judge.resolve(str(row[0]))
         try:
             judge = get_judge(family, model)
         except UnknownJudgeError as exc:
@@ -1866,7 +1875,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     def recent_errors() -> dict[str, Any]:
         conn = db()
         try:
-            return mcp_resources.recent_errors(conn, noise=load_config().noise)
+            return mcp_resources.recent_errors(conn, noise=_cfg().noise)
         finally:
             conn.close()
 
@@ -1879,7 +1888,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         the routes turn into the 503 prerequisite."""
         from ..graph.schema import GraphDatabase
 
-        path = kuzu_path or load_config().kuzu_path
+        path = kuzu_path or _cfg().kuzu_path
         return GraphDatabase.connect_read_only(path)
 
     @app.get("/api/graph/node-counts")
@@ -2054,7 +2063,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
 
         from ..judge.label_sources import UnknownLabelSourceError
 
-        cfg = load_config()
+        cfg = _cfg()
         rubric = load_rubric(req.rubric_name)
         workers = req.workers or cfg.judge.workers
         conn = db()
@@ -2101,7 +2110,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         import json as _json
         import urllib.request
 
-        cfg = load_config()
+        cfg = _cfg()
         out: dict[str, Any] = {"configured": _configured_embedding(cfg), "backend": cfg.embedding.backend,
                                "models": [], "reachable": False, "url": ""}
         if cfg.embedding.backend != "ollama":
@@ -2150,7 +2159,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
 
         from ..embedding.registry import get_embedding
 
-        cfg = load_config()
+        cfg = _cfg()
         conf = _configured_embedding(cfg)
         started = _time.time()
         try:
@@ -2226,7 +2235,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         from ..embedding.similar_runner import GraphNotReadyError
         from ..graph.schema import GraphDatabase
 
-        path = kuzu_path or load_config().kuzu_path
+        path = kuzu_path or _cfg().kuzu_path
         if not path or not _Path(path).exists():
             raise _prerequisite({
                 "error": f"graph database absent at {path or '(unset)'}",
@@ -2277,7 +2286,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         """
         from ..mcp import tools as mcp_tools
 
-        path = kuzu_path or load_config().kuzu_path
+        path = kuzu_path or _cfg().kuzu_path
         conn = db()
         try:
             result = mcp_tools.similar_sessions(

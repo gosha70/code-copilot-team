@@ -115,6 +115,16 @@ if [[ "$PLAYWRIGHT_MODE" == "1" && ( "$SYNC_MODE" == "1" || "$MEMKERNEL_ENABLED"
     exit 1
 fi
 
+# A file setup writes that is still in the old home (#594) is moved first:
+# a new one beside it would shadow it, and migrate never overwrites.
+for name in harness.json providers.toml; do
+    if HOME_NOTE="$(cct_home_unmigrated_note "$(cct_home_path "$name")")"; then
+        echo "[ERROR] $HOME_NOTE" >&2
+        echo "        Then run this again. Nothing was changed." >&2
+        exit 1
+    fi
+done
+
 maybe_install_memkernel() {
     if [[ "$MEMKERNEL_ENABLED" != "1" ]]; then
         return
@@ -383,7 +393,7 @@ install_project_templates() {
 write_harness_json() {
     local repo_root="$SCRIPT_DIR/../.."
     local target_file target_dir
-    target_file="$(cct_home_path harness.json)"   # a legacy-only harness.json is rewritten in place (#411 FR-4)
+    target_file="$(cct_home_path harness.json)"
     target_dir="$(dirname "$target_file")"
     local version="" sha=""
     if [[ -f "$repo_root/package.json" ]]; then

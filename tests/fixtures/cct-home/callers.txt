@@ -1,0 +1,37 @@
+# Every file that resolves a path in the CCT home (#594): the file, the lines
+# that name the resolver, and what it does with the entry. A file that creates
+# one must check cct_home_unmigrated first, and has a test that starts with the
+# entry only in the old home: tests/test-cct-home.sh, test_home.py,
+# tests/pi-runtime/home.test.mjs or tests/test-pi-launcher.sh.
+adapters/claude-code/.claude/hooks/harness-stamp.sh	4	creates harness-stamps.jsonl
+adapters/claude-code/claude-code	2	reads providers.toml (and, through cct_home, llm-sessions/)
+adapters/claude-code/setup.sh	3	creates harness.json, providers.toml
+adapters/pi/bin/pi-code	4	reads config.toml, pi/
+adapters/pi/runtime/cli.ts	2	reads config.toml
+adapters/pi/runtime/config/home.ts	1	the resolver
+adapters/pi/runtime/index.ts	3	reads config.toml, pi/
+adapters/pi/runtime/policy/audit.ts	1	creates pi/audit.log
+adapters/pi/setup.sh	1	creates pi/
+scripts/auto-build-loop.sh	3	reads providers.toml
+scripts/benchmark_runner/routing_eval/scenario_config.py	1	reads routing.toml
+scripts/cooldown-supervisor.sh	2	reads routing.toml, providers.toml
+scripts/lib/analytics_layers.py	1	reads session-analytics.json
+scripts/lib/cct-home.sh	1	the resolver
+scripts/lib/cct_config.py	1	reads providers.toml
+scripts/lib/cct_doctor.py	1	reads providers.toml
+scripts/lib/llm-catalog.sh	1	reads llms.toml
+scripts/lib/llm-compat.sh	1	creates the test records
+scripts/lib/llm-sessions.sh	1	creates llm-sessions/
+scripts/lib/routing-probe.sh	2	creates routing-probe-ledger.json
+scripts/lib/routing-state.sh	1	creates routing-state.json
+scripts/peer-review-runner.sh	1	reads providers.toml
+scripts/providers-health.sh	1	reads providers.toml
+scripts/review-round-runner.sh	1	reads providers.toml
+scripts/routing-cli.sh	2	reads routing.toml, routing-state.json
+scripts/session_analytics/config.py	4	reads session-analytics.json, harness-stamps.jsonl; creates the store and the graph
+scripts/session_analytics/home.py	1	the resolver
+scripts/session_analytics/routing_registry.py	1	reads routing.toml
+scripts/session_analytics/setup_cmd.py	1	creates the store (names it in .env)
+scripts/validate-providers-profile.sh	1	reads providers.toml
+scripts/validate-spec.sh	1	reads providers.toml
+shared/scripts/provider-emit.sh	1	reads providers.toml

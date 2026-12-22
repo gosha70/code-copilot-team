@@ -16,7 +16,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-from .home import cct_home_path
+from .home import cct_home_path, unmigrated_note
 
 REGISTRY_NAME = "routing.toml"   # under the CCT home (#411)
 
@@ -131,6 +131,9 @@ def registry_summary(path: Optional[Path] = None) -> dict[str, Any]:
         "profiles": [],
     }
     if not target.is_file():
+        note = unmigrated_note(target)
+        if note:
+            summary.update({"configured": True, "error": note})
         return summary
     try:
         with target.open("rb") as fh:

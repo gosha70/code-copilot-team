@@ -152,6 +152,8 @@ class TestClassification(unittest.TestCase):
             # #101 admission-policy rejections — curated like every other code.
             C.PROBE_ERR_SCHEME_NOT_ALLOWED, C.PROBE_ERR_HOST_NOT_ALLOWED,
             C.PROBE_ERR_SQLITE_FILE_MISSING,
+            # #594: a legacy-home database is never opened.
+            C.PROBE_ERR_LEGACY_HOME,
             # The probe refuses rather than testing a target it cannot
             # guarantee it is unable to modify.
             C.PROBE_ERR_READ_ONLY_UNAVAILABLE,

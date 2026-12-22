@@ -2121,12 +2121,12 @@ assert_eq "it refuses a Type line it cannot parse rather than skipping its comma
 # ══════════════════════════════════════════════════════════════
 # The CCT home has one resolver per language (#411)
 # ══════════════════════════════════════════════════════════════
-# ${CCT_HOME:-~/.cct} with ~/.code-copilot-team served as a fallback is
-# decided in scripts/lib/cct-home.sh, session_analytics/home.py and
+# ${CCT_HOME:-~/.cct}, and what is unmigrated in ~/.code-copilot-team (#594),
+# are decided in scripts/lib/cct-home.sh, session_analytics/home.py and
 # adapters/pi/runtime/config/home.ts, and nowhere else. Installed scripts
 # that run without a checkout carry the bash block verbatim; any other code
-# that spells either home as a path would hide the move from the fallback
-# and the doctor.
+# that spells either home as a path would skip the check for an unmigrated
+# entry, and the doctor.
 echo "=== CCT home: one resolver, verbatim copies, no stray spelling ==="
 HOME_LIB="$REPO_DIR/scripts/lib/cct-home.sh"
 home_block() { awk '/^# >>> cct-home resolver/{f=1} f{print} /^# <<< cct-home resolver/{f=0}' "$1"; }

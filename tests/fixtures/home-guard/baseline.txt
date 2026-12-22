@@ -11,15 +11,15 @@ adapters/claude-code/claude-code	(${CCT_HOME:-~/.cct}/llms.toml): <llm>, or <llm
 adapters/pi/runtime/config/loader.ts	globalDir: string; // the CCT home: ${CCT_HOME:-~/.cct} (#411), resolved by the caller
 benchmarks/presets/hybrid-routing.json	"registry": "~/.cct/routing.toml"
 scripts/benchmark_runner/routing_eval/scenario_config.py	A path under the CCT home as written in docs (``~/.cct/<rest>``, or
-scripts/benchmark_runner/routing_eval/scenario_config.py	the legacy ``~/.code-copilot-team/<rest>``) names the operator's CCT
+scripts/benchmark_runner/routing_eval/scenario_config.py	``~/.code-copilot-team/<rest>`` in a preset from before 2.1) names the
 scripts/cct	home            Where CCT keeps this user's files (${CCT_HOME:-~/.cct}) and
 scripts/cct	llm             The LLM catalog (${CCT_HOME:-~/.cct}/llms.toml): named targets you
-scripts/cct	what is still read from the legacy ~/.code-copilot-team:
+scripts/cct	what is left in the old ~/.code-copilot-team (not read):
 scripts/lib/analytics_layers.py	defaults.json  <  ~/.cct/session-analytics.json  <  .env  <  environment
 scripts/lib/cct_config.py	"source": "~/.cct/providers.toml",
 scripts/lib/cct_config.py	"source": "~/.cct/session-analytics.json",
 scripts/lib/cct_doctor.py	"""Where this user's files live (#411): ${CCT_HOME:-~/.cct}, and what is
-scripts/lib/cct_doctor.py	still read from the legacy ~/.code-copilot-team through the fallback."""
+scripts/lib/cct_doctor.py	left in the old ~/.code-copilot-team, which is not read (#594)."""
 scripts/lib/config_reference.py	Layered: `config_data/defaults.json`, then `~/.cct/session-analytics.json`,
 scripts/lib/config_reference.py	return (f"""## Session analytics — `~/.cct/session-analytics.json` and the environment
 scripts/lib/config_reference.py	return (f"""## `~/.cct/providers.toml`
@@ -27,10 +27,10 @@ scripts/llm-cli.sh	The catalog is ${CCT_HOME:-~/.cct}/llms.toml; docs/llm-catalo
 scripts/providers-health.sh	echo "Default profile: ~/.cct/providers.toml"
 scripts/routing-cli.sh	options: --registry <path> (default ~/.cct/routing.toml)
 scripts/session_analytics/api/server.py	continue          # hidden clutter, but keep ~/.cct
-scripts/session_analytics/config.py	"""~/.cct/session-analytics.json, or the legacy home's copy while the
+scripts/session_analytics/config.py	"""~/.cct/session-analytics.json; resolved at load time, never at import."""
 scripts/session_analytics/config_data/defaults.json	"block (or override it in ~/.cct/session-analytics.json) as list prices",
-scripts/session_analytics/home.py	The home is ``${CCT_HOME:-~/.cct}``. Until #594 removes the fallback, a
-scripts/session_analytics/home.py	``~/.code-copilot-team`` is served from there, reads and writes alike, so a
+scripts/session_analytics/home.py	The home is ``${CCT_HOME:-~/.cct}``, and nothing else is read or written. An
+scripts/session_analytics/home.py	entry left in the old home ``~/.code-copilot-team`` and absent from the home
 scripts/setup.sh	echo "  --pi              Install Pi adapter (pi-code + runtime) to ~/.cct/pi/"
 scripts/validate-automation-config.sh	violation "routing.$k: a repository cannot DEFINE execution profiles — repo configuration narrows user routing authority, never creates it (profiles live in ~/.cct/routing.toml)" ;;
 shared/features/catalog.yaml	- a reviewer provider in ~/.cct/providers.toml

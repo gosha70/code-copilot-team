@@ -110,14 +110,13 @@ def check_tools(report: Report) -> None:
 
 def check_home(report: Report) -> None:
     """Where this user's files live (#411): ${CCT_HOME:-~/.cct}, and what is
-    still read from the legacy ~/.code-copilot-team through the fallback."""
+    left in the old ~/.code-copilot-team, which is not read (#594)."""
     home = cct_home.cct_home()
     override = os.environ.get(cct_home.ENV_HOME)
     report.add("Home", "home", OK, f"{home} ({'CCT_HOME' if override else 'default'})")
     # These entries are excluded from legacy_hits(), so Doctor enumerates
-    # them separately. A set-aside entry is retained user data, not a
-    # fallback read, so CCT_HOME (usual for a cross-filesystem migrate)
-    # does not hide it.
+    # them separately. A set-aside entry is retained user data, so CCT_HOME
+    # (usual for a cross-filesystem migrate) does not hide it.
     legacy = cct_home.legacy_home()
     if legacy.is_dir():
         for p in sorted(legacy.glob(cct_home.MIGRATE_ASIDE_PREFIX + "*")):
@@ -132,13 +131,20 @@ def check_home(report: Report) -> None:
                            f"{p} looks like a staging directory left by an interrupted "
                            f"`cct home migrate` — inspect it and remove it by hand")
     hits = cct_home.legacy_hits()
-    if not hits:
+    both = [] if override or not legacy.is_dir() else sorted(
+        p.name for p in legacy.iterdir()
+        if p.name not in hits and not p.name.startswith(cct_home.MIGRATE_ASIDE_PREFIX))
+    for name in both:
+        report.add("Home", name, WARN,
+                   f"in both homes: {home / name} is read, {legacy / name} is not — "
+                   f"compare them, then remove the old one by hand")
+    if not hits and not both:
         detail = "nothing left in the legacy home" if (not override and legacy.is_dir()) else "no legacy home"
         report.add("Home", "legacy", OK, detail)
         return
     for name in hits:
         report.add("Home", name, WARN,
-                   f"read from the legacy {cct_home.legacy_home()} (fallback to be removed, issue #594) — "
+                   f"only in the old home {cct_home.legacy_home()}, which is no longer read — "
                    f"run `cct home migrate`")
 
 
@@ -290,7 +296,8 @@ def check_profile(repo: Path, report: Report) -> dict:
     profile = profile_path()
     if not profile.is_file():
         report.add("Providers", "provider profile", WARN,
-                   f"none at {profile} — peer review is off until one exists")
+                   cct_home.unmigrated_note(profile)
+                   or f"none at {profile} — peer review is off until one exists")
         return {}
     validator = repo / "scripts/validate-providers-profile.sh"
     if validator.is_file():
