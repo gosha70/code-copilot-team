@@ -354,6 +354,13 @@ class Runs(R._Ledgers, _Built):
             {"runs": "runs/run-a", "view": "runs"}, [], tuple(snap._path_patterns(cfg)))
         self.assertEqual(cleaned, {"runs": "[REDACTED]/run-a", "view": "runs"})
 
+    def test_a_relative_sqlite_file_named_like_the_view_keeps_identifiers_intact(self) -> None:
+        cfg = replace(self.full, dsn="sqlite:///runs")
+        made, parsed = self.build(self.db, cfg, C.SNAPSHOT_RUNS)
+        self.assertEqual(parsed.document["snapshot"]["view"], "runs")
+        self.assertIn("runs", parsed.document["data"])
+        self.assertIn("View: runs", made.html)
+
     def test_out_must_not_overwrite_a_ledger_input(self) -> None:
         state_file = next(self.root.rglob("state.json"))
         before = state_file.read_bytes()
@@ -507,6 +514,31 @@ class TheCommand(RegistryResetTestCase):
                 self.assertEqual((code, out), (C.EXIT_USAGE, ""))
                 self.assertIn("source database", err)
                 self.assertEqual(source.read_bytes(), before)
+
+    def test_out_must_not_overwrite_the_source_sidecar_files(self) -> None:
+        import sqlite3
+
+        from session_analytics.relational.db import sqlite_target
+
+        source = Path(sqlite_target(self.dsn))
+        conn = sqlite3.connect(source)
+        self.addCleanup(conn.close)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("CREATE TABLE IF NOT EXISTS sidecar_probe (x)")
+        conn.execute("INSERT INTO sidecar_probe VALUES (1)")
+        conn.commit()
+        sidecars = [Path(str(source) + suffix) for suffix in ("-wal", "-shm", "-journal")]
+        self.assertTrue(sidecars[0].exists(), "the open writer keeps a WAL file")
+        before = {p: (p.read_bytes() if p.exists() else None) for p in sidecars}
+        for sidecar in sidecars:
+            with self.subTest(sidecar=sidecar.name):
+                code, out, err = self.run_cli(
+                    "--format", "html", "--view", "benchmark", "--out", str(sidecar))
+                self.assertEqual((code, out), (C.EXIT_USAGE, ""))
+                self.assertIn("source database", err)
+                for p in sidecars:
+                    self.assertEqual(p.read_bytes() if p.exists() else None, before[p])
 
     def test_out_guard_uses_the_database_sqlite_actually_opens(self) -> None:
         # link -> base/real/sub: link/../store.db is base/real/store.db to

@@ -841,6 +841,16 @@ def _out_is_input(cfg, out: Path) -> bool:
     return False
 
 
+def _sqlite_file_paths(path: Path) -> tuple[Path, ...]:
+    """The main SQLite file and the sidecar files SQLite keeps beside it."""
+    return (path, *(path.with_name(path.name + suffix) for suffix in ("-wal", "-shm", "-journal")))
+
+
+def _out_is_source_database(out: Path, source: Optional[Path]) -> bool:
+    """Whether ``out`` is the source database or one of its sidecar files."""
+    return source is not None and any(_same_path(out, p) for p in _sqlite_file_paths(source))
+
+
 def _same_path(a: Path, b: Path) -> bool:
     """Whether two paths name one file (symlinks and hard links included)."""
     import os
@@ -868,8 +878,8 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
         print(f"error: --out must not be an export input (a ledger or configured root): {args.out}", file=sys.stderr)
         return C.EXIT_USAGE
     source = _sqlite_store_path(cfg.dsn)
-    if args.out is not None and source is not None and _same_path(args.out, source):
-        print(f"error: --out must not be the source database: {args.out}", file=sys.stderr)
+    if args.out is not None and _out_is_source_database(args.out, source):
+        print(f"error: --out must not be the source database or a SQLite sidecar file: {args.out}", file=sys.stderr)
         return C.EXIT_USAGE
     opts = snapshot.Options(id=args.id, limit=args.limit or C.SEARCH_DEFAULT_LIMIT, with_text=args.with_text)
     try:
@@ -880,8 +890,8 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
             check_schema(db)
             if args.out is not None:
                 actual = _opened_sqlite_path(db)
-                if actual is not None and _same_path(args.out, actual):
-                    print(f"error: --out must not be the source database: {args.out}", file=sys.stderr)
+                if _out_is_source_database(args.out, actual):
+                    print(f"error: --out must not be the source database or a SQLite sidecar file: {args.out}", file=sys.stderr)
                     return C.EXIT_USAGE
             made = snapshot.build(db, cfg, args.view, opts)
         finally:

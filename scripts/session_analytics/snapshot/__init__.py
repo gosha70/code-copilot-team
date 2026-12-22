@@ -122,14 +122,20 @@ def _path_patterns(cfg: Any) -> list[re.Pattern[str]]:
 
 
 _PATH_CONTEXT: ContextVar[tuple[re.Pattern[str], ...]] = ContextVar("snapshot_path_patterns", default=())
+# Inside a snapshot build the dict keys are schema keys and view identifiers:
+# scrub values only, so a configured path named like a view ("runs") cannot
+# rename the renderer's own fields.
+_CLEAN_KEYS: ContextVar[bool] = ContextVar("snapshot_clean_keys", default=True)
 
 
 @contextmanager
 def _path_scope(cfg: Any):
     token = _PATH_CONTEXT.set(tuple(_path_patterns(cfg)))
+    keys_token = _CLEAN_KEYS.set(False)
     try:
         yield
     finally:
+        _CLEAN_KEYS.reset(keys_token)
         _PATH_CONTEXT.reset(token)
 
 
@@ -158,10 +164,14 @@ def _read_snapshot(db: Database):
 
 def _clean(value: Any, secrets: list[str], path_patterns: Optional[list[re.Pattern[str]]] = None) -> Any:
     """Path-aware location redaction, then ``scrub`` over every string, dict
-    keys included (a view can key by data), then any home folder as ``~``."""
+    keys included outside a snapshot build (a view can key by data), then any
+    home folder as ``~``. Inside ``_path_scope`` the keys are schema keys and
+    stay as they are while values are scrubbed."""
     patterns = _PATH_CONTEXT.get() if path_patterns is None else tuple(path_patterns)
     if isinstance(value, dict):
-        return {_clean(k, secrets, patterns): _clean(v, secrets, patterns) for k, v in value.items()}
+        if _CLEAN_KEYS.get():
+            return {_clean(k, secrets, patterns): _clean(v, secrets, patterns) for k, v in value.items()}
+        return {k: _clean(v, secrets, patterns) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_clean(v, secrets, patterns) for v in value]
     if isinstance(value, str):
@@ -192,7 +202,10 @@ def build(db: Database, cfg: Any, view: str, opts: Options, *, now: Optional[dat
     }
     secrets = [str(cfg.dsn)] if cfg.dsn else []
     with _path_scope(cfg):
-        html = page.render(_clean(meta, secrets), _clean(made.data, secrets))
+        clean_meta = _clean(meta, secrets)
+        clean_meta["view"] = meta["view"]
+        clean_meta["store"] = meta["store"]
+        html = page.render(clean_meta, _clean(made.data, secrets))
     summary = (
         f"export: {view} snapshot: {made.left_out} session{'' if made.left_out == 1 else 's'} left out "
         f"(project opted out); session text {'included' if opts.with_text else 'left out'}"
