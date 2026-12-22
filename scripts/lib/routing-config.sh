@@ -198,7 +198,7 @@ _rc_derive_llm() {
     fi
     catalog="$(lc_catalog_path)"
     if [[ ! -e "$catalog" ]]; then
-        catalog_err="there is no LLM catalog at $catalog"
+        catalog_err=$(cct_home_unmigrated_note "$catalog") || catalog_err="there is no LLM catalog at $catalog"
     elif ! lc_validate "$catalog" >/dev/null 2>&1; then
         catalog_err="the LLM catalog at $catalog is not valid (cct llm validate)"
     fi
@@ -319,7 +319,7 @@ rc_llm_catalog_reload() {
     fi
     catalog="$(lc_catalog_path)"
     if [[ ! -e "$catalog" ]]; then
-        RC_LLM_CATALOG_REFUSAL="there is no LLM catalog at $catalog"
+        RC_LLM_CATALOG_REFUSAL=$(cct_home_unmigrated_note "$catalog") || RC_LLM_CATALOG_REFUSAL="there is no LLM catalog at $catalog"
     elif ! lc_validate "$catalog" >/dev/null 2>&1; then
         RC_LLM_CATALOG_REFUSAL="the LLM catalog at $catalog is not valid (cct llm validate)"
     fi

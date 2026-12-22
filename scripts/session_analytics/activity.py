@@ -106,10 +106,10 @@ def _missing_activity(db: Any, cutoff_seconds: int) -> int:
     return written
 
 
-def ensure_activity(db: Any, cutoff_seconds: Optional[int] = None) -> int:
+def ensure_activity(db: Any, cutoff_seconds: Optional[int] = None, cfg: Any = None) -> int:
     try:
         if cutoff_seconds is None:
-            cutoff_seconds = load_config().idle_cutoff_seconds
+            cutoff_seconds = (cfg if cfg is not None else load_config()).idle_cutoff_seconds
         written = _missing_activity(db, cutoff_seconds)
         db.commit()
     except Exception as exc:

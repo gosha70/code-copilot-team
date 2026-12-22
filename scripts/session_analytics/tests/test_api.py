@@ -1498,6 +1498,93 @@ class TestApi(RegistryResetTestCase):
         self.assertNotIn("CCT_SA_JUDGE_API_KEY", captured)  # not overwritten with blank
 
 
+@unittest.skipUnless(_FASTAPI, "fastapi/httpx not installed; API tests skipped (covered in CI)")
+class TestStudioStartupConfig(RegistryResetTestCase):
+    def test_an_explicit_dsn_replaces_a_stale_saved_store_at_startup(self) -> None:
+        # serve --db NEW validates NEW; the Studio's own startup check must
+        # validate the same effective store, not reload an old saved DSN.
+        import os
+        import shutil
+
+        from session_analytics import config as cfgmod
+        from session_analytics.api.server import create_app
+
+        tmp = Path(tempfile.mkdtemp(prefix="cct-sa-start-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = tmp / ".code-copilot-team" / "session-analytics.db"
+        old.parent.mkdir()
+        old.write_text("store")
+        new = f"sqlite:///{tmp / 'new.db'}"
+        env = dict(os.environ)
+        env["HOME"] = env["USERPROFILE"] = str(tmp)
+        for k in ("CCT_HOME", "CCT_SA_DB", "CCT_SA_DSN", "CCT_SA_KUZU_PATH"):
+            env.pop(k, None)
+        saved = {cfgmod.ENV_DB: f"sqlite:///{old}"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(cfgmod, "_USER_CONFIG", tmp / "none.json"), \
+             mock.patch.object(cfgmod, "parse_env_file", lambda *a, **k: saved):
+            self.assertEqual(cfgmod.load_config(dsn=new).dsn, new)
+            app = create_app(new)
+            from fastapi.testclient import TestClient
+
+            client = TestClient(app, base_url="http://127.0.0.1:8765")
+            for path in (
+                "/api/config", "/api/settings", "/api/dashboard/kpis",
+                "/api/dashboard/latency", "/api/dashboard/benchmark", "/api/pipeline/status",
+            ):
+                with self.subTest(path=path):
+                    r = client.get(path)
+                    self.assertEqual(r.status_code, 200, (path, r.text[:200]))
+            body = client.get("/api/config").json()
+            self.assertEqual(body["effective_dsn"], new)
+            self.assertTrue(body["dsn_overridden"])
+            with mock.patch("session_analytics.api.db_test.probe",
+                            return_value={"ok": True}) as pr:
+                r = client.post("/api/settings/test-connection", json={})
+            self.assertEqual(r.status_code, 200)
+            self.assertIn(f"sqlite:///{old}", pr.call_args.kwargs["configured_dsns"])
+        self.assertEqual(app.title, "session-analytics Studio API")
+
+    def test_test_connection_refuses_a_saved_dsn_in_the_old_home(self) -> None:
+        import os
+        import shutil
+        import sqlite3
+
+        from session_analytics import config as cfgmod
+        from session_analytics.api.server import create_app
+        from fastapi.testclient import TestClient
+
+        tmp = Path(tempfile.mkdtemp(prefix="cct-sa-start-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = tmp / ".code-copilot-team" / "session-analytics.db"
+        old.parent.mkdir()
+        conn = sqlite3.connect(old)
+        conn.execute("CREATE TABLE copilot_session (id INTEGER PRIMARY KEY)")
+        conn.execute("CREATE TABLE schema_version (version INTEGER)")
+        conn.commit()
+        conn.close()
+        before = old.read_bytes()
+        new = f"sqlite:///{tmp / 'new.db'}"
+        env = dict(os.environ)
+        env["HOME"] = env["USERPROFILE"] = str(tmp)
+        for k in ("CCT_HOME", "CCT_SA_DB", "CCT_SA_DSN", "CCT_SA_KUZU_PATH"):
+            env.pop(k, None)
+        saved = {cfgmod.ENV_DB: f"sqlite:///{old}"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(cfgmod, "_USER_CONFIG", tmp / "none.json"), \
+             mock.patch.object(cfgmod, "parse_env_file", lambda *a, **k: saved):
+            app = create_app(new)
+            client = TestClient(app, base_url="http://127.0.0.1:8765")
+            r = client.post("/api/settings/test-connection", json={"dsn": f"sqlite:///{old}"})
+            self.assertEqual(r.status_code, 200)
+            body = r.json()
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["error_code"], C.PROBE_ERR_LEGACY_HOME)
+            self.assertEqual(body["error"], C.PROBE_ERROR_MESSAGES[C.PROBE_ERR_LEGACY_HOME])
+            self.assertEqual(client.get("/api/config").json()["effective_dsn"], new)
+        self.assertEqual(old.read_bytes(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
 

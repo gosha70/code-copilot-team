@@ -63,6 +63,7 @@ def run_setup(
         _prompt("Database (SQLite file as sqlite:////abs/path.db, or postgresql://…)", DEFAULT_DSN)
         if interactive else DEFAULT_DSN
     )
+    cfgmod.refuse_old_store(values[cfgmod.ENV_DB])   # before .env names it
     values[cfgmod.ENV_REDACTION] = overrides.get(cfgmod.ENV_REDACTION) or (
         _prompt("Redaction (none | code | metadata-only)", C.REDACT_CODE)
         if interactive else C.REDACT_CODE

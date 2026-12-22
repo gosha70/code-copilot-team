@@ -27,7 +27,8 @@ import {
   ENV_CONFIG_CARRIER_PREFIX,
 } from "../policy/env-scrub.ts";
 import { CONFIG_SCHEMA_VERSION, CONFIG_VERSION_KEY, migrateTable } from "./migrate.ts";
-import { projectFile } from "./project.ts";
+import { unmigratedNote } from "./home.ts";
+import { newProjectPath, projectFileStates, type ProjectFileKind } from "./project.ts";
 import type { MigrationNote } from "./migrate.ts";
 import type { FloorDecision } from "./floor.ts";
 
@@ -258,7 +259,10 @@ export function loadLayeredConfig(opts: LoadOptions): LoadResult {
     }
   };
 
-  fileLayer("global", path.join(opts.globalDir, "config.toml"));
+  const globalFile = path.join(opts.globalDir, "config.toml");
+  const globalNote = unmigratedNote(globalFile);
+  if (globalNote !== null) result.errors.push(globalNote);
+  fileLayer("global", globalFile);
 
   const projectGate = (): string | null => {
     if (opts.noProjectConfig) return "--no-project-config / --global set";
@@ -266,10 +270,21 @@ export function loadLayeredConfig(opts: LoadOptions): LoadResult {
       return "project is not positively trusted (Pi project_trust unresolved or denied) — FR-004a fail-closed";
     return null;
   };
-  // <repo>/.cct.toml and <repo>/.cct.local.toml (#460), each falling back to
-  // the legacy .code-copilot-team/ file while the fallback lasts.
-  fileLayer("project", projectFile(opts.projectDir, "config"), projectGate);
-  fileLayer("project-local", projectFile(opts.projectDir, "local"), projectGate);
+  // <repo>/.cct.toml and <repo>/.cct.local.toml (#460). One left in the old
+  // directory is an error where it would have been read (#594), never a
+  // setting dropped in silence.
+  const projectLayer = (name: string, kind: ProjectFileKind): void => {
+    const state = projectFileStates(opts.projectDir).find((s) => s.kind === kind)!;
+    if (state.source !== "legacy") {
+      fileLayer(name, newProjectPath(opts.projectDir, kind), projectGate);
+      return;
+    }
+    const reason = projectGate();
+    if (reason !== null) result.ignoredFiles.push({ file: state.path, reason });
+    else result.errors.push(`${state.path} is in the old place, which is no longer read. Move it with: pi-code migrate`);
+  };
+  projectLayer("project", "config");
+  projectLayer("project-local", "local");
 
   // Env layer: CCT_CONFIG__a__b=value → a.b = value
   const envTable: TomlTable = {};
