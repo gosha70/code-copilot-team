@@ -352,16 +352,19 @@ _lss_codex_sessions() {
     [[ -d "$root" && -r "$root" && -x "$root" ]] || return 2
     for yr in "$root"/[0-9][0-9][0-9][0-9]; do
         yrname="${yr##*/}"
+        [[ "$yrname" =~ ^[0-9]{4}$ ]] || continue   # unmatched glob
+        [[ -d "$yr" ]] || { [[ -L "$yr" ]] && return 2; continue; }
         hit=0
         while read -r from to; do
             [[ -n "$from" ]] || continue
             if [[ "$yrname" -ge "${from:0:4}" && "$yrname" -le "${to:0:4}" ]]; then hit=1; break; fi
         done <<< "$ranges"
         [[ "$hit" -eq 1 ]] || continue
-        [[ -d "$yr" ]] || { [[ -L "$yr" ]] && return 2; continue; }
         [[ -r "$yr" && -x "$yr" ]] || return 2
         for mo in "$yr"/[0-9][0-9]; do
             moname="${mo##*/}"
+            [[ "$moname" =~ ^[0-9]{2}$ ]] || continue   # unmatched glob
+            [[ -d "$mo" ]] || { [[ -L "$mo" ]] && return 2; continue; }
             first="${yrname}${moname}01"
             last="${yrname}${moname}31"
             hit=0
@@ -370,9 +373,10 @@ _lss_codex_sessions() {
                 if [[ "$first" -le "$to" && "$last" -ge "$from" ]]; then hit=1; break; fi
             done <<< "$ranges"
             [[ "$hit" -eq 1 ]] || continue
-            [[ -d "$mo" ]] || { [[ -L "$mo" ]] && return 2; continue; }
             [[ -r "$mo" && -x "$mo" ]] || return 2
             for d in "$mo"/[0-9][0-9]; do
+                [[ "${d##*/}" =~ ^[0-9]{2}$ ]] || continue   # unmatched glob
+                [[ -d "$d" ]] || { [[ -L "$d" ]] && return 2; continue; }
                 day=$(printf '%s' "${d#"$root"/}" | tr -d /)
                 hit=0
                 while read -r from to; do
@@ -380,7 +384,6 @@ _lss_codex_sessions() {
                     if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
                 done <<< "$ranges"
                 [[ "$hit" -eq 1 ]] || continue
-                [[ -d "$d" ]] || { [[ -L "$d" ]] && return 2; continue; }
                 [[ -r "$d" && -x "$d" ]] || return 2
                 for f in "$d"/rollout-*.jsonl; do
                     [[ -f "$f" ]] || { [[ -L "$f" ]] && return 2; continue; }

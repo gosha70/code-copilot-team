@@ -747,6 +747,14 @@ mv "$TMP/year-link-target.away" "$YEAR_TARGET"
 st_json CODEX_HOME="$YEAR_HOME/.codex"
 assert_eq "settle: ...and once the year target is back the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
 
+# An empty sessions/ directory is an empty scan: no unmatched-glob
+# arithmetic error, and the ended launch settles as having started none.
+EMPTY_HOME="$TMP/empty-home"; mkdir -p "$EMPTY_HOME/.codex/sessions"
+st_stamp "$SL" ".codex_process.codex_home = \"$EMPTY_HOME/.codex\""
+st_json CODEX_HOME="$EMPTY_HOME/.codex"
+assert_eq "settle: an empty sessions directory settles an ended launch as having started none" "0|true settled" "$(st_got) $(st_settled "$ST_FILE")"
+assert_not_contains "settle: ...with no arithmetic error on the unmatched year glob" "$ERR" "syntax error"
+
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="
 gateway_stop
