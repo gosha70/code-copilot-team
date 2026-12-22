@@ -72,7 +72,7 @@ code-copilot-team/
 │   ├── test-sync.sh                     163 sync + init metadata tests
 │   ├── test-litellm-proxy-deps.sh       13 benchmark proxy pin tests (+11 with --online)
 │   ├── test-coverage-parse.sh           46 coverage parser + safety tests
-│   ├── test-verification-spec.sh      150 verification-spec tests
+│   ├── test-verification-spec.sh      151 verification-spec tests
 │   ├── test-automation-config.sh      206 automation-config tests
 │   ├── test-verification-preset.sh      43 preset resolution tests
 │   ├── test-peer-review.sh             99 peer-review runner tests
