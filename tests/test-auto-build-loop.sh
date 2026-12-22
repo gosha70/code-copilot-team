@@ -10394,6 +10394,9 @@ command = "cp {review_request} $REC_REQ && printf '### Summary\nRecovery review.
 timeout_sec = 10
 healthcheck = "true"
 TOML
+ATTEMPT=$(jq -r '.attempt_id' "$P/.cct/auto-build/demo-feat/state.json")
+DELTA_REL="specs/demo-feat/collaboration/build-review-phase-1-artifact-recovery-$ATTEMPT-esc-1.md"
+assert_contains "#610: ...the recovery record names the run's attempt" "$DELTA_REL" "$ATTEMPT"
 REVIEW_PROFILE="$REC_PROF" run_driver "$P" --resume
 assert_exit "#610: resuming finishes the pending archive and lands (exit 0)" 0 "$RC"
 assert_contains "#610: ...after reviewing the source change committed alongside the archive" \
@@ -10403,11 +10406,11 @@ assert_eq "#610: ...naming this run's record in the ledger" "specs/demo-feat/col
 assert_eq "#610: ...whose file is the original full-phase review, not the delta review" "0" \
     "$(cmp -s "$ORIG_REVIEW" "$P/specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md"; echo $?)"
 assert_eq "#610: ...while the delta review is archived separately" "0" \
-    "$(cmp -s "$P/specs/demo-feat/collaboration/build-review.md" "$P/specs/demo-feat/collaboration/build-review-phase-1-artifact-recovery-esc-1.md"; echo $?)"
+    "$(cmp -s "$P/specs/demo-feat/collaboration/build-review.md" "$P/$DELTA_REL"; echo $?)"
 assert_contains "#610: ...and holds the recovery reviewer's report" \
-    "$(cat "$P/specs/demo-feat/collaboration/build-review-phase-1-artifact-recovery-esc-1.md" 2>/dev/null)" "Recovery review."
+    "$(cat "$P/$DELTA_REL" 2>/dev/null)" "Recovery review."
 assert_eq "#610: ...and is committed with the phase artifacts" "0" \
-    "$(git -C "$P" status --porcelain -- specs/demo-feat/collaboration/build-review-phase-1-artifact-recovery-esc-1.md | grep -c . | tr -d ' ')"
+    "$(git -C "$P" status --porcelain -- "$DELTA_REL" | grep -c . | tr -d ' ')"
 assert_eq "#610: ...and the older review record is untouched" "older review" \
     "$(cat "$P/specs/demo-feat/collaboration/build-review-phase-1.md" 2>/dev/null)"
 assert_contains "#610: ...and the summary names this run's record" \

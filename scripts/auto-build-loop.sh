@@ -6322,9 +6322,11 @@ resume_parked() {
                     fi
                     echo "[auto-build] artifact recovery: reviewing delta ${ga_parked:0:8}..${ga_cur:0:8} before the parked step reruns" >&2
                     CURRENT_PHASE="$phase"
-                    local _ga_esc _ga_delta
+                    local _ga_esc _ga_attempt _ga_delta
                     _ga_esc=$(basename "$esc_file" .json)
-                    _ga_delta="$SPEC_DIR/collaboration/build-review-phase-$phase-artifact-recovery-$_ga_esc.md"
+                    _ga_attempt=$(state_get '.attempt_id // empty' 2>/dev/null || true)
+                    _ga_attempt=${_ga_attempt:-$ATTEMPT_ID}
+                    _ga_delta="$SPEC_DIR/collaboration/build-review-phase-$phase-artifact-recovery-$_ga_attempt-$_ga_esc.md"
                     run_review_loop "$phase" "$ga_parked" \
                         "$LEDGER_DIR/phase-$phase/artifact-recovery-$_ga_esc"
                     if [[ -f "$SPEC_DIR/collaboration/build-review.md" ]]; then
