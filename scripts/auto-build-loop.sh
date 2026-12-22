@@ -4717,7 +4717,7 @@ session_commits_fallback() {
 }
 
 record_session_commits() {  # <HEAD before the session>: the commits a session made, into the ledger
-    local before="$1" after commits scl wrote=0
+    local before="$1" after commits scl wrote=0 _c
     after=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
     [[ -n "$before" && -n "$after" && "$before" != "$after" && -f "${STATE:-}" ]] || return 0
     if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$before" "$after" 2>/dev/null; then
@@ -4727,11 +4727,27 @@ record_session_commits() {  # <HEAD before the session>: the commits a session m
     [[ -n "$commits" ]] || return 0
     state_set '.session_commits = ((.session_commits // []) + ($c | split("\n") | map(select(length > 0))) | unique)' \
         --arg c "$commits"
-    for scl in "$(session_commits_log)" "$(session_commits_fallback)"; do
-        if mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; then wrote=1; fi
-    done
+    scl=$(session_commits_log)
+    if mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; then
+        wrote=1
+    else
+        # Only when the Git directory write failed: the project-local
+        # fallback (kept out of phase commits), then git notes inside the
+        # repository if that path is blocked too.
+        scl=$(session_commits_fallback)
+        if mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; then
+            wrote=1
+        else
+            wrote=1
+            while IFS= read -r _c; do
+                [[ -n "$_c" ]] || continue
+                if ! git -C "$PROJECT_DIR" notes --ref=auto-build-session-commits add -f -m "session commit" "$_c" >/dev/null 2>&1; then wrote=0; fi
+            done <<< "$commits"
+            [[ "$wrote" -eq 1 ]] && journal "session_commits_notes" "the session's commits are recorded as git notes (both session-commits logs could not be written)"
+        fi
+    fi
     if [[ "$wrote" -ne 1 ]]; then
-        journal "session_commits_unrecorded" "could not record the session's commits in $(session_commits_log) or $(session_commits_fallback); a fresh ledger on this branch would read them as the owner's"
+        journal "session_commits_unrecorded" "could not record the session's commits in $(session_commits_log), $(session_commits_fallback) or git notes; a fresh ledger on this branch would read them as the owner's"
         return 1
     fi
     journal "session_commits" "a session committed $(printf '%s\n' "$commits" | wc -l | tr -d ' ') commit(s) itself ($(printf '%s' "$commits" | head -c 12)...); recorded as the session's"
@@ -4840,7 +4856,7 @@ is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a s
     for scl in "$(session_commits_log)" "$(session_commits_fallback)"; do
         [[ -f "$scl" ]] && grep -qxF -- "$1" "$scl" && return 0
     done
-    return 1
+    git -C "$PROJECT_DIR" notes --ref=auto-build-session-commits show "$1" >/dev/null 2>&1
 }
 
 owner_task_commits() {  # -> oldest first, the owner's commits since the history base that change tasks.md
@@ -5339,6 +5355,12 @@ driver_commit() {
     fi
     if ! git -C "$PROJECT_DIR" add -A; then
         echo "[auto-build] ERROR: git add failed — tree left as-is" >&2
+        return 2
+    fi
+    # The project-local fallback session-commits log is never part of a
+    # build commit (it can sit outside what .gitignore covers).
+    if ! git -C "$PROJECT_DIR" reset -q -- .cct/auto-build-session-commits; then
+        echo "[auto-build] ERROR: could not unstage the session-commits log — tree left staged" >&2
         return 2
     fi
     if git -C "$PROJECT_DIR" diff --cached --quiet; then

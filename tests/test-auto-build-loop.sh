@@ -10554,6 +10554,8 @@ P=$(setup_project); cut_fixture "$P"
 BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
 MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
 assert_exit "#609: (setup) the session's own cut parks the first run (exit 4)" 4 "$RC"
+assert_eq "#609: ...without writing the fallback log when the Git dir log succeeds" "0" \
+    "$([[ -e "$P/.cct/auto-build-session-commits" ]] && echo 1 || echo 0)"
 rm -rf "$P/.cct/auto-build/demo-feat"
 RERUN_CUT_SCRIPT=$(mktemp)
 cat > "$RERUN_CUT_SCRIPT" << 'SCRIPTLET'
@@ -10578,6 +10580,34 @@ rm -rf "$P/.cct/auto-build/demo-feat"
 MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a fresh-ledger rerun after the git-dir write failure still refuses the cut (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# With both file logs blocked, git notes still recover the attribution; a
+# fresh-ledger rerun after restoring the paths refuses the cut.
+P=$(setup_project); cut_fixture "$P"
+mkdir -p "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) with both logs blocked the session's cut still parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits"
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun after both log writes failed still refuses the cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# The fallback stays out of driver phase commits even when .cct is not
+# ignored as a whole.
+P=$(setup_project); cut_fixture "$P"
+printf '.cct/auto-build/demo-feat/\n.cct/review/\n' > "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "ignore only the ledger and review directories"
+mkdir -p "$P/.git/auto-build-session-commits"   # primary fails -> fallback written
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the phase still stops for its missing tasks (exit 4)" 4 "$RC"
+assert_eq "#609: ...the fallback file was written" "1" \
+    "$([[ -f "$P/.cct/auto-build-session-commits" ]] && echo 1 || echo 0)"
+assert_eq "#609: ...but is not in the phase commit" "0" \
+    "$(git -C "$P" show --name-only --format= "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")" | grep -c 'auto-build-session-commits' || true)"
 rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$RERUN_CUT_SCRIPT" "$SESSION_COMMIT_SCRIPT" "$ERR_COMMIT_SCRIPT"
 
 # A retry after the owner's cut must not park on an earlier attempt's
