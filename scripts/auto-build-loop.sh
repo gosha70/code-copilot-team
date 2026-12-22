@@ -509,14 +509,12 @@ dispose() {
         local _rs_open="$RS_OPEN_HEAD"
         RS_OPEN_HEAD=""
         record_session_commits "$_rs_open" && session_open_head_clear
+    fi
+    # The driver starts from a clean tree, so an uncommitted tasks.md edit
+    # at any phase park (including after a review-fix session, past the
+    # build commit) is the session's, not an owner fix to commit on resume.
+    if [[ -n "${CURRENT_PHASE:-}" && -f "${STATE:-}" ]]; then
         session_discard_tasks_edits
-    elif [[ -n "${CURRENT_PHASE:-}" && -f "${STATE:-}" ]]; then
-        # A session returned normally (clearing RS_OPEN_HEAD) but the phase
-        # has not committed yet: an uncommitted tasks.md edit it left is
-        # still the session's, not an owner fix to commit on resume.
-        local _phase_bc
-        _phase_bc=$(state_get ".phases[\"$CURRENT_PHASE\"].build_commit // empty" 2>/dev/null || true)
-        [[ -n "$_phase_bc" ]] || session_discard_tasks_edits
     fi
     if [[ "${PROFILE:-advisory}" != "unattended" ]]; then
         park "$@"
@@ -5107,7 +5105,7 @@ task_cell_files() {
     # (wiki-studio cycle 16, US4).
     local cell="$1" item dir="" rest before tok bt='`' ntok outside plain_list=0
     local sep_re='^[[:space:],;]*$' name_re='^[A-Za-z0-9_.*?][A-Za-z0-9_.*?+-]*$'
-    local file_re='^(?:[^-[:space:]][^[:space:]]*)?\.[A-Za-z0-9][A-Za-z0-9._-]*$'
+    local file_re='^([^-[:space:]][^[:space:]]*)?\.[A-Za-z0-9][A-Za-z0-9._-]*$'
     if [[ "$cell" == *'`'* ]]; then
         rest="$cell"; dir=""
         ntok=$(grep -oE '`[^`]+`' <<< "$cell" 2>/dev/null | wc -l | tr -d ' ')

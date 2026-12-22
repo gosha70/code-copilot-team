@@ -10838,6 +10838,26 @@ assert_exit "#609: resuming after the owner's fix still refuses the unbuilt task
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
 assert_eq "#609: ...with no cut accepted" "0" "$(jq -r '.phases["1"].accepted_cuts // [] | length' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
 rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$TFAIL_SCRIPT" "$TFAIL_MARK"
+# A review-fix session runs after the build commit; its uncommitted cut
+# line must be discarded when the test gate after the fix parks the run.
+REVFIX_SCRIPT=$(mktemp)
+cat > "$REVFIX_SCRIPT" << 'SCRIPTLET'
+if [[ "$MOCK_SESSION_N" == "1" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+else
+    echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+    printf '#!/usr/bin/env bash\nexit 1\n' > project-test.sh
+fi
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+REVIEW_PROFILE="$FAIL_ONCE_PROFILE" MOCK_CLAUDE_SCRIPT="$REVFIX_SCRIPT" run_driver "$P"
+assert_exit "#609: a test failure after a review-fix session parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as test_failure" "test_failure" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_contains "#609: ...naming the review-fix test failure" "$(jq -r '.detail' "$(cut_esc "$P")" 2>/dev/null)" "tests failed after review fix"
+assert_eq "#609: ...and the fix session's uncommitted tasks.md edit is discarded" "0" "$(git -C "$P" status --porcelain -- specs/demo-feat/tasks.md | grep -c . | tr -d ' ')"
+assert_eq "#609: ...so no cut line remains in tasks.md" "0" "$(grep -c 'cut: tasks 2' "$P/specs/demo-feat/tasks.md" || true)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$REVFIX_SCRIPT"
 # After SIGTERM the trap records the session's commits and clears the
 # opening HEAD, so a cut the OWNER commits after the driver exited is the
 # owner's and is accepted on --resume.
@@ -10938,6 +10958,9 @@ printf 'sib:%s\n' "$(show '`src/x/config.py`, `tools.py`')"
 printf 'compose:%s\n' "$(show '`docker-compose.yml`')"
 printf 'make:%s\n' "$(show '`Makefile`')"
 printf 'rootlist:%s\n' "$(show '`Dockerfile`, `docker-compose.yml`')"
+printf 'readme:%s\n' "$(show '`README.md` and `CHANGELOG.md`')"
+printf 'prosefile:%s\n' "$(show '`CLAUDE.md` (the `cut` line)')"
+printf 'withroot:%s\n' "$(show '`src/a.py` and `README.md`')"
 SCRIPTLET
 TC_OUT=$(bash "$TC_SCRIPT" "$DRIVER")
 assert_contains "#609: a backticked File(s) cell ignores a flag in a parenthetical" "$TC_OUT" "flag:src/a.py"
@@ -10947,6 +10970,9 @@ assert_contains "#609: a bare sibling after a full path stays that path's siblin
 assert_contains "#609: a hyphenated root file name in a backticked cell is kept" "$TC_OUT" "compose:docker-compose.yml"
 assert_contains "#609: a lone root-level backticked name without an extension is kept" "$TC_OUT" "make:Makefile"
 assert_contains "#609: a plain comma list of root-level backticked names is kept" "$TC_OUT" "rootlist:Dockerfile,docker-compose.yml"
+assert_contains "#609: backticked root files in prose are kept on bash's regex" "$TC_OUT" "readme:README.md,CHANGELOG.md"
+assert_contains "#609: a backticked root file beside a parenthetical prose token is kept" "$TC_OUT" "prosefile:CLAUDE.md"
+assert_contains "#609: a root README after a full path stays a sibling" "$TC_OUT" "withroot:src/a.py,src/README.md	README.md"
 rm -f "$TC_SCRIPT"
 # The fallback stays out of driver phase commits even when .cct is not
 # ignored as a whole.
