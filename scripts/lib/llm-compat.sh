@@ -147,7 +147,11 @@ lcm_record_read() {
     LCM_RECORD="" LCM_ERR=""
     path=$(lcm_record_path "$1" "$2" "$3")
     LCM_RECORD=$(sf_read "$path") || rc=$?
-    if [[ "$rc" -eq 1 ]]; then LCM_RECORD=""; return 1; fi
+    if [[ "$rc" -eq 1 ]]; then
+        LCM_RECORD=""
+        if LCM_ERR=$(cct_home_unmigrated_note "$path"); then return 2; fi
+        return 1
+    fi
     if [[ "$rc" -ne 0 ]]; then LCM_RECORD=""; LCM_ERR="cannot read the record $path"; return 2; fi
     if ! _lcm_record_valid "$1" "$2" "$3" <<< "$LCM_RECORD"; then
         LCM_RECORD=""
@@ -182,6 +186,7 @@ lcm_record_attempt() {
         return 1
     fi
     path=$(lcm_record_path "$1" "$2" "$3")
+    if LCM_ERR=$(cct_home_unmigrated_note "$path"); then return 1; fi
     sf_dir "$(lcm_records_dir)" || { LCM_ERR="$SF_ERR"; return 1; }
     sf_update "$path" _lcm_merge_attempt "$1" "$2" "$3" "$path" "$4" || { LCM_ERR="$SF_ERR"; return 1; }
 }

@@ -41,11 +41,14 @@ defaults < profile chain < global < trusted project < trusted project-local < en
 
 `pi-code init` also writes `<repo>/.cct-init.json`, the ownership manifest,
 which is committed beside `.cct.toml`; `<repo>/.cct/` holds untracked runtime
-state. Projects created before #460 keep `.code-copilot-team/config.toml`,
-`config.local.toml` and `.cct-init.json`: each is still read while the
-fallback lasts (through the minor release after the one that ships #460; the
-CHANGELOG names it), the new file wins when both exist, and `pi-code doctor`
-names any legacy file. `pi-code migrate [dir] [--dry-run]` moves them; it never
+state. Projects created before 2.1 have `.code-copilot-team/config.toml`,
+`config.local.toml` and `.cct-init.json`. From 2.3.0 these are not read: while
+one of the two configuration files is only there, `pi-code` stops and names
+`pi-code migrate`, instead of running without the team's settings, and
+`--no-project-config` starts without them. When both exist the new file is
+read, and `pi-code doctor` names the old one. A global `config.toml` still in
+the old home stops `pi-code` the same way and is moved with `cct home migrate`
+(`docs/cct-home.md`). `pi-code migrate [dir] [--dry-run]` moves them; it never
 overwrites, makes sure `.cct.local.toml` is ignored when it moves one, makes no
 git change, and refuses (exit 1) when an ignore rule
 would hide `.cct.toml` or `.cct-init.json`. Commit the renamed files afterwards.

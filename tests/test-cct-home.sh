@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # test-cct-home.sh — the CCT home resolver and `cct home` (#411).
 #
-# Covers: the bash resolver's precedence (CCT_HOME override, the home,
-# the legacy fallback, the create path), legacy_hits, and `cct home show`
-# / `cct home migrate` (moves, conflicts, --dry-run, never deletes).
+# Covers: the bash resolver (CCT_HOME override, the home), what counts as
+# unmigrated in the old home, that nothing creates or reads an unmigrated
+# entry (#594), and `cct home show` / `cct home migrate` (moves, conflicts,
+# --dry-run, never deletes).
 #
 # Run from the repo root:
 #   bash tests/test-cct-home.sh
@@ -55,20 +56,24 @@ H=$(fresh_home)
 assert_eq "no override, nothing on disk: the home is ~/.cct" "$H/.cct" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home')"
 assert_eq "...and a file to create goes under it" "$H/.cct/providers.toml" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path providers.toml')"
 mkdir -p "$H/.code-copilot-team"; printf 'x\n' > "$H/.code-copilot-team/providers.toml"
-assert_eq "legacy only: read from the legacy home" "$H/.code-copilot-team/providers.toml" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path providers.toml')"
-assert_eq "...but an entry the legacy home lacks is still created under the home" "$H/.cct/routing.toml" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path routing.toml')"
+assert_eq "only in the old home: the path is still the home's (#594)" "$H/.cct/providers.toml" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path providers.toml')"
+assert_eq "...the entry is unmigrated, and its old path is named" "$H/.code-copilot-team/providers.toml" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_unmigrated "$(cct_home_path providers.toml)"')"
+assert_eq "...in one message with the command that moves it" "providers.toml is still in the old home, at $H/.code-copilot-team/providers.toml, which CCT no longer reads. Move it with: cct home migrate" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_unmigrated_note "$(cct_home_path providers.toml)"')"
+assert_eq "...a path outside the home (an override) is never unmigrated" "1:" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; o=$(cct_home_unmigrated /elsewhere/providers.toml); echo "$?:$o"')"
+assert_eq "...an entry the old home lacks is not unmigrated" "1:" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; o=$(cct_home_unmigrated "$(cct_home_path routing.toml)"); echo "$?:$o"')"
 mkdir -p "$H/.cct"; printf 'y\n' > "$H/.cct/providers.toml"
-assert_eq "both present: the home wins" "$H/.cct/providers.toml" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path providers.toml')"
+assert_eq "in both: not unmigrated, the home's is read" "1:" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; o=$(cct_home_unmigrated "$(cct_home_path providers.toml)"); echo "$?:$o"')"
 assert_eq "CCT_HOME set: that directory, even when the legacy home has the file" "/srv/cct/providers.toml" "$(HOME=$H CCT_HOME=/srv/cct bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path providers.toml')"
 assert_eq "CCT_HOME set: the home is that directory" "/srv/cct" "$(HOME=$H CCT_HOME=/srv/cct bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home')"
 mkdir -p "$H/.code-copilot-team/pi"
-assert_eq "a directory resolves like a file (pi/)" "$H/.code-copilot-team/pi" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path pi')"
-# The top-level entry decides: a new file inside a legacy-served directory goes
-# into that directory, so a first write never creates ~/.cct/pi to shadow it.
-assert_eq "a nested path absent everywhere follows its legacy directory (pi/audit.log)" "$H/.code-copilot-team/pi/audit.log" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path pi/audit.log')"
-assert_eq "...and the home's pi/ is never created by resolving it" "no" "$([[ -e $H/.cct/pi ]] && echo yes || echo no)"
+assert_eq "a directory is unmigrated like a file (pi/)" "$H/.code-copilot-team/pi" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_unmigrated "$(cct_home_path pi)"')"
+# The top-level entry decides: pi/audit.log is unmigrated while pi/ is only in
+# the old home, so a first write never creates ~/.cct/pi to shadow it.
+assert_eq "a nested path absent everywhere is unmigrated with its directory (pi/audit.log)" "$H/.code-copilot-team/pi" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_unmigrated "$(cct_home_path pi/audit.log)"')"
+assert_eq "...none with CCT_HOME set: the old home is not looked at" "1:" "$(HOME=$H CCT_HOME=$H/.cct bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; o=$(cct_home_unmigrated "$(cct_home_path pi)"); echo "$?:$o"')"
+assert_eq "...and the home's pi/ is never created by asking" "no" "$([[ -e $H/.cct/pi ]] && echo yes || echo no)"
 mkdir -p "$H/.cct/pi"
-assert_eq "once the home has the directory, nested paths go there" "$H/.cct/pi/audit.log" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path pi/audit.log')"
+assert_eq "once the home has the directory, nested paths are not unmigrated" "1:" "$(HOME=$H CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; o=$(cct_home_unmigrated "$(cct_home_path pi/audit.log)"); echo "$?:$o"')"
 rmdir "$H/.cct/pi"
 
 # A dangling symlink in the home is an entry: it selects the home (and fails
@@ -76,7 +81,7 @@ rmdir "$H/.cct/pi"
 HD=$(fresh_home); mkdir -p "$HD/.cct" "$HD/.code-copilot-team"
 printf 'stale\n' > "$HD/.code-copilot-team/providers.toml"; ln -s "$HD/nowhere" "$HD/.cct/providers.toml"
 assert_eq "a dangling home entry still selects the home" "$HD/.cct/providers.toml" "$(HOME=$HD CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_path providers.toml')"
-assert_eq "...and is not counted as served from the legacy home" "" "$(HOME=$HD CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_legacy_hits')"
+assert_eq "...and is not counted as unmigrated" "" "$(HOME=$HD CCT_HOME= bash -c 'source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; cct_home_legacy_hits')"
 OUT=$(HOME=$HD CCT_HOME= bash "$CCT" home 2>&1)
 assert_contains "...and cct home calls it a conflict where the home copy is read, which is now true" "$OUT" "conflict: in both homes"
 rm -rf "$HD"
@@ -94,11 +99,11 @@ printf 'p\n' > "$H/.code-copilot-team/providers.toml"; printf 'h\n' > "$H/.cct/h
 OUT=$(HOME=$H CCT_HOME= bash "$CCT" home 2>&1); RC=$?
 assert_exit "cct home exits 0" 0 "$RC"
 assert_contains "it names the home" "$OUT" "$H/.cct"
-assert_contains "it lists what is still read from the legacy home" "$OUT" "providers.toml"
+assert_contains "it lists what is only in the old home" "$OUT" "providers.toml"
 assert_contains "...and the directory" "$OUT" "pi"
 assert_contains "...with the migrate command" "$OUT" "cct home migrate"
 assert_contains "...and an entry that is only in the home, as home" "$OUT" "harness.json"
-assert_eq "...each legacy entry is marked legacy" "2" "$(grep -c 'legacy: read from' <<<"$OUT")"
+assert_eq "...each marked as not read" "2" "$(grep -c 'legacy: only in .*, not read' <<<"$OUT")"
 OUT=$(HOME=$H CCT_HOME=/srv/cct bash "$CCT" home 2>&1)
 assert_contains "with CCT_HOME set it names the override" "$OUT" "CCT_HOME"
 
@@ -139,14 +144,186 @@ assert_exit "migrate moves it" 0 "$RC"
 assert_eq "...into the home" "d" "$(cat "$H/.cct/..hidden" 2>/dev/null)"
 rm -rf "$H"
 
+echo "=== nothing creates or reads an unmigrated entry (#594) ==="
+# Each case: the entry is only in the old home; the real script runs; the new
+# home must not have it, the old bytes must stand, and the message must name
+# the move. Every creator in tests/fixtures/cct-home/callers.txt has a case
+# here, in test_home.py, in pi-runtime/ or in test-pi-launcher.sh.
+OLD_BYTES='mine, not a template'
+CASE_OUT="" CASE_RC=0
+case_home() {  # <entry>: H, with the entry only in the old home (a trailing / makes a directory holding "f")
+  H=$(fresh_home); mkdir -p "$H/.code-copilot-team"
+  case "$1" in
+    */) mkdir "$H/.code-copilot-team/${1%/}"; printf '%s\n' "$OLD_BYTES" > "$H/.code-copilot-team/${1}f" ;;
+    *)  printf '%s\n' "$OLD_BYTES" > "$H/.code-copilot-team/$1" ;;
+  esac
+}
+unmigrated_case() {  # <name> <entry> <expected exit> <command...>
+  local name="$1" entry="$2" want="$3" old; shift 3
+  case_home "$entry"
+  CASE_RC=0; CASE_OUT=$(cd "$H" && HOME=$H CCT_HOME= "$@" 2>&1 </dev/null) || CASE_RC=$?
+  assert_exit "$name: exit" "$want" "$CASE_RC"
+  assert_eq "$name: the home does not get ${entry%/}" "no" "$([[ -e $H/.cct/${entry%/} ]] && echo yes || echo no)"
+  old="$H/.code-copilot-team/$entry"; [[ "$entry" == */ ]] && old="${old}f"
+  assert_eq "$name: the old one is unchanged" "$OLD_BYTES" "$(cat "$old")"
+}
+says_move() { assert_contains "$1: it names the move" "$CASE_OUT" "cct home migrate"; }   # <name>
+rlib() { printf 'set -u; source "%s/scripts/lib/%s"; ' "$REPO_DIR" "$1"; }
+
+# Setup stops before it installs anything.
+for e in providers.toml harness.json pi/ session-analytics.json; do
+  unmigrated_case "setup.sh, $e" "$e" 1 bash "$REPO_DIR/scripts/setup.sh" --claude-code --pi
+  says_move "setup.sh, $e"
+  assert_eq "setup.sh, $e: nothing was installed" ".code-copilot-team" "$(ls -A "$H")"
+  rm -r "$H"
+done
+assert_exit "setup.sh --help still works" 0 "$(case_home pi/; HOME=$H CCT_HOME= bash "$REPO_DIR/scripts/setup.sh" --help >/dev/null 2>&1; echo $?)"
+for e in providers.toml harness.json; do
+  unmigrated_case "the claude-code setup, $e" "$e" 1 bash "$REPO_DIR/adapters/claude-code/setup.sh"
+  says_move "the claude-code setup, $e"
+  assert_eq "the claude-code setup, $e: nothing was installed" ".code-copilot-team" "$(ls -A "$H")"
+  rm -r "$H"
+done
+for f in --sync --uninstall --repair; do
+  unmigrated_case "the pi setup $f" pi/ 1 bash "$REPO_DIR/adapters/pi/setup.sh" "$f"
+  says_move "the pi setup $f"
+  assert_eq "the pi setup $f: nothing was installed" ".code-copilot-team" "$(ls -A "$H")"
+  rm -r "$H"
+done
+
+# The hook writes no stamp and says nothing.
+STAMP_IN='{"session_id":"s-1","cwd":"/tmp"}'
+unmigrated_case "the stamp hook" harness-stamps.jsonl 0 bash -c 'printf "%s" "$1" | bash "$2"' _ "$STAMP_IN" "$REPO_DIR/adapters/claude-code/.claude/hooks/harness-stamp.sh"
+assert_eq "the stamp hook: silent" "" "$CASE_OUT"
+HOME=$H CCT_HOME= bash "$CCT" home migrate >/dev/null
+printf '%s' "$STAMP_IN" | HOME=$H CCT_HOME= bash "$REPO_DIR/adapters/claude-code/.claude/hooks/harness-stamp.sh"
+assert_contains "the stamp hook: after migrate it appends to the moved ledger" "$(tr '\n' ' ' < "$H/.cct/harness-stamps.jsonl")" "$OLD_BYTES {\"session_id\":\"s-1\""
+rm -r "$H"
+
+# Routing state: unknown is not empty, so reads and every lock refuse.
+for call in 'rs_set_profile a1 p cooldown why -' 'rs_read' 'rs_claim_due' 'rs_operator_enable p'; do
+  unmigrated_case "routing state, ${call%% *}" routing-state.json "$([[ $call == rs_claim_due ]] && echo 1 || echo 2)" bash -c "$(rlib routing-state.sh) $call"
+  says_move "routing state, ${call%% *}"
+  rm -r "$H"
+done
+unmigrated_case "routing state, the tick lock" routing-state.json 2 bash -c "$(rlib routing-state.sh) rs_tick_trylock"
+says_move "routing state, the tick lock"
+assert_eq "...and no lock is left in the home" "no" "$([[ -e $H/.cct ]] && echo yes || echo no)"
+rm -r "$H"
+for call in 'rb_reserve p 1' '_rb_ledger_read'; do
+  unmigrated_case "the probe ledger, ${call%% *}" routing-probe-ledger.json 2 bash -c "$(rlib routing-probe.sh) $call"
+  says_move "the probe ledger, ${call%% *}"
+  rm -r "$H"
+done
+
+# --llm session stamps and test records.
+LLM_LIBS="set -u; for l in llm-catalog llm-resolve cct-statefile llm-compat llm-sessions; do source \"$REPO_DIR/scripts/lib/\$l.sh\"; done; _lss_stamp_json() { echo '{}'; }; "
+for call in 'lss_stamp_new pi s1' 'lss_stamp_launch codex l1' 'lss_read pi s1'; do
+  unmigrated_case "session stamps, ${call%% *}" llm-sessions/ "$([[ $call == lss_read* ]] && echo 2 || echo 1)" bash -c "$LLM_LIBS $call; rc=\$?; echo \"\$LSS_ERR\"; exit \$rc"
+  says_move "session stamps, ${call%% *}"
+  rm -r "$H"
+done
+HEX=$(printf 'a%.0s' $(seq 64))
+ATTEMPT="{\"at\":\"2026-01-01T00:00:00Z\",\"outcome\":\"pass\",\"matrix\":{},\"evidence\":{\"digest\":\"$HEX\",\"launch_identity\":\"$HEX\",\"options\":\"$HEX\",\"harness_version\":\"1\",\"rule_version\":1}}"
+COMPAT_REL=$(sed -n 's/^LCM_RECORDS_REL="\([^"]*\)".*/\1/p' "$REPO_DIR/scripts/lib/llm-compat.sh")
+for call in "lcm_record_attempt pi m1 b1 '$ATTEMPT'" 'lcm_record_read pi m1 b1'; do
+  unmigrated_case "test records, ${call%% *}" "${COMPAT_REL%%/*}/" "$([[ $call == lcm_record_read* ]] && echo 2 || echo 1)" bash -c "$LLM_LIBS $call; rc=\$?; echo \"\$LCM_ERR\"; exit \$rc"
+  says_move "test records, ${call%% *}"
+  rm -r "$H"
+done
+
+# Readers say it in place of "not found" (FR-4), and the new path is never
+# suggested as a place to copy an example to.
+reader_case() {  # <name> <entry> <expected exit> <command...>
+  unmigrated_case "$@"; says_move "$1"
+  assert_eq "$1: it does not say not found, or copy an example" "0" "$(grep -ciE 'not found|not configured|no registry|no LLM catalog|copy ' <<<"$CASE_OUT")"
+  rm -r "$H"
+}
+RV=$(mktemp -d); mkdir -p "$RV/.cct/review"; printf '{}\n' > "$RV/.cct/review/state.json"
+reader_case "peer review (the round runner)" providers.toml 1 bash "$REPO_DIR/scripts/review-round-runner.sh" "$RV"
+reader_case "providers-health" providers.toml 1 bash "$REPO_DIR/scripts/providers-health.sh"
+reader_case "validate-providers-profile" providers.toml 1 bash "$REPO_DIR/scripts/validate-providers-profile.sh"
+reader_case "provider-emit" providers.toml 2 bash "$REPO_DIR/shared/scripts/provider-emit.sh" aider deepseek
+reader_case "cct routing status" routing.toml 2 bash "$REPO_DIR/scripts/routing-cli.sh" status
+reader_case "cct llm list" llms.toml 2 bash "$CCT" llm list
+reader_case "cct llm validate" llms.toml 2 bash "$CCT" llm validate
+reader_case "cct llm edit --json" llms.toml 2 bash "$CCT" llm edit --json
+reader_case "cct llm sessions" llm-sessions/ 2 bash "$CCT" llm sessions
+rm -r "$RV"
+MARKER=$(mktemp -d); printf '{}\n' > "$MARKER/pending.json"
+reader_case "peer review (the hook's runner)" providers.toml 1 bash "$REPO_DIR/scripts/peer-review-runner.sh" "$MARKER/pending.json"
+rm -r "$MARKER"
+
+# An unmigrated routing state stops `cct routing status` too.
+case_home routing-state.json; mkdir -p "$H/.cct"; cp "$REPO_DIR/shared/templates/routing/routing.toml.example" "$H/.cct/routing.toml"
+CASE_RC=0; CASE_OUT=$(HOME=$H CCT_HOME= bash "$REPO_DIR/scripts/routing-cli.sh" status 2>&1) || CASE_RC=$?
+assert_exit "cct routing status, unmigrated state" 1 "$CASE_RC"; says_move "cct routing status, unmigrated state"
+rm -r "$H"
+
+# The four --llm launchers, with stand-ins for every program they could start
+# (cmux and tmux included): nothing starts while the catalog, or the stamps a
+# resumed session's target is read from, are only in the old home.
+STUBS=$(mktemp -d)
+for b in claude codex kiro-cli pi cmux tmux; do
+  printf '#!/bin/sh\nif [ "$1" = --version ]; then echo 99.0.0; exit 0; fi\necho "%s $*" >> "%s/ran"\n' "$b" "$STUBS" > "$STUBS/$b"; chmod +x "$STUBS/$b"
+done
+launcher() {  # <launcher, from adapters/> <args...>
+  env -u CMUX_WORKSPACE_ID -u CMUX_SURFACE_ID -u TMUX PATH="$STUBS:$PATH" CCT_REPO_DIR="$REPO_DIR" bash "$REPO_DIR/adapters/$1" "${@:2}"
+}
+SID=11111111-2222-4333-8444-555555555555
+LAUNCHES='claude-code/claude-code -p hi|claude-code/claude-code -p --resume SID hi
+codex/bin/codex-code exec hi|codex/bin/codex-code resume SID
+kiro/bin/kiro-code chat hi|kiro/bin/kiro-code chat --resume-id SID
+pi/bin/pi-code -p hi|pi/bin/pi-code --session SID -p hi
+pi/bin/pi-code -p hi|pi/bin/pi-code --session-id SID -p hi'
+while IFS='|' read -r fresh resume; do
+  read -r -a args <<<"$fresh"; l="${args[0]##*/}"
+  rm -f "$STUBS/ran"
+  reader_case "$l --llm, unmigrated catalog" llms.toml 3 launcher "${args[0]}" --llm t "${args[@]:1}"
+  read -r -a args <<<"${resume//SID/$SID}"
+  unmigrated_case "$l ${args[*]:1:2}, unmigrated stamps" llm-sessions/ 3 launcher "${args[@]}"
+  says_move "$l ${args[*]:1:2}, unmigrated stamps"
+  assert_eq "$l ${args[*]:1:2}: nothing started" "no" "$([[ -e $STUBS/ran ]] && echo yes || echo no)"
+  HOME=$H CCT_HOME= bash "$CCT" home migrate >/dev/null
+  (cd "$H" && HOME=$H CCT_HOME= launcher "${args[@]}") >/dev/null 2>&1 </dev/null
+  assert_contains "$l ${args[*]:1:2}: after migrate an unstamped session resumes" "$(cat "$STUBS/ran" 2>/dev/null)" "$SID"
+  rm -r "$H"
+done <<<"$LAUNCHES"
+unmigrated_case "claude-code --continue, unmigrated stamps" llm-sessions/ 0 launcher claude-code/claude-code -p --continue hi
+assert_contains "claude-code --continue says the LLM is not checked" "$CASE_OUT" "with no check of the LLM"
+rm -r "$H" "$STUBS"
+
+reader_case "the supervisor's --routing" routing.toml 64 bash "$REPO_DIR/scripts/cooldown-supervisor.sh" demo --routing --worktree /tmp
+
+echo "=== the way out always works, and an override skips the check (#594 FR-5, FR-7) ==="
+case_home providers.toml; printf 'p\n' > "$H/.code-copilot-team/config.toml"
+for cmd in "home" "home migrate --dry-run" "doctor --no-network --json"; do
+  OUT=$(HOME=$H CCT_HOME= bash "$CCT" $cmd 2>&1) || true
+  assert_contains "cct $cmd runs, and names an unmigrated entry" "$OUT" "providers.toml"
+done
+OUT=$(HOME=$H CCT_HOME= CCT_PROVIDER_PROFILE="$H/mine.toml" bash "$REPO_DIR/scripts/peer-review-runner.sh" "$H/.code-copilot-team/providers.toml" 2>&1) || true
+assert_contains "a profile named by CCT_PROVIDER_PROFILE is judged on its own" "$OUT" "not found: $H/mine.toml"
+OUT=$(HOME=$H CCT_HOME="$H/other" bash "$REPO_DIR/scripts/providers-health.sh" 2>&1) || true
+assert_contains "with CCT_HOME set the old home is not looked at" "$OUT" "not found: $H/other/providers.toml"
+HOME=$H CCT_HOME= bash "$CCT" home migrate >/dev/null 2>&1
+OUT=$(HOME=$H CCT_HOME= bash "$REPO_DIR/scripts/providers-health.sh" 2>&1) || true
+assert_eq "after migrate the same command no longer stops" "0" "$(grep -c 'cct home migrate' <<<"$OUT")"
+rm -r "$H"
+
+echo "=== every caller of a resolver is listed (#594) ==="
+# A new caller may create an entry: it is listed, with whether it does, and a
+# creator gets a case above.
+CALLERS="$REPO_DIR/tests/fixtures/cct-home/callers.txt"
+callers_now() {
+  (cd "$REPO_DIR" && git grep -cE '(cct_home_path|cctHomePath)[ (]' -- scripts adapters shared/scripts ':!*/tests/*') \
+    | sed 's/:\([0-9]*\)$/	\1/' | LC_ALL=C sort
+}
+assert_eq "callers.txt lists every file that resolves a path, and how many times" "" \
+  "$(LC_ALL=C diff <(grep -v '^#' "$CALLERS" | cut -f1,2 | LC_ALL=C sort) <(callers_now))"
+
 echo "=== setup writes harness.json through the resolver ==="
-# A legacy-only harness.json is rewritten in place; a fresh home gets ~/.cct/harness.json.
-H=$(fresh_home); mkdir -p "$H/.code-copilot-team"; printf 'old\n' > "$H/.code-copilot-team/harness.json"
 HJ_RUN='source "'"$REPO_DIR"'/scripts/lib/cct-home.sh"; SCRIPT_DIR="'"$REPO_DIR"'/adapters/claude-code"; eval "$(sed -n "/^write_harness_json()/,/^}/p" "'"$REPO_DIR"'/adapters/claude-code/setup.sh")"; write_harness_json >/dev/null'
-HOME=$H CCT_HOME= bash -c "$HJ_RUN"
-assert_contains "a legacy-only harness.json is rewritten in place" "$(cat "$H/.code-copilot-team/harness.json")" "cct_version"
-assert_eq "...and no second copy appears in the home" "no" "$([[ -e $H/.cct/harness.json ]] && echo yes || echo no)"
-rm -rf "$H"; H=$(fresh_home)
+H=$(fresh_home)
 HOME=$H CCT_HOME= bash -c "$HJ_RUN"
 assert_contains "a fresh home gets ~/.cct/harness.json" "$(cat "$H/.cct/harness.json" 2>/dev/null)" "cct_version"
 rm -rf "$H"

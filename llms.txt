@@ -28,7 +28,7 @@ Experimental: llms.txt is a proposal (llmstxt.org), not a standard. This file is
 - [Repo Structure](https://raw.githubusercontent.com/gosha70/code-copilot-team/master/docs/repo-structure.md): Where everything lives in this repository, for contributors
 - [Configuration Layers](https://raw.githubusercontent.com/gosha70/code-copilot-team/master/docs/configuration-layers.md): Where each rule, skill, agent and hook is installed, and which layer wins when two of them say different things. **More specific always wins:** a project's `CLAUDE.md` overrides the global manifest, and `CLAUDE.local.md` overrides both
 - [Install Options](https://raw.githubusercontent.com/gosha70/code-copilot-team/master/docs/install.md): Every install path, for every tool
-- [The CCT home](https://raw.githubusercontent.com/gosha70/code-copilot-team/master/docs/cct-home.md): Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, with the legacy `~/.code-copilot-team` read as a fallback until a later release removes it ([#594](https://github.com/gosha70/code-copilot-team/issues/594)), and `cct home migrate` to move what is left there
+- [The CCT home](https://raw.githubusercontent.com/gosha70/code-copilot-team/master/docs/cct-home.md): Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, and `cct home migrate` moves what is left in the old `~/.code-copilot-team`, which 2.3.0 and later no longer read ([#594](https://github.com/gosha70/code-copilot-team/issues/594))
 
 ## Analytics & benchmarks
 

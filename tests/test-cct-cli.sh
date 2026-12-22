@@ -111,7 +111,7 @@ assert "init without a launcher names itself and the install command" \
   "grep -q 'cct init: the claude-code launcher is not installed' <<<\"\$NOINIT_OUT\" && grep -q 'setup.sh --claude-code' <<<\"\$NOINIT_OUT\""
 rm -r "$START_BIN" "$START_HOME" "$EMPTY_HOME"; rm "$START_LOG"
 
-# ── doctor reports the CCT home and what the legacy home still serves (#411) ──
+# ── doctor reports the CCT home and what is left in the old one (#411, #594) ──
 home_rows() {  # home_rows <json> → "check=status" per Home row
   python3 -c "
 import json, sys
@@ -125,7 +125,12 @@ assert "doctor: ...naming ~/.cct as the default" "grep -q '$HOME_TMP/.cct (defau
 mkdir -p "$HOME_TMP/.code-copilot-team/pi"; printf 'x\n' > "$HOME_TMP/.code-copilot-team/providers.toml"
 H_LEGACY=$(HOME="$HOME_TMP" CCT_HOME= bash "$CCT" doctor --no-network --json 2>&1 || true)
 assert "doctor: entries still in the legacy home warn, one row each" "[[ \$(home_rows \"\$H_LEGACY\") == 'home=ok pi=warn providers.toml=warn' ]]"
-assert "doctor: ...and name the migrate command" "grep -q 'cct home migrate' <<<\"\$H_LEGACY\""
+assert "doctor: ...as not read, with the migrate command" "grep -q 'no longer read.*run .cct home migrate' <<<\"\$H_LEGACY\""
+assert "doctor: ...and the missing provider profile says where it is" "python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if any(c[\"check\"]==\"provider profile\" and \"still in the old home\" in c[\"detail\"] for c in d[\"checks\"]) else 1)' <<<\"\$H_LEGACY\""
+mkdir -p "$HOME_TMP/both/.cct" "$HOME_TMP/both/.code-copilot-team"
+printf 'x\n' > "$HOME_TMP/both/.cct/notes"; printf 'y\n' > "$HOME_TMP/both/.code-copilot-team/notes"
+H_BOTH=$(HOME="$HOME_TMP/both" CCT_HOME= bash "$CCT" doctor --no-network --json 2>&1 || true)
+assert "doctor: an entry in both homes warns, and says which is read" "[[ \$(home_rows \"\$H_BOTH\") == 'home=ok notes=warn' ]] && grep -q 'in both homes: $HOME_TMP/both/.cct/notes is read' <<<\"\$H_BOTH\""
 H_OVERRIDE=$(HOME="$HOME_TMP" CCT_HOME="$HOME_TMP/elsewhere" bash "$CCT" doctor --no-network --json 2>&1 || true)
 assert "doctor: CCT_HOME set reports the override and no fallback rows" "[[ \$(home_rows \"\$H_OVERRIDE\") == 'home=ok legacy=ok' ]]"
 # Leftovers of `cct home migrate` (never listed as legacy entries) warn here.
