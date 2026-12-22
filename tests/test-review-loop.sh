@@ -1093,6 +1093,33 @@ assert_eq "a dispositions id advances the matching finding once" "1" \
     "$(jq -r --arg id "$FINDING_ID" '.findings[$id].consecutive_fixed' "$P/.cct/review/state.json")"
 rm -rf "$P"
 
+# The next round's reviewer reads a dispositions-form resolution too, never
+# a parse error in its place.
+P=$(setup_project)
+write_state "$P" 0
+RC=0; CCT_PROVIDER_PROFILE="$FAIL_PROFILE" bash "$RUNNER" "$P" >/dev/null 2>&1 || RC=$?
+FINDING_ID=$(jq -r '.findings[0].id' "$P/.cct/review/findings-round-1.json")
+jq -n --arg id "$FINDING_ID" \
+    '{round: 1, dispositions: [{id: $id, disposition: "disputed", rationale: "the check exists at src/app.sh:1"}]}' \
+    > "$P/.cct/review/resolution-round-1.json"
+REQ_FILE=$(mktemp)
+REQ_PROFILE=$(mktemp)
+cat > "$REQ_PROFILE" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cp {review_request} $REQ_FILE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+RC=0; CCT_PROVIDER_PROFILE="$REQ_PROFILE" bash "$RUNNER" "$P" >/dev/null 2>&1 || RC=$?
+assert_contains "the next round's reviewer gets a dispositions-form resolution" "$(cat "$REQ_FILE")" \
+    "$FINDING_ID: disputed — the check exists at src/app.sh:1"
+assert_eq "the next round's request has no resolution parse error" "0" \
+    "$(grep -c 'could not parse prior resolutions' "$REQ_FILE" || true)"
+rm -rf "$P" "$REQ_FILE" "$REQ_PROFILE"
+
 # /review-decide retry increments attempt without erasing audit history. Old
 # attempt-local stale counters must not trip before the new reviewer runs.
 P=$(setup_project)
