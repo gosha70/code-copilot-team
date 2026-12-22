@@ -428,6 +428,13 @@ set_status() {
     echo "[auto-build] status: $status" >&2
 }
 
+# The HEAD a session starts from is persisted in the ledger before the
+# session launches. A driver interrupted before it can record the session's
+# commits leaves session_open_head behind; --resume reconciles it first.
+session_open_head_clear() {
+    [[ -f "${STATE:-}" ]] && state_set 'del(.session_open_head)' >/dev/null 2>&1 || true
+}
+
 # ── Notification (FR-1, FR-2): pluggable, never blocking ─────
 
 # Placeholder values never enter the command string: each {placeholder} is
@@ -473,7 +480,7 @@ dispose() {
     if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
         local _rs_open="$RS_OPEN_HEAD"
         RS_OPEN_HEAD=""
-        record_session_commits "$_rs_open"
+        record_session_commits "$_rs_open" && session_open_head_clear
     fi
     if [[ "${PROFILE:-advisory}" != "unattended" ]]; then
         park "$@"
@@ -4675,6 +4682,10 @@ run_session() {
     # A session that ends in a dispose (an error result, a usage limit)
     # never returns here: dispose records from RS_OPEN_HEAD before it stops.
     RS_OPEN_HEAD=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    if [[ -n "$RS_OPEN_HEAD" && -f "${STATE:-}" ]]; then
+        state_set '.session_open_head = $h' --arg h "$RS_OPEN_HEAD" \
+            || journal "artifact_error" "could not persist the session's starting HEAD before launch"
+    fi
     case "$BACKEND" in
         pi)    run_pi_session "$@" ;;
         codex) run_codex_session "$@" ;;
@@ -4682,8 +4693,11 @@ run_session() {
     esac
     local _rs_head0="$RS_OPEN_HEAD"
     RS_OPEN_HEAD=""
-    record_session_commits "$_rs_head0" \
-        || dispose "git_anomaly" "the session's commits could not be recorded durably — refusing to continue without session attribution" "null"
+    if record_session_commits "$_rs_head0"; then
+        session_open_head_clear
+    else
+        dispose "git_anomaly" "the session's commits could not be recorded durably — refusing to continue without session attribution" "null"
+    fi
     # ONE publication point for every backend, so the routed aggregate
     # cannot drift between dispatch branches.
     #
@@ -4722,6 +4736,24 @@ session_commits_log() {
 # attribution (a fresh ledger on the branch still finds it).
 session_commits_fallback() {
     printf '%s' "$PROJECT_DIR/.cct/auto-build-session-commits"
+}
+
+# reconcile_open_session_head: a session_started HEAD that an interruption
+# (SIGTERM, crash) left in the ledger is turned into recorded session
+# commits before any owner/session decision is read on --resume.
+reconcile_open_session_head() {
+    local open cur
+    [[ -f "${STATE:-}" ]] || return 0
+    open=$(jq -r '.session_open_head // empty' "$STATE" 2>/dev/null || true)
+    [[ -n "$open" ]] || return 0
+    cur=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    if [[ -n "$cur" && "$cur" != "$open" ]]; then
+        if ! record_session_commits "$open"; then
+            refuse_resume "the interrupted session's commits ($open) could not be recorded — fix the repository or ledger write problem, then --resume"
+        fi
+        journal "session_reconciled" "commits made before an interrupted driver (${open:0:12}..${cur:0:12}) recorded as the session's"
+    fi
+    session_open_head_clear
 }
 
 record_session_commits() {  # <HEAD before the session>: the commits a session made, into the ledger
@@ -7291,6 +7323,7 @@ fi
 #    satisfied, ledger exists with admission evidence. Clock reset
 #    happens ONCE here, using the per-path CLOCK_ORIGIN. ──
 if [[ "$RESUME" == "true" ]]; then
+    reconcile_open_session_head
     RESUME_STATUS=$(state_get '.status')
     case "$RESUME_STATUS" in
         milestone-paused)

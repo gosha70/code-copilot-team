@@ -10756,6 +10756,33 @@ MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
 assert_exit "#609: a fresh-ledger rerun after archiving the ledger still refuses the session's cut (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
 rm -rf "$P" "$BARE" "$GH_LOG"
+# A driver interrupted by SIGTERM before its session returns still records
+# the session's starting HEAD in the ledger; --resume reconciles the
+# session's commits before reading cut lines, so its cut never counts.
+SIG_SCRIPT=$(mktemp); SIG_MARK=$(mktemp -u)
+cat > "$SIG_SCRIPT" << SCRIPTLET
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+git commit -q -m "docs: cut 2 (owner)" -- specs/demo-feat/tasks.md
+touch "$SIG_MARK"
+sleep 3
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+SIG_COUNTER=$(mktemp)
+( cd "$P" && exec env CCT_PROJECT_DIR="$P" CCT_CLAUDE_BIN="$MOCK_BIN/claude" MOCK_CLAUDE_COUNTER="$SIG_COUNTER" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" MOCK_CLAUDE_SCRIPT="$SIG_SCRIPT" \
+    bash "$DRIVER" demo-feat ) > "$P.sig.out" 2>&1 &
+SIG_PID=$!
+_sw=0; while [[ ! -e "$SIG_MARK" && $_sw -lt 50 ]]; do sleep 0.2; _sw=$((_sw + 1)); done
+assert_eq "#609: (setup) the mocked session committed its cut" "1" "$([[ -e "$SIG_MARK" ]] && echo 1 || echo 0)"
+kill -TERM "$SIG_PID" 2>/dev/null
+wait "$SIG_PID" 2>/dev/null || true
+rm -f "$P/demo.sh"   # the session's untracked file; the driver died before its phase commit
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: a resume after SIGTERM during a session still refuses the session's cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$SIG_SCRIPT" "$SIG_MARK" "$SIG_COUNTER" "$P.sig.out"
 # The fallback stays out of driver phase commits even when .cct is not
 # ignored as a whole.
 P=$(setup_project); cut_fixture "$P"
