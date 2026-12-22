@@ -32,6 +32,7 @@ scripts/session_analytics/config.py	4	reads session-analytics.json, harness-stam
 scripts/session_analytics/home.py	1	the resolver
 scripts/session_analytics/routing_registry.py	1	reads routing.toml
 scripts/session_analytics/setup_cmd.py	1	creates the store (names it in .env)
+scripts/session_analytics/snapshot/__init__.py	1	reads harness.json
 scripts/validate-providers-profile.sh	1	reads providers.toml
 scripts/validate-spec.sh	1	reads providers.toml
 shared/scripts/provider-emit.sh	1	reads providers.toml

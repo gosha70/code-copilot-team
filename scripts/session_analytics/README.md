@@ -55,7 +55,7 @@ The zero-install path still works without `setup` — just pass `--db`:
 | `kpis`    | Compute session-level KPI rollups (M3). |
 | `mcp`     | Run the MCP stdio server (M4). |
 | `serve`   | Launch FastAPI + the Next.js Studio (M6). |
-| `export`  | Export the relational store to CSV/Parquet (E7). |
+| `export`  | Export the relational store to CSV/Parquet (E7), or one Studio view to an HTML file (#571). |
 | `watch`   | Loop incremental `ingest()` every `--interval` seconds until Ctrl+C (E6). |
 | `correlate` | Link benchmark `run-record.json` session_ids to analytics sessions (E9). |
 | `archive` | Archive full REDACTED trace text for opted-in projects (E10). |
@@ -581,6 +581,30 @@ new, empty store. `redaction_mode` is an exported column on `sessions`,
 `turns` and `trace_documents`, so an export self-documents its own privacy
 posture per row (a `redaction: none` session exports its raw preview — the
 operator's own ingest-time choice).
+
+
+### One view as an HTML page (#571)
+
+`export --format html --view sessions|runs|routing|benchmark` writes one
+self-contained page, to `--out` (readable by you only) or stdout. `--id`
+narrows it to one session, run or evidence set, and `--limit` bounds the
+sessions list. `--table` and `--raw` do not go with it.
+
+- **What can be in it** is the field lists in `snapshot/views.py`. A field a
+  payload gains later stays out until it is listed there, and a listed field
+  that disappears fails the export.
+- **No script and no request**: the page is rendered when it is exported, its
+  policy is `default-src 'none'`, and its data is in it a second time as JSON
+  at full precision.
+- **Session text** is left out. `--with-text`, with `--view sessions --id`,
+  adds the stored previews under the project's current redaction mode.
+- **Never in it**: error messages, an error's first line, tool inputs and
+  outputs, archived text, feedback, analyses, developer ids, the DSN and the
+  configured roots. Every string also passes the scrub routing evidence is
+  published through.
+- **Opted-out projects** are left out of lists and totals. A benchmark attempt
+  linked to one is still counted, as in the CSV export; its session's cost and
+  duration are not.
 
 ## Watch (E6, issue #89)
 

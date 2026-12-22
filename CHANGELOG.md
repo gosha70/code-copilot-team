@@ -26,6 +26,14 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Share a Studio view as one HTML file.** `session-analytics export
+  --format html --view sessions|runs|routing|benchmark` writes a page that
+  opens with no network and no API, with a banner saying when it was taken
+  and that it does not refresh. Only a fixed list of fields can be in it:
+  session text only with `--with-text`, and error messages, tool inputs and
+  outputs, developer ids and the store's address never, and every home
+  folder in a path is written as `~`. Projects opted out
+  since ingest are left out, of the totals too (#571).
 - **Every auto-build run ends with one report.** A run that lands, parks,
   pauses, terminates or is aborted writes `run-report.md` in its ledger: the
   outcome and whether `--resume` can continue it, each phase's review, cost
