@@ -2254,8 +2254,12 @@ derive_close_ids() {
     # "driver fault" branch could never run. Nonzero here now means the
     # target could not be READ; empty-with-zero means there genuinely is
     # none.
+    #
+    # `pr.closes: "none"` is a target too: the PR closes no issue (an
+    # origin issue that must stay open). It prints "none", which every
+    # caller passes on as pre-pr-check's `--closes none`.
     local ids jq_rc=0
-    ids=$(jq -r '(.pr.closes // []) | map(tostring) | join(",")' "$CONFIG_SNAPSHOT" 2>/dev/null) || jq_rc=$?
+    ids=$(jq -r '(.pr.closes // []) | if type == "string" and . == "none" then "none" else map(tostring) | join(",") end' "$CONFIG_SNAPSHOT" 2>/dev/null) || jq_rc=$?
     if [[ "$jq_rc" -ne 0 ]]; then
         echo "derive_close_ids: jq could not read $CONFIG_SNAPSHOT (exit $jq_rc)" >&2
         return 2
@@ -3764,8 +3768,12 @@ hill_phase_start() {  # <n>: mapped scopes uphill -> downhill
 }
 
 hill_phase_landed() {
-    # <n>: mapped scopes -> done unless a phase not yet landed also
+    # <n>: mapped scopes -> done unless a LATER phase not yet landed also
     # names them; then the chart's own scoped commit, retried once.
+    # Earlier phases never hold a scope back: phases run in order, so an
+    # earlier phase this ledger has not marked done was skipped by
+    # --start-phase (built by another run). Waiting for it left a scope
+    # at "phase N started" for good (wiki-studio cycle 14).
     hill_active || return 0
     local n="$1" sha s m scopes pending moved=0 rc
     sha=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "")
@@ -3784,7 +3792,7 @@ hill_phase_landed() {
         fi
         pending=0
         while IFS=$'\t' read -r m scopes; do
-            [[ "$m" == "$n" ]] && continue
+            [[ "$m" -gt "$n" ]] || continue
             [[ " $scopes " == *" $s "* ]] || continue
             [[ "$(state_get ".phases[\"$m\"].status // empty")" == "done" ]] || pending=1
         done <<< "$HILL_MAP"
@@ -5504,6 +5512,40 @@ compose_fix_prompt() {
     } > "$out"
 }
 
+# fix_dispositions_without_change <findings-file> <resolution-file>
+# A review-fix session that changed nothing is still a completed session
+# when its resolution file disposes of every blocking finding of the round
+# as disputed, deferred or not-applicable, and calls none fixed (a fixed
+# finding with no change is a false claim). Prints the reason either way;
+# 0 when the next round may review the same head with these dispositions.
+fix_dispositions_without_change() {
+    local findings="$1" resolution="$2" verdict
+    if [[ ! -f "$resolution" ]]; then
+        echo "no dispositions written to ${resolution#"$PROJECT_DIR"/}"
+        return 1
+    fi
+    if ! verdict=$(jq -r --slurpfile f "$findings" '
+            [(.resolutions // .dispositions // [])[]? | {id: ((.finding_id // .id // "") | tostring),
+                                                         d: ((.disposition // "") | tostring | ascii_downcase)}] as $r
+            | [$f[0].findings[]? | select(.severity == "blocking") | (.id | tostring)] as $blocking
+            | [$r[] | select(.d == "fixed") | .id] as $fixed
+            | [$blocking[] as $b | select([$r[] | select(.id == $b and (.d == "disputed" or .d == "deferred" or .d == "not-applicable"))] | length == 0) | $b] as $open
+            | if ($r | length) == 0 then "no dispositions in the resolution file"
+              elif ($fixed | length) > 0 then "the dispositions call \($fixed | join(", ")) fixed, but nothing changed"
+              elif ($open | length) > 0 then "no disputed, deferred or not-applicable disposition for blocking finding(s) \($open | join(", "))"
+              else "ok:" + ([$r[].d] | group_by(.) | map("\(length) \(.[0])") | join(", ")) end' \
+            "$resolution" 2>/dev/null); then
+        echo "the resolution file ${resolution#"$PROJECT_DIR"/} is not readable JSON"
+        return 1
+    fi
+    if [[ "$verdict" == ok:* ]]; then
+        echo "${verdict#ok:}"
+        return 0
+    fi
+    echo "$verdict"
+    return 1
+}
+
 # run_advisory_pass <phase-num> <base_ref> <round> <phase_dir> <out-advisory-json>
 # Runs each healthy advisory (non-gating) reviewer against the phase diff in an
 # ISOLATED review dir (CCT_REVIEW_DIR/COLLAB_DIR overrides) so the canonical
@@ -5787,8 +5829,24 @@ run_review_loop() {
                 [[ "$SESSION_SUBTYPE" == "success" ]] || dispose "build_session_error" "fix session subtype=$SESSION_SUBTYPE (phase $n round $round)" "null"
                 local tlog="$phase_dir/test-fix-$fix_count.log"
                 run_tests "$tlog" || dispose "test_failure" "tests failed after review fix (phase $n round $round, log: $tlog)" "null"
-                driver_commit "fix($FEATURE_ID): address review round $round findings [auto-build]" \
-                    || dispose "git_anomaly" "fix session for round $round produced no changes" "null"
+                local _fx_rc=0 _fx_why
+                driver_commit "fix($FEATURE_ID): address review round $round findings [auto-build]" || _fx_rc=$?
+                if [[ $_fx_rc -eq 1 ]]; then
+                    # Nothing to commit. A session that disposed of every
+                    # blocking finding without calling one fixed did its
+                    # work (a false finding needs no change, wiki-studio
+                    # cycle 14): the next round reads its dispositions.
+                    # Anything else is still an empty fix.
+                    if _fx_why=$(fix_dispositions_without_change "$findings" "$PROJECT_DIR/.cct/review/resolution-round-$round.json"); then
+                        journal "fix_no_change" "phase $n: the fix session for round $round changed nothing and disposed of every blocking finding ($_fx_why) — the next round reviews the same head with its dispositions"
+                        # No commit, so no commit_ref to inject below.
+                        set_status "in-review"
+                        continue
+                    fi
+                    dispose "git_anomaly" "fix session for round $round produced no changes ($_fx_why)" "null"
+                elif [[ $_fx_rc -ne 0 ]]; then
+                    dispose "git_anomaly" "fix session for round $round produced no changes" "null"
+                fi
                 local sha="$COMMIT_SHA"
                 # Inject commit_ref into every 'fixed' disposition (FR-10).
                 local resolution="$PROJECT_DIR/.cct/review/resolution-round-$round.json"
@@ -6823,9 +6881,13 @@ compose_pr_body() {
         echo
         # #471: GitHub links a closing keyword only from the PR body and
         # commit messages, never the title; one line per close target.
-        for id in ${closes//,/ }; do
-            echo "Closes #$id"
-        done
+        if [[ "$closes" == "none" ]]; then
+            echo "This PR closes no issue (\`pr.closes: \"none\"\`)."
+        else
+            for id in ${closes//,/ }; do
+                echo "Closes #$id"
+            done
+        fi
         echo
         echo "Built by \`scripts/auto-build-loop.sh\` under the \`$PROFILE\` profile."
         # #404: a bypassed phase is reported as bypassed, never folded
@@ -6878,7 +6940,7 @@ open_or_update_pr() {
     compose_pr_body "$body" "$closes"
     first_close="${closes%%,*}"
     title=$(cfg '.pr.title' "feat($FEATURE_ID): autonomous build")
-    title="$title (Closes #$first_close)"
+    [[ "$closes" == "none" ]] || title="$title (Closes #$first_close)"
 
     PR_NUMBER=$(state_get '.pr.number')
     PR_URL=$(state_get '.pr.url')
@@ -6957,14 +7019,25 @@ verify_closing_issues() {
     # the plan's origin issue): a PR that merges without closing its issue,
     # or closes another, is not a finished PR. The PR is already in the
     # ledger, so --resume adopts and re-edits it, then checks again.
+    # "none" (pr.closes: "none") expects GitHub to link no issue at all.
     local want got="" out default attempt read_ok=0
-    want=$(printf '%s\n' ${1//,/ } | sort -nu | paste -sd, -)
+    if [[ "$1" == "none" ]]; then
+        want=""
+    else
+        want=$(printf '%s\n' ${1//,/ } | sort -nu | paste -sd, -)
+    fi
 
     # GitHub links closing keywords only for a PR into the default branch.
     # Into any other base there is nothing to check: warn and go on. An
     # unreadable default branch is not a reason to skip the check.
     default=$( ( cd "$PROJECT_DIR" && "$GH_BIN" repo view --json defaultBranchRef ) 2>/dev/null \
         | jq -r '.defaultBranchRef.name // empty' 2>/dev/null || true )
+    if [[ -z "$want" && -n "$default" && "$default" != "$BRANCH_BASE" ]]; then
+        # Nothing should be linked, and off the default branch nothing is;
+        # journaled, so the unread check is on record.
+        journal "pr_closes_not_linked" "#$PR_NUMBER targets $BRANCH_BASE, not the default branch $default: GitHub links no closing issue there, as pr.closes: none asks"
+        return 0
+    fi
     if [[ -n "$default" && "$default" != "$BRANCH_BASE" ]]; then
         echo "[auto-build] WARNING: PR #$PR_NUMBER targets '$BRANCH_BASE', not the default branch '$default'; GitHub links closing keywords only on the default branch, so merging it will not close #${want//,/, #}" >&2
         journal "pr_closes_not_linked" "#$PR_NUMBER targets $BRANCH_BASE, not the default branch $default: merging it will not close #${want//,/, #}"
@@ -6980,17 +7053,21 @@ verify_closing_issues() {
            && got=$(printf '%s' "$out" | jq -er '[.closingIssuesReferences[].number] | unique | map(tostring) | join(",")' 2>/dev/null); then
             read_ok=1
             if [[ "$got" == "$want" ]]; then
-                journal "pr_closes_verified" "#$PR_NUMBER closes #${want//,/, #}"
+                if [[ -z "$want" ]]; then
+                    journal "pr_closes_verified" "#$PR_NUMBER closes no issue (pr.closes: none)"
+                else
+                    journal "pr_closes_verified" "#$PR_NUMBER closes #${want//,/, #}"
+                fi
                 return 0
             fi
         fi
     done
 
     if (( read_ok == 0 )); then
-        dispose "pr_error" "could not read the closing issues of PR #$PR_NUMBER after $PR_CLOSES_READ_ATTEMPTS attempts (gh pr view failed) — cannot confirm merging it closes #${want//,/, #}" "null"
+        dispose "pr_error" "could not read the closing issues of PR #$PR_NUMBER after $PR_CLOSES_READ_ATTEMPTS attempts (gh pr view failed) — cannot confirm $(if [[ -z "$want" ]]; then echo "merging it closes no issue"; else echo "merging it closes #${want//,/, #}"; fi)" "null"
         return 1
     fi
-    dispose "pr_error" "PR #$PR_NUMBER links closing issue(s) [${got:-none}] but its close targets are [$want] — merging it would not close exactly those. GitHub links closing keywords only from the body and commit messages; fix the PR's body or linked issues, then --resume" \
+    dispose "pr_error" "PR #$PR_NUMBER links closing issue(s) [${got:-none}] but its close targets are [${want:-none}] — merging it would not close exactly those. GitHub links closing keywords only from the body and commit messages; fix the PR's body or linked issues, then --resume" \
         "$(jq -n --arg got "$got" --arg want "$want" '{closing_issues_linked: $got, closing_issues_expected: $want}')"
     return 1
 }
@@ -7220,6 +7297,22 @@ if [[ "$RESUME" == "true" ]]; then
             if ! milestone_signoff_ok; then
                 echo "Error: cannot resume — the latest milestone checkpoint in $SUMMARY_MD" >&2
                 echo "has no 'approved-by:' line. Add the sign-off, then rerun with --resume." >&2
+                exit 1
+            fi
+            # A pause is where the owner amends plan.md or spec.md, which
+            # leaves the origin-alignment record stale (wiki-studio cycle
+            # 15). Check it before anything runs and refuse with the
+            # record named; the run stays milestone-paused and the same
+            # --resume goes on once the record is fresh. Never resolved
+            # here: rescope/restart/divergence is the owner's call.
+            _ms_origin_exit=0
+            _ms_origin_out=$(bash "$SCRIPT_DIR/check-origin-alignment.sh" "$FEATURE_ID" 2>&1) || _ms_origin_exit=$?
+            if [[ $_ms_origin_exit -ge 2 ]]; then
+                echo "Error: cannot resume after the milestone pause — the origin-alignment gate fails (check-origin-alignment.sh exit $_ms_origin_exit):" >&2
+                printf '%s\n' "$_ms_origin_out" >&2
+                echo "An edit to plan.md or spec.md at the pause makes the record stale. Run /origin-check $FEATURE_ID" >&2
+                echo "to write a fresh origin-alignment record (or commit origin-divergence.md), commit it, then" >&2
+                echo "rerun --resume. The run is still milestone-paused; nothing was started." >&2
                 exit 1
             fi
             SUMMARY_REL="${SUMMARY_MD#$PROJECT_DIR/}"

@@ -560,7 +560,10 @@ the PR:
   the plan's frontmatter; neither parks `pr_config`. The body carries one
   `Closes #N` line per target, because GitHub links closing keywords from the
   body and commit messages, never from the title; the title gets a
-  `(Closes #N)` marker for the first target.
+  `(Closes #N)` marker for the first target. `pr.closes: "none"` is for a
+  PR whose origin issue must stay open: the title and body carry no
+  closing keyword, the audit runs with `--closes none`, and the check
+  below expects no linked issue.
 - **Audit.** `scripts/pre-pr-check.sh` checks the commits, body and title
   before the PR is created or edited; a failure parks `pr_precheck`.
 - **One open PR.** The driver adopts an existing PR only while it is open:

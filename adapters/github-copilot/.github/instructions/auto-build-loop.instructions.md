@@ -86,7 +86,9 @@ auto-merge at finalize (the driver never merges locally):
   a merged one parks `pr_error`. A closed PR on the branch is never
   adopted. The driver never merges.
 - **Close target**: config `pr.closes` (a list), else the spec's `origin:`
-  issue number; missing → parks `pr_config`. The PR body carries one
+  issue number; missing → parks `pr_config`. `pr.closes: "none"` opens a PR
+  that closes no issue: no closing keyword in its title or body, and
+  `closingIssuesReferences` must come back empty. The PR body carries one
   `Closes #N` line per target, since GitHub links closing keywords only from
   the body and commit messages; the title gets a `(Closes #N)` marker for the
   first. After `gh pr create` or `gh pr edit` the driver reads
@@ -165,7 +167,11 @@ gating reviewer + N advisory (non-gating) reviewers**:
    `review-round-runner.sh` with `CCT_REVIEW_BASE_REF=<phase-base>` so the
    whole phase diff is reviewed. FAIL → fix session + driver commit +
    `commit_ref` injection into `fixed` dispositions → re-review. BREAKER →
-   park. PASS → driver hard gate (verdict PASS, no un-approved bypass,
+   park. A fix session that changes nothing goes to the next round with no
+   commit when its resolution file disposes of every blocking finding as
+   `disputed`, `deferred` or `not-applicable` and calls none `fixed` (a
+   false finding needs no change); otherwise an empty fix parks
+   `git_anomaly`. PASS → driver hard gate (verdict PASS, no un-approved bypass,
    `blocking_findings_open: 0`), archive `.cct/review/` into the ledger, and
    write the phase's review record to
    `specs/<id>/collaboration/build-review-phase-<n>.md`.
@@ -174,7 +180,11 @@ gating reviewer + N advisory (non-gating) reviewers**:
 7. **Milestone** (every `milestone_every` phases or `<!-- milestone -->`
    marker in tasks.md): write a checkpoint into `automation-summary.md`,
    exit 3. Resume requires an `approved-by:` line under the checkpoint —
-   the driver commits that sign-off itself on `--resume`.
+   the driver commits that sign-off itself on `--resume` — and an origin
+   gate at exit <= 1, checked first: an edit to `plan.md` or `spec.md` at
+   the pause makes the alignment record stale, and `--resume` then refuses
+   (exit 1, still milestone-paused) naming the record until a fresh one is
+   committed.
 
 ## Ledger (file-backed, machine-local)
 
