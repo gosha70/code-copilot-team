@@ -718,6 +718,23 @@ mv "$TMP/link-target.away" "$LINK_TARGET"
 st_json CODEX_HOME="$LINK_HOME/.codex"
 assert_eq "settle: ...and once the target is back the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
 
+# An out-of-range dangling year link is not consulted: a valid current
+# session still matches.
+ln -s "$TMP/no-such-year" "$ST/.codex/sessions/2000"
+st_stamp "$SL" '.'
+st_session_json "${SS}1" "$SL" > "$ST_DAY/rollout-x-${SS}1.jsonl"
+st_json
+assert_eq "settle: an out-of-range dangling year link does not block matching" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+rm -f "$ST/.codex/sessions/2000"
+# An incomplete scan still claims the sessions it could read; it only
+# withholds settlement.
+st_stamp "$SL" '.'
+st_session_json "${SS}1" "$SL" > "$ST_DAY/rollout-x-${SS}1.jsonl"
+ln -s "$TMP/gone.jsonl" "$ST_DAY/rollout-x-dangling.jsonl"
+st_json
+assert_eq "settle: a readable session beside a dangling rollout link is claimed and not settled" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+rm -f "$ST_DAY/rollout-x-dangling.jsonl"
+
 # A session-file link whose target is unavailable is incomplete too: the
 # launch stays open until the target returns.
 FILE_HOME="$TMP/file-link-home"; FILE_TARGET="$TMP/file-link-target.jsonl"

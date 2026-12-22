@@ -350,7 +350,7 @@ lss_stamp_launch() {
 # read, or a link at any of those levels whose target is unavailable, exits
 # non-zero with no output, so no launch is settled on an incomplete scan.
 _lss_codex_sessions() {
-    local ranges="$1" home root yr yrname mo moname d first last day from to hit f line raw=""
+    local ranges="$1" home root yr yrname mo moname d first last day from to hit f line raw="" incomplete=0
     home="$(lss_codex_home)"
     root="$home/sessions"
     if [[ ! -e "$root" ]]; then
@@ -362,18 +362,20 @@ _lss_codex_sessions() {
     for yr in "$root"/[0-9][0-9][0-9][0-9]; do
         yrname="${yr##*/}"
         [[ "$yrname" =~ ^[0-9]{4}$ ]] || continue   # unmatched glob
-        [[ -d "$yr" ]] || { [[ -L "$yr" ]] && return 2; continue; }
         hit=0
         while read -r from to; do
             [[ -n "$from" ]] || continue
             if [[ "$yrname" -ge "${from:0:4}" && "$yrname" -le "${to:0:4}" ]]; then hit=1; break; fi
         done <<< "$ranges"
         [[ "$hit" -eq 1 ]] || continue
-        [[ -r "$yr" && -x "$yr" ]] || return 2
+        if [[ ! -d "$yr" ]]; then
+            [[ -L "$yr" ]] && incomplete=1
+            continue
+        fi
+        [[ -r "$yr" && -x "$yr" ]] || { incomplete=1; continue; }
         for mo in "$yr"/[0-9][0-9]; do
             moname="${mo##*/}"
             [[ "$moname" =~ ^[0-9]{2}$ ]] || continue   # unmatched glob
-            [[ -d "$mo" ]] || { [[ -L "$mo" ]] && return 2; continue; }
             first="${yrname}${moname}01"
             last="${yrname}${moname}31"
             hit=0
@@ -382,10 +384,13 @@ _lss_codex_sessions() {
                 if [[ "$first" -le "$to" && "$last" -ge "$from" ]]; then hit=1; break; fi
             done <<< "$ranges"
             [[ "$hit" -eq 1 ]] || continue
-            [[ -r "$mo" && -x "$mo" ]] || return 2
+            if [[ ! -d "$mo" ]]; then
+                [[ -L "$mo" ]] && incomplete=1
+                continue
+            fi
+            [[ -r "$mo" && -x "$mo" ]] || { incomplete=1; continue; }
             for d in "$mo"/[0-9][0-9]; do
                 [[ "${d##*/}" =~ ^[0-9]{2}$ ]] || continue   # unmatched glob
-                [[ -d "$d" ]] || { [[ -L "$d" ]] && return 2; continue; }
                 day=$(printf '%s' "${d#"$root"/}" | tr -d /)
                 hit=0
                 while read -r from to; do
@@ -393,10 +398,17 @@ _lss_codex_sessions() {
                     if [[ "$day" -ge "$from" && "$day" -le "$to" ]]; then hit=1; break; fi
                 done <<< "$ranges"
                 [[ "$hit" -eq 1 ]] || continue
-                [[ -r "$d" && -x "$d" ]] || return 2
+                if [[ ! -d "$d" ]]; then
+                    [[ -L "$d" ]] && incomplete=1
+                    continue
+                fi
+                [[ -r "$d" && -x "$d" ]] || { incomplete=1; continue; }
                 for f in "$d"/rollout-*.jsonl; do
-                    [[ -f "$f" ]] || { [[ -L "$f" ]] && return 2; continue; }
-                    if ! exec 3<"$f" 2>/dev/null; then return 2; fi
+                    if [[ ! -f "$f" ]]; then
+                        [[ -L "$f" ]] && incomplete=1
+                        continue
+                    fi
+                    if ! { exec 3<"$f"; } 2>/dev/null; then incomplete=1; continue; fi
                     line=""
                     if IFS= read -r line <&3 || [[ -n "$line" ]]; then raw+="$line"$'\n'; fi
                     exec 3<&-
@@ -404,10 +416,14 @@ _lss_codex_sessions() {
             done
         done
     done
-    jq -Rc 'fromjson? | select(type == "object" and .type == "session_meta") | .payload
+    if ! jq -Rc 'fromjson? | select(type == "object" and .type == "session_meta") | .payload
         | {start: ((.timestamp // "") | tostring | .[0:19]), id: (.id // "" | tostring),
            provider: (.model_provider // "" | tostring), cwd: (.cwd // "" | tostring),
-           forked: (.forked_from_id // "" | tostring)}' <<< "$raw" 2>/dev/null
+           forked: (.forked_from_id // "" | tostring)}' <<< "$raw" 2>/dev/null; then
+        return 2
+    fi
+    [[ "$incomplete" -eq 1 ]] && return 2
+    return 0
 }
 
 # _lss_codex_file <session-id>: Codex's session file for that id.
@@ -551,7 +567,7 @@ lss_codex_match() {
     [[ -n "$ranges" ]] || return 0
     # Before the sessions are read: one written as its process ended is seen.
     ended=$(_lss_codex_ended "$stamps")
-    if sessions=$(_lss_codex_sessions "$ranges"); then scan_ok=1; else scan_ok=0; sessions=""; fi
+    if sessions=$(_lss_codex_sessions "$ranges"); then scan_ok=1; else scan_ok=0; fi
     sessions=$(jq -sc . <<< "$sessions")
     claims=$(jq -nr --argjson st "$stamps" --argjson se "$sessions" --argjson ended "$ended" --argjson scan_ok "$scan_ok" \
         --arg pre "${LLM_CX_PROVIDER_PREFIX:-cct-}" '
