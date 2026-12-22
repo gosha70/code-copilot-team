@@ -177,4 +177,6 @@ def resolve(key: str, repo: Path, *, environ: dict[str, str] | None = None) -> d
         if found:
             return {"value": value, "layer": str(user_config), "variable": variable}
 
-    return {"value": default_value, "layer": "defaults.json", "variable": variable}
+    note = cct_home.unmigrated_note(user_config)
+    layer = f"defaults.json; {note}" if note else "defaults.json"
+    return {"value": default_value, "layer": layer, "variable": variable}

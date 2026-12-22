@@ -10,6 +10,20 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **The two old locations are no longer read. Migrate before you upgrade.**
+  Run `cct home migrate` for `~/.code-copilot-team`, and `pi-code migrate` in
+  each project that still has `.code-copilot-team/config.toml`, then
+  `./scripts/setup.sh --sync`. If you upgrade first, nothing is lost: a command
+  that needs a file still in an old place stops and names the command that
+  moves it. Setup stops before it installs; Session Analytics and `pi-code` do
+  not start, so a project you opted out is not ingested and your security
+  settings are not replaced by defaults; nothing creates a new file that would
+  hide the old one. `cct home` and `cct doctor` list what is left (#594).
+- **A `CCT_SA_DB` in `.env` may name the old home.** Setup before 2.1 wrote
+  that path. Session Analytics stops on it and prints the new path to use.
+
 ### Added
 
 - **Share a Studio view as one HTML file.** `session-analytics export

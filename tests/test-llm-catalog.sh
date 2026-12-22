@@ -302,9 +302,14 @@ list
 assert_exit "list: an invalid catalog exits 1" 1 "$RC"
 assert_contains "list: ...after naming the violation" "$OUTPUT" "kind 'cloud' is not accepted"
 
-# The legacy home is a fallback for a catalog too (#411): one resolver.
+# A catalog still in the old home is named, with the command that moves it
+# (#594), and is found once moved.
 mkdir -p "$TMP/legacy-home/.code-copilot-team"
 cp "$TMP/base.toml" "$TMP/legacy-home/.code-copilot-team/llms.toml"
+LEGACY_RC=0; LEGACY_OUT=$(env -u CCT_HOME -u TEST_LLM_KEY HOME="$TMP/legacy-home" bash "$CLI" list 2>&1) || LEGACY_RC=$?
+assert_exit "list: a catalog only in the old home exits 2" 2 "$LEGACY_RC"
+assert_contains "list: ...naming the command that moves it" "$LEGACY_OUT" "cct home migrate"
+env -u CCT_HOME HOME="$TMP/legacy-home" bash "$REPO_DIR/scripts/cct" home migrate >/dev/null
 LEGACY_OUT=$(env -u CCT_HOME -u TEST_LLM_KEY HOME="$TMP/legacy-home" bash "$CLI" list 2>&1) || true
 assert_contains "list: the catalog is found through the CCT home resolver" "$LEGACY_OUT" "model-one"
 

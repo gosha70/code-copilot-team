@@ -355,6 +355,15 @@ def probe(dsn: str, configured_dsns: Sequence[str] = ()) -> dict[str, Any]:
     rejection = validate_probe_dsn(dsn, configured_dsns)
     if rejection is not None:
         return _error_payload(rejection)
+    # The effective target (the caller's DSN, else the startup/first-run
+    # DSN) is checked against the old home before it is opened (#594).
+    from ..config import ConfigError, refuse_old_store
+
+    try:
+        refuse_old_store(dsn)
+    except ConfigError as exc:
+        _log.warning("test-connection probe refused: %s", exc)
+        return _error_payload(C.PROBE_ERR_LEGACY_HOME)
     try:
         # SQLITE_MODE_RO: a connection TEST must never modify the target.
         # `rw` refuses to CREATE but still permits writes to an existing

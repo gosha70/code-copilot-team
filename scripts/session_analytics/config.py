@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from . import constants as C
-from .home import cct_home_path
+from .home import ENV_HOME, cct_home, cct_home_path, legacy_home, unmigrated_note
 
 # Raised for invalid configuration: a bad value in the environment, a malformed
 # .env, a defaults file that cannot be parsed. It subclasses ValueError so existing
@@ -157,8 +157,7 @@ _USER_CONFIG: Path | None = None
 
 
 def _user_config_path() -> Path:
-    """~/.cct/session-analytics.json, or the legacy home's copy while the
-    #411 fallback lasts; resolved at load time, never at import."""
+    """~/.cct/session-analytics.json; resolved at load time, never at import."""
     if _USER_CONFIG is not None:
         return _USER_CONFIG
     return cct_home_path(_USER_CONFIG_NAME)
@@ -870,6 +869,75 @@ def _load_noise(data: Mapping[str, Any], env) -> NoiseConfig:
     )
 
 
+def refuse_unmigrated(path: Path) -> None:
+    """Stop on a path whose entry is still in the old home (#594): the
+    defaults would stand in for a config that opts projects out, and a new
+    store or graph would shadow the old one."""
+    note = unmigrated_note(path)
+    if note:
+        raise ConfigError(note)
+
+
+def refuse_old_home(key: str, path: Path) -> None:
+    """Stop on an unmigrated store or graph, and on one named inside the old
+    home. Setup before 2.1 wrote such a path into .env, and after a migrate
+    opening it would create it there again, empty."""
+    refuse_unmigrated(path)
+    if os.environ.get(ENV_HOME):
+        return
+    legacy = legacy_home()
+    real_home = Path(os.path.realpath(cct_home()))
+    real_legacy = Path(os.path.realpath(legacy))
+    # A legacy compatibility symlink that resolves to the active home is
+    # not a separate old home: its paths are the active home's own paths.
+    if real_legacy == real_home:
+        return
+    try:
+        rel = Path(os.path.realpath(path)).relative_to(real_legacy)
+    except ValueError:
+        return
+    moved = cct_home() / rel
+    raise ConfigError(
+        f"{path} is in the old home, which CCT no longer reads. "
+        f"Move it with: cct home migrate, then use its new path, {moved} ({key} in .env)"
+    )
+
+
+def refuse_old_store(dsn: str) -> None:
+    """``refuse_old_home`` for a SQLite DSN, wherever it was given."""
+    from .relational.db import SQLITE_MEMORY, is_sqlite_dsn, sqlite_target
+
+    if not is_sqlite_dsn(dsn):
+        return
+    target = sqlite_target(dsn)
+    if target == SQLITE_MEMORY:
+        return
+    # sqlite3 resolves symlinks and ".." in physical order from the working
+    # directory; refuse_old_home compares real paths, so pass the path as
+    # given (not a lexically collapsed abspath).
+    refuse_old_home(ENV_DB, Path(target))
+
+
+def saved_dsn() -> str:
+    """The DSN the saved configuration names (environment, .env, user
+    config), without the old-home refusal, so Studio can tell a --db
+    override apart from the saved store and keep the saved one testable."""
+    data = _read_defaults()
+    user_config = _user_config_path()
+    if user_config.is_file():
+        try:
+            data = _deep_merge(data, _load_json_text(user_config.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    env_file = parse_env_file()
+    for layer in (os.environ, env_file):
+        for key in (ENV_DB, ENV_DSN_LEGACY):
+            value = layer.get(key)
+            if value:
+                return str(value)
+    return str(data.get(C.CFG_DSN) or "")
+
+
 def load_config(
     *,
     dsn: Optional[str] = None,
@@ -880,6 +948,7 @@ def load_config(
     """Resolve configuration with the documented precedence."""
     data = _read_defaults()
     user_config = _user_config_path()
+    refuse_unmigrated(user_config)
     if user_config.is_file():
         try:
             user_data = _load_json_text(user_config.read_text(encoding="utf-8"))
@@ -946,19 +1015,28 @@ def load_config(
             sources[copilot] = ov
 
     resolved_dsn = dsn or env_db() or data.get(C.CFG_DSN) or ""
+    refuse_old_store(resolved_dsn)
     resolved_kuzu = Path(
         kuzu_path or env(ENV_KUZU_PATH) or data.get(C.CFG_KUZU_PATH)
         or str(cct_home_path(C.KUZU_STORE_NAME))
     ).expanduser()
+    if not resolved_kuzu.is_absolute():
+        resolved_kuzu = Path(os.path.realpath(resolved_kuzu))
     # Kùzu refuses a directory ("Database path cannot be a directory"),
     # and a user who sets CCT_SA_KUZU_PATH=~/.cct means "keep the graph
     # there". Resolve a directory to the store file inside it instead of
     # letting the graph step crash.
     if resolved_kuzu.is_dir():
         resolved_kuzu = resolved_kuzu / C.KUZU_STORE_NAME
+    # Validate the effective graph path (normalized and directory-expanded):
+    # ~/.cct names ~/.cct/session-analytics-graph, which can shadow the old
+    # graph just as the full path can.
+    refuse_old_home(ENV_KUZU_PATH, resolved_kuzu)
     raw_runs_root = env(ENV_BENCHMARK_RUNS_ROOT) or data.get(C.CFG_BENCHMARK_RUNS_ROOT) or ""
     runs_root = str(Path(raw_runs_root).expanduser()) if raw_runs_root else ""
     stamps_override = os.environ.get(ENV_HARNESS_STAMPS)
+    if not stamps_override:
+        refuse_unmigrated(cct_home_path(C.HARNESS_STAMPS_FILENAME))
     harness_stamps_path = (
         shared_ledger_path(stamps_override, windows=os.name == "nt")
         if stamps_override

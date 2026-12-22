@@ -29,6 +29,7 @@ SCHEMA="${2:-$REPO_DIR/shared/schemas/providers.schema.json}"
 
 [[ -f "$SCHEMA" ]] || { echo "[ERROR] schema not found: $SCHEMA"; exit 1; }
 if [[ ! -f "$PROFILE" ]]; then
+  if HOME_NOTE="$(cct_home_unmigrated_note "$PROFILE")"; then echo "[ERROR] $HOME_NOTE"; exit 1; fi
   echo "[SKIP] no provider profile at $PROFILE — nothing to validate."
   exit 0
 fi

@@ -830,6 +830,9 @@ PROBE_ERR_UNKNOWN = "unknown"
 PROBE_ERR_SCHEME_NOT_ALLOWED = "scheme_not_allowed"
 PROBE_ERR_HOST_NOT_ALLOWED = "host_not_allowed"
 PROBE_ERR_SQLITE_FILE_MISSING = "sqlite_file_missing"
+# A path in the legacy home is never opened (#594): the store there is
+# unmigrated, and CCT no longer reads or tests it.
+PROBE_ERR_LEGACY_HOME = "legacy_home"
 # The probe must never be able to modify the target. SQLite gets that at
 # the file open (mode=ro); PostgreSQL has no open-time mode, so the
 # session is set read-only and VERIFIED. If it cannot be established the
@@ -863,6 +866,9 @@ PROBE_ERROR_MESSAGES = {
     PROBE_ERR_SQLITE_FILE_MISSING:
         "That SQLite database file does not exist yet — save the "
         "configuration and run ingest to create it.",
+    PROBE_ERR_LEGACY_HOME:
+        "That SQLite database is in the old home, which CCT no longer reads. "
+        "Move it with: cct home migrate, then use its new path.",
     PROBE_ERR_READ_ONLY_UNAVAILABLE:
         "Could not put the connection into read-only mode, so the test was "
         "refused — a connection test must never be able to modify the "

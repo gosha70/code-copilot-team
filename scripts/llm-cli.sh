@@ -131,7 +131,13 @@ The catalog is ${CCT_HOME:-~/.cct}/llms.toml; docs/llm-catalog.md describes it.
 EOF
 }
 
+no_catalog_error() {  # <path> -> why there is no catalog there: none, or one still in the old home (#594)
+    cct_home_unmigrated_note "$1" || printf '%s\n' "$LLM_NO_CATALOG"
+}
+
 no_catalog() {  # <path>
+    local note
+    if note=$(cct_home_unmigrated_note "$1"); then echo "cct llm: $note" >&2; return 0; fi
     echo "cct llm: no LLM catalog at $1" >&2
     echo "Copy $LLM_EXAMPLE_REL from your checkout there and edit it; docs/llm-catalog.md describes the file." >&2
 }
@@ -165,7 +171,7 @@ load_catalog() {  # <command> <json>
     local rc=0 msg=""
     CATALOG="$(lc_catalog_path)"
     if [[ ! -e "$CATALOG" ]]; then
-        if [[ "$2" == 1 ]]; then json_error "$1" "$LLM_NO_CATALOG"; else no_catalog "$CATALOG"; fi
+        if [[ "$2" == 1 ]]; then json_error "$1" "$(no_catalog_error "$CATALOG")"; else no_catalog "$CATALOG"; fi
         return 2
     fi
     if [[ "$2" == 1 ]]; then lc_validate "$CATALOG" >/dev/null || rc=$?; else lc_validate "$CATALOG" >&2 || rc=$?; fi
@@ -257,7 +263,7 @@ cmd_edit() {
     shift 2
     CATALOG="$(lc_catalog_path)"
     if [[ ! -e "$CATALOG" ]]; then
-        if [[ "$json" == 1 ]]; then json_error edit "$LLM_NO_CATALOG"; else no_catalog "$CATALOG"; fi
+        if [[ "$json" == 1 ]]; then json_error edit "$(no_catalog_error "$CATALOG")"; else no_catalog "$CATALOG"; fi
         return 2
     fi
     if [[ $# -eq 0 ]]; then
@@ -315,7 +321,7 @@ cmd_validate() {
         file="$(lc_catalog_path)"
         if [[ ! -e "$file" ]]; then
             if [[ "$json" == 1 ]]; then
-                envelope validate "$(jq -nc --arg f "$file" --arg e "$LLM_NO_CATALOG" '{file: $f, valid: false, violations: [], error: $e}')"
+                envelope validate "$(jq -nc --arg f "$file" --arg e "$(no_catalog_error "$file")" '{file: $f, valid: false, violations: [], error: $e}')"
             else
                 no_catalog "$file"
             fi
@@ -729,8 +735,12 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
     local jlaunch='[]' resume_cmd="claude-code --resume <session>" item amb
     dir=$(lss_dir "$h")
     CATALOG="$(lc_catalog_path)"
+    if t=$(cct_home_unmigrated_note "$dir"); then
+        if [[ "$json" == 1 ]]; then json_error sessions "$t"; else echo "cct llm sessions: $t" >&2; fi
+        return 2
+    fi
     if [[ ! -e "$CATALOG" ]]; then
-        catalog_err="there is no LLM catalog at $CATALOG"
+        catalog_err=$(cct_home_unmigrated_note "$CATALOG") || catalog_err="there is no LLM catalog at $CATALOG"
     elif ! lc_validate "$CATALOG" >/dev/null 2>&1; then
         catalog_err="the LLM catalog is not valid (cct llm validate): $CATALOG"
     fi

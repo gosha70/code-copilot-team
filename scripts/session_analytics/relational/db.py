@@ -454,7 +454,7 @@ def check_schema(db: Database) -> None:
             )
 
 
-def apply_ddl(db: Database) -> None:
+def apply_ddl(db: Database, cfg: Any = None) -> None:
     """Create all tables + indexes if absent. Idempotent for a store at the
     current schema; refuses one that predates it (see check_schema).
 
@@ -478,7 +478,7 @@ def apply_ddl(db: Database) -> None:
     ensure_index(db)
     from ..activity import ensure_activity
 
-    ensure_activity(db)
+    ensure_activity(db, cfg=cfg)
 
 
 def _record_version(db: Database) -> None:

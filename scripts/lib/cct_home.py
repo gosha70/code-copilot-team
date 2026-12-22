@@ -21,4 +21,5 @@ from session_analytics.home import (  # noqa: E402,F401 — re-exported
     MIGRATE_STAGE_PREFIX,
     legacy_hits,
     legacy_home,
+    unmigrated_note,
 )

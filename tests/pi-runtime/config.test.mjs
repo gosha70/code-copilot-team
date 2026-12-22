@@ -201,18 +201,18 @@ test("trust gating: --no-project-config ignores even trusted project config", ()
   assert.match(r.ignoredFiles[0].reason, /--no-project-config/);
 });
 
-// ── project files: .cct.toml, legacy fallback (#460) ────────
+// ── project files: .cct.toml (#460), the old directory not read (#594) ──
 
-test("project layers: a legacy-only project is read while the fallback lasts", () => {
+test("project layers: files only in the old directory are errors, not settings", () => {
   const dir = tempTree({
     "proj/.code-copilot-team/config.toml": "[limits]\ntimeout_sec = 200\n",
     "proj/.code-copilot-team/config.local.toml": "[limits]\ntimeout_sec = 300\n",
   });
   const r = load({ projectDir: path.join(dir, "proj"), trusted: true });
-  assert.equal(r.errors.length, 0);
-  assert.equal(r.resolved.get("limits.timeout_sec").value, 300);
-  assert.equal(r.resolved.get("limits.timeout_sec").layer, "project-local");
-  assert.equal(r.loadedFiles.length, 2);
+  assert.equal(r.errors.length, 2);
+  for (const e of r.errors) assert.match(e, /no longer read\. Move it with: pi-code migrate/);
+  assert.equal(r.resolved.get("limits.timeout_sec").value, 900);
+  assert.equal(r.loadedFiles.length, 0);
 });
 
 test("project layers: the new file wins when both exist, per file", () => {
@@ -222,10 +222,11 @@ test("project layers: the new file wins when both exist, per file", () => {
     "proj/.code-copilot-team/config.local.toml": "[review]\nafter_phase = false\n",
   });
   const r = load({ projectDir: path.join(dir, "proj"), trusted: true });
-  assert.equal(r.resolved.get("limits.timeout_sec").value, 210, ".cct.toml wins over the legacy config");
-  // The local file resolves on its own: only the legacy one exists, so it is read.
-  assert.equal(r.resolved.get("review.after_phase").value, false);
-  assert.equal(r.resolved.get("review.after_phase").layer, "project-local");
+  assert.equal(r.resolved.get("limits.timeout_sec").value, 210, ".cct.toml is read, the old config is not");
+  // The local file is judged on its own: only the old one exists.
+  assert.notEqual(r.resolved.get("review.after_phase").value, false);
+  assert.equal(r.errors.length, 1);
+  assert.match(r.errors[0], /config\.local\.toml/);
 });
 
 test("project layers: an untrusted project reads neither location", () => {

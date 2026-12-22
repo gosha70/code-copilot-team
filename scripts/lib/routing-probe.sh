@@ -109,7 +109,15 @@ rb_now() { date -u +%s; }
 # invocation whose real cost is unmeasurable is debited a conservative
 # named estimate and flagged `estimated:true`, against the SAME
 # counters the caps read. Probes are never an unmetered channel.
+# While the ledger is still in the old home (#594) its spend is unknown, and
+# a new file would shadow it: accounting is refused, and says why.
+_rb_unmigrated() {
+    local note
+    note=$(cct_home_unmigrated_note "$RB_LEDGER") || return 1
+    echo "routing-probe: $note" >&2
+}
 _rb_ledger_read() {
+    if _rb_unmigrated; then return 2; fi
     [[ -e "$RB_LEDGER" ]] || { printf '%s' "$RB_LEDGER_SKELETON"; return 0; }
     local doc
     if ! doc=$(jq -ce 'select(type == "object" and .schema_version == 1 and (.probes|type == "array"))' "$RB_LEDGER" 2>/dev/null); then
@@ -190,6 +198,7 @@ rb_reserve() {
 # accounted" and every cap that counts rows.
 _rb_lock() {
     local dir="${RB_LEDGER}.lock" waited=0 rc
+    if _rb_unmigrated; then return 1; fi
     mkdir -p "$(dirname "$RB_LEDGER")" 2>/dev/null || true
     while :; do
         rc=0
