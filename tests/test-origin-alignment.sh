@@ -193,6 +193,113 @@ touch -t 199001010000 "$DIR/origin-alignment-1990-01-01-0000.md"
 touch "$DIR/plan.md"
 expect_exit "fix-stale" 4 "stale alignment record (older than plan.md) → exit 4"
 
+# ── Tracked and unmodified files: git commit order, not mtimes ─
+# A checkout, a `git switch` or a fresh clone sets every mtime to the time
+# of the write, so mtimes said "stale" in one checkout and "passes" in a
+# clone of the same commit. When the record and the spec files are tracked
+# and unmodified, the commits that last touched them decide.
+GIT_ROOT="$(mktemp -d -t origin-align-git.XXXXXX)"
+trap 'rm -rf "$FIXTURE_ROOT" "$GIT_ROOT"' EXIT
+git -C "$GIT_ROOT" init -q
+git -C "$GIT_ROOT" config user.email "test@test.local"
+git -C "$GIT_ROOT" config user.name "Test"
+git_commit() { git -C "$GIT_ROOT" add -A && git -C "$GIT_ROOT" commit -q -m "$1"; }
+expect_git_exit() {
+  local fixture="$1" expected="$2" label="$3"
+  CCT_SPECS_DIR="$GIT_ROOT/specs" bash "$SCRIPT" "$fixture" >/dev/null 2>&1
+  local got=$?
+  if [[ "$got" -eq "$expected" ]]; then
+    pass "$label (expected $expected, got $got)"
+  else
+    fail "$label (expected $expected, got $got)"
+  fi
+}
+git_plan() {
+  write_plan "$GIT_ROOT/specs/$1" "feature_id: $1
+spec_mode: lightweight
+status: draft
+origin:
+  issue: gosha70/code-copilot-team#8
+  origin_claim: |
+    User said: build it."
+}
+
+# Record committed after the plan, but its mtime is older (a checkout wrote
+# the plan last): the commits say fresh.
+git_plan git-fresh
+git_commit "git-fresh: plan"
+write_alignment "$GIT_ROOT/specs/git-fresh" "aligned" "high"
+git_commit "git-fresh: record"
+touch -t 199001010000 "$GIT_ROOT/specs/git-fresh/origin-alignment-2030-01-01-1200.md"
+expect_git_exit "git-fresh" 0 "tracked: record committed after plan.md, older mtime → exit 0 (commit order)"
+
+# Plan amended in a later commit, but the record's mtime is newer (a fresh
+# clone wrote it last): the commits say stale.
+git_plan git-stale
+write_alignment "$GIT_ROOT/specs/git-stale" "aligned" "high"
+git_commit "git-stale: plan and record"
+printf '\nAmended at a milestone pause.\n' >> "$GIT_ROOT/specs/git-stale/plan.md"
+git_commit "git-stale: amend the plan"
+touch -t 199001010000 "$GIT_ROOT/specs/git-stale/plan.md"
+expect_git_exit "git-stale" 4 "tracked: plan.md amended in a later commit, newer record mtime → exit 4 (commit order)"
+
+# spec.md amended in a later commit is stale the same way.
+git_plan git-stale-spec
+echo "# Spec" > "$GIT_ROOT/specs/git-stale-spec/spec.md"
+write_alignment "$GIT_ROOT/specs/git-stale-spec" "aligned" "high"
+git_commit "git-stale-spec: plan, spec and record"
+echo "- FR-9: added at the pause." >> "$GIT_ROOT/specs/git-stale-spec/spec.md"
+git_commit "git-stale-spec: amend the spec"
+touch -t 199001010000 "$GIT_ROOT/specs/git-stale-spec/spec.md"
+expect_git_exit "git-stale-spec" 4 "tracked: spec.md amended in a later commit → exit 4 (commit order)"
+
+# Plan amendment and fresh record in ONE commit: the record was written
+# for that plan, whatever the mtimes say.
+git_plan git-same
+git_commit "git-same: plan"
+printf '\nAmended.\n' >> "$GIT_ROOT/specs/git-same/plan.md"
+write_alignment "$GIT_ROOT/specs/git-same" "aligned" "high"
+git_commit "git-same: amended plan and its record"
+touch -t 199001010000 "$GIT_ROOT/specs/git-same/origin-alignment-2030-01-01-1200.md"
+expect_git_exit "git-same" 0 "tracked: plan.md and record in one commit, older record mtime → exit 0"
+
+# An uncommitted edit to a tracked plan is newer than any commit: mtimes
+# decide, and the edit makes the record stale.
+git_plan git-dirty
+write_alignment "$GIT_ROOT/specs/git-dirty" "aligned" "high"
+git_commit "git-dirty: plan and record"
+touch -t 199001010000 "$GIT_ROOT/specs/git-dirty/origin-alignment-2030-01-01-1200.md"
+printf '\nEdited, not committed.\n' >> "$GIT_ROOT/specs/git-dirty/plan.md"
+expect_git_exit "git-dirty" 4 "tracked: uncommitted plan.md edit after the record → exit 4 (mtime fallback)"
+git -C "$GIT_ROOT" checkout -q -- specs/git-dirty/plan.md
+
+# A fresh record not yet committed, over a committed plan: mtimes decide.
+git_plan git-untracked
+git_commit "git-untracked: plan"
+touch -t 199001010000 "$GIT_ROOT/specs/git-untracked/plan.md"
+write_alignment "$GIT_ROOT/specs/git-untracked" "aligned" "high"
+expect_git_exit "git-untracked" 0 "untracked fresh record over a committed plan.md → exit 0 (mtime fallback)"
+git_commit "git-untracked: record"
+
+# A divergence note committed after the derailed record unblocks it, though
+# a checkout left its mtime older.
+git_plan git-divergence
+write_alignment "$GIT_ROOT/specs/git-divergence" "derailed" "high"
+git_commit "git-divergence: plan and record"
+echo "User accepted this divergence." > "$GIT_ROOT/specs/git-divergence/origin-divergence.md"
+git_commit "git-divergence: the divergence note"
+touch -t 199001010000 "$GIT_ROOT/specs/git-divergence/origin-divergence.md"
+expect_git_exit "git-divergence" 1 "tracked: origin-divergence.md committed after the record, older mtime → exit 1"
+
+# ...and one committed before the record stays stale, though its mtime is newer.
+git_plan git-old-divergence
+echo "An earlier note." > "$GIT_ROOT/specs/git-old-divergence/origin-divergence.md"
+git_commit "git-old-divergence: plan and an old divergence note"
+write_alignment "$GIT_ROOT/specs/git-old-divergence" "derailed" "high"
+git_commit "git-old-divergence: a newer derailed record"
+touch -t 199001010000 "$GIT_ROOT/specs/git-old-divergence/origin-alignment-2030-01-01-1200.md"
+expect_git_exit "git-old-divergence" 3 "tracked: origin-divergence.md committed before the record, newer mtime → exit 3"
+
 # ── Exit 5: missing origin ───────────────────────────────────
 DIR="$FIXTURE_ROOT/fix-missing-origin"
 write_plan "$DIR" "feature_id: fix-missing-origin

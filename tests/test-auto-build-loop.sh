@@ -841,6 +841,55 @@ else
 fi
 rm -rf "$P"
 
+echo "--- a fix session that rightly changes nothing runs the next round with its dispositions"
+# wiki-studio cycle 14 (2026-12-09): a FAIL on a false finding, a fix session
+# that correctly changed nothing and wrote its dispositions, and the run
+# parked as git_anomaly; /review-decide refused (no breaker) and only a plain
+# --resume recovered. The dispositions are the session's work: round 2 reads
+# them. A session that wrote none, or calls a finding fixed while changing
+# nothing, still parks as git_anomaly.
+NOCHANGE_SCRIPT=$(mktemp)
+cat > "$NOCHANGE_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -n "$latest" ]]; then
+    round=$(basename "$latest" | sed 's/findings-round-\([0-9]*\).json/\1/')
+    if [[ "${MOCK_NOCHANGE_DISPOSITION:-disputed}" != "none" ]]; then
+        jq --arg d "${MOCK_NOCHANGE_DISPOSITION:-disputed}" --arg other "${MOCK_NOCHANGE_OTHER_ID:-}" \
+            '{round: .round, resolutions: [.findings[]? | {finding_id: (if $other != "" then $other else .id end), disposition: $d, detail: "the check exists at demo.sh:1", commit_ref: ""}]}' \
+            "$latest" > ".cct/review/resolution-round-$round.json"
+    fi
+elif [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+fi
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+LNC="$P/.cct/auto-build/demo-feat"
+assert_exit "a no-change fix session with dispositions goes on to round 2, which passes (done)" 0 "$RC"
+assert_eq "...no fix commit was made" "0" "$(git -C "$P" log --format=%s | grep -c 'address review round' | tr -d ' ')"
+assert_contains "...the empty fix is journaled, naming the round" "$(cat "$LNC/events.jsonl")" "fix session for round 1 changed nothing"
+assert_eq "...round 2 decided the phase" "2" "$(jq -r '.current_round' "$LNC/phase-1/review/state.json" 2>/dev/null)"
+assert_eq "...with the dispositions kept beside it" "disputed" \
+    "$(jq -r '.resolutions[0].disposition' "$LNC/phase-1/review/resolution-round-1.json" 2>/dev/null)"
+assert_eq "...and nothing parked" "0" "$(ls "$LNC"/escalations/esc-*.json 2>/dev/null | wc -l | tr -d ' ')"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+MOCK_NOCHANGE_DISPOSITION=none MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+assert_exit "a no-change fix session that wrote no dispositions still parks (exit 4)" 4 "$RC"
+assert_eq "...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+MOCK_NOCHANGE_DISPOSITION=fixed MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+assert_exit "a no-change fix session that calls a finding fixed parks (exit 4)" 4 "$RC"
+assert_eq "...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+assert_contains "...naming the claim" "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "fixed"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+MOCK_NOCHANGE_OTHER_ID=f-00000000 MOCK_CLAUDE_SCRIPT="$NOCHANGE_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" run_driver "$P"
+assert_exit "a no-change fix session that leaves a blocking finding undisposed parks (exit 4)" 4 "$RC"
+assert_contains "...naming the open finding" "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "for blocking finding(s) f-"
+rm -rf "$P"; rm -f "$NOCHANGE_SCRIPT"
+
 echo ""
 
 # ══════════════════════════════════════════════════════════════
@@ -1205,6 +1254,36 @@ run_driver "$P" --resume
 assert_exit "origin resume completes after restore" 0 "$RC"
 rm -rf "$P"
 
+echo "--- a milestone resume checks the origin record first"
+# wiki-studio cycle 15 (2026-12-16): the owner amended plan.md at a milestone
+# pause, which made the origin-alignment record stale. The resume now checks
+# the record before anything else and refuses, naming it, with the run left
+# milestone-paused; a fresh record lets the same resume go on.
+P=$(setup_project)
+cfg_set "$P" '.phases.milestone_every=1'
+sed -i '' 's/^  type: internal$/  issue: gosha70\/demo#1/' "$P/specs/demo-feat/plan.md" 2>/dev/null || \
+    sed -i 's/^  type: internal$/  issue: gosha70\/demo#1/' "$P/specs/demo-feat/plan.md"
+printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$P/specs/demo-feat/origin-alignment-2026-07-13-1200.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "an origin issue and its alignment record"
+run_driver "$P"
+assert_exit "milestone fixture pauses after phase 1" 3 "$RC"
+printf '\nAmended at the pause.\n' >> "$P/specs/demo-feat/plan.md"
+git -C "$P" add specs/demo-feat/plan.md && git -C "$P" commit -q -m "amend the plan at the pause"
+echo "approved-by: gosha 2026-07-13" >> "$P/specs/demo-feat/automation-summary.md"
+run_driver "$P" --resume
+assert_exit "a resume over a stale origin record is refused (exit 1)" 1 "$RC"
+assert_contains "...naming the record" "$OUTPUT" "origin-alignment-2026-07-13-1200.md"
+assert_contains "...and what to do" "$OUTPUT" "/origin-check demo-feat"
+assert_eq "...the run stays milestone-paused" "milestone-paused" "$(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_eq "...nothing parked" "0" "$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "...and phase 2 did not start" "null" "$(jq -r '.phases["2"]' "$P/.cct/auto-build/demo-feat/state.json")"
+printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$P/specs/demo-feat/origin-alignment-2026-07-14-1200.md"
+git -C "$P" add specs/demo-feat/origin-alignment-2026-07-14-1200.md && git -C "$P" commit -q -m "a fresh alignment record"
+run_driver "$P" --resume
+assert_exit "a fresh record lets the resume go on (paused after phase 2)" 3 "$RC"
+assert_eq "...phase 2 is done" "done" "$(jq -r '.phases["2"].status' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P"
+
 # TEST FAILURE: failing fixture -> park -> human fix + commit -> resume
 P=$(setup_project); single_phase "$P"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$P/project-test.sh"
@@ -1401,6 +1480,45 @@ run_driver "$P"
 assert_exit "#471: a PR closing the plan's origin issue completes" 0 "$RC"
 assert_contains "#471: the body closes the origin issue" "$(cat "$GH_PR_STATE.body")" "Closes #4242"
 assert_contains "#471: the origin issue is what the linked issues are checked against" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "closes #4242"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+# A7: pr.closes "none" — the PR closes nothing (wiki-studio: an origin issue
+#     that must stay open). No closing keyword in the title or the body, the
+#     plan's origin issue is not used, and the check after opening expects an
+#     empty closingIssuesReferences.
+P=$(setup_project)
+cfg_set "$P" '.profile="pr" | .phases.milestone_every=0 | .pr={closes:"none",title:"demo-feat"}'
+printf -- '---\nspec_mode: lightweight\nfeature_id: demo-feat\nstatus: approved\ndate: 2026-07-13\nissue: 4242\norigin:\n  type: internal\n  reason: driver test fixture\n  origin_claim: |\n    Toy feature for auto-build driver tests.\n---\n# Plan: demo\n' > "$P/specs/demo-feat/plan.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "plan names its issue"
+BARE=$(add_remote "$P")
+GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+run_driver "$P"
+assert_exit "pr.closes \"none\": a PR that closes nothing completes" 0 "$RC"
+assert_eq "...the body has no close keyword" "0" "$(grep -ciE '(close[sd]?|fix(e[sd])?|resolve[sd]?) #[0-9]' "$GH_PR_STATE.body" | tr -d ' ')"
+assert_eq "...the title has no close marker" "0" "$(grep '^pr create' "$GH_LOG" | grep -c 'Closes' | tr -d ' ')"
+assert_contains "...the title is the configured one" "$(grep '^pr create' "$GH_LOG")" "--title demo-feat --body-file"
+assert_contains "...the empty link set is read and verified" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "closes no issue"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# ...and a PR GitHub links to an issue anyway parks, naming it.
+P=$(setup_project)
+cfg_set "$P" '.profile="pr" | .phases.milestone_every=0 | .pr={closes:"none",title:"demo-feat"}'
+BARE=$(add_remote "$P")
+GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+GH_CLOSING_REFS='[4242]' CCT_PR_CLOSES_RETRY_SEC=0 run_driver "$P"
+assert_exit "pr.closes \"none\": a PR that links an issue anyway parks" 4 "$RC"
+assert_contains "...naming the linked issue and the empty target" \
+    "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "links closing issue(s) [4242] but its close targets are [none]"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# ...into a base that is not the default branch GitHub links nothing, so
+#    the read is skipped, and the skip is journaled.
+P=$(setup_project)
+cfg_set "$P" '.profile="pr" | .phases.milestone_every=0 | .pr={closes:"none",title:"demo-feat"}'
+BARE=$(add_remote "$P")
+GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+GH_DEFAULT_BRANCH=trunk run_driver "$P"
+assert_exit "pr.closes \"none\": a PR into a non-default base completes" 0 "$RC"
+assert_eq "...without a closing-issues read" "0" "$(grep -c 'closingIssuesReferences' "$GH_LOG" | tr -d ' ')"
+assert_contains "...and the skip is journaled" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "links no closing issue there, as pr.closes: none asks"
 rm -rf "$P" "$BARE" "$GH_LOG"
 
 # B: resume detects the existing PR and edits — no duplicate create
@@ -9638,6 +9756,21 @@ REVIEW_PROFILE="$PASS_PROFILE" run_driver_id "$P" demo-pitch --resume
 assert_exit "#405: resume completes the run" 0 "$RC"
 assert_eq "#405: ...S1 landed exactly once" "1" "$(grep -c 'S1 -> done' "$P/.cct/auto-build/demo-pitch/events.jsonl")"
 assert_eq "#405: ...final chart" "S1=done S2=done S3=uphill" "$(hill_state "$P/specs/pitches/demo-pitch/hill.json")"
+rm -rf "$P"
+
+echo "--- a scope is done when its last mapped phase lands, though an earlier one is not in this ledger"
+# wiki-studio cycle 14: the second run started with --start-phase 3, so the
+# earlier phase naming S4 was never in its ledger; when the last phase naming
+# S4 landed, the driver still waited for that earlier phase, and S4 stayed
+# downhill with the note "phase 2 started".
+P=$(setup_pitch)
+HJ="$P/specs/pitches/demo-pitch/hill.json"
+jq '.scopes |= map(if .id == "S2" then .status = "downhill" | .note = "auto-build: phase 2 started" else . end)' "$HJ" > "$HJ.tmp" && mv "$HJ.tmp" "$HJ"
+git -C "$P" commit -qam "fixture: an earlier run started phase 2"
+run_driver_id "$P" demo-pitch --start-phase 3
+assert_exit "a --start-phase 3 run lands phase 3" 0 "$RC"
+assert_eq "...S2, last named by phase 3, is done" "done" "$(jq -r '.scopes[1].status' "$HJ")"
+assert_matches "...and its note names phase 3" "$(jq -r '.scopes[1].note' "$HJ")" '^auto-build: phase 3 landed [0-9a-f]{7,}$'
 rm -rf "$P"
 
 echo "--- #405: the mapping is frozen for the run; drift refuses a resume"
