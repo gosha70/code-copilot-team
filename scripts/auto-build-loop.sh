@@ -4823,7 +4823,8 @@ archive_phase_review_artifact() {
 # already recorded its file is left as it is; with no review summary there
 # is nothing pending.
 complete_phase_review_archive() {
-    local n="$1" rec rdir="$LEDGER_DIR/phase-$n/review" summary mode
+    local n="$1" rec rdir summary mode
+    rdir="$LEDGER_DIR/phase-$n/review"
     rec=$(state_get ".phases[\"$n\"].review_record // empty")
     [[ -n "$rec" && -f "$PROJECT_DIR/$rec" ]] && return 0
     summary="$rdir/loop-summary.json"
@@ -6249,10 +6250,30 @@ resume_parked() {
             if [[ -n "$ga_parked" ]]; then
                 ga_cur=$(git -C "$PROJECT_DIR" rev-parse HEAD)
                 if [[ "$ga_cur" != "$ga_parked" ]]; then
+                    # A review archive that failed after the phase review passed
+                    # is still pending: build-review.md holds the original
+                    # full-phase review. Archive it before the recovery review
+                    # rewrites build-review.md for its delta, or the phase
+                    # record would become the delta review.
+                    complete_phase_review_archive "$phase" \
+                        || refuse_resume "phase $phase has a pending review archive that could not be completed — the phase review record is not archived; fix the repository state, then --resume"
+                    local _ga_arch_rc=0
+                    driver_commit "docs($FEATURE_ID): phase $phase review record [auto-build]" "$SPEC_DIR" || _ga_arch_rc=$?
+                    if [[ $_ga_arch_rc -ge 2 ]]; then
+                        refuse_resume "could not commit the archived phase review record (git failure) — the escalation stays unresolved; fix the repository state, then --resume"
+                    fi
                     echo "[auto-build] artifact recovery: reviewing delta ${ga_parked:0:8}..${ga_cur:0:8} before the parked step reruns" >&2
                     CURRENT_PHASE="$phase"
+                    local _ga_esc _ga_delta
+                    _ga_esc=$(basename "$esc_file" .json)
+                    _ga_delta="$SPEC_DIR/collaboration/build-review-phase-$phase-artifact-recovery-$_ga_esc.md"
                     run_review_loop "$phase" "$ga_parked" \
-                        "$LEDGER_DIR/phase-$phase/artifact-recovery-$(basename "$esc_file" .json)"
+                        "$LEDGER_DIR/phase-$phase/artifact-recovery-$_ga_esc"
+                    if [[ -f "$SPEC_DIR/collaboration/build-review.md" ]]; then
+                        cp "$SPEC_DIR/collaboration/build-review.md" "$_ga_delta" \
+                            || refuse_resume "could not archive the artifact-recovery review to ${_ga_delta#"$PROJECT_DIR"/} — the escalation stays unresolved; fix the repository state, then --resume"
+                        journal "artifact_recovery_archived" "phase $phase: delta review archived at ${_ga_delta#"$PROJECT_DIR"/}"
+                    fi
                     local _ga_commit_rc=0
                     driver_commit "docs($FEATURE_ID): artifact recovery review artifact [auto-build]" "$SPEC_DIR" || _ga_commit_rc=$?
                     if [[ $_ga_commit_rc -ge 2 ]]; then

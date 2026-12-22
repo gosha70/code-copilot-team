@@ -10245,6 +10245,8 @@ assert_eq "#610: ...with no review record recorded" "unset" \
 # The review runner's artifact is uncommitted when the archive failed; the
 # owner commits it, with a source change, to make the worktree clean before
 # resuming. The source change must get its own review before the phase lands.
+ORIG_REVIEW=$(mktemp)
+cp "$P/specs/demo-feat/collaboration/build-review.md" "$ORIG_REVIEW"
 git -C "$P" add specs/demo-feat/collaboration/build-review.md
 echo "change after the review" > "$P/extra-src.txt"
 git -C "$P" add extra-src.txt
@@ -10255,7 +10257,7 @@ cat > "$REC_PROF" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "cp {review_request} $REC_REQ && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+command = "cp {review_request} $REC_REQ && printf '### Summary\nRecovery review.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -10265,14 +10267,20 @@ assert_contains "#610: ...after reviewing the source change committed alongside 
     "$(cat "$REC_REQ" 2>/dev/null)" "extra-src.txt"
 assert_eq "#610: ...naming this run's record in the ledger" "specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md" \
     "$(jq -r '.phases["1"].review_record // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
-assert_eq "#610: ...whose file is the current review, not the older one" "0" \
-    "$(cmp -s "$P/specs/demo-feat/collaboration/build-review.md" "$P/specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md"; echo $?)"
+assert_eq "#610: ...whose file is the original full-phase review, not the delta review" "0" \
+    "$(cmp -s "$ORIG_REVIEW" "$P/specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md"; echo $?)"
+assert_eq "#610: ...while the delta review is archived separately" "0" \
+    "$(cmp -s "$P/specs/demo-feat/collaboration/build-review.md" "$P/specs/demo-feat/collaboration/build-review-phase-1-artifact-recovery-esc-1.md"; echo $?)"
+assert_contains "#610: ...and holds the recovery reviewer's report" \
+    "$(cat "$P/specs/demo-feat/collaboration/build-review-phase-1-artifact-recovery-esc-1.md" 2>/dev/null)" "Recovery review."
+assert_eq "#610: ...and is committed with the phase artifacts" "0" \
+    "$(git -C "$P" status --porcelain -- specs/demo-feat/collaboration/build-review-phase-1-artifact-recovery-esc-1.md | grep -c . | tr -d ' ')"
 assert_eq "#610: ...and the older review record is untouched" "older review" \
     "$(cat "$P/specs/demo-feat/collaboration/build-review-phase-1.md" 2>/dev/null)"
 assert_contains "#610: ...and the summary names this run's record" \
     "$(grep '^Review:' "$P/specs/demo-feat/automation-summary.md" | tail -1)" \
     "build-review-phase-1-rerun-1.md"
-rm -rf "$P" "$CPFAIL"; rm -f "$REC_REQ" "$REC_PROF"
+rm -rf "$P" "$CPFAIL"; rm -f "$REC_REQ" "$REC_PROF" "$ORIG_REVIEW"
 
 echo ""
 echo "=== #570: one report per run, from its ledger ==="
