@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from .. import constants as C
@@ -37,6 +39,11 @@ class Each:
     spec: Any
 
 
+class DataKeys(dict):
+    """A mapping produced from ``Each``: its keys are data labels, never
+    schema keys, so the snapshot scrub treats them like values."""
+
+
 #: A scalar, or a list of scalars. Anything nested must be listed itself.
 LEAF = object()
 _SCALARS = (str, int, float, bool, type(None))
@@ -57,7 +64,7 @@ def pick(value: Any, spec: Any, at: str = "") -> Any:
     if isinstance(spec, list):
         return [pick(v, spec[0], f"{at}[]") for v in value]
     if isinstance(spec, Each):
-        return {str(k): pick(v, spec.spec, f"{at}.*") for k, v in value.items()}
+        return DataKeys({str(k): pick(v, spec.spec, f"{at}.*") for k, v in value.items()})
     out: dict[str, Any] = {}
     for name, sub in spec.items():
         optional = isinstance(sub, Opt)
@@ -196,11 +203,30 @@ def _refuse_opted_out_ledgers(cfg: Any, root: Any) -> None:
         raise SnapshotError("the project that holds the run ledgers is opted out")
 
 
+def _resolved_ledger_paths(root: Path) -> list[Path]:
+    """The configured ledger root and every ledger directory the runs
+    scanner reads, resolved through any directory symlink."""
+    paths = [root if root.is_dir() else root.parent]
+    for sub in C.AUTO_BUILD_SUBDIRS:
+        base = root / sub
+        if not base.is_dir():
+            continue
+        try:
+            entries = list(base.iterdir())
+        except OSError:
+            continue
+        for ledger in entries:
+            if ledger.is_dir():
+                paths.append(Path(os.path.realpath(ledger)))
+    return paths
+
+
 def runs(db: Database, cfg: Any, policy: OutboundPolicy, opts: Options, now: datetime) -> View:
     from ..api import auto_build
 
     root = auto_build.resolve_root(cfg.auto_build)
-    _refuse_opted_out_ledgers(cfg, root if root.is_dir() else root.parent)
+    for ledger_path in _resolved_ledger_paths(root):
+        _refuse_opted_out_ledgers(cfg, ledger_path)
     if opts.id is not None:
         payload = auto_build.run_detail(db, cfg.auto_build, opts.id, now=now)
         if payload is None:

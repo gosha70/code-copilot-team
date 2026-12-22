@@ -361,6 +361,60 @@ class Runs(R._Ledgers, _Built):
         self.assertIn("runs", parsed.document["data"])
         self.assertIn("View: runs", made.html)
 
+    def test_data_key_labels_are_scrubbed_and_collisions_keep_their_figures(self) -> None:
+        with packaged_config():
+            cfg = replace(load_config(dsn="sqlite:///:memory:"), routing_evidence_roots=("/srv/evidence",))
+        picked = views.pick(
+            {"total": 2, "live": 0, "no_outcome": 0, "unlabelled": 1,
+             "by_outcome": {"/srv/evidence/a": 1, "/srv/evidence/b": 2},
+             "by_verdict": {"PASS": 1}},
+            views.RUN_SUMMARY,
+        )
+        with snapshot._path_scope(cfg):
+            cleaned = snapshot._clean(picked, [])
+        labels = cleaned["by_outcome"]
+        self.assertEqual(sorted(labels.values()), [1, 2])
+        self.assertEqual(len(set(labels)), 2)
+        self.assertTrue(all("/srv/evidence" not in k for k in labels), labels)
+
+    def test_a_linked_ledger_cannot_bypass_the_opt_out_check(self) -> None:
+        import shutil
+
+        opted = Path(tempfile.mkdtemp(prefix="cct-opted-"))
+        self.addCleanup(shutil.rmtree, opted, True)
+        target = R._write_ledger(
+            opted / "root", C.AUTO_BUILD_LIVE_DIR, "linked-run", R._state("55555-666666666"))
+        link = self.root / C.AUTO_BUILD_LIVE_DIR / "linked-out"
+        link.symlink_to(target, target_is_directory=True)
+        with K.user_config(K.config_for(opted.resolve(), ingest_off=True)):
+            cfg = replace(load_config(dsn=self.dsn), auto_build=self.cfg)
+        with self.assertRaisesRegex(SnapshotError, "opted out"):
+            snapshot.build(self.db, cfg, C.SNAPSHOT_RUNS, Options(), now=NOW)
+
+    def test_out_guard_rejects_a_linked_ledger_input(self) -> None:
+        import shutil
+
+        target_root = Path(tempfile.mkdtemp(prefix="cct-linked-ledger-"))
+        self.addCleanup(shutil.rmtree, target_root, True)
+        target = R._write_ledger(
+            target_root / "root", C.AUTO_BUILD_LIVE_DIR, "linked-run", R._state("55555-666666666"))
+        state_file = target / C.LEDGER_STATE_FILE
+        before = state_file.read_bytes()
+        link = self.root / C.AUTO_BUILD_LIVE_DIR / "linked-out"
+        link.symlink_to(target, target_is_directory=True)
+        for label, out_path in (("resolved", str(state_file)), ("through the link", str(link / C.LEDGER_STATE_FILE))):
+            with self.subTest(label=label):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch("session_analytics.cli.load_config", return_value=self.full), \
+                     redirect_stdout(out), redirect_stderr(err):
+                    code = main([
+                        "export", "--db", self.dsn, "--format", C.EXPORT_FORMAT_HTML,
+                        "--view", C.SNAPSHOT_RUNS, "--out", out_path,
+                    ])
+                self.assertEqual(code, C.EXIT_USAGE)
+                self.assertIn("export input", err.getvalue())
+                self.assertEqual(state_file.read_bytes(), before)
+
     def test_out_must_not_overwrite_a_ledger_input(self) -> None:
         state_file = next(self.root.rglob("state.json"))
         before = state_file.read_bytes()

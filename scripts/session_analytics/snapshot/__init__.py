@@ -23,7 +23,7 @@ from .. import constants as C
 from ..ingest.redaction import OutboundPolicy
 from ..relational.db import DIALECT_SQLITE, Database
 from . import page
-from .views import VIEWS, Options, SnapshotError
+from .views import DataKeys, VIEWS, Options, SnapshotError
 
 __all__ = ["Options", "Snapshot", "SnapshotError", "build"]
 
@@ -162,12 +162,40 @@ def _read_snapshot(db: Database):
         db.rollback()
 
 
+def _clean_text(text: str, secrets: list[str], patterns: tuple[re.Pattern[str], ...]) -> str:
+    # The full DSN first: substituting a path inside it would break the
+    # literal match and could leave a password in the page.
+    for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
+        text = text.replace(secret, REDACTED)
+    for pattern in patterns:
+        text = pattern.sub(REDACTED, text)
+    return _ANY_HOME.sub("~", scrub(text, secret_values=()))
+
+
+def _clean_data_keys(value: DataKeys, secrets: list[str],
+                     patterns: tuple[re.Pattern[str], ...]) -> dict[str, Any]:
+    """Scrub the data-derived labels of an ``Each`` mapping, giving a
+    colliding redacted label a numbered suffix so no figure is lost."""
+    out: dict[str, Any] = {}
+    for k, v in value.items():
+        key = _clean_text(k, secrets, patterns) if isinstance(k, str) else k
+        base, n = key, 2
+        while key in out:
+            key = f"{base} ({n})"
+            n += 1
+        out[key] = _clean(v, secrets, patterns)
+    return out
+
+
 def _clean(value: Any, secrets: list[str], path_patterns: Optional[list[re.Pattern[str]]] = None) -> Any:
     """Path-aware location redaction, then ``scrub`` over every string, dict
     keys included outside a snapshot build (a view can key by data), then any
-    home folder as ``~``. Inside ``_path_scope`` the keys are schema keys and
-    stay as they are while values are scrubbed."""
+    home folder as ``~``. Inside ``_path_scope`` fixed schema keys and view
+    identifiers stay as they are while values are scrubbed; ``DataKeys``
+    labels from ``Each`` mappings are scrubbed like values."""
     patterns = _PATH_CONTEXT.get() if path_patterns is None else tuple(path_patterns)
+    if isinstance(value, DataKeys):
+        return _clean_data_keys(value, secrets, patterns)
     if isinstance(value, dict):
         if _CLEAN_KEYS.get():
             return {_clean(k, secrets, patterns): _clean(v, secrets, patterns) for k, v in value.items()}
@@ -175,14 +203,7 @@ def _clean(value: Any, secrets: list[str], path_patterns: Optional[list[re.Patte
     if isinstance(value, (list, tuple)):
         return [_clean(v, secrets, patterns) for v in value]
     if isinstance(value, str):
-        text = value
-        # The full DSN first: substituting a path inside it would break the
-        # literal match and could leave a password in the page.
-        for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
-            text = text.replace(secret, REDACTED)
-        for pattern in patterns:
-            text = pattern.sub(REDACTED, text)
-        return _ANY_HOME.sub("~", scrub(text, secret_values=()))
+        return _clean_text(value, secrets, patterns)
     return value
 
 

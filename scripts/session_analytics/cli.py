@@ -819,12 +819,24 @@ def _opened_sqlite_path(db) -> Optional[Path]:
 
 def _out_is_input(cfg, out: Path) -> bool:
     """Whether ``out`` is inside an input root the export reads (the runs
-    ledgers, benchmarking, calibration or routing evidence roots)."""
+    ledgers, benchmarking, calibration or routing evidence roots), including
+    the resolved target of any ledger-directory symlink."""
     import os
 
     from .api.auto_build import resolve_root
 
     raw_roots = [resolve_root(cfg.auto_build)]
+    for sub in C.AUTO_BUILD_SUBDIRS:
+        base = raw_roots[0] / sub
+        if not base.is_dir():
+            continue
+        try:
+            entries = list(base.iterdir())
+        except OSError:
+            continue
+        for ledger in entries:
+            if ledger.is_dir():
+                raw_roots.append(Path(os.path.realpath(ledger)))
     if cfg.benchmark_runs_root:
         raw_roots.append(Path(cfg.benchmark_runs_root).expanduser())
     calib_root = (cfg.routing_calibration or {}).get("root")
