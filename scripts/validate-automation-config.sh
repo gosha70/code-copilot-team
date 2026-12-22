@@ -23,6 +23,7 @@
 #     ONLY "terminate" in increment A; on_origin_gate is terminate-only in
 #     ALL increments (never auto-resolved — #190 §4)
 #   - unattended.budget.* keys typed; estimate_usd_per_invocation > 0
+#   - pr.closes: a list of issue numbers, or "none" (the PR closes no issue)
 
 set -euo pipefail
 
@@ -460,6 +461,19 @@ if [[ "$(q 'has("verification")')" == "true" ]]; then
                 fi
             fi
         fi
+    fi
+fi
+
+# pr.closes: a list of issue numbers, or "none" for a PR that closes no
+# issue. Absent or [] falls back to the plan's origin issue.
+if [[ "$(q 'has("pr")')" == "true" && "$(q '.pr | type')" != "object" ]]; then
+    violation "pr must be an object (got $(q '.pr | type'))"
+elif [[ "$(q '.pr | type')" == "object" && "$(q '.pr | has("closes")')" == "true" ]]; then
+    if is_type '.pr.closes' string; then
+        [[ "$(q '.pr.closes')" == "none" ]] \
+            || violation "pr.closes must be a list of issue numbers or \"none\" (got \"$(q '.pr.closes')\")"
+    elif ! jq -e '.pr.closes | type == "array" and all((type == "number" and . == floor and . >= 1) or (type == "string" and test("^[1-9][0-9]*$")))' "$CONFIG" >/dev/null 2>&1; then
+        violation "pr.closes must be a list of issue numbers or \"none\" (got $(jq -c '.pr.closes' "$CONFIG" 2>/dev/null || echo unreadable))"
     fi
 fi
 

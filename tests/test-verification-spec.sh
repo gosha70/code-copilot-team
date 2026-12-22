@@ -846,6 +846,27 @@ run_admission "$D"
 assert_exit "the de-scaffolded artifact admits" 0 "$RC"
 rm -rf "$D"
 
+# Unattended admission carries the origin checker's diagnostic: a stale
+# record is named with the remedy, not only an exit code.
+D=$(mk_fixture); finalize "$D"
+python3 - "$D/specs/demo-feat/plan.md" << 'PYEOF'
+import sys
+p = sys.argv[1]; s = open(p).read()
+s = s.replace("  type: internal\n  reason: admission test fixture\n",
+              "  issue: gosha70/code-copilot-team#1\n")
+open(p, "w").write(s)
+PYEOF
+printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' \
+    > "$D/specs/demo-feat/origin-alignment-2026-08-01-1200.md"
+touch -t 202608010000 "$D/specs/demo-feat/origin-alignment-2026-08-01-1200.md"
+touch "$D/specs/demo-feat/plan.md"
+run_admission "$D"
+assert_exit "a stale origin record is refused at admission" 1 "$RC"
+assert_contains "the admission refusal names the stale record" "$OUTPUT" "origin-alignment-2026-08-01-1200.md"
+assert_contains "the admission refusal says the record is stale" "$OUTPUT" "alignment record older than plan.md (stale)"
+assert_contains "the admission refusal names the remedy" "$OUTPUT" "/origin-check demo-feat"
+rm -rf "$D"
+
 # The schema contract file itself is valid JSON and pins the B rules.
 assert_eq "schema file is valid JSON" "0" \
     "$(jq -e . "$REPO_DIR/shared/schemas/verification.schema.json" >/dev/null 2>&1; echo $?)"
