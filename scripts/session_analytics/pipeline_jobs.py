@@ -333,7 +333,7 @@ def status(dsn: str, kuzu_path: str, cfg: Any = None) -> dict[str, Any]:
     try:
         db = Database.connect(dsn)
         try:
-            apply_ddl(db)
+            apply_ddl(db, cfg=cfg)
             # `sessions` is the count worth showing — the same figure the
             # Dashboard and the Sessions page use — and `excluded_noise`
             # is what the funnel's first cell says was left out (#307).

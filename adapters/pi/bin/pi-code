@@ -632,7 +632,13 @@ cct_worktree_run() {
   while [[ $i -lt ${#prov[@]} ]]; do
     case "${prov[$i]}" in
       --branch)  wbranch="${prov[$((i+1))]:-}";  i=$((i+2)) ;;
-      --base)    wbase="${prov[$((i+1))]:-}";    i=$((i+2)) ;;
+      --base)
+        if [[ $((i + 1)) -ge ${#prov[@]} || -z "${prov[$((i+1))]:-}" || "${prov[$((i+1))]}" == --* ]]; then
+          err "worktree run: --base requires a ref"; return 64
+        fi
+        wbase="${prov[$((i+1))]}"; i=$((i+2)) ;;
+      --base=*)
+        err "worktree run: --base takes its ref as the next argument"; return 64 ;;
       --path)    wpath="${prov[$((i+1))]:-}";    i=$((i+2)) ;;
       --areas)   wareas="${prov[$((i+1))]:-}";   i=$((i+2)) ;;
       --tasks)   wtasks="${prov[$((i+1))]:-}";   i=$((i+2)) ;;
@@ -669,7 +675,15 @@ cct_worktree_run() {
   # materialized worktree itself. Pin the validated commit so a ref that
   # moves before provisioning cannot swap the tree under the check.
   local base_sha=""
-  base_sha=$(worktree_base_commit "$wbase") || base_sha=""
+  if [[ -n "$wbase" ]]; then
+    base_sha=$(worktree_base_commit "$wbase") || base_sha=""
+    if [[ -z "$base_sha" ]]; then
+      err "worktree run: --base '$wbase' does not resolve to a commit — refusing before provisioning."
+      return 64
+    fi
+  else
+    base_sha=$(worktree_base_commit "") || base_sha=""
+  fi
   home_migrated || return 78
   if ! $no_project; then project_tree_migrated "${base_sha:-$wbase}" || return 78; fi
   if [[ -n "$base_sha" ]]; then

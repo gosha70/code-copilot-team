@@ -1535,6 +1535,14 @@ class TestStudioStartupConfig(RegistryResetTestCase):
                 with self.subTest(path=path):
                     r = client.get(path)
                     self.assertEqual(r.status_code, 200, (path, r.text[:200]))
+            body = client.get("/api/config").json()
+            self.assertEqual(body["effective_dsn"], new)
+            self.assertTrue(body["dsn_overridden"])
+            with mock.patch("session_analytics.api.db_test.probe",
+                            return_value={"ok": True}) as pr:
+                r = client.post("/api/settings/test-connection", json={})
+            self.assertEqual(r.status_code, 200)
+            self.assertIn(f"sqlite:///{old}", pr.call_args.kwargs["configured_dsns"])
         self.assertEqual(app.title, "session-analytics Studio API")
 
 

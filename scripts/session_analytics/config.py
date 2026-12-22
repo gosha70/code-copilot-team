@@ -886,8 +886,14 @@ def refuse_old_home(key: str, path: Path) -> None:
     if os.environ.get(ENV_HOME):
         return
     legacy = legacy_home()
+    real_home = Path(os.path.realpath(cct_home()))
+    real_legacy = Path(os.path.realpath(legacy))
+    # A legacy compatibility symlink that resolves to the active home is
+    # not a separate old home: its paths are the active home's own paths.
+    if real_legacy == real_home:
+        return
     try:
-        rel = Path(os.path.realpath(path)).relative_to(Path(os.path.realpath(legacy)))
+        rel = Path(os.path.realpath(path)).relative_to(real_legacy)
     except ValueError:
         return
     moved = cct_home() / rel
@@ -910,6 +916,26 @@ def refuse_old_store(dsn: str) -> None:
     # directory; refuse_old_home compares real paths, so pass the path as
     # given (not a lexically collapsed abspath).
     refuse_old_home(ENV_DB, Path(target))
+
+
+def saved_dsn() -> str:
+    """The DSN the saved configuration names (environment, .env, user
+    config), without the old-home refusal, so Studio can tell a --db
+    override apart from the saved store and keep the saved one testable."""
+    data = _read_defaults()
+    user_config = _user_config_path()
+    if user_config.is_file():
+        try:
+            data = _deep_merge(data, _load_json_text(user_config.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+    env_file = parse_env_file()
+    for layer in (os.environ, env_file):
+        for key in (ENV_DB, ENV_DSN_LEGACY):
+            value = layer.get(key)
+            if value:
+                return str(value)
+    return str(data.get(C.CFG_DSN) or "")
 
 
 def load_config(

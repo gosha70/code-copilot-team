@@ -250,6 +250,13 @@ class ConfigUsesTheResolver(unittest.TestCase):
                     load_config(dsn=dsn)
                 self.assertFalse((legacy / "store.db").exists())
 
+    def test_a_legacy_symlink_to_the_active_home_is_not_an_old_home(self) -> None:
+        from session_analytics.config import load_config
+        (self.tmp / ".cct").mkdir()
+        (self.tmp / ".code-copilot-team").symlink_to(self.tmp / ".cct")
+        cfg = load_config(dsn="sqlite:///:memory:")
+        self.assertTrue(cfg.kuzu_path.startswith(str(self.tmp / ".cct")))
+
     def test_a_graph_directory_in_the_home_does_not_shadow_an_unmigrated_graph(self) -> None:
         # CCT_SA_KUZU_PATH=~/.cct means ~/.cct/session-analytics-graph: the
         # guard checks the expanded store file, not the directory.

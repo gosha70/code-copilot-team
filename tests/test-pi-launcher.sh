@@ -737,6 +737,18 @@ assert "a moved base ref is pinned to the validated commit for provisioning" \
   "[[ '$RC' == 0 ]] && grep -q 'CCT_WORKER_ID:wm2' '$TMP/capture.txt'"
 assert "...the named ref did move during provisioning" \
   "[[ \"\$(git -C '$WT_BASE' rev-parse migrated)\" == '$LEGACY_SHA' ]]"
+# Missing or unresolved --base values are refused before provisioning.
+WT_COUNT=$(git -C "$WT_BASE" worktree list | wc -l | tr -d ' ')
+RC=0
+OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$DIAG_PATH" \
+  "$LAUNCHER" worktree run wb --branch feat/wb --base -- -p hi 2>&1 </dev/null) || RC=$?
+assert "a missing --base value is refused before provisioning" \
+  "[[ '$RC' == 64 ]] && [[ \"\$(git -C '$WT_BASE' worktree list | wc -l | tr -d ' ')\" == '$WT_COUNT' ]] && ! git -C '$WT_BASE' rev-parse -q --verify feat/wb >/dev/null && ! grep -q '\"workerId\": \"wb\"' '$WT_BASE/.cct/worktrees.json' 2>/dev/null"
+RC=0
+OUT=$(cd "$WT_BASE" && HOME="$WT_BASE_HOME" CCT_HOME= PATH="$DIAG_PATH" \
+  "$LAUNCHER" worktree run wb2 --branch feat/wb2 --base no-such-ref -- -p hi 2>&1 </dev/null) || RC=$?
+assert "an unresolved --base is refused before provisioning" \
+  "[[ '$RC' == 64 ]] && [[ \"\$(git -C '$WT_BASE' worktree list | wc -l | tr -d ' ')\" == '$WT_COUNT' ]] && ! git -C '$WT_BASE' rev-parse -q --verify feat/wb2 >/dev/null && ! grep -q '\"workerId\": \"wb2\"' '$WT_BASE/.cct/worktrees.json' 2>/dev/null"
 CLEAN="$TMP/proj-clean"; mkdir -p "$CLEAN" "$OLD_HOME/.code-copilot-team/pi"
 printf '[security]\ndeny_network = true\n' > "$OLD_HOME/.code-copilot-team/config.toml"
 launch "$CLEAN" -p hi

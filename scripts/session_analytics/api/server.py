@@ -19,7 +19,7 @@ from .. import constants as C
 from .. import home as _home
 from .. import feedback as fb
 from .. import identity as IDENT
-from ..config import load_config
+from ..config import load_config, saved_dsn
 from ..relational.db import (
     DIALECT_POSTGRES,
     DIALECT_SQLITE,
@@ -202,7 +202,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     try:
         _conn = db()
         try:
-            apply_ddl(_conn)
+            apply_ddl(_conn, cfg=startup_cfg)
         finally:
             _conn.close()
     except SchemaMismatch:
@@ -349,7 +349,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         try:
             _probe = db()
             try:
-                apply_ddl(_probe)
+                apply_ddl(_probe, cfg=cfg)
                 row = _probe.query_one("SELECT COUNT(*) FROM copilot_session")
                 sessions = int((row or (0,))[0] or 0)
                 store_ok = True
@@ -366,7 +366,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             # that cannot be reconciled with the dashboard is worse than
             # no settings screen.
             "effective_dsn": dsn,
-            "dsn_overridden": bool(dsn and dsn != (_cfg().dsn or "")),
+            "dsn_overridden": bool(dsn and dsn != (saved_dsn() or "")),
             # The .env still uses the pre-rename key CCT_SA_DSN; the page
             # says so and the next Save rewrites it as CCT_SA_DB.
             "legacy_db_key": legacy_db_key,
@@ -427,7 +427,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # the operator saves a new one, and testing the just-saved database
         # must not require a restart (nor must a --dsn override stop being
         # testable).
-        return probe(req.dsn or dsn, configured_dsns=(_cfg().dsn, dsn))
+        return probe(req.dsn or dsn, configured_dsns=(saved_dsn(), dsn))
 
     @app.get("/api/settings/projects")
     def settings_projects() -> dict[str, Any]:
