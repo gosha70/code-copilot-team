@@ -403,6 +403,121 @@ prints only with `--verbose`, so the driver passes it. The pi backend carries
 no `rate_limit_event`, so only an error result stops a session there. Codex results are read by their own rule:
 any error event already fails the session.
 
+## A Phase That Skips Its Tasks
+
+A pitch's circuit breaker can name cuts, each with a trigger ("cut 2: end of
+week 2, if US4 has not started: drop the CLI option"). A cut is the owner's
+decision alone. In one run a build session read a cut's note in `tasks.md`
+as an instruction three days into the cycle, built one line of one task and
+reported the phase done "under cut 2"; the tests passed, the reviewer passed
+the small diff and the scope went to `done` (#609). The driver now holds each
+phase to its task group in three places.
+
+**The build prompt.** The session builds every task of its `## US<n>:`
+group. A cut, scope drop or deferral named in the spec, the pitch or
+`tasks.md` is never taken on the session's own reading of its trigger. A
+session that believes a task cannot or should not be built ends its final
+message with one line that starts `AUTO-BUILD-INCOMPLETE:` and names the
+tasks and the reason, instead of reporting the phase done. The prompt lists
+the owner-stated cuts in force for the phase.
+
+**The task check.** After the phase commit and before any review, the driver
+reads the task rows of the phase's group and the File(s) column of each row:
+backticked paths, or comma-separated items without backticks; a directory
+entry matches any file under it and an entry with `*` is a glob. A bare name
+after a full path in the same cell is that path's sibling
+(`` `src/x/config.py`, `tools.py` `` asks for `src/x/tools.py`), and a changed
+file with that name anywhere also satisfies it: a deliberate leniency (a
+planner's bare name may mean a file elsewhere), so a same-named file in
+another directory can satisfy the row. The phase stops when the
+session's result carries the marker, or when a file a task row names was not
+changed at all between the phase's start and its commit. A session that
+changed nothing and carries the marker stops the same way, not as
+`git_anomaly`.
+
+**Whose edits count.** The rows are read as the owner wrote them: as
+`tasks.md` had them where the feature branch left its base branch (its merge
+base with `branch.base`, else the run's base), with the row changes of every
+owner commit since, oldest first. A commit is a session's when its subject has
+`[auto-build]` (the driver commits the sessions' work under that tag) or when
+the ledger recorded it as made while a session ran: the driver records HEAD
+before and after every build and fix session, and a session that commits
+itself is caught there (`session_commits`, journaled), also when the session
+ends in a stop (an error result, a usage limit), which records it first. Those
+commits are also kept in `auto-build-session-commits` in the repository's git
+directory, with a fallback at `.cct/auto-build-session-commits` when that
+write fails, so a fresh ledger on the same branch (an earlier ledger
+archived) still reads them as the session's. Every other commit is
+the owner's. So an owner who corrects a wrong path in a row and commits is
+heard by the check and by `--resume`; a session that rewrites a row is not.
+Each build attempt starts with fresh result files: a retry never reads an
+earlier attempt's `build-result-*.json`.
+
+**Earlier attempts.** A phase rerun on a fresh ledger (`--start-phase` after
+an earlier run's attempt) has its earlier attempts' build commits on the same
+branch, `feat(<id>): phase <n> — … [auto-build]`. The files those commits
+changed count as done for the rerun, as long as they still differ from the
+tree the earlier attempt started from at HEAD (an attempt the owner reverted
+counts for nothing); the first attempt itself is judged on its own commit.
+
+- A row whose File(s) cell is empty or `—` asks for nothing (an audit task,
+  say), and a group with no table that has a File(s) column is skipped with a
+  note in the journal (`task_check_skipped`), so a spec that names no files
+  runs as before.
+- Under `pr`, `merge` and `unattended` a stop is `incomplete_phase`: a park on
+  the attended profiles, a policy termination (exit 6, fresh run) under
+  `unattended`. Under `advisory` the gap is recorded instead
+  (`task_check_noted`): the reviewer is told which files were never changed,
+  the summary's phase entry says `Tasks: INCOMPLETE`, and the run goes on.
+- The ledger keeps the result per phase (`task_check`: `passed`, `skipped`,
+  `noted` or `owner_resolved`, and `task_gaps`), and the summary's phase entry
+  has a `Tasks:` line.
+
+**The owner states a cut** with a line in `tasks.md`:
+
+```markdown
+<!-- cut: tasks 19,20,22 (owner, 2026-12-16) -->
+```
+
+The task numbers are those of the `#` column, as numbers or `N-M` ranges
+separated by commas or spaces; anything else ends the list, and a task the
+list misses stays required. A cut line that names no task is journaled
+(`cut_line_unparsed`) when the phase is checked. The rest of the line is free text. Cut lines follow
+the same rule as the rows: those `tasks.md` had where the branch left its
+base, then each owner commit's, oldest first (the cut lines it removes come
+off, the ones it adds go on, even a line repeating one a session wrote). A
+cut line in a session's commit never counts, whichever run wrote it. The driver also freezes the accepted set in the ledger
+(`accepted_cuts`) at the check and at the owner's resume; the reviewer and
+the summary read that set. A file a cut task names
+is not asked for, unless another task of the group names it too.
+
+**Resuming a park.** Either build the missing tasks or commit the cut line,
+then `--resume`. With the phase's commit in place, `--resume` needs a clean
+working tree and a passing `test.command`, and runs the file check again with
+the rows and cut lines as the owner's commits now give them; it refuses, naming the files, while any is
+still unchanged. Resuming is the owner's decision on anything the session
+said with the marker; the reviewer and the summary are told the owner
+resumed over it. The phase then goes on to its review, which covers the
+owner's commits as well. When the session changed nothing, `--resume` runs
+the phase's build session again, and the prompt lists the cuts now in force.
+
+**The reviewer is told.** Every review request of a phase, gating and
+advisory, carries a section "What This Phase Was Meant to Build": the group
+as `tasks.md` had it when the phase started, every row whose File(s) the owner's
+commits have changed, added or removed since (as the task check reads them), the owner-stated cuts the driver
+accepts, and under `advisory` the files the check found unchanged. It says a
+task the diff does not build is a blocking finding unless the driver lists it
+as an owner-stated cut; a builder's statement that a cut applies is not one.
+The driver passes the section to `review-round-runner.sh` as a file named by
+`CCT_REVIEW_PHASE_CONTEXT`.
+
+**The hill chart.** A phase the check stopped (and the owner resumed) or
+flagged under `advisory` never marks any of its scopes `done` (one gap holds
+every scope the phase names), and neither does any other phase, earlier or
+later, that names the same scope; they stay `downhill` until the owner
+sets them with `/hill`. A scope the owner cut with `/hill <scope> cut` is
+never moved.
+
 ## The Run Report
 
 Every stop of a run (landed, parked, paused at a milestone, terminated or
@@ -510,7 +625,10 @@ and then journaled as `artifact_skipped` without parking, since the
 next build commit or the final summary commit stages the file anyway.
 The driver never moves a scope backwards and never re-stamps one that
 is already at or past the target, so a scope you set with `/hill`
-keeps its note. A chart the driver cannot write at all parks the run
+keeps its note. A scope the owner cut (`/hill <scope> cut`) is never
+moved at all (journaled as `hill_scope_kept`), and a phase the task
+check stopped or flagged never marks its scopes `done` (see "A Phase
+That Skips Its Tasks"). A chart the driver cannot write at all parks the run
 as `hill_chart_error`; a run never finishes over a stale chart. The
 park leaves the phase at its coverage gate: repair `hill.json`, commit,
 and `--resume`; the repair is reviewed like any coverage recovery and

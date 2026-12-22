@@ -44,7 +44,7 @@ The two coexist by nesting: `specs/pitches/<id>/` holds `pitch.md` (Shape-Up)
   section of the top-level README for the full CLI surface.
 - **Scope** — self-contained slice of a pitch. 3–7 per pitch. Tracked on
   the hill chart.
-- **Hill chart** — per-scope status (`uphill | downhill | done`) for an
+- **Hill chart** — per-scope status (`uphill | downhill | done | cut`) for an
   active pitch, persisted as `specs/pitches/<id>/hill.json`.
 - **Circuit breaker** — pre-declared rule for what ships and what gets
   shelved if the appetite is exhausted.
@@ -59,7 +59,7 @@ specs/
 │   │   ├── plan.md          (SDD)
 │   │   ├── spec.md          (SDD)
 │   │   ├── tasks.md         (SDD)
-│   │   └── hill.json        (per-scope status: uphill | downhill | done)
+│   │   └── hill.json        (per-scope status: uphill | downhill | done | cut)
 │   └── 0002-bar/...
 └── retros/
     ├── cycle-01.md
@@ -188,7 +188,7 @@ Validation rules (see `scripts/validate-pitch.sh`):
 | `/shape <topic>` | Invokes `pitch-shaper`, then asks the pitch's listed open decisions in the main session. New pitch ID, frontmatter populated, `bet_status: shaped`. |
 | `/bet <pitch-id>` | Transitions `shaped → bet`. Sets `cycle: NN` (next free). Validates. |
 | `/cycle-start <pitch-id>` | Creates `hill.json` (all scopes `uphill`). Transitions `bet → building`. Validates. |
-| `/hill <scope> <up\|down\|done> [--force]` | Updates a scope's status. Transition guard: `done → uphill` requires `--force`. |
+| `/hill <scope> <up\|down\|done\|cut> [--force]` | Updates a scope's status. `cut` records the owner's cut of a scope (a circuit-breaker cut or a scope drop). Transition guard: `done → uphill`, and any move out of `cut`, requires `--force`. |
 | `/cooldown` | Invokes `cooldown-report`. If a pitch is `building`, asks the user to choose `shipped` or `shelved` and updates frontmatter. Validates. |
 
 ## Install surface

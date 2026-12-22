@@ -28,8 +28,8 @@ outcome: [shipped | partial | shelved]
 
 | Scope | Final status | Notes |
 |-------|--------------|-------|
-| S1 — [name] | [done/downhill/uphill] | [one line] |
-| S2 — [name] | [done/downhill/uphill] | [one line] |
+| S1 — [name] | [done/downhill/uphill/cut] | [one line] |
+| S2 — [name] | [done/downhill/uphill/cut] | [one line] |
 
 ## What worked
 

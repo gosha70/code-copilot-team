@@ -34,6 +34,10 @@ PITCHES_DIR="$REPO_DIR/specs/pitches"
 VALID_APPETITES=("2w" "4w" "6w")
 VALID_BET_STATUSES=("shaping" "shaped" "bet" "building" "shipped" "shelved")
 
+# hill.json scope statuses. Keep in sync with hill-chart.json. `cut` is a
+# scope the owner cut (a circuit-breaker cut or a scope drop) (#609).
+VALID_HILL_STATUSES=("uphill" "downhill" "done" "cut")
+
 # bet_status values that require cycle to be populated.
 CYCLE_REQUIRED_STATUSES=("bet" "building" "shipped")
 
@@ -170,6 +174,33 @@ validate_pitch_dir() {
   fi
 
   pass "$id: pitch.md frontmatter valid (appetite=$appetite, bet_status=$bet_status${cycle:+, cycle=$cycle})"
+
+  validate_hill_chart "$pitch_dir" "$id"
+}
+
+# hill.json, when the pitch has one (written by /cycle-start): every
+# scope's status is one of VALID_HILL_STATUSES.
+validate_hill_chart() {
+  local hill="$1/hill.json" id="$2" statuses status bad=""
+  [[ -f "$hill" ]] || return 0
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "  [SKIP] $id: hill.json not checked (jq is not installed)"
+    return 0
+  fi
+  if ! statuses="$(jq -er '.scopes | if type == "array" and length > 0 then .[] else error("no scopes") end
+                      | "\(.id)=\(.status // "(missing)")"' "$hill" 2>/dev/null)"; then
+    fail "$id: hill.json is not a readable hill chart with at least one scope (see hill-chart.json)"
+    return
+  fi
+  while IFS= read -r status; do
+    [[ -n "$status" ]] || continue
+    contains "${status#*=}" "${VALID_HILL_STATUSES[@]}" || bad="$bad $status"
+  done <<< "$statuses"
+  if [[ -n "$bad" ]]; then
+    fail "$id: hill.json scope status not valid:$bad (must be one of: ${VALID_HILL_STATUSES[*]})"
+    return
+  fi
+  pass "$id: hill.json statuses valid ($(printf '%s' "$statuses" | tr '\n' ' ' | sed 's/ $//'))"
 }
 
 # ── CLI ──────────────────────────────────────────────────────

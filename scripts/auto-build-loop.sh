@@ -428,6 +428,41 @@ set_status() {
     echo "[auto-build] status: $status" >&2
 }
 
+# The HEAD a session starts from is persisted in the ledger before the
+# session launches. A driver interrupted before it can record the session's
+# commits leaves session_open_head behind; --resume reconciles it first.
+session_open_head_clear() {
+    [[ -f "${STATE:-}" ]] && state_set 'del(.session_open_head)' >/dev/null 2>&1 || true
+}
+
+# An uncommitted edit a session left in tasks.md is the session's, not the
+# owner's: a resume message telling the owner to commit the dirty tree must
+# not turn the session's cut line into an owner-stated cut. Restore it to HEAD.
+session_discard_tasks_edits() {
+    local rel="$SPEC_REL/tasks.md"
+    [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]] || return 0
+    if git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+        echo "[auto-build] discarded uncommitted session changes to $rel before stopping" >&2
+        journal "tasks_md_restored" "uncommitted session edits to $rel discarded before the stop, so they cannot be read as the owner's"
+    else
+        journal "artifact_error" "could not restore uncommitted $rel before stopping"
+    fi
+}
+
+# On TERM/INT/HUP the foreground session process has exited by the time the
+# shell runs this trap; record its commits and discard an uncommitted
+# tasks.md edit so only a SIGKILL/crash leaves session_open_head behind.
+signal_session_cleanup() {
+    local _open=""
+    if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
+        _open="$RS_OPEN_HEAD"
+        RS_OPEN_HEAD=""
+        record_session_commits "$_open" && session_open_head_clear
+    fi
+    [[ -n "$_open" ]] && session_discard_tasks_edits
+    return 0
+}
+
 # ── Notification (FR-1, FR-2): pluggable, never blocking ─────
 
 # Placeholder values never enter the command string: each {placeholder} is
@@ -469,6 +504,18 @@ notify() {
 # anything but terminate in ANY increment.
 dispose() {
     # dispose <reason> <detail> [history-json]
+    # #609: a session cut short by this stop may have committed: record it.
+    if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
+        local _rs_open="$RS_OPEN_HEAD"
+        RS_OPEN_HEAD=""
+        record_session_commits "$_rs_open" && session_open_head_clear
+    fi
+    # The driver starts from a clean tree, so an uncommitted tasks.md edit
+    # at any phase park (including after a review-fix session, past the
+    # build commit) is the session's, not an owner fix to commit on resume.
+    if [[ -n "${CURRENT_PHASE:-}" && -f "${STATE:-}" ]]; then
+        session_discard_tasks_edits
+    fi
     if [[ "${PROFILE:-advisory}" != "unattended" ]]; then
         park "$@"
     elif [[ "${TERMINATING:-0}" != "1" ]]; then
@@ -3710,10 +3757,15 @@ hill_set() {
         return 2
     fi
     cur=$(jq -r --arg id "$id" '.scopes[] | select(.id == $id) | .status' "$HILL_JSON" 2>/dev/null)
-    case "$cur" in uphill|downhill|done) ;; *)
-        journal "hill_write_failed" "$id -> $target (current status '$cur' is not uphill|downhill|done)"
+    case "$cur" in uphill|downhill|done|cut) ;; *)
+        journal "hill_write_failed" "$id -> $target (current status '$cur' is not uphill|downhill|done|cut)"
         return 2 ;;
     esac
+    # #609: a cut is the owner's; the driver never moves a cut scope.
+    if [[ "$cur" == "cut" ]]; then
+        journal "hill_scope_kept" "$id stays cut (the owner's cut; not moved to $target)"
+        return 1
+    fi
     [[ $(hill_rank "$cur") -ge $(hill_rank "$target") ]] && return 1
     tmp=$(mktemp "$(dirname "$HILL_JSON")/.hill.XXXXXX") || { journal "hill_write_failed" "$id -> $target (mktemp)"; return 2; }
     # mktemp creates 0600; the chart is a tracked file, keep its mode.
@@ -3768,7 +3820,19 @@ hill_phase_landed() {
     hill_active || return 0
     local n="$1" sha s m scopes pending moved=0 rc
     sha=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || echo "")
+    # #609: a phase the task check flagged or stopped never marks its
+    # scopes done, and neither does a later phase naming the same scope.
+    if phase_task_held "$n"; then
+        journal "hill_scope_held" "phase $n landed after its task check flagged it; its scopes ($(hill_scopes_of_phase "$n")) are not marked done — set them with /hill"
+        return 0
+    fi
     for s in $(hill_scopes_of_phase "$n"); do
+        # Checked first, over every phase naming the scope, earlier or later,
+        # and apart from the landing order below (which skips phases).
+        if m=$(hill_scope_held_by "$s" "$n"); then
+            journal "hill_scope_held" "$s is not marked done by phase $n: phase $m, which names it too, was flagged by its task check — set it with /hill"
+            continue
+        fi
         pending=0
         while IFS=$'\t' read -r m scopes; do
             [[ "$m" -gt "$n" ]] || continue
@@ -3798,6 +3862,19 @@ hill_phase_landed() {
     fi
     [[ $rc -eq 0 && -n "$COMMIT_SHA" ]] && state_set '.phases[$p].commits += [$sha]' --arg p "$n" --arg sha "$COMMIT_SHA"
     return 0
+}
+
+hill_scope_held_by() {  # <scope> <n> -> the first other phase naming <scope> that its task check held
+    local m scopes
+    while IFS=$'\t' read -r m scopes; do
+        [[ "$m" == "$2" ]] && continue
+        [[ " $scopes " == *" $1 "* ]] || continue
+        if phase_task_held "$m"; then
+            printf '%s' "$m"
+            return 0
+        fi
+    done <<< "$HILL_MAP"
+    return 1
 }
 
 hill_summary() {  # -> "S1=done S2=uphill" from the chart
@@ -4637,11 +4714,33 @@ session_cutoff_guard() {
 
 run_session() {
     # Scheduler invocation contract: dispatch to the configured agent backend.
+    # #609: HEAD before and after the session; a commit the session made
+    # itself (whatever its subject) is recorded as the session's, so its
+    # cut lines and task-row edits never count as the owner's.
+    # A session that ends in a dispose (an error result, a usage limit)
+    # never returns here: dispose records from RS_OPEN_HEAD before it stops.
+    RS_OPEN_HEAD=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    if [[ -z "$RS_OPEN_HEAD" || ! -f "${STATE:-}" ]] \
+        || ! state_set '.session_open_head = $h' --arg h "$RS_OPEN_HEAD" \
+        || [[ "$(state_get '.session_open_head // empty' 2>/dev/null)" != "$RS_OPEN_HEAD" ]]; then
+        echo "[auto-build] ERROR: could not persist the session's starting HEAD in the ledger — refusing to launch the session." >&2
+        RS_OPEN_HEAD=""
+        dispose "git_anomaly" "could not persist the session's starting HEAD in the ledger — refusing to launch the session" "null"
+        return 1
+    fi
     case "$BACKEND" in
         pi)    run_pi_session "$@" ;;
         codex) run_codex_session "$@" ;;
         *)     run_claude_session "$@" ;;
     esac
+    local _rs_head0="$RS_OPEN_HEAD"
+    RS_OPEN_HEAD=""
+    if record_session_commits "$_rs_head0"; then
+        session_open_head_clear
+    else
+        session_discard_tasks_edits
+        dispose "git_anomaly" "the session's commits could not be recorded durably — refusing to continue without session attribution" "null"
+    fi
     # ONE publication point for every backend, so the routed aggregate
     # cannot drift between dispatch branches.
     #
@@ -4660,9 +4759,125 @@ run_session() {
     session_cutoff_guard "${2:-}"
 }
 
+# session_commits_log: where the session-owned commits are recorded for the
+# repository, beyond the per-run ledger. The ledger's directory is archived
+# between runs; a fresh ledger on the same branch must still read a commit a
+# session made itself as the session's, never as the owner's.
+session_commits_log() {
+    local gd
+    gd=$(git -C "$PROJECT_DIR" rev-parse --git-common-dir 2>/dev/null) || gd=""
+    if [[ -n "$gd" ]]; then
+        case "$gd" in /*) ;; *) gd="$PROJECT_DIR/$gd" ;; esac
+    else
+        gd="$PROJECT_DIR/${AUTOBUILD_ROOT:-.cct/auto-build}"
+    fi
+    printf '%s' "$gd/auto-build-session-commits"
+}
+
+# A second durable location, outside the git directory and outside the run
+# ledger: a temporary write failure in the git dir must not lose the
+# attribution (a fresh ledger on the branch still finds it).
+session_commits_fallback() {
+    printf '%s' "$PROJECT_DIR/.cct/auto-build-session-commits"
+}
+
+# reconcile_open_session_head: a session_started HEAD that an interruption
+# (SIGTERM, crash) left in the ledger is turned into recorded session
+# commits before any owner/session decision is read on --resume.
+reconcile_open_session_head() {
+    local open cur
+    [[ -f "${STATE:-}" ]] || return 0
+    open=$(jq -r '.session_open_head // empty' "$STATE" 2>/dev/null || true)
+    [[ -n "$open" ]] || return 0
+    cur=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    if [[ -n "$cur" && "$cur" != "$open" ]]; then
+        if ! record_session_commits "$open"; then
+            refuse_resume "the interrupted session's commits ($open) could not be recorded — fix the repository or ledger write problem, then --resume"
+        fi
+        local _c
+        while IFS= read -r _c; do
+            [[ -n "$_c" ]] || continue
+            echo "[auto-build] reconcile: attributing $(git -C "$PROJECT_DIR" show -s --format='%h %s' "$_c" 2>/dev/null || echo "$_c") to the interrupted session" >&2
+        done <<< "$(git -C "$PROJECT_DIR" rev-list --reverse "$open..$cur" 2>/dev/null || true)"
+        echo "[auto-build] if the owner made one of those commits, restore its cut line or task-row change in a new commit, then run --resume again" >&2
+        journal "session_reconciled" "commits made before an interrupted driver (${open:0:12}..${cur:0:12}) recorded as the session's"
+    fi
+    session_open_head_clear
+}
+
+# reconcile_prior_open_heads: bound a prior (live or archived) ledger's pending
+# session_open_head to HEAD once, at the start of this run. The commits open..HEAD
+# are written to the durable session-commits log (and this ledger's
+# session_commits); the prior ledger's open head is marked reconciled so later
+# owner commits are not attributed to the interrupted session.
+reconcile_prior_open_heads() {
+    local _st _open _cur _tmp
+    [[ -f "${STATE:-}" ]] || return 0
+    _cur=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    [[ -n "$_cur" ]] || return 0
+    while IFS= read -r _st; do
+        [[ -n "$_st" ]] || continue
+        _open=$(jq -r '.session_open_head // empty' "$_st" 2>/dev/null || true)
+        [[ -n "$_open" ]] || continue
+        git -C "$PROJECT_DIR" merge-base --is-ancestor "$_open" "$_cur" 2>/dev/null || continue
+        if [[ "$_open" != "$_cur" ]]; then
+            if ! record_session_commits "$_open"; then
+                echo "[auto-build] ERROR: could not record pending session commits from $_st ($_open..$_cur) — refusing to continue" >&2
+                exit 1
+            fi
+            journal "session_reconciled_prior" "pending session commits from $_st (${_open:0:12}..${_cur:0:12}) recorded as the session's"
+        fi
+        _tmp=$(mktemp) || { echo "[auto-build] ERROR: mktemp failed marking $_st reconciled" >&2; exit 1; }
+        if ! jq --arg h "$_open" '.session_open_head_reconciled = $h | del(.session_open_head)' "$_st" > "$_tmp" \
+            || ! mv "$_tmp" "$_st"; then
+            rm -f "$_tmp" 2>/dev/null || true
+            echo "[auto-build] ERROR: could not mark $_st's pending session head as reconciled — refusing to continue" >&2
+            exit 1
+        fi
+    done <<< "$(prior_ledger_states)"
+}
+
+record_session_commits() {  # <HEAD before the session>: the commits a session made, into the ledger
+    local before="$1" after commits scl wrote=0 _c
+    after=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
+    [[ -n "$before" && -n "$after" && "$before" != "$after" && -f "${STATE:-}" ]] || return 0
+    if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$before" "$after" 2>/dev/null; then
+        journal "session_rewrote_history" "a session moved HEAD from ${before:0:12} to ${after:0:12}, which does not descend from it"
+    fi
+    commits=$(git -C "$PROJECT_DIR" rev-list "$before..$after" 2>/dev/null || true)
+    [[ -n "$commits" ]] || return 0
+    state_set '.session_commits = ((.session_commits // []) + ($c | split("\n") | map(select(length > 0))) | unique)' \
+        --arg c "$commits"
+    scl=$(session_commits_log)
+    if mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; then
+        wrote=1
+    else
+        # Only when the Git directory write failed: the project-local
+        # fallback (kept out of phase commits), then git notes inside the
+        # repository if that path is blocked too.
+        scl=$(session_commits_fallback)
+        if mkdir -p "${scl%/*}" 2>/dev/null && printf '%s\n' "$commits" >> "$scl"; then
+            wrote=1
+        else
+            wrote=1
+            while IFS= read -r _c; do
+                [[ -n "$_c" ]] || continue
+                if ! git -C "$PROJECT_DIR" notes --ref=auto-build-session-commits add -f -m "session commit" "$_c" >/dev/null 2>&1; then wrote=0; fi
+            done <<< "$commits"
+            [[ "$wrote" -eq 1 ]] && journal "session_commits_notes" "the session's commits are recorded as git notes (both session-commits logs could not be written)"
+        fi
+    fi
+    if [[ "$wrote" -ne 1 ]]; then
+        journal "session_commits_unrecorded" "could not record the session's commits in $(session_commits_log), $(session_commits_fallback) or git notes; a fresh ledger on this branch would read them as the owner's"
+        return 1
+    fi
+    journal "session_commits" "a session committed $(printf '%s\n' "$commits" | wc -l | tr -d ' ') commit(s) itself ($(printf '%s' "$commits" | head -c 12)...); recorded as the session's"
+}
+
 compose_build_prompt() {
     # compose_build_prompt <phase-num> <phase-title> <out-file>
-    local n="$1" title="$2" out="$3"
+    local n="$1" title="$2" out="$3" cuts
+    cuts=$(phase_cut_tasks "$n" | paste -sd, - | sed 's/,/, /g')
     {
         echo "# Auto-build phase $n: $title"
         echo
@@ -4673,19 +4888,478 @@ compose_build_prompt() {
         echo "- Do NOT run git commit, git push, or change branches; the driver commits."
         echo "- Do NOT edit files under specs/ except artifacts this phase explicitly owns."
         echo "- Write nothing outside this repository."
+        echo "- Build EVERY task of this phase's group below. A cut, scope drop or deferral"
+        echo "  named in the spec, the pitch or tasks.md (a circuit-breaker cut, a 'drop X if"
+        echo "  Y' trigger) is the owner's decision alone. Never take one on your own reading"
+        echo "  of its trigger, and never report the phase done under a cut the owner has not"
+        echo "  stated. The owner states a cut with a '<!-- cut: tasks N,M (...) -->' line in"
+        echo "  tasks.md; do not write one. Owner-stated cuts in force for this phase: tasks ${cuts:-none}."
+        echo "- If you believe a task cannot or should not be built, do not skip it silently and"
+        echo "  do not call the phase done: end your final message with one line that starts"
+        echo "  '$PHASE_INCOMPLETE_MARKER' and names the task numbers and the reason. The driver"
+        echo "  then stops the phase for the owner instead of landing it."
         echo "- When the phase's tasks are done and its checkpoint criteria hold, finish."
         echo
         echo "## This phase's tasks (from specs/$FEATURE_ID/tasks.md)"
-        awk -v want="## US$n:" '
-            $0 ~ "^## US[0-9]+:" { on = (index($0, want) == 1) }
-            on { print }
-        ' "$SPEC_DIR/tasks.md"
+        phase_group_text "$n" < "$SPEC_DIR/tasks.md"
         echo
         if [[ -f "$SPEC_DIR/spec.md" ]]; then
             echo "## Spec (requirements + constraints)"
             cat "$SPEC_DIR/spec.md"
         fi
     } > "$out"
+}
+
+# ── Phase task check (#609) ──────────────────────────────────
+# wiki-studio cycle 15 (2026-12-16): a phase-4 build session took one of
+# the pitch's owner-only cuts on its own reading of the trigger, built a
+# one-line doc change and reported the phase done "under cut 2". The
+# tests passed (nothing new), the reviewer passed the small diff, and the
+# hill chart marked the scope done. A cut is the owner's decision alone:
+# the build prompt says so, a session names a task it will not build
+# with PHASE_INCOMPLETE_MARKER, and after the phase commit, before any
+# review, the driver compares the files the phase changed with the
+# File(s) column of its task rows. The owner states a cut in tasks.md:
+#   <!-- cut: tasks 19,20,22 (owner, 2026-12-16) -->
+# A cut line counts when tasks.md had it when the phase started, or when
+# a commit after the phase's build commit added it (the owner's
+# recovery); one the build session wrote itself does not.
+PHASE_INCOMPLETE_MARKER="AUTO-BUILD-INCOMPLETE:"
+
+tasks_md_at() {  # <ref>: tasks.md as committed at <ref> (nothing when absent)
+    git -C "$PROJECT_DIR" show "$1:$SPEC_REL/tasks.md" 2>/dev/null || true
+}
+
+phase_group_text() {  # <n>; tasks.md on stdin -> its '## US<n>:' group
+    awk -v want="## US$1:" '
+        $0 ~ "^## US[0-9]+:" { on = (index($0, want) == 1) }
+        on { print }'
+}
+
+cut_tasks_in() {  # tasks.md on stdin -> the task numbers of its cut lines (lexical order)
+    # The list is numbers and N-M ranges separated by commas or spaces;
+    # anything else ends it. A short read is fail-closed: a task it misses
+    # stays required, and the refusal names that task's files.
+    local item a b
+    { grep -oE '<!--[[:space:]]*cut:[[:space:]]*tasks?[[:space:]]+[0-9][0-9, -]*' || true; } \
+        | sed -E 's/.*tasks?[[:space:]]+//' | tr ', ' '\n\n' \
+        | while IFS= read -r item; do
+            if [[ "$item" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+                a=$((10#${BASH_REMATCH[1]})); b=$((10#${BASH_REMATCH[2]}))
+                (( b - a <= 1000 )) || continue
+                while (( a <= b )); do echo "$a"; a=$((a + 1)); done
+            elif [[ "$item" =~ ^[0-9]+$ ]]; then
+                echo "$((10#$item))"
+            fi
+        done | sort -u
+}
+
+phase_history_base() {  # -> where the feature branch left its base branch (else the run's base)
+    local hb="" ref
+    for ref in "${BRANCH_BASE:-}" "origin/${BRANCH_BASE:-}"; do
+        [[ -n "${BRANCH_BASE:-}" ]] || break
+        hb=$(git -C "$PROJECT_DIR" merge-base HEAD "$ref" 2>/dev/null) && [[ -n "$hb" ]] && break
+        hb=""
+    done
+    [[ -n "$hb" ]] || hb=$(state_get '.branch_base_ref // empty' 2>/dev/null)
+    printf '%s' "$hb"
+}
+
+# prior_ledger_states: the state files of other ledgers beside this one and
+# in the archive (.cct/auto-build-archive/<name>, where a finished ledger
+# is moved). A session commit whose durable write failed is still recorded
+# in the prior run's ledger; a fresh run reads it there so the commit is
+# never mistaken for the owner's.
+prior_ledger_states() {
+    local root="${PROJECT_DIR}/${AUTOBUILD_ROOT:-.cct/auto-build}" f
+    for f in "$root"/*/state.json "${root%/*}/auto-build-archive"/*/state.json; do
+        [[ -f "$f" ]] || continue
+        [[ -n "${STATE:-}" && "$f" == "$STATE" ]] && continue
+        printf '%s\n' "$f"
+    done
+}
+
+is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a session ran
+    # Every driver commit's subject has "[auto-build]" (it commits the
+    # sessions' work); a commit a session made itself is recorded from HEAD
+    # before and after each session in the ledger's session_commits and in
+    # the repository's session-commits log, so a fresh ledger on this branch
+    # still knows it. When the durable writes failed, the prior run's ledger
+    # (live or archived) is the record that still holds it.
+    [[ "$2" == *"[auto-build]"* ]] && return 0
+    [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1 && return 0
+    local scl _st
+    while IFS= read -r _st; do
+        if grep -qF -- "\"$1\"" "$_st" 2>/dev/null \
+            && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$_st" >/dev/null 2>&1; then
+            return 0
+        fi
+    done <<< "$(prior_ledger_states)"
+    for scl in "$(session_commits_log)" "$(session_commits_fallback)"; do
+        [[ -f "$scl" ]] && grep -qxF -- "$1" "$scl" && return 0
+    done
+    git -C "$PROJECT_DIR" notes --ref=auto-build-session-commits show "$1" >/dev/null 2>&1
+}
+
+owner_task_commits() {  # -> oldest first, the owner's commits since the history base that change tasks.md
+    local hb c subj
+    hb=$(phase_history_base)
+    [[ -n "$hb" ]] || return 0
+    git -C "$PROJECT_DIR" log --reverse --no-merges --format='%H%x09%s' "$hb..HEAD" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+        | while IFS=$'\t' read -r c subj; do
+            is_session_commit "$c" "$subj" || echo "$c"
+        done
+}
+
+phase_cut_tasks() {  # <n> -> the owner-stated cut task numbers that count for phase n
+    # Live reading (the build prompt, the task check, the owner's resume):
+    # the cut lines tasks.md had where the feature branch left its base,
+    # then each owner commit since, oldest first: the cut lines it removed
+    # come off, the ones it added go on. Lines in a session's commits (the
+    # driver's [auto-build] commits carry the sessions' work) never count,
+    # whichever run wrote them. The reviewer and the summary read the set
+    # frozen at the check or the resume (accepted_cuts).
+    local hb c cuts removed added
+    hb=$(phase_history_base)
+    cuts=$(tasks_md_at "${hb:-HEAD}" | cut_tasks_in)
+    while IFS= read -r c; do
+        [[ -n "$c" ]] || continue
+        removed=$(git -C "$PROJECT_DIR" show -U0 --format= "$c" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+            | { grep -E '^-' || true; } | { grep -vE '^---' || true; } | sed 's/^-//' | cut_tasks_in)
+        added=$(git -C "$PROJECT_DIR" show -U0 --format= "$c" -- "$SPEC_REL/tasks.md" 2>/dev/null \
+            | { grep -E '^\+' || true; } | { grep -vE '^\+\+\+' || true; } | sed 's/^+//' | cut_tasks_in)
+        cuts=$( { comm -23 <(printf '%s\n' "$cuts" | sed '/^$/d' | sort -u) <(printf '%s\n' "$removed" | sed '/^$/d' | sort -u)
+                  printf '%s\n' "$added"; } | sed '/^$/d' | sort -u)
+    done <<< "$(owner_task_commits)"
+    printf '%s\n' "$cuts" | sed '/^$/d' | sort -nu
+}
+
+phase_owner_rows() {  # <n> -> "<task><TAB><File(s) cell>": the rows as the owner wrote them
+    # The group's rows where the feature branch left its base, overlaid by
+    # each owner commit since: a row it added or changed takes its new
+    # cell, a row it removed goes. A session's edit to a row never counts;
+    # an owner's correction of a path does, on the check and on --resume.
+    # An owner commit that deletes tasks.md leaves the rows as they were.
+    local n="$1" hb c rows before after
+    hb=$(phase_history_base)
+    rows=$(tasks_md_at "${hb:-HEAD}" | phase_task_rows "$n")
+    while IFS= read -r c; do
+        [[ -n "$c" ]] || continue
+        before=$(tasks_md_at "$c^" | phase_task_rows "$n")
+        after=$(tasks_md_at "$c" | phase_task_rows "$n")
+        rows=$(awk -F'\t' '
+            FILENAME == ARGV[1] { if ($1 != "") cur[$1] = $2; next }
+            FILENAME == ARGV[2] { if ($1 != "") was[$1] = $2; next }
+            { if ($1 != "") now[$1] = $2 }
+            END {
+                for (k in was) if (!(k in now)) delete cur[k]
+                for (k in now) if (!(k in was) || was[k] != now[k]) cur[k] = now[k]
+                for (k in cur) printf "%s\t%s\n", k, cur[k]
+            }' <(printf '%s\n' "$rows") <(printf '%s\n' "$before") <(printf '%s\n' "$after") | sort -n)
+    done <<< "$(owner_task_commits)"
+    printf '%s\n' "$rows" | sed '/^$/d'
+}
+
+phase_accepted_cuts() {  # <n> -> the cut set frozen for phase n ("2, 5"), else the live reading
+    if [[ "$(state_get ".phases[\"$1\"] | has(\"accepted_cuts\")" 2>/dev/null)" == "true" ]]; then
+        state_get ".phases[\"$1\"].accepted_cuts | map(tostring) | join(\", \")"
+        return 0
+    fi
+    phase_cut_tasks "$1" | paste -sd, - | sed 's/,/, /g'
+}
+
+freeze_accepted_cuts() {  # <n>: record the cut set that counts now
+    state_set '.phases[$p].accepted_cuts = ($c | split("\n") | map(select(length > 0) | tonumber))' \
+        --arg p "$1" --arg c "$(phase_cut_tasks "$1")"
+}
+
+phase_task_rows() {  # <n>; tasks.md on stdin -> "<task><TAB><File(s) cell>" per task row
+    # Only tables whose header has a File(s) column. The column is counted
+    # from the right, so a pipe inside the Task text does not shift it.
+    phase_group_text "$1" | awk '
+        function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        /^## / && !/^## US[0-9]+:/ { exit }
+        !/^[ \t]*\|/ { hdr = 0; fcol = 0; next }
+        {
+            line = $0; gsub(/\\\|/, "", line)
+            k = split(line, c, "|")
+            if (!hdr) {
+                hdr = 1; fcol = 0
+                for (i = 2; i < k; i++) if (tolower(trim(c[i])) ~ /^file/) fcol = k - i
+                next
+            }
+            if (trim(line) ~ /^[|: -]+$/) next
+            id = trim(c[2])
+            if (fcol == 0 || id !~ /^[0-9]+$/ || k - fcol <= 2) next
+            print id "\t" trim(c[k - fcol])
+        }'
+}
+
+task_cell_files() {
+    # <cell> -> one entry per line: the backticked path-like tokens, else the
+    # comma-separated items. In a backticked cell a token is kept when it
+    # contains "/", looks like a file (a dot plus an extension), or is a bare
+    # sibling right after a full path in the same list; flags/prose like
+    # "`--json`" in a parenthetical are dropped. In an unbackticked cell a
+    # trailing parenthetical is stripped from each item. A bare name after a
+    # full path is that path's sibling: printed as "<dir>/<name><TAB><name>",
+    # and a changed file with that basename anywhere also satisfies it
+    # (wiki-studio cycle 16, US4).
+    local cell="$1" item dir="" rest before tok bt='`' ntok outside plain_list=0
+    local sep_re='^[[:space:],;]*$' name_re='^[A-Za-z0-9_.*?][A-Za-z0-9_.*?+-]*$'
+    local file_re='^([^-[:space:]][^[:space:]]*)?\.[A-Za-z0-9][A-Za-z0-9._-]*$'
+    if [[ "$cell" == *'`'* ]]; then
+        rest="$cell"; dir=""
+        ntok=$(grep -oE '`[^`]+`' <<< "$cell" 2>/dev/null | wc -l | tr -d ' ')
+        outside=$(printf '%s' "$cell" | sed -E 's/`[^`]*`//g')
+        [[ "$outside" =~ $sep_re ]] && plain_list=1
+        while [[ "$rest" =~ ^([^$bt]*)${bt}([^$bt]*)${bt}(.*)$ ]]; do
+            before="${BASH_REMATCH[1]}"
+            tok="${BASH_REMATCH[2]}"
+            rest="${BASH_REMATCH[3]}"
+            tok=$(printf '%s' "$tok" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^\./##')
+            [[ -n "$tok" ]] || continue
+            case "$tok" in -|—|–|n/a|N/A|none|None) continue ;; esac
+            [[ "$tok" =~ [[:space:]] ]] && continue
+            if [[ "$tok" == */* ]]; then
+                dir="${tok%/*}"
+                printf '%s\n' "$tok"
+                continue
+            fi
+            if [[ "$tok" =~ $file_re ]]; then
+                if [[ -n "$dir" ]]; then printf '%s/%s\t%s\n' "$dir" "$tok" "$tok"; else printf '%s\n' "$tok"; fi
+                continue
+            fi
+            if [[ "$tok" =~ $name_re ]] && { [[ "$ntok" -eq 1 ]] || [[ "$plain_list" -eq 1 ]]; }; then
+                if [[ -n "$dir" ]]; then printf '%s/%s\t%s\n' "$dir" "$tok" "$tok"; else printf '%s\n' "$tok"; fi
+                continue
+            fi
+            if [[ -n "$dir" ]] && [[ "$before" =~ $sep_re ]] && [[ "$tok" =~ $name_re ]]; then
+                printf '%s/%s\t%s\n' "$dir" "$tok" "$tok"
+            fi
+        done
+        return 0
+    fi
+    while IFS= read -r item; do
+        item=$(printf '%s' "$item" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^\./##; s/[[:space:]]*\([^)]*\)$//; s/[[:space:]]+$//; s#^\./##')
+        [[ -n "$item" ]] || continue
+        case "$item" in -|—|–|n/a|N/A|none|None) continue ;; esac
+        [[ "$item" =~ [[:space:]] ]] && continue
+        if [[ "$item" == */* ]]; then
+            dir="${item%/*}"
+            printf '%s\n' "$item"
+        elif [[ -n "$dir" ]]; then
+            printf '%s/%s\t%s\n' "$dir" "$item" "$item"
+        else
+            printf '%s\n' "$item"
+        fi
+    done <<< "$(tr ',' '\n' <<< "$cell")"
+}
+
+path_touched() {  # <entry> <changed paths, one per line> [basename]: a file, a directory or a glob
+    local e="${1%/}" bn="${3:-}" p
+    while IFS= read -r p; do
+        [[ -n "$p" ]] || continue
+        if [[ "$e" == *'*'* ]]; then
+            # shellcheck disable=SC2053  # the entry is a glob on purpose
+            [[ "$p" == $e ]] && return 0
+        elif [[ "$p" == "$e" || "$p" == "$e"/* ]]; then
+            return 0
+        elif [[ -n "$bn" && "${p##*/}" == "$bn" ]]; then
+            return 0
+        fi
+    done <<< "$2"
+    return 1
+}
+
+phase_task_gaps() {
+    # <n> <base_ref> -> "skip<TAB><why>" when there is nothing to compare,
+    # else "gap<TAB><task><TAB><file>" per named file the phase never touched.
+    # <base_ref> is the phase's phase_base_ref (HEAD when the phase first
+    # started); the comparison runs to HEAD, so the owner's commits after
+    # the build commit count. Never pass the build commit as the base.
+    # An earlier attempt at the same phase on this branch (a run restarted
+    # with --start-phase on a fresh ledger: its build commit is
+    # "feat(<id>): phase <n> — ... [auto-build]") counts too: the files it
+    # changed are done (wiki-studio cycles 14 and 15), as long as they still
+    # differ from the history base at HEAD: an attempt the owner reverted
+    # counts for nothing.
+    local n="$1" base="$2" rows changed cuts id cell f bn any=0 hb c subj live
+    rows=$(phase_owner_rows "$n")
+    if [[ -z "$rows" ]]; then
+        printf 'skip\tthe US%s group of %s has no task table with a File(s) column\n' "$n" "$SPEC_REL/tasks.md"
+        return 0
+    fi
+    changed=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$base" HEAD 2>/dev/null || true)
+    hb=$(phase_history_base)
+    if [[ -n "$hb" ]]; then
+        live=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$hb" HEAD 2>/dev/null || true)
+        while IFS=$'\t' read -r c subj; do
+            [[ "$subj" == "feat($FEATURE_ID): phase $n "*"[auto-build]"* ]] || continue
+            while IFS= read -r f; do
+                [[ -n "$f" ]] || continue
+                grep -qxF -- "$f" <<< "$live" || continue
+                # The file must still differ from the tree the earlier
+                # attempt started from: a revert to a pre-phase placeholder
+                # (which may itself differ from the branch's history base)
+                # is not implementation.
+                [[ -n "$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" HEAD -- "$f" 2>/dev/null)" ]] \
+                    && changed="$changed"$'\n'"$f"
+            done < <(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" "$c" 2>/dev/null || true)
+        done < <(git -C "$PROJECT_DIR" log --format='%H%x09%s' "$hb..$base" 2>/dev/null || true)
+    fi
+    cuts=" $(phase_cut_tasks "$n" | tr '\n' ' ') "
+    while IFS=$'\t' read -r id cell; do
+        [[ "$cuts" == *" $id "* ]] && continue
+        while IFS=$'\t' read -r f bn; do
+            [[ -n "$f" ]] || continue
+            any=1
+            path_touched "$f" "$changed" "$bn" || printf 'gap\t%s\t%s\n' "$id" "${bn:-$f}"
+        done <<< "$(task_cell_files "$cell")"
+    done <<< "$rows"
+    [[ $any -eq 1 ]] || printf 'skip\tno task of the US%s group left after the owner-stated cuts names a file\n' "$n"
+    return 0
+}
+
+session_incomplete_note() {  # <result-file>... -> the session's first $PHASE_INCOMPLETE_MARKER line
+    local f text line
+    for f in "$@"; do
+        [[ -s "$f" ]] || continue
+        if [[ "$BACKEND" == "codex" ]]; then
+            text=$(jq -r -s '[.[] | select(.type? == "item.completed") | .item
+                             | select(.type? == "agent_message") | .text // empty] | last // empty' "$f" 2>/dev/null || true)
+        else
+            text=$(session_result_obj "$f" | jq -r '.result? | strings' 2>/dev/null || true)
+        fi
+        line=$(grep -m1 -E "^[[:space:]>*_\`-]*${PHASE_INCOMPLETE_MARKER}" <<< "$text" || true)
+        if [[ -n "$line" ]]; then
+            printf '%s' "$(sed -E "s/^[[:space:]>*_\`-]*//" <<< "$line" | cut -c1-500)"
+            return 0
+        fi
+        # Only a line that starts with the marker stops the phase (a session
+        # quoting or negating it mid-sentence must not end a correct run);
+        # one found mid-line is made visible instead.
+        if [[ "$text" == *"$PHASE_INCOMPLETE_MARKER"* ]]; then
+            echo "[auto-build] note: $f mentions $PHASE_INCOMPLETE_MARKER mid-line only; not read as the session's stop line" >&2
+            journal "task_marker_midline" "$f mentions $PHASE_INCOMPLETE_MARKER mid-line only; not read as the session's stop line"
+        fi
+    done
+    return 1
+}
+
+phase_task_held() {  # <n>: the task check stopped or flagged phase n, so its scopes are not marked done
+    case "$(state_get ".phases[\"$1\"].task_check // empty" 2>/dev/null)" in
+        noted|owner_resolved) return 0 ;;
+    esac
+    return 1
+}
+
+phase_task_check() {
+    # phase_task_check <n> <base_ref>: once per phase, after the phase
+    # commit and before review. Under advisory a gap is recorded, shown to
+    # the reviewer and in the summary; under pr, merge and unattended it
+    # disposes incomplete_phase (fail-closed).
+    local n="$1" base="$2" pd="$LEDGER_DIR/phase-$1" note out gaps list detail
+    [[ -z "$(state_get ".phases[\"$n\"].task_check // empty")" ]] || return 0
+    freeze_accepted_cuts "$n"
+    # A cut line that names no task is read as no cut: say so.
+    local unparsed
+    unparsed=$(tasks_md_at HEAD | { grep -E '<!--[[:space:]]*cut:' || true; } | while IFS= read -r line; do
+        [[ -n "$(cut_tasks_in <<< "$line")" ]] || printf '%s\n' "$line"; done)
+    if [[ -n "$unparsed" ]]; then
+        echo "[auto-build] phase $n: a cut line in $SPEC_REL/tasks.md names no task and cuts nothing: $(head -1 <<< "$unparsed" | cut -c1-200)" >&2
+        journal "cut_line_unparsed" "phase $n: $(head -1 <<< "$unparsed" | cut -c1-200) (write '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->')"
+    fi
+    note=$(session_incomplete_note "$pd/build-result-1.json" "$pd/build-result-2.json") || note=""
+    out=$(phase_task_gaps "$n" "$base")
+    gaps=$(printf '%s\n' "$out" | awk -F'\t' '$1 == "gap" { printf "task %s: %s\n", $2, $3 }')
+    if [[ "$out" == skip* ]]; then
+        echo "[auto-build] phase $n: task check skipped — ${out#skip$'\t'}" >&2
+        journal "task_check_skipped" "phase $n: ${out#skip$'\t'}"
+    fi
+    if [[ -z "$gaps" && -z "$note" ]]; then
+        if [[ "$out" == skip* ]]; then
+            state_set '.phases[$p].task_check = "skipped"' --arg p "$n"
+        else
+            state_set '.phases[$p].task_check = "passed"' --arg p "$n"
+            journal "task_check_passed" "phase $n: every file its task rows name was changed"
+        fi
+        return 0
+    fi
+    list=$(printf '%s' "$gaps" | paste -sd ';' - | sed 's/;/; /g')
+    detail="phase $n does not build its whole task group"
+    [[ -n "$note" ]] && detail="$detail; the build session said: $note"
+    [[ -n "$gaps" ]] && detail="$detail; files its task rows name that the phase never changed: $list"
+    state_set '.phases[$p].task_gaps = {untouched: ($g | split("\n") | map(select(length > 0))), session_note: $s}' \
+        --arg p "$n" --arg g "$gaps" --arg s "$note"
+    if [[ "$PROFILE" == "advisory" ]]; then
+        state_set '.phases[$p].task_check = "noted"' --arg p "$n"
+        echo "[auto-build] phase $n: INCOMPLETE — $detail (advisory: the reviewer is told, the hill chart scope is held)" >&2
+        journal "task_check_noted" "$detail"
+        return 0
+    fi
+    dispose "incomplete_phase" \
+        "$detail. A cut is the owner's decision alone: build the missing tasks and commit, or state the cut in $SPEC_REL/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->' and commit; then --resume (attended profiles)" \
+        "$(jq -n --arg g "$gaps" --arg s "$note" --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" \
+            '{untouched: ($g | split("\n") | map(select(length > 0))), session_note: $s, parked_head: $h}')"
+}
+
+phase_task_line() {  # <n> -> the summary line for phase n's task check
+    case "$(state_get ".phases[\"$1\"].task_check // empty" 2>/dev/null)" in
+        passed) echo "Tasks: every file the task rows name was changed." ;;
+        skipped) echo "Tasks: not checked (the task rows name no files)." ;;
+        noted) echo "Tasks: INCOMPLETE — $(state_get ".phases[\"$1\"].task_gaps | ([.session_note // empty | select(length > 0)] + (.untouched // [])) | join(\"; \")"); the reviewer was told and the hill chart scope is held." ;;
+        owner_resolved)
+            local said
+            said=$(state_get ".phases[\"$1\"].task_gaps.session_note // empty")
+            echo "Tasks: stopped as incomplete_phase and resumed by the owner (owner-stated cuts: $(phase_accepted_cuts "$1" | grep . || echo none)${said:+; the build session had said: $said}); the hill chart scope is held." ;;
+    esac
+}
+
+write_review_context() {  # <n> -> path of the phase's review context (nothing when there is no task group)
+    local n="$1" base group cuts f
+    base=$(state_get ".phases[\"$n\"].phase_base_ref // empty" 2>/dev/null)
+    group=$(tasks_md_at "${base:-HEAD}" | phase_group_text "$n")
+    [[ -n "$group" ]] || return 0
+    f="$LEDGER_DIR/phase-$n/review-context.md"
+    mkdir -p "$LEDGER_DIR/phase-$n"
+    cuts=$(phase_accepted_cuts "$n")
+    {
+        echo "The phase's task group, as $SPEC_REL/tasks.md had it when the phase started:"
+        echo
+        printf '%s\n' "$group"
+        echo
+        echo "Owner-stated cuts the driver accepts for this phase: tasks ${cuts:-none}."
+        # The rows as the owner's commits give them (the reading the task
+        # check uses), where they differ from the table above: an owner's
+        # path correction after the phase started.
+        local corrections
+        corrections=$(awk -F'\t' '
+            FILENAME == ARGV[1] { if ($1 != "") was[$1] = $2; next }
+            { if ($1 != "") now[$1] = $2 }
+            END {
+                for (k in now)
+                    if (!(k in was)) printf "%s\t- task %s: File(s) %s (a row the owner added)\n", k, k, now[k]
+                    else if (was[k] != now[k]) printf "%s\t- task %s: File(s) now %s (the table above has %s)\n", k, k, now[k], was[k]
+                for (k in was) if (!(k in now)) printf "%s\t- task %s: removed by the owner\n", k, k
+            }' <(tasks_md_at "${base:-HEAD}" | phase_task_rows "$n") <(phase_owner_rows "$n") | sort -n | cut -f2-)
+        if [[ -n "$corrections" ]]; then
+            echo
+            echo "The task rows as the owner's commits now give them differ from the table above; judge the diff against these:"
+            printf '%s\n' "$corrections"
+        fi
+        if [[ "$(state_get ".phases[\"$n\"].task_check // empty")" == "noted" ]]; then
+            echo
+            echo "The driver's task check found this phase incomplete:"
+            state_get ".phases[\"$n\"].task_gaps | ([.session_note // empty | select(length > 0)] + (.untouched // [])) | .[] | \"- \" + ."
+        elif [[ "$(state_get ".phases[\"$n\"].task_check // empty")" == "owner_resolved" ]]; then
+            local said
+            said=$(state_get ".phases[\"$n\"].task_gaps.session_note // empty")
+            echo
+            echo "The driver's task check stopped this phase; the owner resumed it.${said:+ The build session had said: $said}"
+        fi
+    } > "$f" || return 0
+    printf '%s' "$f"
 }
 
 # ── Tests + fix sessions (FR-7) ──────────────────────────────
@@ -4940,6 +5614,12 @@ driver_commit() {
         echo "[auto-build] ERROR: git add failed — tree left as-is" >&2
         return 2
     fi
+    # The project-local fallback session-commits log is never part of a
+    # build commit (it can sit outside what .gitignore covers).
+    if ! git -C "$PROJECT_DIR" reset -q -- .cct/auto-build-session-commits; then
+        echo "[auto-build] ERROR: could not unstage the session-commits log — tree left staged" >&2
+        return 2
+    fi
     if git -C "$PROJECT_DIR" diff --cached --quiet; then
         return 1
     fi
@@ -5121,6 +5801,7 @@ run_advisory_pass() {
         ( cd "$PROJECT_DIR" && CCT_REVIEW_DIR="$scratch" CCT_REVIEW_COLLAB_DIR="$scratch/collab" \
             CCT_REVIEW_BASE_REF="$base_ref" CCT_REVIEW_MAX_ROUNDS=1 CCT_REVIEW_ADVISORY=true \
             CCT_REVIEW_DIFF_MAX_LINES="$REVIEW_DIFF_MAX_LINES" \
+            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n")" \
             bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >/dev/null 2>&1 || true
         local frf
         frf=$(ls "$scratch"/findings-round-*.json 2>/dev/null | sort -V | tail -1)
@@ -5225,6 +5906,7 @@ run_review_loop() {
             CCT_REVIEW_TIMEOUT_SEC="${CCT_REVIEW_TIMEOUT_SEC:-$REVIEW_LOOP_TIMEOUT_SEC}" \
             CCT_REVIEW_MAX_ROUNDS="${CCT_REVIEW_MAX_ROUNDS:-$REVIEW_MAX_ROUNDS}" \
             CCT_REVIEW_DIFF_MAX_LINES="$REVIEW_DIFF_MAX_LINES" \
+            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n")" \
             CCT_REVIEW_COLLAB_DIR="${CCT_REVIEW_COLLAB_DIR:-$SPEC_DIR/collaboration}" \
             bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >&2 || rc=$?
         local round
@@ -5500,6 +6182,7 @@ phase_gate() {
         echo ""
         echo "### Phase $n complete — $title ($(now_iso))"
         echo "$review_line"
+        phase_task_line "$n"
     } >> "$SUMMARY_MD"
     # rc 1 (no diff) is tolerable on an idempotent re-entry; rc 2 is a real
     # git failure and the review artifact is REQUIRED — a run that pushes
@@ -5564,6 +6247,10 @@ run_phase() {
     build_commit=$(state_get ".phases[\"$n\"].build_commit // empty")
     if [[ -z "$build_commit" ]]; then
         local prompt="$phase_dir/build-prompt.md" result="$phase_dir/build-result-1.json"
+        # Result files belong to the attempt that wrote them: a retry must
+        # not read an earlier attempt's result-2.json (its marker would stop
+        # a phase the owner already resolved).
+        rm -f "$phase_dir/build-result-1.json" "$phase_dir/build-result-2.json"
         hill_phase_start "$n"
         compose_build_prompt "$n" "$title" "$prompt"
         run_session "$prompt" "$result"
@@ -5617,14 +6304,26 @@ run_phase() {
 
         # Driver-owned phase commit
         set_status "committing"
-        driver_commit "feat($FEATURE_ID): phase $n — $title [auto-build]" \
-            || dispose "git_anomaly" "phase $n build session produced no changes" "null"
+        if ! driver_commit "feat($FEATURE_ID): phase $n — $title [auto-build]"; then
+            # #609: a session that said it would not build its tasks and
+            # changed nothing is an incomplete phase, not a git problem.
+            local _no_build_note
+            if _no_build_note=$(session_incomplete_note "$phase_dir/build-result-1.json" "$phase_dir/build-result-2.json"); then
+                dispose "incomplete_phase" \
+                    "phase $n changed nothing; the build session said: $_no_build_note. A cut is the owner's decision alone: state it in $SPEC_REL/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->' and commit, or resolve what the session named; then --resume (attended profiles) runs the phase's build session again" \
+                    "$(jq -n --arg s "$_no_build_note" '{untouched: [], session_note: $s}')"
+            fi
+            dispose "git_anomaly" "phase $n build session produced no changes" "null"
+        fi
         state_set '.phases[$p].build_commit = $sha | .phases[$p].commits += [$sha]' \
             --arg p "$n" --arg sha "$COMMIT_SHA"
         journal "phase_commit" "phase $n: $COMMIT_SHA"
     else
         echo "[auto-build] phase $n build commit exists ($build_commit) — resuming at review" >&2
     fi
+
+    # #609: the phase against its task group, before any review is paid for.
+    phase_task_check "$n" "$base_ref"
 
     # Review rounds over the whole phase diff
     set_status "in-review"
@@ -5739,9 +6438,9 @@ trap exit_cleanup EXIT
 # group (round-11 finding 3, caught by a real signal regression). These
 # handlers reap it and then exit, which lets the EXIT trap run the rest of
 # the cleanup normally.
-trap 'vg_signal_cleanup; exit 143' TERM
-trap 'vg_signal_cleanup; exit 130' INT
-trap 'vg_signal_cleanup; exit 129' HUP
+trap 'vg_signal_cleanup; signal_session_cleanup; exit 143' TERM
+trap 'vg_signal_cleanup; signal_session_cleanup; exit 130' INT
+trap 'vg_signal_cleanup; signal_session_cleanup; exit 129' HUP
 
 load_config
 true  # load_config done — all config values derived from the frozen snapshot
@@ -6349,6 +7048,35 @@ resume_parked() {
             fi
             resolve_escalation "$esc_file" "$reason cleared: tests green after manual fix"
             ;;
+        incomplete_phase)
+            # #609: the owner either built the missing tasks or stated the
+            # cut in tasks.md, and committed. With the session's work
+            # committed, the file half of the check runs again against the
+            # cut lines that count (the owner's resume is the decision on
+            # anything the session said); the phase then resumes at its
+            # review, which covers the owner's commits too. With nothing
+            # committed, the phase's build session runs again.
+            [[ -z "$(git -C "$PROJECT_DIR" status --porcelain | grep -v '^?? \.cct/')" ]] \
+                || refuse_resume "worktree is dirty — commit the missing tasks or the owner's cut line first, then --resume"
+            if [[ -n "$(state_get ".phases[\"$phase\"].build_commit // empty")" ]]; then
+                local ip_log ip_gaps ip_base
+                ip_log=$(mktemp)
+                run_tests "$ip_log" || refuse_resume "test.command failing (log: $ip_log) — fix, commit, then --resume"
+                ip_base=$(state_get ".phases[\"$phase\"].phase_base_ref // empty")
+                # The live reading of rows and cuts; freeze_accepted_cuts below
+                # records the same cut set for the reviewer and the summary.
+                ip_gaps=$(phase_task_gaps "$phase" "$ip_base" | awk -F'\t' '$1 == "gap" { printf "task %s: %s; ", $2, $3 }')
+                local ip_said
+                ip_said=$(state_get ".phases[\"$phase\"].task_gaps.session_note // empty")
+                [[ -z "$ip_gaps" ]] \
+                    || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume${ip_said:+. The build session had also said: $ip_said}"
+                state_set '.phases[$p].task_check = "owner_resolved"' --arg p "$phase"
+            fi
+            # Frozen on every resume (the check freezes again after a rerun
+            # build session; DeepSeek round 3).
+            freeze_accepted_cuts "$phase"
+            resolve_escalation "$esc_file" "incomplete_phase resolved by the owner (phase $phase; owner-stated cuts: $(phase_cut_tasks "$phase" | paste -sd, - | grep . || echo none))"
+            ;;
         cost_accounting_failed)
             # An invocation happened and its cost could NOT be written to
             # the ledger, so recorded spend understates real spend by an
@@ -6872,6 +7600,8 @@ fi
 #    satisfied, ledger exists with admission evidence. Clock reset
 #    happens ONCE here, using the per-path CLOCK_ORIGIN. ──
 if [[ "$RESUME" == "true" ]]; then
+    reconcile_prior_open_heads
+    reconcile_open_session_head
     RESUME_STATUS=$(state_get '.status')
     case "$RESUME_STATUS" in
         milestone-paused)
@@ -6969,6 +7699,7 @@ if [[ ! -f "$STATE" ]]; then
 fi
 import_preflight_result "$PREFLIGHT_RESULT_FILE"
 flush_pending_events
+reconcile_prior_open_heads
 
 MAX=$((MAX_PHASES))
 DONE_COUNT=0

@@ -89,6 +89,31 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   ones a `--start-phase` run never had in its ledger, so the scope stayed
   `downhill` with the note "phase N started". Only later phases are waited
   for now, and the note names the phase that landed.
+- **auto-build: a build session can no longer take a pitch cut on its own and
+  land the phase as done (#609).** In one run a session read a cut's note in
+  `tasks.md` as an instruction, built one line of one task and reported the
+  phase done "under cut 2"; the tests, the reviewer and the hill chart all
+  passed it. The build prompt now says the session builds every task of its
+  group, that a cut is the owner's decision alone, and that a task the
+  session will not build is named on a line starting
+  `AUTO-BUILD-INCOMPLETE:`. After the phase commit and before review, the
+  driver compares the files the phase changed with the File(s) column of its
+  task rows: a file never changed, or that line, stops the phase as
+  `incomplete_phase` under `pr`, `merge` and `unattended`, and is recorded
+  and shown to the reviewer under `advisory`. Task tables that name no files
+  are skipped with a note; a bare name after a full path in the same cell is
+  that path's sibling, and a rerun's earlier attempt at the phase counts as
+  done. Task rows and cut lines count as the owner's commits give them: an
+  owner's correction of a row is heard on `--resume`, and a session's edit
+  never counts, even in a commit the session made itself (the driver records
+  HEAD around every session). The owner states a cut with a
+  `<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->` line in `tasks.md`. Every review request of a phase carries its
+  task group and the accepted cuts, and calls an omitted task without one a
+  blocking finding. The hill chart gains a `cut` status (`/hill <scope> cut`,
+  the template schema, `validate-pitch.sh`, which now checks `hill.json`
+  statuses); the driver never moves a cut scope and never marks a scope
+  `done` for a phase the check stopped or flagged. See `docs/auto-build.md`,
+  "A Phase That Skips Its Tasks".
 - **auto-build: a run's start phase, its dry run and a rerun's phase review
   (#610).** The ledger keeps the phase a run started at, and a plain
   `--resume` continues from it instead of going back to phase 1; an

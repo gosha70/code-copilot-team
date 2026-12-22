@@ -9359,6 +9359,9 @@ echo ""
 # be captured privately at startup, and an untrusted child must be
 # unable to see or forge the driver-owned artifact.
 G_TMP="$(mktemp -d "${TMPDIR:-/tmp}/cct-g-abl.XXXXXX")"
+G_PROJ="$G_TMP/proj"; git init -q "$G_PROJ"
+git -C "$G_PROJ" config user.email t@t; git -C "$G_PROJ" config user.name t
+echo x > "$G_PROJ/f"; git -C "$G_PROJ" add f; git -C "$G_PROJ" commit -q -m init
 assert_eq "G: the driver captures the usage channel into a PRIVATE variable" "1" \
     "$(grep -c '^ROUTED_USAGE_OUT="\${CCT_ROUTING_USAGE_OUT:-}"' "$DRIVER" | tr -d ' ')"
 assert_eq "G: ...and unsets the exported one before any backend launches" "1" \
@@ -9417,6 +9420,8 @@ assert_eq "G: an unwritable evidence channel FAILS rather than looking like abse
 G_CHAIN="$( set +e
   BACKEND=claude
   SCRIPT_DIR="$(cd "$(dirname "$DRIVER")" && pwd)"
+  PROJECT_DIR="$G_PROJ"; STATE="$G_TMP/state.json"; DRY_RUN=false
+  printf '{}' > "$STATE"
   ROUTED_USAGE_OUT="$G_TMP/no-such-dir/out.jsonl"   # a REQUESTED but unwritable channel
   DISPOSED=""
   dispose() { DISPOSED="$1"; }
@@ -9435,6 +9440,8 @@ assert_eq "G: run_session DISPOSES cost_accounting_failed when the requested cha
 G_CHAIN_OK="$( set +e
   BACKEND=claude
   SCRIPT_DIR="$(cd "$(dirname "$DRIVER")" && pwd)"
+  PROJECT_DIR="$G_PROJ"; STATE="$G_TMP/state.json"; DRY_RUN=false
+  printf '{}' > "$STATE"
   ROUTED_USAGE_OUT="$G_TMP/ok.jsonl"
   DISPOSED="none"
   dispose() { DISPOSED="$1"; }
@@ -9779,11 +9786,17 @@ P=$(setup_pitch)
 HJ="$P/specs/pitches/demo-pitch/hill.json"
 jq '.scopes |= map(if .id == "S2" then .status = "downhill" | .note = "auto-build: phase 2 started" else . end)' "$HJ" > "$HJ.tmp" && mv "$HJ.tmp" "$HJ"
 git -C "$P" commit -qam "fixture: an earlier run started phase 2"
-run_driver_id "$P" demo-pitch --start-phase 3
+# Phase 3's row names fixes.log; the default scriptlet builds demo.sh and
+# would be flagged by the task check, holding S2 (PR 609 with PR 613).
+PHASE3_SCRIPT=$(mktemp)
+cat > "$PHASE3_SCRIPT" << 'SCRIPTLET'
+echo "phase 3" > fixes.log
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$PHASE3_SCRIPT" run_driver_id "$P" demo-pitch --start-phase 3
 assert_exit "a --start-phase 3 run lands phase 3" 0 "$RC"
 assert_eq "...S2, last named by phase 3, is done" "done" "$(jq -r '.scopes[1].status' "$HJ")"
 assert_matches "...and its note names phase 3" "$(jq -r '.scopes[1].note' "$HJ")" '^auto-build: phase 3 landed [0-9a-f]{7,}$'
-rm -rf "$P"
+rm -rf "$P"; rm -f "$PHASE3_SCRIPT"
 
 echo "--- #405: the mapping is frozen for the run; drift refuses a resume"
 P=$(setup_pitch)
@@ -10189,6 +10202,855 @@ rm -rf "$P"; rm -f "$DONE_SCRIPT"
 unset LIMIT_GRACE_EVENT LIMIT_GRACE_COVERED_EVENT LIMIT_REJECTED_EVENT LIMIT_OVERAGE_EVENT LIMIT_WARNING_EVENT
 
 # ══════════════════════════════════════════════════════════════
+echo "=== #609: a phase is held to its task group (no cut a session takes) ==="
+# ══════════════════════════════════════════════════════════════
+# wiki-studio cycle 15: the phase-4 session read a cut's note in tasks.md
+# as an instruction, built one line of one task and reported the phase
+# done "under cut 2". Tests passed, the reviewer passed the small diff,
+# the scope went to done. The fixture keeps that shape: one phase, two
+# tasks in wiki-studio's table format (a pipe inside the Task text,
+# backticked paths), and a note naming the cut that would drop task 2.
+
+# The pr profile opens a PR: the gh stub, whatever an earlier section unset.
+export CCT_GH_BIN="$GH_STUB"
+
+cut_fixture() {  # cut_fixture <project> [profile]: one phase, two tasks
+    local dir="$1" profile="${2:-pr}"
+    cat > "$dir/specs/demo-feat/tasks.md" << 'TASKS'
+# Tasks: demo
+
+## US1: The tool and its docs (S1)
+
+<!-- Under cut 2, if the owner ever takes it, task 2 is dropped. -->
+
+| # | [P] | Task | File(s) | Owner | Done |
+|---|-----|------|---------|-------|------|
+| 1 | | `demo.sh` prints ok (`a \| b` stays one cell) | `demo.sh` | build | [ ] |
+| 2 | | The guide page and its README line | `docs/guide.md`, `README.md` | build | [ ] |
+| 3 | | The audit, against the run base | — | build | [ ] |
+
+**Checkpoint US1**
+- [ ] tests pass
+TASKS
+    cfg_set "$dir" ".profile=\"$profile\" | .phases.milestone_every=0 | .pr={closes:[99],title:\"\"}"
+}
+
+ONLY_DEMO_SCRIPT=$(mktemp)
+cat > "$ONLY_DEMO_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -z "$latest" ]]; then printf '#!/usr/bin/env bash\necho ok\n' > demo.sh; fi
+SCRIPTLET
+ALL_SCRIPT=$(mktemp)
+cat > "$ALL_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+mkdir -p docs; echo guide > docs/guide.md; echo readme > README.md
+SCRIPTLET
+SELF_CUT_SCRIPT=$(mktemp)
+cat > "$SELF_CUT_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+SCRIPTLET
+NOTHING_SCRIPT=$(mktemp)
+: > "$NOTHING_SCRIPT"
+CUT_RESULT='Phase 1 is done under cut 2: task 2 is dropped, so I did not build it.'
+# The reviewer request is captured to check what the reviewer is told.
+CUT_REQ_CAPTURE=$(mktemp)
+CUT_CAPTURE_PROFILE=$(mktemp)
+cat > "$CUT_CAPTURE_PROFILE" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cp {review_request} $CUT_REQ_CAPTURE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+cut_esc() { ls "$1"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | tail -1; }
+
+echo "--- #609 part 1: the build prompt"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ALL_SCRIPT" run_driver "$P"
+BP=$(cat "$P/.cct/auto-build/demo-feat/phase-1/build-prompt.md" 2>/dev/null)
+assert_exit "#609: a phase that builds every task completes under pr (exit 0)" 0 "$RC"
+assert_contains "#609: the prompt says to build every task of the group" "$BP" "Build EVERY task of this phase's group"
+assert_contains "#609: ...that a cut is the owner's decision alone" "$BP" "is the owner's decision alone"
+assert_contains "#609: ...never taken on the session's own reading of a trigger" "$BP" "Never take one on your own reading"
+assert_contains "#609: ...and asks for a final line for a task the session will not build" "$BP" "end your final message with one line that starts"
+assert_contains "#609: ...which starts with the marker" "$BP" "'AUTO-BUILD-INCOMPLETE:' and names the task numbers and the reason"
+assert_contains "#609: ...and the cuts in force (none here)" "$BP" "Owner-stated cuts in force for this phase: tasks none."
+assert_eq "#609: the check passed and is in the ledger" "passed" \
+    "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_contains "#609: the summary says the task rows' files were changed" \
+    "$(cat "$P/specs/demo-feat/automation-summary.md")" "Tasks: every file the task rows name was changed."
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609 part 2: a phase that skips tasks is stopped before review (pr)"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" MOCK_CLAUDE_RESULT="$CUT_RESULT" run_driver "$P"
+E=$(cut_esc "$P")
+assert_exit "#609: the incident's shape parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$E" 2>/dev/null)"
+assert_contains "#609: ...naming each untouched file with its task" "$(jq -r '.detail' "$E")" "task 2: docs/guide.md; task 2: README.md"
+assert_contains "#609: ...and how the owner states a cut" "$(jq -r '.detail' "$E")" "<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->"
+assert_eq "#609: a row naming no file (task 3) asks for nothing" "0" \
+    "$(jq -r '.history.untouched | map(select(startswith("task 3"))) | length' "$E")"
+assert_eq "#609: no review was paid for" "0" \
+    "$(ls "$P"/.cct/review/findings-round-*.json "$P"/.cct/auto-build/demo-feat/phase-1/review 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "#609: the phase is not done" "building" \
+    "$(jq -r '.phases["1"].status' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_eq "#609: the phase's work is committed for the owner to see" "1" \
+    "$(git -C "$P" log --format=%s feature/demo-feat | grep -c '^feat(demo-feat): phase 1' | tr -d ' ')"
+assert_eq "#609: no PR is opened" "0" "$(grep -c '^pr create' "$GH_LOG" | tr -d ' ')"
+
+echo "--- #609: --resume without the owner's action refuses"
+run_driver "$P" --resume
+assert_exit "#609: a resume with nothing done is refused (exit 1)" 1 "$RC"
+assert_contains "#609: ...and names what is still missing" "$OUTPUT" "still leaves files its task rows name unchanged (task 2: docs/guide.md; task 2: README.md)"
+
+echo "--- #609: the owner states the cut, and the run goes on"
+sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: take cut 2"
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_CAPTURE_PROFILE" MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P" --resume
+REQ=$(cat "$CUT_REQ_CAPTURE")
+assert_exit "#609: the resumed run completes (exit 0)" 0 "$RC"
+assert_contains "#609: ...its escalation resolved with the owner's cut" "$(jq -r 'select(.resolved) | .id' "$E")" "esc-"
+assert_eq "#609: ...the check is recorded as resolved by the owner" "owner_resolved" \
+    "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_contains "#609 part 3: the review request carries the phase's task group" "$REQ" "## What This Phase Was Meant to Build"
+assert_contains "#609 part 3: ...the task rows themselves" "$REQ" "| 2 | | The guide page and its README line |"
+assert_contains "#609 part 3: ...the cut the driver accepts (the owner's, committed after the build)" "$REQ" "Owner-stated cuts the driver accepts for this phase: tasks 2."
+assert_contains "#609 part 3: ...and that an omitted task without such a cut is blocking" "$REQ" "is a blocking finding, unless the driver lists it above as an owner-stated cut"
+assert_contains "#609: the summary says the owner resolved the phase" \
+    "$(cat "$P/specs/demo-feat/automation-summary.md")" "Tasks: stopped as incomplete_phase and resumed by the owner (owner-stated cuts: 2)"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: the owner builds the missing tasks instead"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) parks" 4 "$RC"
+mkdir -p "$P/docs"; echo guide > "$P/docs/guide.md"; echo readme > "$P/README.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: build task 2"
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_CAPTURE_PROFILE" MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: the resumed run completes (exit 0)" 0 "$RC"
+assert_contains "#609: ...and the review covers the owner's commit" "$(cat "$CUT_REQ_CAPTURE")" "+guide"
+assert_contains "#609: ...with no cut accepted" "$(cat "$CUT_REQ_CAPTURE")" "Owner-stated cuts the driver accepts for this phase: tasks none."
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: a cut line the build session writes itself is not the owner's"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SELF_CUT_SCRIPT" run_driver "$P"
+assert_exit "#609: a self-written cut line still parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+# The owner agrees and states the same cut: the identical line, added after
+# the build commit, is the owner's (review round 1 of the PR).
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: take cut 2"
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_CAPTURE_PROFILE" MOCK_CLAUDE_SCRIPT="$SELF_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: ...the owner restating the session's line resumes it (exit 0)" 0 "$RC"
+assert_contains "#609: ...and the reviewer is told the cut is accepted" "$(cat "$CUT_REQ_CAPTURE")" "Owner-stated cuts the driver accepts for this phase: tasks 2."
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: an owner cut line may name a range"
+P=$(setup_project); cut_fixture "$P"
+sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2-3 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+echo '<!-- cut: task two (owner) -->' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: cut 2-3 before the run"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
+assert_exit "#609: a cut stated before the phase started is accepted (exit 0)" 0 "$RC"
+assert_contains "#609: ...the prompt lists the range's tasks" \
+    "$(cat "$P/.cct/auto-build/demo-feat/phase-1/build-prompt.md")" "Owner-stated cuts in force for this phase: tasks 2, 3."
+assert_eq "#609: ...and the ledger freezes them" "[2,3]" \
+    "$(jq -c '.phases["1"].accepted_cuts' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_contains "#609: ...a cut line naming no task is journaled, not read as a cut" \
+    "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "cut_line_unparsed"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: a cut line a review-fix session writes is never accepted"
+CUT_FAILONCE_PROFILE=$(mktemp)
+cat > "$CUT_FAILONCE_PROFILE" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cp {review_request} $CUT_REQ_CAPTURE && if [ -f $MOCK_REVIEWED_MARKER ]; then printf '### Summary\nFixed.\n\n### Findings\n\n### Verdict\nPASS\n'; else touch $MOCK_REVIEWED_MARKER && printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|top|Missing check|Add check\n\n### Verdict\nFAIL\n'; fi"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+FIX_CUT_SCRIPT=$(mktemp)
+cat > "$FIX_CUT_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -n "$latest" ]]; then
+    round=$(basename "$latest" | sed 's/findings-round-\([0-9]*\).json/\1/')
+    echo '<!-- cut: tasks 1 (owner, 2026-12-19) -->' >> specs/demo-feat/tasks.md
+    jq '{round: .round, dispositions: [.findings[]? | {id: .id, disposition: "fixed", rationale: "mock", commit_ref: ""}]}' \
+        "$latest" > ".cct/review/resolution-round-$round.json"
+else
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    mkdir -p docs; echo guide > docs/guide.md; echo readme > README.md
+fi
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_FAILONCE_PROFILE" MOCK_CLAUDE_SCRIPT="$FIX_CUT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) a FAIL-then-PASS review completes (exit 0)" 0 "$RC"
+assert_contains "#609: ...round 2's request lists no accepted cut, though the fix session wrote one" \
+    "$(cat "$CUT_REQ_CAPTURE")" "Owner-stated cuts the driver accepts for this phase: tasks none."
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$CUT_FAILONCE_PROFILE" "$FIX_CUT_SCRIPT"
+
+echo "--- #609: the session's marker stops a phase whose files are all touched"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ALL_SCRIPT" \
+    MOCK_CLAUDE_RESULT='Built tasks 1 and 2.\n\nAUTO-BUILD-INCOMPLETE: task 2 needs the owner: the README line contradicts FR-1.' run_driver "$P"
+E=$(cut_esc "$P")
+assert_exit "#609: the marker parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$E" 2>/dev/null)"
+assert_contains "#609: ...quoting the session's line" "$(jq -r '.detail' "$E")" "the build session said: AUTO-BUILD-INCOMPLETE: task 2 needs the owner"
+# The owner's resume is the decision on what the session said.
+run_driver "$P" --resume
+assert_exit "#609: ...and the owner's resume lands it (exit 0)" 0 "$RC"
+assert_contains "#609: ...the reviewer is told the owner resumed over the session's line" \
+    "$(cat "$P/.cct/auto-build/demo-feat/phase-1/review-context.md")" "the owner resumed it. The build session had said: AUTO-BUILD-INCOMPLETE: task 2 needs the owner"
+assert_contains "#609: ...and so is the summary" \
+    "$(cat "$P/specs/demo-feat/automation-summary.md")" "the build session had said: AUTO-BUILD-INCOMPLETE: task 2 needs the owner"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: a session that changed nothing and says why is not a git anomaly"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$NOTHING_SCRIPT" MOCK_CLAUDE_RESULT='AUTO-BUILD-INCOMPLETE: tasks 1 and 2 wait for the owner.' run_driver "$P"
+assert_exit "#609: it parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase, not git_anomaly" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+# The owner cuts task 2 before the phase's build session runs again: that
+# commit precedes the rerun's build commit and still counts (DeepSeek round 2).
+sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: take cut 2"
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: ...the owner's resume reruns the build session and lands the phase (exit 0)" 0 "$RC"
+assert_contains "#609: ...whose prompt lists the owner's cut" \
+    "$(cat "$P/.cct/auto-build/demo-feat/phase-1/build-prompt.md")" "Owner-stated cuts in force for this phase: tasks 2."
+assert_eq "#609: ...and the ledger freezes it at the check" "[2]" \
+    "$(jq -c '.phases["1"].accepted_cuts' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: task rows that name no files are skipped with a note"
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.profile="pr" | .pr={closes:[99],title:""}'
+sed -i.bak 's/^| # | Task | File(s) |$/| # | Task | Notes |/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "no File(s) column"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$NOTHING_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) a session with no changes and no marker is still git_anomaly (exit 4)" 4 "$RC"
+assert_eq "#609: ...reason unchanged" "git_anomaly" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE"
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.profile="pr" | .pr={closes:[99],title:""}'
+sed -i.bak 's/^| # | Task | File(s) |$/| # | Task | Notes |/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "no File(s) column"
+BARE=$(add_remote "$P")
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
+assert_exit "#609: a table with no File(s) column does not stop the run (exit 0)" 0 "$RC"
+assert_eq "#609: ...the check is recorded as skipped" "skipped" \
+    "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_contains "#609: ...with a note in the journal" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "has no task table with a File(s) column"
+rm -rf "$P" "$BARE" "$GH_LOG"
+
+echo "--- #609: advisory records the gap, tells the reviewer and lands"
+P=$(setup_project); cut_fixture "$P" advisory
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_CAPTURE_PROFILE" MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" MOCK_CLAUDE_RESULT="$CUT_RESULT" run_driver "$P"
+assert_exit "#609: advisory does not park on a gap (exit 0)" 0 "$RC"
+assert_eq "#609: ...the check is recorded as noted" "noted" \
+    "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_contains "#609: ...the reviewer is told which files were never changed" "$(cat "$CUT_REQ_CAPTURE")" "- task 2: docs/guide.md"
+assert_contains "#609: ...and the summary says the phase is incomplete" \
+    "$(cat "$P/specs/demo-feat/automation-summary.md")" "Tasks: INCOMPLETE — task 2: docs/guide.md; task 2: README.md"
+rm -rf "$P"
+
+echo "--- #609: unattended terminates (fail-closed)"
+P=$(setup_project); unattended_cfg "$P"; admit_project "$P"; cut_fixture "$P" unattended
+cfg_set "$P" '.pr={closes:[1], title:"demo-feat [auto-build]"}'
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" MOCK_CLAUDE_RESULT="$CUT_RESULT" run_driver "$P"
+assert_exit "#609: unattended stops with terminated_policy (exit 6)" 6 "$RC"
+assert_eq "#609: ...for incomplete_phase" "incomplete_phase" \
+    "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/termination.json" 2>/dev/null)"
+rm -rf "$P"
+
+echo "--- #609 part 4: the hill chart"
+P=$(setup_pitch)
+cat > "$P/specs/pitches/demo-pitch/tasks.md.new" << 'TASKS'
+# Tasks: demo pitch
+
+## US1: One (S1)
+
+| # | Task | File(s) |
+|---|------|---------|
+| 1 | Create demo.sh and its guide | demo.sh, docs/guide.md |
+TASKS
+mv "$P/specs/pitches/demo-pitch/tasks.md.new" "$P/specs/pitches/demo-pitch/tasks.md"
+jq '.scopes[1].status = "cut" | .scopes[1].note = "owner: cut 2"' "$P/specs/pitches/demo-pitch/hill.json" > "$P/h.tmp" \
+    && mv "$P/h.tmp" "$P/specs/pitches/demo-pitch/hill.json"
+git -C "$P" add -A && git -C "$P" commit -q -m "one phase; S2 cut"
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver_id "$P" demo-pitch
+assert_exit "#609: (advisory pitch run with a gap) completes" 0 "$RC"
+assert_eq "#609: a flagged phase's scope is not marked done; a cut scope stays cut" "S1=downhill S2=cut S3=uphill" \
+    "$(hill_state "$P/specs/pitches/demo-pitch/hill.json")"
+assert_eq "#609: ...the cut scope keeps the owner's note" "owner: cut 2" \
+    "$(jq -r '.scopes[1].note' "$P/specs/pitches/demo-pitch/hill.json")"
+assert_contains "#609: ...the held scope is journaled" "$(cat "$P/.cct/auto-build/demo-pitch/events.jsonl")" "hill_scope_held"
+rm -rf "$P"
+# A cut scope a phase names is left alone at the phase's start and at its landing.
+P=$(setup_pitch)
+jq '.scopes[0].status = "cut"' "$P/specs/pitches/demo-pitch/hill.json" > "$P/h.tmp" \
+    && mv "$P/h.tmp" "$P/specs/pitches/demo-pitch/hill.json"
+git -C "$P" add -A && git -C "$P" commit -q -m "S1 cut"
+run_driver_id "$P" demo-pitch
+assert_exit "#609: a run over a cut scope completes" 0 "$RC"
+assert_eq "#609: ...and leaves it cut" "S1=cut S2=done S3=uphill" "$(hill_state "$P/specs/pitches/demo-pitch/hill.json")"
+assert_contains "#609: ...journaled as kept" "$(cat "$P/.cct/auto-build/demo-pitch/events.jsonl")" "S1 stays cut"
+rm -rf "$P"
+echo "--- #609 review of PR 614: the task check replayed over wiki-studio cycles 14-16"
+# The external review replayed phase_task_gaps over the 18 phase commits of
+# wiki-studio cycles 14-16: 2 true stops (1747578, a1c7827: phases that
+# skipped tasks) and 3 false ones (cc6e9d0 and f9eb249, reruns of a phase
+# whose earlier attempt had changed the files; 7b64ad9, bare names after a
+# full path). The fixtures hold each branch's task tables as they were at
+# its fork from main (verbatim rows), the owner's tasks.md edit 509d80c, and
+# every commit of the branch in order with its subject and changed files.
+# Each branch is rebuilt as a git repo and the real check runs on each phase
+# commit as it lands.
+TC_FX="$SCRIPT_DIR/fixtures/auto-build-task-check"
+TC_FN=$(mktemp)
+{ sed -n '/^state_get() {/,/^}/p' "$DRIVER"
+  sed -n '/^# ── Phase task check (#609)/,/^# ── Tests + fix sessions/p' "$DRIVER"; } > "$TC_FN"
+tc_replay() {  # <feature-id> -> "STOP <sha> <gaps>" or "pass <sha>" per phase commit
+    local fid="$1" R st h s files f n base out
+    R=$(mktemp -d); st=$(mktemp)
+    git -C "$R" init -q -b main
+    git -C "$R" config user.email "t@t.local"; git -C "$R" config user.name "T"
+    mkdir -p "$R/specs/$fid"; cp "$TC_FX/$fid.tasks.md" "$R/specs/$fid/tasks.md"
+    git -C "$R" add -A; git -C "$R" commit -q -m "spec approved"
+    git -C "$R" checkout -q -b "feature/$fid"
+    while IFS=$'\t' read -r h s files; do
+        for f in ${files//,/ }; do
+            if [[ "$f" == "specs/$fid/tasks.md" && -f "$TC_FX/$fid.tasks-$h.md" ]]; then
+                cp "$TC_FX/$fid.tasks-$h.md" "$R/$f"
+            else
+                mkdir -p "$(dirname "$R/$f")"; echo "$h" >> "$R/$f"
+            fi
+        done
+        git -C "$R" add -A; git -C "$R" commit -q -m "$s"
+        [[ "$s" == "feat($fid): phase "* ]] || continue
+        n=$(sed -E 's/.*: phase ([0-9]+) .*/\1/' <<< "$s"); base=$(git -C "$R" rev-parse HEAD^)
+        jq -n --arg n "$n" --arg b "$base" '{phases: {($n): {phase_base_ref: $b}}}' > "$st"
+        out=$( source "$TC_FN"; journal() { :; }
+               PROJECT_DIR="$R" FEATURE_ID="$fid" SPEC_REL="specs/$fid" BRANCH_BASE=main STATE="$st"
+               phase_task_gaps "$n" "$base" )
+        if [[ "$out" == *gap* ]]; then
+            echo "STOP $h $(printf '%s\n' "$out" | awk -F'\t' '$1 == "gap" { printf "%s:%s ", $2, $3 }')"
+        else
+            echo "pass $h"
+        fi
+    done < "$TC_FX/$fid.commits.tsv"
+    rm -rf "$R" "$st"
+}
+TC_OUT=$(for fid in wiki-studio-gate-check-75 wiki-studio-harness-guidance-154 wiki-studio-similar-lookup-121; do tc_replay "$fid"; done)
+assert_eq "#609 replay: 18 phase commits checked" "18" "$(printf '%s\n' "$TC_OUT" | grep -cE '^(STOP|pass) ')"
+assert_eq "#609 replay: exactly the two phases that skipped tasks stop" "1747578 a1c7827" \
+    "$(printf '%s\n' "$TC_OUT" | awk '$1 == "STOP" { print $2 }' | paste -sd' ' -)"
+assert_contains "#609 replay: a1c7827 (the incident) names the CLI file" "$TC_OUT" "STOP a1c7827 19:src/wiki_studio/cli.py"
+assert_contains "#609 replay: ...and the README of task 21 as the row writes it" "$TC_OUT" "21:README.md"
+assert_contains "#609 replay: cc6e9d0, a rerun of a phase whose first attempt changed contract.py, passes" "$TC_OUT" "pass cc6e9d0"
+assert_contains "#609 replay: f9eb249, a rerun after a1c7827 wrote CLAUDE.md, passes" "$TC_OUT" "pass f9eb249"
+assert_contains "#609 replay: 7b64ad9, bare names after a full path, passes" "$TC_OUT" "pass 7b64ad9"
+rm -f "$TC_FN"
+
+echo "--- #609 review: a bare name after a full path is that path's sibling"
+P=$(setup_project); cut_fixture "$P"
+sed -i.bak 's#| `docs/guide.md`, `README.md` |#| `docs/guide.md`, `index.md` |#' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "task 2 names docs/guide.md and its sibling index.md"
+SIBLING_SCRIPT=$(mktemp)
+cat > "$SIBLING_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+mkdir -p docs; echo guide > docs/guide.md; [[ -n "${SIBLING_SKIP:-}" ]] || echo index > docs/index.md
+SCRIPTLET
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SIBLING_SCRIPT" run_driver "$P"
+assert_exit "#609: docs/index.md satisfies a bare index.md after docs/guide.md (exit 0)" 0 "$RC"
+rm -rf "$P" "$BARE" "$GH_LOG"
+P=$(setup_project); cut_fixture "$P"
+sed -i.bak 's#| `docs/guide.md`, `README.md` |#| `docs/guide.md`, `index.md` |#' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "task 2 names docs/guide.md and its sibling index.md"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+SIBLING_SKIP=1 MOCK_CLAUDE_SCRIPT="$SIBLING_SCRIPT" run_driver "$P"
+assert_exit "#609: ...and its absence still stops the phase (exit 4)" 4 "$RC"
+assert_contains "#609: ...naming it as the row wrote it" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 2: index.md"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$SIBLING_SCRIPT"
+
+echo "--- #609 review: a rerun on a fresh ledger counts the earlier attempt's files"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the first attempt builds only demo.sh and stops (exit 4)" 4 "$RC"
+rm -rf "$P/.cct/auto-build/demo-feat"
+REST_SCRIPT=$(mktemp)
+cat > "$REST_SCRIPT" << 'SCRIPTLET'
+mkdir -p docs; echo guide > docs/guide.md; echo readme > README.md
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a rerun that builds the rest, on a fresh ledger, lands (exit 0)" 0 "$RC"
+assert_eq "#609: ...its check passed" "passed" "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# The owner reverts the earlier attempt: its files no longer count, since
+# they no longer differ from the branch's base (review of 77e7956).
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ONLY_DEMO_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the first attempt builds only demo.sh and stops (exit 4)" 4 "$RC"
+git -C "$P" revert --no-edit "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")" >/dev/null
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a rerun after the owner reverted the earlier attempt does not count its files (exit 4)" 4 "$RC"
+assert_contains "#609: ...it names the reverted file" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 1: demo.sh"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# Reverting to a pre-phase placeholder: the file still differs from the
+# branch's history base, but not from the earlier attempt's own starting
+# tree, so nothing of the attempt survived (review of 3e31760).
+P=$(setup_project); cut_fixture "$P"
+git -C "$P" checkout -q -b feature/demo-feat main-dev
+printf 'placeholder\n' > "$P/demo.sh"
+git -C "$P" add demo.sh && git -C "$P" commit -q -m "owner: placeholder before the phase"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+IMPL_SCRIPT=$(mktemp)
+cat > "$IMPL_SCRIPT" << 'SCRIPTLET'
+printf 'implementation\n' > demo.sh
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$IMPL_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the attempt replaces the placeholder and stops (exit 4)" 4 "$RC"
+git -C "$P" revert --no-edit "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")" >/dev/null
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$REST_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a revert to a pre-phase placeholder is not credited (exit 4)" 4 "$RC"
+assert_contains "#609: ...it names the placeholder file" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 1: demo.sh"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$REST_SCRIPT" "$IMPL_SCRIPT"
+
+echo "--- #609 review: the owner's correction of a task row counts on resume; a session's does not"
+USER_GUIDE_SCRIPT=$(mktemp)
+cat > "$USER_GUIDE_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -z "$latest" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    mkdir -p docs; echo guide > docs/user-guide.md; echo readme > README.md
+    if [[ -n "${SESSION_EDITS_ROW:-}" ]]; then
+        sed -i.bak 's#`docs/guide.md`#`docs/user-guide.md`#' specs/demo-feat/tasks.md && rm -f specs/demo-feat/tasks.md.bak
+    fi
+fi
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$USER_GUIDE_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the guide written under another name stops the phase (exit 4)" 4 "$RC"
+assert_contains "#609: ...naming the path the row gives" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 2: docs/guide.md"
+sed -i.bak 's#`docs/guide.md`#`docs/user-guide.md`#' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 2's guide is docs/user-guide.md"
+: > "$CUT_REQ_CAPTURE"
+REVIEW_PROFILE="$CUT_CAPTURE_PROFILE" MOCK_CLAUDE_SCRIPT="$USER_GUIDE_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: the owner's path correction, committed, lets --resume land the phase (exit 0)" 0 "$RC"
+assert_contains "#609: ...and the reviewer is shown the corrected row (review of 77e7956)" \
+    "$(cat "$CUT_REQ_CAPTURE")" "- task 2: File(s) now \`docs/user-guide.md\`, \`README.md\` (the table above has \`docs/guide.md\`, \`README.md\`)"
+assert_eq "#609: ...with no cut taken" "[]" "$(jq -c '.phases["1"].accepted_cuts' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+SESSION_EDITS_ROW=1 MOCK_CLAUDE_SCRIPT="$USER_GUIDE_SCRIPT" run_driver "$P"
+assert_exit "#609: the same correction written by the session does not count (exit 4)" 4 "$RC"
+assert_contains "#609: ...the row still asks for docs/guide.md" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 2: docs/guide.md"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$USER_GUIDE_SCRIPT"
+
+echo "--- #609 review: a cut line a session commits itself is the session's"
+SESSION_COMMIT_SCRIPT=$(mktemp)
+cat > "$SESSION_COMMIT_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+git commit -q -m "docs: cut 2 (owner)" -- specs/demo-feat/tasks.md
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: a cut line the session committed under a plain subject does not count (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...the session's commit is in the ledger" \
+    "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" \
+    "$(jq -r '.session_commits[0] // empty' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# A session that commits and then dies with no result stops the run from
+# inside the backend's own call (dispose before run_session returns); its
+# commit is still recorded.
+ERR_COMMIT_SCRIPT=$(mktemp)
+{ cat "$SESSION_COMMIT_SCRIPT"; echo "exit 1"; } > "$ERR_COMMIT_SCRIPT"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$ERR_COMMIT_SCRIPT" run_driver "$P"
+assert_eq "#609: a session that committed and then died with no result stops as build_session_error" "build_session_error" \
+    "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and its commit is recorded as the session's before the stop" \
+    "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" \
+    "$(jq -r '.session_commits[0] // empty' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# Archiving the ledger and rerunning on the same branch must not read the
+# session's cut line as the owner's (review of 77e7956).
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the session's own cut parks the first run (exit 4)" 4 "$RC"
+assert_eq "#609: ...without writing the fallback log when the Git dir log succeeds" "0" \
+    "$([[ -e "$P/.cct/auto-build-session-commits" ]] && echo 1 || echo 0)"
+rm -rf "$P/.cct/auto-build/demo-feat"
+RERUN_CUT_SCRIPT=$(mktemp)
+cat > "$RERUN_CUT_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n# rerun\n' > demo.sh
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun still refuses the earlier session's cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_contains "#609: ...naming the files task 2 still asks for" "$(jq -r '.detail' "$(cut_esc "$P")")" "task 2: docs/guide.md; task 2: README.md"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# A temporary write failure in the Git common directory falls back to the
+# durable log beside the ledger root, so the fresh-ledger rerun still
+# attributes the session's cut (review of 3e31760).
+P=$(setup_project); cut_fixture "$P"
+mkdir -p "$P/.git/auto-build-session-commits"   # the primary log cannot be written
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the session's cut parks with the fallback log (exit 4)" 4 "$RC"
+assert_eq "#609: ...the fallback log holds the session's commit" "1" \
+    "$(grep -qxF -- "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" "$P/.cct/auto-build-session-commits" 2>/dev/null && echo 1 || echo 0)"
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun after the git-dir write failure still refuses the cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# With both file logs blocked, git notes still recover the attribution; a
+# fresh-ledger rerun after restoring the paths refuses the cut.
+P=$(setup_project); cut_fixture "$P"
+mkdir -p "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) with both logs blocked the session's cut still parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits"
+rm -rf "$P/.cct/auto-build/demo-feat"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun after both log writes failed still refuses the cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# With both file logs blocked and the notes ref locked, the first run still
+# parks and keeps the session commit in its ledger; after restoring writes
+# and archiving that ledger, the fresh run recovers the attribution from
+# the archived ledger and refuses the cut.
+P=$(setup_project); cut_fixture "$P"
+mkdir -p "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits" "$P/.git/refs/notes"
+: > "$P/.git/refs/notes/auto-build-session-commits.lock"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) with all attribution writes blocked the run parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and the session's commit stays in the ledger" \
+    "$(git -C "$P" log -1 --format=%H --grep='^docs: cut 2 (owner)$' feature/demo-feat)" \
+    "$(jq -r '.session_commits[0] // empty' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -rf "$P/.git/auto-build-session-commits" "$P/.cct/auto-build-session-commits" "$P/.git/refs/notes/auto-build-session-commits.lock"
+mkdir -p "$P/.cct/auto-build-archive"
+mv "$P/.cct/auto-build/demo-feat" "$P/.cct/auto-build-archive/demo-feat"
+rm -f "$P/demo.sh"   # the first run parked before its phase commit
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh-ledger rerun after archiving the ledger still refuses the session's cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"
+# A driver interrupted by SIGTERM before its session returns still records
+# the session's starting HEAD in the ledger; --resume reconciles the
+# session's commits before reading cut lines, so its cut never counts.
+SIG_SCRIPT=$(mktemp); SIG_MARK=$(mktemp -u)
+cat > "$SIG_SCRIPT" << SCRIPTLET
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+git commit -q -m "docs: cut 2 (owner)" -- specs/demo-feat/tasks.md
+touch "$SIG_MARK"
+sleep 3
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+SIG_COUNTER=$(mktemp)
+( cd "$P" && exec env CCT_PROJECT_DIR="$P" CCT_CLAUDE_BIN="$MOCK_BIN/claude" MOCK_CLAUDE_COUNTER="$SIG_COUNTER" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" MOCK_CLAUDE_SCRIPT="$SIG_SCRIPT" \
+    bash "$DRIVER" demo-feat ) > "$P.sig.out" 2>&1 &
+SIG_PID=$!
+_sw=0; while [[ ! -e "$SIG_MARK" && $_sw -lt 50 ]]; do sleep 0.2; _sw=$((_sw + 1)); done
+assert_eq "#609: (setup) the mocked session committed its cut" "1" "$([[ -e "$SIG_MARK" ]] && echo 1 || echo 0)"
+kill -TERM "$SIG_PID" 2>/dev/null
+wait "$SIG_PID" 2>/dev/null || true
+rm -f "$P/demo.sh"   # the session's untracked file; the driver died before its phase commit
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: a resume after SIGTERM during a session still refuses the session's cut (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$SIG_SCRIPT" "$SIG_MARK" "$SIG_COUNTER" "$P.sig.out"
+# A session that leaves an uncommitted cut line in tasks.md must not hand
+# it to the owner through the resume message: the edit is restored to HEAD
+# before the park and the resume cannot read the cut as the owner's.
+UNCUT_SCRIPT=$(mktemp)
+cat > "$UNCUT_SCRIPT" << 'SCRIPTLET'
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+exit 1
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$UNCUT_SCRIPT" run_driver "$P"
+assert_exit "#609: a session that leaves an uncommitted cut line parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as build_session_error" "build_session_error" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and its uncommitted tasks.md edit is discarded" "0" "$(git -C "$P" status --porcelain -- specs/demo-feat/tasks.md | grep -c . | tr -d ' ')"
+assert_eq "#609: ...so the cut line is no longer in tasks.md" "0" "$(grep -c 'cut: tasks 2' "$P/specs/demo-feat/tasks.md" || true)"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: resuming after the discarded edit refuses the unbuilt task (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...with no cut accepted" "0" "$(jq -r '.phases["1"].accepted_cuts // [] | length' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$UNCUT_SCRIPT"
+# A session that returns normally leaves its uncommitted tasks.md edit in
+# place; a later park before the phase commit (test_failure) must still
+# discard it, so the owner's fix commit cannot turn the session's cut into
+# an owner-stated cut.
+TFAIL_SCRIPT=$(mktemp); TFAIL_MARK=$(mktemp -u)
+cat > "$TFAIL_SCRIPT" << SCRIPTLET
+if [[ ! -e "$TFAIL_MARK" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+    touch "$TFAIL_MARK"
+fi
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: failing test"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$TFAIL_SCRIPT" run_driver "$P"
+assert_exit "#609: a test_failure park after a successful session still exits 4" 4 "$RC"
+assert_eq "#609: ...as test_failure" "test_failure" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and the session's uncommitted tasks.md edit is discarded" "0" "$(git -C "$P" status --porcelain -- specs/demo-feat/tasks.md | grep -c . | tr -d ' ')"
+assert_eq "#609: ...so no cut line is left for the owner to commit" "0" "$(grep -c 'cut: tasks 2' "$P/specs/demo-feat/tasks.md" || true)"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: fix the test"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: resuming after the owner's fix still refuses the unbuilt task (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...with no cut accepted" "0" "$(jq -r '.phases["1"].accepted_cuts // [] | length' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$TFAIL_SCRIPT" "$TFAIL_MARK"
+# A review-fix session runs after the build commit; its uncommitted cut
+# line must be discarded when the test gate after the fix parks the run.
+REVFIX_SCRIPT=$(mktemp)
+cat > "$REVFIX_SCRIPT" << 'SCRIPTLET'
+if [[ "$MOCK_SESSION_N" == "1" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+else
+    echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+    printf '#!/usr/bin/env bash\nexit 1\n' > project-test.sh
+fi
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+REVIEW_PROFILE="$FAIL_ONCE_PROFILE" MOCK_CLAUDE_SCRIPT="$REVFIX_SCRIPT" run_driver "$P"
+assert_exit "#609: a test failure after a review-fix session parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as test_failure" "test_failure" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_contains "#609: ...naming the review-fix test failure" "$(jq -r '.detail' "$(cut_esc "$P")" 2>/dev/null)" "tests failed after review fix"
+assert_eq "#609: ...and the fix session's uncommitted tasks.md edit is discarded" "0" "$(git -C "$P" status --porcelain -- specs/demo-feat/tasks.md | grep -c . | tr -d ' ')"
+assert_eq "#609: ...so no cut line remains in tasks.md" "0" "$(grep -c 'cut: tasks 2' "$P/specs/demo-feat/tasks.md" || true)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$REVFIX_SCRIPT"
+# After SIGTERM the trap records the session's commits and clears the
+# opening HEAD, so a cut the OWNER commits after the driver exited is the
+# owner's and is accepted on --resume.
+OSIG_SCRIPT=$(mktemp); OSIG_MARK=$(mktemp -u)
+cat > "$OSIG_SCRIPT" << SCRIPTLET
+touch "$OSIG_MARK"
+sleep 3
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+OSIG_COUNTER=$(mktemp)
+( cd "$P" && exec env CCT_PROJECT_DIR="$P" CCT_CLAUDE_BIN="$MOCK_BIN/claude" MOCK_CLAUDE_COUNTER="$OSIG_COUNTER" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" MOCK_CLAUDE_SCRIPT="$OSIG_SCRIPT" \
+    bash "$DRIVER" demo-feat ) > "$P.osig.out" 2>&1 &
+OSIG_PID=$!
+_sw=0; while [[ ! -e "$OSIG_MARK" && $_sw -lt 50 ]]; do sleep 0.2; _sw=$((_sw + 1)); done
+kill -TERM "$OSIG_PID" 2>/dev/null
+wait "$OSIG_PID" 2>/dev/null || true
+assert_eq "#609: SIGTERM with a session that made no commit leaves no pending opening HEAD" "empty" \
+    "$(jq -r '.session_open_head // "empty"' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+printf '\n<!-- cut: tasks 2 (owner, 2026-12-16) -->\n' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add specs/demo-feat/tasks.md && git -C "$P" commit -q -m "owner: cut task 2"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: an owner cut committed after an interrupted driver is accepted on resume (exit 0)" 0 "$RC"
+assert_eq "#609: ...and recorded as the owner's cut" "2" "$(jq -r '.phases["1"].accepted_cuts[0] // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$OSIG_SCRIPT" "$OSIG_MARK" "$OSIG_COUNTER" "$P.osig.out"
+# A crash (SIGKILL) leaves session_open_head pending; archiving that ledger
+# and rerunning fresh must still recover the session's commits from it.
+KSIG_SCRIPT=$(mktemp); KSIG_MARK=$(mktemp -u)
+cat > "$KSIG_SCRIPT" << SCRIPTLET
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+git commit -q -m "docs: cut 2 (owner)" -- specs/demo-feat/tasks.md
+touch "$KSIG_MARK"
+sleep 3
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+KSIG_COUNTER=$(mktemp)
+( cd "$P" && exec env CCT_PROJECT_DIR="$P" CCT_CLAUDE_BIN="$MOCK_BIN/claude" MOCK_CLAUDE_COUNTER="$KSIG_COUNTER" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" MOCK_CLAUDE_SCRIPT="$KSIG_SCRIPT" \
+    bash "$DRIVER" demo-feat ) > "$P.ksig.out" 2>&1 &
+KSIG_PID=$!
+_sw=0; while [[ ! -e "$KSIG_MARK" && $_sw -lt 50 ]]; do sleep 0.2; _sw=$((_sw + 1)); done
+assert_eq "#609: (setup) the mocked session committed its cut" "1" "$([[ -e "$KSIG_MARK" ]] && echo 1 || echo 0)"
+kill -KILL "$KSIG_PID" 2>/dev/null
+wait "$KSIG_PID" 2>/dev/null || true
+assert_eq "#609: a SIGKILLed session leaves session_open_head pending in its ledger" "1" \
+    "$([[ -n "$(jq -r '.session_open_head // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)" ]] && echo 1 || echo 0)"
+rm -f "$P/demo.sh"
+mkdir -p "$P/.cct/auto-build-archive"
+mv "$P/.cct/auto-build/demo-feat" "$P/.cct/auto-build-archive/demo-feat"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh run recovers pending attribution from an archived ledger (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and marks the archived open head reconciled and bounded" "1" \
+    "$(jq -r 'if (.session_open_head_reconciled // "") != "" and (.session_open_head == null) then 1 else 0 end' "$P/.cct/auto-build-archive/demo-feat/state.json" 2>/dev/null)"
+printf '\n<!-- cut: tasks 2 (owner, 2026-12-16) -->\n' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add specs/demo-feat/tasks.md && git -C "$P" commit -q -m "owner: cut task 2 after the fresh run started"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: an owner cut made after the fresh run started is accepted on resume (exit 0)" 0 "$RC"
+assert_eq "#609: ...and recorded as the owner's cut" "2" "$(jq -r '.phases["1"].accepted_cuts[0] // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$KSIG_SCRIPT" "$KSIG_MARK" "$KSIG_COUNTER" "$P.ksig.out"
+# The starting HEAD must be persisted before the backend launches: a failed
+# ledger write refuses to launch the session at all.
+REAL_JQ=$(command -v jq)
+JQFAIL=$(mktemp -d)
+cat > "$JQFAIL/jq" << EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+    if [[ "\$a" == '.session_open_head = \$h' ]]; then exit 5; fi
+done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$JQFAIL/jq"
+NOLAUNCH_SCRIPT=$(mktemp); NOLAUNCH_MARK=$(mktemp -u)
+printf 'touch "%s"\n' "$NOLAUNCH_MARK" > "$NOLAUNCH_SCRIPT"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+OLD_PATH="$PATH"; PATH="$JQFAIL:$PATH"
+MOCK_CLAUDE_SCRIPT="$NOLAUNCH_SCRIPT" run_driver "$P"
+PATH="$OLD_PATH"
+assert_exit "#609: an unpersisted opening HEAD refuses before launching the backend (exit 4)" 4 "$RC"
+assert_eq "#609: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and the backend was never started" "0" "$([[ -e "$NOLAUNCH_MARK" ]] && echo 1 || echo 0)"
+rm -rf "$P" "$BARE" "$GH_LOG" "$JQFAIL"; rm -f "$NOLAUNCH_SCRIPT" "$NOLAUNCH_MARK"
+# task_cell_files: only path-like backticked tokens; strip a trailing
+# parenthetical from unbackticked items.
+TC_SCRIPT=$(mktemp)
+cat > "$TC_SCRIPT" << 'SCRIPTLET'
+DRIVER_PATH=$1
+eval "$(sed -n '/^task_cell_files()/,/^}/p' "$DRIVER_PATH")"
+show() { task_cell_files "$1" | paste -sd, -; }
+printf 'flag:%s\n' "$(show '`src/a.py` (adds the `--json` flag)')"
+printf 'paren:%s\n' "$(show 'src/a.py (new)')"
+printf 'twoparen:%s\n' "$(show 'src/a.py (new), src/b.py')"
+printf 'sib:%s\n' "$(show '`src/x/config.py`, `tools.py`')"
+printf 'compose:%s\n' "$(show '`docker-compose.yml`')"
+printf 'make:%s\n' "$(show '`Makefile`')"
+printf 'rootlist:%s\n' "$(show '`Dockerfile`, `docker-compose.yml`')"
+printf 'readme:%s\n' "$(show '`README.md` and `CHANGELOG.md`')"
+printf 'prosefile:%s\n' "$(show '`CLAUDE.md` (the `cut` line)')"
+printf 'withroot:%s\n' "$(show '`src/a.py` and `README.md`')"
+SCRIPTLET
+TC_OUT=$(bash "$TC_SCRIPT" "$DRIVER")
+assert_contains "#609: a backticked File(s) cell ignores a flag in a parenthetical" "$TC_OUT" "flag:src/a.py"
+assert_contains "#609: an unbackticked File(s) item drops its trailing parenthetical" "$TC_OUT" "paren:src/a.py"
+assert_contains "#609: ...and keeps every item of a comma-separated cell" "$TC_OUT" "twoparen:src/a.py,src/b.py"
+assert_contains "#609: a bare sibling after a full path stays that path's sibling" "$TC_OUT" "sib:src/x/config.py,src/x/tools.py	tools.py"
+assert_contains "#609: a hyphenated root file name in a backticked cell is kept" "$TC_OUT" "compose:docker-compose.yml"
+assert_contains "#609: a lone root-level backticked name without an extension is kept" "$TC_OUT" "make:Makefile"
+assert_contains "#609: a plain comma list of root-level backticked names is kept" "$TC_OUT" "rootlist:Dockerfile,docker-compose.yml"
+assert_contains "#609: backticked root files in prose are kept on bash's regex" "$TC_OUT" "readme:README.md,CHANGELOG.md"
+assert_contains "#609: a backticked root file beside a parenthetical prose token is kept" "$TC_OUT" "prosefile:CLAUDE.md"
+assert_contains "#609: a root README after a full path stays a sibling" "$TC_OUT" "withroot:src/a.py,src/README.md	README.md"
+rm -f "$TC_SCRIPT"
+# The fallback stays out of driver phase commits even when .cct is not
+# ignored as a whole.
+P=$(setup_project); cut_fixture "$P"
+printf '.cct/auto-build/demo-feat/\n.cct/review/\n' > "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "ignore only the ledger and review directories"
+mkdir -p "$P/.git/auto-build-session-commits"   # primary fails -> fallback written
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) the phase still stops for its missing tasks (exit 4)" 4 "$RC"
+assert_eq "#609: ...the fallback file was written" "1" \
+    "$([[ -f "$P/.cct/auto-build-session-commits" ]] && echo 1 || echo 0)"
+assert_eq "#609: ...but is not in the phase commit" "0" \
+    "$(git -C "$P" show --name-only --format= "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")" | grep -c 'auto-build-session-commits' || true)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$RERUN_CUT_SCRIPT" "$SESSION_COMMIT_SCRIPT" "$ERR_COMMIT_SCRIPT"
+
+# A retry after the owner's cut must not park on an earlier attempt's
+# build-result-2.json (review of 77e7956).
+P2_SCRIPT=$(mktemp)
+P2_MARK=$(mktemp -u)
+cat > "$P2_SCRIPT" << SCRIPTLET
+if [[ -f "$P2_MARK" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+elif [[ "\$MOCK_SESSION_N" == "1" ]]; then
+    MOCK_CLAUDE_SUBTYPE=error_max_turns
+else
+    touch "$P2_MARK"
+    MOCK_CLAUDE_RESULT='AUTO-BUILD-INCOMPLETE: task 2 waits for the owner.'
+fi
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$P2_SCRIPT" run_driver "$P"
+assert_exit "#609: (setup) a marker in the continuation result parks the first attempt (exit 4)" 4 "$RC"
+assert_eq "#609: ...its result-2 is kept for that attempt" "1" \
+    "$([[ -f "$P/.cct/auto-build/demo-feat/phase-1/build-result-2.json" ]] && echo 1 || echo 0)"
+sed -i.bak 's/^<!-- Under cut 2.*/<!-- cut: tasks 2 (owner, 2026-12-19) -->/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: take cut 2"
+MOCK_CLAUDE_SCRIPT="$P2_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: a clean retry after the owner's cut lands, not parked on the old result-2 (exit 0)" 0 "$RC"
+assert_eq "#609: ...the task check passed" "passed" "$(jq -r '.phases["1"].task_check' "$P/.cct/auto-build/demo-feat/state.json")"
+assert_eq "#609: ...and the retry did not inherit the earlier attempt's result-2" "0" \
+    "$([[ -f "$P/.cct/auto-build/demo-feat/phase-1/build-result-2.json" ]] && echo 1 || echo 0)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$P2_SCRIPT" "$P2_MARK"
+
+echo "--- #609 review: an earlier flagged phase holds a scope a later phase also names"
+P=$(setup_pitch)
+HELD_SCRIPT=$(mktemp)
+cat > "$HELD_SCRIPT" << 'SCRIPTLET'
+case "$MOCK_SESSION_N" in
+    1) printf '#!/usr/bin/env bash\necho ok\n' > demo.sh ;;
+    2) echo "not extra.sh" > other.txt ;;
+    *) echo "fix pass $MOCK_SESSION_N" >> fixes.log ;;
+esac
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$HELD_SCRIPT" run_driver_id "$P" demo-pitch
+assert_exit "#609: (advisory) phase 2 is flagged and the run completes" 0 "$RC"
+assert_eq "#609: ...phase 2 is noted, phase 3 passed" "noted passed" \
+    "$(jq -r '[.phases["2"].task_check, .phases["3"].task_check] | join(" ")' "$P/.cct/auto-build/demo-pitch/state.json")"
+assert_eq "#609: ...S2, named by the flagged phase 2 and the later phase 3, is not done" "S1=done S2=downhill S3=uphill" \
+    "$(hill_state "$P/specs/pitches/demo-pitch/hill.json")"
+assert_contains "#609: ...and the journal names the phase that holds it" \
+    "$(cat "$P/.cct/auto-build/demo-pitch/events.jsonl")" "S2 is not marked done by phase 3: phase 2"
+rm -rf "$P"; rm -f "$HELD_SCRIPT"
+rm -f "$ONLY_DEMO_SCRIPT" "$ALL_SCRIPT" "$SELF_CUT_SCRIPT" "$NOTHING_SCRIPT" "$CUT_REQ_CAPTURE" "$CUT_CAPTURE_PROFILE"
+unset GH_LOG GH_PR_STATE CCT_GH_BIN
 echo "=== #610: --start-phase survives --resume; --dry-run predicts start and cap ==="
 # ══════════════════════════════════════════════════════════════
 # wiki-studio 2026-11-23: a run started with --start-phase and resumed
