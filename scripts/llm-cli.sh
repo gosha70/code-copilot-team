@@ -767,7 +767,7 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
                 select(type == "object" and ($only == "" or .project == $only)
                        and ((.claimed_sessions // []) | length) == 0)
                 | {launch_id: $id, target: "\(.llm)@\(.binding)", llm, binding, project, created_at,
-                   forked_from, ambiguous: ($amb | index($id) != null)}' 2>/dev/null) || item=""
+                   forked_from, ambiguous: ($amb | index($id) != null), ended: ((.settled_at // null) != null)}' 2>/dev/null) || item=""
             if [[ -n "$item" ]]; then jlaunch=$(jq -c --argjson i "$item" '. + [$i]' <<< "$jlaunch"); fi
         done
         jlaunch=$(jq -c 'sort_by(.created_at) | reverse' <<< "$jlaunch")
@@ -843,6 +843,7 @@ cmd_sessions() {  # <json> <harness> <project, physical, or empty for all>
         echo "Launches with --llm not matched to a Codex session (each is matched by its provider, project and start time):"
         jq -r '.[] | "  launch \(.launch_id)  \(.target)  \(.created_at)  \(.project): "
             + (if .ambiguous then "more than one Codex session fits it, so none is claimed; fork the one you want onto a target: codex-code --llm \(.target) fork <session>"
+               elif .ended then "Codex ended without starting a session"
                else "no Codex session fits it yet (Codex had not started one, or ran with --ephemeral)" end)' <<< "$jlaunch"
     elif [[ "$(jq length <<< "$jlaunch")" -gt 0 ]]; then
         echo ""

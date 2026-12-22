@@ -426,11 +426,11 @@
           }
         },
         "unmatched_launches": {
-          "description": "Codex only (S6): the --llm launches whose stamp is not yet matched to the session Codex started, newest first. ambiguous is true when more than one session fits a launch, which then claims none (the owner's ruling of 2026-11-30).",
+          "description": "Codex only (S6): the --llm launches whose stamp is not yet matched to the session Codex started, newest first. ambiguous is true when more than one session fits a launch, which then claims none (the owner's ruling of 2026-11-30). ended is true when the launch's codex process ended without starting a session (#565).",
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["launch_id", "target", "llm", "binding", "project", "created_at", "forked_from", "ambiguous"],
+            "required": ["launch_id", "target", "llm", "binding", "project", "created_at", "forked_from", "ambiguous", "ended"],
             "additionalProperties": false,
             "properties": {
               "launch_id": {"type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"},
@@ -440,7 +440,8 @@
               "project": {"type": ["string", "null"]},
               "created_at": {"type": ["string", "null"]},
               "forked_from": {"type": ["string", "null"]},
-              "ambiguous": {"type": "boolean"}
+              "ambiguous": {"type": "boolean"},
+              "ended": {"type": "boolean"}
             }
           }
         }

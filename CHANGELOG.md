@@ -130,6 +130,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   name the run's own record, and the summary says where the earlier one
   is. Within one run the record is still written once.
 
+- **A finished Codex launch is no longer searched for.** Each resume and
+  `cct llm sessions --harness codex` read the first line of every Codex
+  session file since the oldest `codex-code --llm` launch still open, and an
+  interactive launch, or one that failed to start, stayed open for good. A
+  launch now records its process, and is settled once that has ended and
+  nothing new is found for it. One that started no session is listed as
+  ended (`ended` in the JSON). Launches stamped earlier stay open (#565).
 - **`scripts/pre-pr-check.sh` audits only the commits the PR adds.** The
   commit-message close-keyword audit ranged from the local `--base` branch,
   so a local `master` or `main` behind its remote put already-merged
