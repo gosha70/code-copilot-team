@@ -10,8 +10,7 @@ import path from "node:path";
 
 import {
   LEGACY_PROJECT_DIR,
-  PROJECT_FILES,
-  projectFile,
+  newProjectPath,
   projectFileStates,
   projectWarnings,
 } from "../../adapters/pi/runtime/config/project.ts";
@@ -32,27 +31,25 @@ function withProject(files, fn, { git = false } = {}) {
 
 test("a fresh project resolves every file to its new path", () => {
   withProject({}, (dir) => {
-    assert.equal(projectFile(dir, "config"), path.join(dir, ".cct.toml"));
-    assert.equal(projectFile(dir, "local"), path.join(dir, ".cct.local.toml"));
-    assert.equal(projectFile(dir, "manifest"), path.join(dir, ".cct-init.json"));
+    assert.equal(newProjectPath(dir, "config"), path.join(dir, ".cct.toml"));
+    assert.equal(newProjectPath(dir, "local"), path.join(dir, ".cct.local.toml"));
+    assert.equal(newProjectPath(dir, "manifest"), path.join(dir, ".cct-init.json"));
     assert.deepEqual(projectWarnings(dir), []);
   });
 });
 
-test("a legacy-only file is read from the legacy directory, each file on its own", () => {
+test("a file only in the old directory is reported as not read, each file on its own", () => {
   withProject({ [`${LEGACY_PROJECT_DIR}/config.toml`]: "a = 1\n", ".cct.local.toml": "b = 2\n" }, (dir) => {
-    assert.equal(projectFile(dir, "config"), path.join(dir, LEGACY_PROJECT_DIR, "config.toml"));
-    assert.equal(projectFile(dir, "local"), path.join(dir, PROJECT_FILES.local));
     const states = Object.fromEntries(projectFileStates(dir).map((s) => [s.kind, s.source]));
     assert.deepEqual(states, { config: "legacy", local: "new", manifest: "absent" });
-    assert.ok(projectWarnings(dir).some((w) => w.includes("pi-code migrate")));
+    assert.ok(projectWarnings(dir).some((w) => w.includes("no longer read — run pi-code migrate to move it to .cct.toml")));
   });
 });
 
 test("the new file wins when both exist, and the legacy one is reported", () => {
   withProject({ ".cct.toml": "a = 2\n", [`${LEGACY_PROJECT_DIR}/config.toml`]: "a = 1\n" }, (dir) => {
-    assert.equal(projectFile(dir, "config"), path.join(dir, ".cct.toml"));
     const config = projectFileStates(dir).find((s) => s.kind === "config");
+    assert.equal(config.path, path.join(dir, ".cct.toml"));
     assert.equal(config.legacyShadowed, true);
     assert.ok(projectWarnings(dir).some((w) => w.includes("is ignored because .cct.toml exists")));
   });

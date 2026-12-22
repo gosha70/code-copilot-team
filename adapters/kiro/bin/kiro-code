@@ -214,6 +214,7 @@ llm_launch() {
     llm_load_libs "$repo"
     catalog="$(lc_catalog_path)"
     if [[ ! -e "$catalog" ]]; then
+        if line=$(cct_home_unmigrated_note "$catalog"); then llm_refuse "$line"; fi
         llm_refuse "there is no LLM catalog at $catalog" \
             "Copy shared/templates/llm/llms.toml.example from your checkout there and edit it (docs/llm-catalog.md)."
     fi
@@ -280,7 +281,7 @@ llm_restore_target() {
     [[ -n "$KR_ID" || -n "$KR_RESUME" || -n "$KR_PICKER" || -n "$KR_BADID" ]] || return 0
     repo=$(llm_repo) || return 0
     llm_load_libs "$repo"
-    [[ -d "$(lss_dir "$LLM_KR_HARNESS")" ]] || return 0
+    lss_exist "$LLM_KR_HARNESS" || return 0
     if [[ -n "$KR_ID" && -z "$KR_RESUME" && -z "$KR_PICKER" ]]; then
         lss_kiro_match
         LLM_TARGET="(the target of session $KR_ID)"   # names the launch in a refusal until it is read

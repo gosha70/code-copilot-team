@@ -39,6 +39,9 @@ LSS_GATE_BYPASSED=false
 LSS_GATE_TARGET=""   # <harness>:<target> whose state (LCM_*) the gate computed in this process
 
 lss_dir() { cct_home_path "$LSS_REL/$1"; }   # <harness>
+lss_exist() {  # <harness>: it has stamps, here or unmigrated in the old home (lss_read then says so)
+    [[ -d "$(lss_dir "$1")" ]] || cct_home_unmigrated "$(lss_dir "$1")" >/dev/null
+}
 lss_path() { printf '%s/%s.json\n' "$(lss_dir "$1")" "$2"; }   # <harness> <session-id>
 lss_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -73,12 +76,16 @@ lss_new_id() {
 #   LSS_ID_GIVEN     1 when the arguments pass a --session-id of their own
 
 # lss_read <harness> <session-id>: LSS_STAMP (JSON) and LSS_STAMP_TARGET.
-# 0 read; 1 no stamp; 2 a stamp that cannot be read (LSS_ERR).
+# 0 read; 1 no stamp; 2 a stamp that cannot be read, or stamps still in the
+# old home (#594), where this session's may be (LSS_ERR).
 lss_read() {
     local rc=0
     LSS_STAMP="" LSS_STAMP_TARGET="" LSS_ERR=""
     LSS_STAMP=$(sf_read "$(lss_path "$1" "$2")") || rc=$?
-    if [[ "$rc" -eq 1 ]]; then return 1; fi
+    if [[ "$rc" -eq 1 ]]; then
+        if LSS_ERR=$(cct_home_unmigrated_note "$(lss_dir "$1")"); then return 2; fi
+        return 1
+    fi
     if [[ "$rc" -ne 0 ]] || ! jq -e 'type == "object" and (.llm | type) == "string" and (.binding | type) == "string"' >/dev/null 2>&1 <<< "$LSS_STAMP"; then
         LSS_ERR="the stamp of session $2 cannot be read: $(lss_path "$1" "$2")${SF_ERR:+ ($SF_ERR)}"
         LSS_STAMP=""
@@ -215,6 +222,7 @@ lss_stamp_new() {
     local json
     LSS_ERR=""
     if ! json=$(_lss_stamp_json "$1" "$2" attempted "${3:-}"); then LSS_ERR="$json"; return 1; fi
+    if LSS_ERR=$(cct_home_unmigrated_note "$(lss_dir "$1")"); then return 1; fi
     sf_dir "$(lss_dir "$1")" || { LSS_ERR="$SF_ERR"; return 1; }
     sf_write "$(lss_path "$1" "$2")" "$json" || { LSS_ERR="$SF_ERR"; return 1; }
 }
@@ -308,6 +316,7 @@ lss_stamp_launch() {
     json=$(jq -c --arg l "$2" --arg cp "${4:-}" --arg cl "${5:-}" '.session_id = null | .launch_id = $l
         | if $cp == "" then . else .codex_provider = $cp end
         | if $cl == "" then . else .codex_launch = $cl end' <<< "$json")
+    if LSS_ERR=$(cct_home_unmigrated_note "$(lss_dir "$1")"); then return 1; fi
     sf_dir "$(lss_dir "$1")" || { LSS_ERR="$SF_ERR"; return 1; }
     sf_write "$(lss_path "$1" "$LSS_LAUNCH_PREFIX$2")" "$json" || { LSS_ERR="$SF_ERR"; return 1; }
 }

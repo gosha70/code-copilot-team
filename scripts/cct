@@ -88,9 +88,9 @@ COMMANDS
                                                         the value in effect, who owns it
                     cct config explain --list           every documented key
   home            Where CCT keeps this user's files (${CCT_HOME:-~/.cct}) and
-                  what is still read from the legacy ~/.code-copilot-team:
-                    cct home                     show the home and any legacy entries
-                    cct home migrate             move legacy entries in; never overwrites
+                  what is left in the old ~/.code-copilot-team (not read):
+                    cct home                     show the home and any old entries
+                    cct home migrate             move old entries in; never overwrites
                     cct home migrate --dry-run   preview the move
   llm             The LLM catalog (${CCT_HOME:-~/.cct}/llms.toml): named targets you
                   configure once and pick per session with --llm, so no provider

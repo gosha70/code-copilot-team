@@ -231,6 +231,7 @@ llm_launch() {
     llm_load_libs "$repo"
     catalog="$(lc_catalog_path)"
     if [[ ! -e "$catalog" ]]; then
+        if line=$(cct_home_unmigrated_note "$catalog"); then llm_refuse "$line"; fi
         llm_refuse "there is no LLM catalog at $catalog" \
             "Copy shared/templates/llm/llms.toml.example from your checkout there and edit it (docs/llm-catalog.md)."
     fi
@@ -334,7 +335,7 @@ llm_restore_target() {
     case "$CX_SUB" in resume|"exec resume"|fork) ;; *) return 0 ;; esac
     repo=$(llm_repo) || return 0
     llm_load_libs "$repo"
-    [[ -d "$(lss_dir "$LLM_CX_HARNESS")" ]] || return 0
+    lss_exist "$LLM_CX_HARNESS" || return 0
     if [[ "$CX_SUB" != fork && "$CX_LAST" == 0 && -n "$CX_ID" ]]; then
         lss_codex_match
         LLM_TARGET="(the target of session $CX_ID)"   # names the launch in a refusal until it is read

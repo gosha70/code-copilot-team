@@ -1,6 +1,6 @@
 # The CCT home
 
-Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, with the legacy `~/.code-copilot-team` read as a fallback until a later release removes it ([#594](https://github.com/gosha70/code-copilot-team/issues/594)), and `cct home migrate` to move what is left there.
+Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, and `cct home migrate` moves what is left in the old `~/.code-copilot-team`, which 2.3.0 and later no longer read ([#594](https://github.com/gosha70/code-copilot-team/issues/594)).
 
 ```
 ${CCT_HOME:-~/.cct}
@@ -16,8 +16,7 @@ ${CCT_HOME:-~/.cct}
 | `pi/` | `setup.sh --pi` | `pi-code`, the Pi runtime |
 | `config.toml` | you | `pi-code`, the Pi runtime (the global layer) |
 
-`cct home` prints the home in use and what, if anything, is still read from
-the legacy location:
+`cct home` prints the home in use and what, if anything, is left in the old one:
 
 ```
 $ cct home
@@ -25,7 +24,7 @@ home: /Users/you/.cct
 override: none (set CCT_HOME to use another directory)
 entries:
   harness.json                 home
-  providers.toml               legacy: read from /Users/you/.code-copilot-team (fallback to be removed, issue #594)
+  providers.toml               legacy: only in /Users/you/.code-copilot-team, not read
   routing.toml                 conflict: in both homes; the home copy is read, the legacy copy is ignored
 move the legacy entries with: cct home migrate   (preview: cct home migrate --dry-run)
 resolve each conflict by hand: keep one copy, then remove the other from /Users/you/.code-copilot-team
@@ -34,33 +33,53 @@ resolve each conflict by hand: keep one copy, then remove the other from /Users/
 ## The override
 
 `CCT_HOME` is the one override. When it is set, that directory is the home
-for every reader in every language, and nothing falls back to any other
-location. It is the variable to set for tests, for a second installation
+for every reader in every language, and no other location is looked at. It is the variable to set for tests, for a second installation
 beside the first, or for a home on another volume.
 
-## The legacy home and the fallback
+## The old home is not read
 
-Before 2.1 the home was `~/.code-copilot-team`. Through 2.1.x and 2.2.x every
-reader applies one rule, in this order:
+Before 2.1 the home was `~/.code-copilot-team`. 2.1 and 2.2 still read an
+entry that was only there. From 2.3.0 nothing reads or writes it, except
+`cct home migrate`, which moves it.
 
-1. `CCT_HOME` set: `$CCT_HOME/<entry>`, no fallback.
-2. `~/.cct/<entry>` exists: that.
-3. `~/.code-copilot-team/<entry>` exists: that (the fallback; reads and writes both go there).
-4. Otherwise `~/.cct/<entry>` is where the entry is created.
+An entry that is in the old home and not in the new one is **unmigrated**. A
+command that needs it stops and names the move, instead of going on without it:
 
-`<entry>` is the top-level name: `pi/audit.log` goes wherever `pi/` lives, so a
-first write never creates a `~/.cct/pi` that would shadow a legacy `pi/`. The
-fallback is per entry, so a half-migrated home still works, and the home
-always wins when both have an entry. The rule lives in three resolvers,
-`scripts/lib/cct-home.sh`, `scripts/session_analytics/home.py` and
-`adapters/pi/runtime/config/home.ts`; installed scripts that run without a
-checkout (the harness-stamp hook, the `claude-code` launcher, `pi-code`) carry
-a verbatim copy of the bash block, which the structure suite keeps identical.
+```
+providers.toml is still in the old home, at /Users/you/.code-copilot-team/providers.toml, which CCT no longer reads. Move it with: cct home migrate
+```
 
-**A later release removes the fallback** (issue #594; 2.1.0 had announced it for 2.2). That change deletes step 3; a file left
-in the legacy home is then "not found", and the message names the migrate
-command below. `cct doctor` and `setup.sh` warn about every entry still
-served from the legacy home until then.
+| Command | While an entry it uses is unmigrated |
+|---|---|
+| `setup.sh` | stops before it installs anything (any entry but Finder's `.DS_Store`) |
+| Session Analytics, Studio | stop: without your `session-analytics.json`, projects you opted out would be ingested |
+| `pi-code` | stops: without your `config.toml`, your security settings would not apply. `--no-cct` still starts plain `pi` |
+| peer review, `cct routing`, auto-build, `--llm` | stop where they would have said "not found"; resuming a session by its id also stops while the `--llm` session records are unmigrated |
+| the harness-stamp hook | writes no stamp, and does not disturb the session |
+| `cct home`, `cct home migrate`, `cct doctor`, `pi-code doctor`, `pi-code migrate` | always work |
+
+Nothing creates an unmigrated entry in the new home either: a template there
+would hide your file, and `migrate` never overwrites.
+
+When an entry is in both homes, the one in `~/.cct` is read. `cct home`,
+`cct doctor` and `setup.sh` list the old one as not read. With `CCT_HOME` set
+the old home is not looked at.
+
+Starting bare `pi` with the CCT runtime loaded by hand, without `pi-code`,
+cannot be stopped: an unmigrated `config.toml` is reported as a configuration
+error and the session goes on with the defaults.
+
+**A path you configured is not moved for you.** Setup before 2.1 wrote the old
+path of the Session Analytics store into this repository's `.env`. Session
+Analytics stops on a store or graph inside the old home, from `.env` or `--db`,
+and prints the new path to use.
+
+The rule lives in three resolvers, `scripts/lib/cct-home.sh`,
+`scripts/session_analytics/home.py` and `adapters/pi/runtime/config/home.ts`;
+installed scripts that run without a checkout (the harness-stamp hook, the
+`claude-code` launcher, `pi-code`) carry a verbatim copy of the bash block,
+which the structure suite keeps identical. A launcher installed before 2.3.0
+keeps reading the old home until `setup.sh --sync` replaces it.
 
 ## Migrating
 
@@ -148,5 +167,6 @@ the original bytes, and the legacy original is kept beside it.
 A project's committed Pi configuration is not part of the user home: it is
 `<repo>/.cct.toml`, with the personal `<repo>/.cct.local.toml` and the
 `<repo>/.cct-init.json` manifest beside it (#460). The older
-`<repo>/.code-copilot-team/` files are moved with `pi-code migrate`; see
+`<repo>/.code-copilot-team/` files are no longer read (#594) and are moved with
+`pi-code migrate`; see
 `adapters/pi/docs/configuration-reference.md`.

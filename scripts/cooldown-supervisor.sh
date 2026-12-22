@@ -405,6 +405,7 @@ if [[ "$ROUTING" == "1" ]]; then
 
   RT_REGISTRY="${CCT_ROUTING_REGISTRY:-$(cct_home_path routing.toml)}"
   if [[ ! -r "$RT_REGISTRY" ]]; then
+    if HOME_NOTE="$(cct_home_unmigrated_note "$RT_REGISTRY")"; then err "--routing refused: $HOME_NOTE"; exit 64; fi
     err "--routing requires a registry at $RT_REGISTRY — none found."
     err "Copy shared/templates/routing/routing.toml.example there, or run without --routing."
     exit 64
@@ -749,7 +750,9 @@ rt_reviewer_independence() {  # <profile-json>
   providers="${CCT_PROVIDERS_PROFILE:-$(cct_home_path providers.toml)}"
   bid=$(jq -r '.id' <<< "$pj")
   if [[ ! -f "$providers" ]]; then
-    journal "routing_reviewer_independence" "independence=unevaluable reason=no_providers_profile detail='no providers profile at $providers — the driver review machinery still governs'"
+    local missing
+    missing=$(cct_home_unmigrated_note "$providers") || missing="no providers profile at $providers"
+    journal "routing_reviewer_independence" "independence=unevaluable reason=no_providers_profile detail='$missing — the driver review machinery still governs'"
     return 0
   fi
   subject="$RT_CHILD_BACKEND"

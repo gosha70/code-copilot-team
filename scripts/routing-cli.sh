@@ -98,6 +98,8 @@ done
 
 require_registry() {
     if [[ ! -r "$REGISTRY" ]]; then
+        local note
+        if note=$(cct_home_unmigrated_note "$REGISTRY"); then echo "routing: $note" >&2; exit 2; fi
         echo "routing is not configured: no registry at $REGISTRY" >&2
         echo "Copy shared/templates/routing/routing.toml.example there to opt in; absence changes no existing behavior." >&2
         exit 2
@@ -132,7 +134,11 @@ state_of() {  # <profile-id> <pool> -> EFFECTIVE state string
     fi
 }
 load_state_reader() {
-    [[ -e "$STATE" ]] || return 0
+    if [[ ! -e "$STATE" ]]; then
+        local note
+        if note=$(cct_home_unmigrated_note "$STATE"); then echo "routing: $note" >&2; return 1; fi
+        return 0
+    fi
     CCT_ROUTING_STATE="$STATE"
     # shellcheck source=/dev/null
     source "$SCRIPT_DIR/lib/routing-state.sh"
