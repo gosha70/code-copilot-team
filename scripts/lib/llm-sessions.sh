@@ -383,7 +383,7 @@ _lss_codex_sessions() {
                 [[ -d "$d" ]] || { [[ -L "$d" ]] && return 2; continue; }
                 [[ -r "$d" && -x "$d" ]] || return 2
                 for f in "$d"/rollout-*.jsonl; do
-                    [[ -f "$f" ]] || continue
+                    [[ -f "$f" ]] || { [[ -L "$f" ]] && return 2; continue; }
                     if ! exec 3<"$f" 2>/dev/null; then return 2; fi
                     line=""
                     if IFS= read -r line <&3 || [[ -n "$line" ]]; then raw+="$line"$'\n'; fi

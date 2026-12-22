@@ -718,6 +718,20 @@ mv "$TMP/link-target.away" "$LINK_TARGET"
 st_json CODEX_HOME="$LINK_HOME/.codex"
 assert_eq "settle: ...and once the target is back the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
 
+# A session-file link whose target is unavailable is incomplete too: the
+# launch stays open until the target returns.
+FILE_HOME="$TMP/file-link-home"; FILE_TARGET="$TMP/file-link-target.jsonl"
+mkdir -p "$FILE_HOME/.codex/sessions/$(date -u +%Y/%m/%d)"
+st_stamp "$SL" ".codex_process.codex_home = \"$FILE_HOME/.codex\""
+st_session_json "${SS}1" "$SL" > "$FILE_TARGET"
+ln -s "$FILE_TARGET" "$FILE_HOME/.codex/sessions/$(date -u +%Y/%m/%d)/rollout-x-${SS}1.jsonl"
+mv "$FILE_TARGET" "$TMP/file-link-target.away"
+st_json CODEX_HOME="$FILE_HOME/.codex"
+assert_eq "settle: a session-file symlink with an unavailable target leaves its ended launch open" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+mv "$TMP/file-link-target.away" "$FILE_TARGET"
+st_json CODEX_HOME="$FILE_HOME/.codex"
+assert_eq "settle: ...and once the file target is back the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+
 # A dangling year link below sessions/ is not an empty year: the scan is
 # incomplete and the launch stays open until the target returns.
 YEAR_HOME="$TMP/year-link-home"; YEAR_TARGET="$TMP/year-link-target"
