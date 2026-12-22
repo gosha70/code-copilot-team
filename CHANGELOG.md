@@ -50,6 +50,37 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The origin-alignment record's age no longer depends on the checkout.**
+  `check-origin-alignment.sh` compared file modification times, so a
+  checkout, a `git switch` or a fresh clone could turn "stale" into
+  "passes" and back for the same commit. When the record, `plan.md` and
+  `spec.md` are tracked and unmodified, the commits that last touched them
+  decide (one commit touching both is fresh); an uncommitted edit still
+  falls back to modification times. `origin-divergence.md` is dated the same
+  way. Exit codes and messages are unchanged. And `--resume` after a
+  milestone pause now checks the record first: an edit to `plan.md` or
+  `spec.md` at the pause refuses the resume (exit 1, the run still
+  milestone-paused) with the record named and `/origin-check` as the
+  remedy, instead of parking it as `origin_gate`.
+- **A review-fix session that rightly changes nothing no longer parks the run.**
+  When the round's findings are false and the fix session disposes of every
+  blocking one as `disputed`, `deferred` or `not-applicable` in its
+  resolution file, calling none `fixed`, the driver journals `fix_no_change`
+  and runs the next review round over the same head with those
+  dispositions. A no-change session with no dispositions, or one that calls
+  a finding fixed, still parks as `git_anomaly`.
+- **The `pr` profile can open a pull request that closes nothing.**
+  `pr.closes: "none"` in `automation.json` (validated by
+  `validate-automation-config.sh` and the schema) leaves the closing
+  keyword out of the PR's title and body, audits it with
+  `pre-pr-check.sh --closes none`, and requires `closingIssuesReferences` to
+  be empty after the PR is opened. Without the key, the close target is
+  still `pr.closes` or the plan's origin issue.
+- **A hill-chart scope is `done` when the last phase naming it lands.** The
+  driver waited for every other phase naming the scope, including earlier
+  ones a `--start-phase` run never had in its ledger, so the scope stayed
+  `downhill` with the note "phase N started". Only later phases are waited
+  for now, and the note names the phase that landed.
 - **`scripts/pre-pr-check.sh` audits only the commits the PR adds.** The
   commit-message close-keyword audit ranged from the local `--base` branch,
   so a local `master` or `main` behind its remote put already-merged

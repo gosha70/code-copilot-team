@@ -691,7 +691,7 @@ $(jq -r '.findings[] | "- [\(.severity)] \(.id): \(.description) (file: \(.file)
         PRIOR_CONTEXT="$PRIOR_CONTEXT
 ## Builder Resolutions (Round $CURRENT_ROUND)
 
-$(jq -r '.resolutions[] | "- \(.finding_id): \(.disposition)\(.detail // "" | if . != "" then " — " + . else "" end)"' "$PREV_RESOLUTION" 2>/dev/null || echo "(could not parse prior resolutions)")
+$(jq -r '(.resolutions // .dispositions // [])[]? | "- \(.finding_id // .id // "?"): \(.disposition // "")\((.detail // .rationale // "") | if . != "" then " — " + . else "" end)"' "$PREV_RESOLUTION" 2>/dev/null || echo "(could not parse prior resolutions)")
 "
     fi
 fi
