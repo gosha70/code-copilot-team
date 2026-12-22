@@ -563,10 +563,14 @@ validate_admission() {
   else
     pass "$id: plan.md approved"
   fi
-  local origin_exit=0
-  bash "$REPO_DIR/scripts/check-origin-alignment.sh" "$id" >/dev/null 2>&1 || origin_exit=$?
+  local origin_exit=0 origin_out="" origin_diag=""
+  origin_out=$(bash "$REPO_DIR/scripts/check-origin-alignment.sh" "$id" 2>&1) || origin_exit=$?
   if [[ $origin_exit -gt 1 ]]; then
-    fail "$id: origin gate exit $origin_exit (needs <=1) — resolve alignment before admission"
+    # Carry the checker's diagnostic: it names the stale record and the
+    # remedy, which the exit code alone does not.
+    origin_diag=$(printf '%s\n' "$origin_out" | sed '/^[[:space:]]*$/d; s/^/      /')
+    fail "$id: origin gate exit $origin_exit (needs <=1) — resolve alignment before admission${origin_diag:+
+$origin_diag}"
     governance_ok=false
   else
     pass "$id: origin gate exit $origin_exit"
