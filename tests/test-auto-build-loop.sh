@@ -9767,11 +9767,17 @@ P=$(setup_pitch)
 HJ="$P/specs/pitches/demo-pitch/hill.json"
 jq '.scopes |= map(if .id == "S2" then .status = "downhill" | .note = "auto-build: phase 2 started" else . end)' "$HJ" > "$HJ.tmp" && mv "$HJ.tmp" "$HJ"
 git -C "$P" commit -qam "fixture: an earlier run started phase 2"
-run_driver_id "$P" demo-pitch --start-phase 3
+# Phase 3's row names fixes.log; the default scriptlet builds demo.sh and
+# would be flagged by the task check, holding S2 (PR 609 with PR 613).
+PHASE3_SCRIPT=$(mktemp)
+cat > "$PHASE3_SCRIPT" << 'SCRIPTLET'
+echo "phase 3" > fixes.log
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$PHASE3_SCRIPT" run_driver_id "$P" demo-pitch --start-phase 3
 assert_exit "a --start-phase 3 run lands phase 3" 0 "$RC"
 assert_eq "...S2, last named by phase 3, is done" "done" "$(jq -r '.scopes[1].status' "$HJ")"
 assert_matches "...and its note names phase 3" "$(jq -r '.scopes[1].note' "$HJ")" '^auto-build: phase 3 landed [0-9a-f]{7,}$'
-rm -rf "$P"
+rm -rf "$P"; rm -f "$PHASE3_SCRIPT"
 
 echo "--- #405: the mapping is frozen for the run; drift refuses a resume"
 P=$(setup_pitch)
