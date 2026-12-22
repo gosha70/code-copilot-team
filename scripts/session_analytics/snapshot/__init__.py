@@ -48,45 +48,54 @@ def _cct_version() -> str:
         return "unknown"
 
 
-def _path_forms(cfg: Any) -> list[str]:
-    """The store path and configured roots, in the forms a string can carry
-    them (FR-015). Paths resolve in the reader's physical order (symlinks
-    before "..", relative paths against the working directory); only the
+def _path_entries(cfg: Any) -> list[tuple[str, bool]]:
+    """(form, is_file): the store path and configured roots, in the forms a
+    string can carry them (FR-015). Paths resolve in the reader's physical
+    order (symlinks before "..", relative paths against the working
+    directory); configured spellings such as ``~/root`` are kept. Only the
     filesystem root itself names nothing."""
     from ..api.auto_build import resolve_root
     from ..relational.db import SQLITE_MEMORY, is_sqlite_dsn, sqlite_target
 
-    raws: list[tuple[str, bool]] = []
+    raws: list[tuple[str, bool, bool]] = []   # raw, expand ~, is a file
     if is_sqlite_dsn(cfg.dsn):
         target = sqlite_target(cfg.dsn)
         if target != SQLITE_MEMORY:
-            raws.append((target, False))   # sqlite3 does not expand ~
+            raws.append((target, False, True))   # sqlite3 does not expand ~
     for root in (
         cfg.benchmark_runs_root, cfg.routing_calibration.get("root"), *cfg.routing_evidence_roots,
         str(resolve_root(cfg.auto_build)),
     ):
         if root:
-            raws.append((str(root), True))
-    out: list[str] = []
-    seen: set[str] = set()
+            raws.append((str(root), True, False))
+    out: list[tuple[str, bool]] = []
+    seen: dict[str, int] = {}
 
-    def add(form: str) -> None:
-        if form and form not in seen:
-            seen.add(form)
-            out.append(form)
+    def add(form: str, is_file: bool) -> None:
+        if not form:
+            return
+        if form in seen:
+            if is_file:
+                out[seen[form]] = (form, True)
+            return
+        seen[form] = len(out)
+        out.append((form, is_file))
 
-    for raw, expand in raws:
+    for raw, expand, is_file in raws:
         p = Path(raw).expanduser() if expand else Path(raw)
         physical = Path(os.path.realpath(p))
         if len(physical.parts) <= 1:
             continue
-        add(str(physical))
+        add(str(physical), is_file)
         spelled = str(p)
-        if p.is_absolute() or "/" in spelled or "\\" in spelled:
-            add(spelled)
-        else:
-            add(spelled)   # a single-component relative root, matched only as a path prefix
+        add(spelled, is_file)
+        if raw != spelled:
+            add(raw, is_file)   # configured spelling, e.g. ~/root
     return out
+
+
+def _path_forms(cfg: Any) -> list[str]:
+    return [form for form, _ in _path_entries(cfg)]
 
 
 def _locations(cfg: Any) -> list[str]:
@@ -97,18 +106,19 @@ def _locations(cfg: Any) -> list[str]:
     return sorted(set(forms))
 
 
-def _path_pattern(form: str) -> re.Pattern[str]:
+def _path_pattern(form: str, is_file: bool = False) -> re.Pattern[str]:
     """A path-aware matcher for one form: never a bare word or identifier."""
     esc = re.escape(form.rstrip("/\\") or form)
     absolute = form.startswith("/") or (len(form) > 2 and form[1] == ":" and form[2] in "\\/")
-    if absolute or "/" in form or "\\" in form:
+    if absolute or "/" in form or "\\" in form or is_file:
         return re.compile(r"(?<![\w.-])" + esc + r"(?![A-Za-z0-9_.-])")
     # single-component relative root: "runs" matches runs/... but never "runs"
     return re.compile(r"(?<![\w.-])" + esc + r"(?=[\\/])")
 
 
 def _path_patterns(cfg: Any) -> list[re.Pattern[str]]:
-    return [_path_pattern(f) for f in sorted(_path_forms(cfg), key=len, reverse=True)]
+    entries = sorted(_path_entries(cfg), key=lambda item: -len(item[0]))
+    return [_path_pattern(form, is_file) for form, is_file in entries]
 
 
 _PATH_CONTEXT: ContextVar[tuple[re.Pattern[str], ...]] = ContextVar("snapshot_path_patterns", default=())
@@ -156,9 +166,13 @@ def _clean(value: Any, secrets: list[str], path_patterns: Optional[list[re.Patte
         return [_clean(v, secrets, patterns) for v in value]
     if isinstance(value, str):
         text = value
+        # The full DSN first: substituting a path inside it would break the
+        # literal match and could leave a password in the page.
+        for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
+            text = text.replace(secret, REDACTED)
         for pattern in patterns:
             text = pattern.sub(REDACTED, text)
-        return _ANY_HOME.sub("~", scrub(text, secret_values=secrets))
+        return _ANY_HOME.sub("~", scrub(text, secret_values=()))
     return value
 
 

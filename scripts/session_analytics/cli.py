@@ -817,6 +817,30 @@ def _opened_sqlite_path(db) -> Optional[Path]:
     return None
 
 
+def _out_is_input(cfg, out: Path) -> bool:
+    """Whether ``out`` is inside an input root the export reads (the runs
+    ledgers, benchmarking, calibration or routing evidence roots)."""
+    import os
+
+    from .api.auto_build import resolve_root
+
+    raw_roots = [resolve_root(cfg.auto_build)]
+    if cfg.benchmark_runs_root:
+        raw_roots.append(Path(cfg.benchmark_runs_root).expanduser())
+    calib_root = (cfg.routing_calibration or {}).get("root")
+    if calib_root:
+        raw_roots.append(Path(str(calib_root)).expanduser())
+    raw_roots.extend(Path(str(r)).expanduser() for r in cfg.routing_evidence_roots)
+    real_out = Path(os.path.realpath(out))
+    for root in raw_roots:
+        real_root = Path(os.path.realpath(root))
+        if len(real_root.parts) <= 1:
+            continue
+        if real_out == real_root or real_out.is_relative_to(real_root):
+            return True
+    return False
+
+
 def _same_path(a: Path, b: Path) -> bool:
     """Whether two paths name one file (symlinks and hard links included)."""
     import os
@@ -839,6 +863,9 @@ def _cmd_snapshot(args: argparse.Namespace) -> int:
     cfg = load_config(dsn=args.dsn)
     if not cfg.dsn:
         print("error: no database configured (see --db or run setup).", file=sys.stderr)
+        return C.EXIT_USAGE
+    if args.out is not None and _out_is_input(cfg, args.out):
+        print(f"error: --out must not be an export input (a ledger or configured root): {args.out}", file=sys.stderr)
         return C.EXIT_USAGE
     source = _sqlite_store_path(cfg.dsn)
     if args.out is not None and source is not None and _same_path(args.out, source):

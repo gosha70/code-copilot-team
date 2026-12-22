@@ -136,6 +136,37 @@ class TheLocations(unittest.TestCase):
         self.assertNotIn(dsn_path, cleaned)
 
 
+    def test_postgres_dsn_is_redacted_before_path_substitution(self) -> None:
+        from session_analytics import snapshot as snap
+
+        cfg = replace(
+            load_config(dsn="sqlite:///:memory:"),
+            dsn="postgresql://user:sup3rs3cret@/db?host=/srv/run",
+            routing_evidence_roots=("/srv/run",),
+        )
+        text = "dsn postgresql://user:sup3rs3cret@/db?host=/srv/run under /srv/run/file"
+        cleaned = snap._clean(text, [cfg.dsn], tuple(snap._path_patterns(cfg)))
+        self.assertNotIn("sup3rs3cret", cleaned)
+        self.assertNotIn(cfg.dsn, cleaned)
+        self.assertNotIn("/srv/run", cleaned)
+
+    def test_database_filename_and_tilde_root_are_scrubbed(self) -> None:
+        from session_analytics import snapshot as snap
+
+        cfg = replace(
+            load_config(dsn="sqlite:///:memory:"),
+            dsn="sqlite:///example.db",
+            routing_evidence_roots=("~/evidence",),
+        )
+        expanded = str(Path.home() / "evidence")
+        text = f"bare example.db and example.db.bak and ~/evidence/x and {expanded}/y"
+        cleaned = snap._clean(text, [cfg.dsn], tuple(snap._path_patterns(cfg)))
+        self.assertNotIn("example.db ", cleaned)
+        self.assertIn("example.db.bak", cleaned)
+        self.assertNotIn("~/evidence", cleaned)
+        self.assertNotIn(expanded, cleaned)
+
+
 class _Built(RegistryResetTestCase):
     def build(self, db, cfg, view, **opts):
         made = snapshot.build(db, cfg, view, Options(**opts), now=NOW)
@@ -322,6 +353,20 @@ class Runs(R._Ledgers, _Built):
         cleaned = snap._clean(
             {"runs": "runs/run-a", "view": "runs"}, [], tuple(snap._path_patterns(cfg)))
         self.assertEqual(cleaned, {"runs": "[REDACTED]/run-a", "view": "runs"})
+
+    def test_out_must_not_overwrite_a_ledger_input(self) -> None:
+        state_file = next(self.root.rglob("state.json"))
+        before = state_file.read_bytes()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("session_analytics.cli.load_config", return_value=self.full), \
+             redirect_stdout(out), redirect_stderr(err):
+            code = main([
+                "export", "--db", self.dsn, "--format", C.EXPORT_FORMAT_HTML,
+                "--view", C.SNAPSHOT_RUNS, "--out", str(state_file),
+            ])
+        self.assertEqual(code, C.EXIT_USAGE)
+        self.assertIn("export input", err.getvalue())
+        self.assertEqual(state_file.read_bytes(), before)
 
     def test_it_refuses_when_the_ledgers_project_is_opted_out(self) -> None:
         with K.user_config(K.config_for(self.root, ingest_off=True)):
