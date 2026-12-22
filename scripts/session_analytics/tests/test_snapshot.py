@@ -136,6 +136,20 @@ class TheLocations(unittest.TestCase):
         self.assertNotIn(dsn_path, cleaned)
 
 
+    def test_other_home_forms_are_shortened(self) -> None:
+        from session_analytics import snapshot as sn
+
+        text = "/mnt/c/Users/winalice/proj file:///home/urlbob/proj /data/home/carol/proj C:\\Users\\Dave Smith\\proj"
+        self.assertEqual(sn._clean(text, []), "~/proj ~/proj ~/proj ~\\proj")
+
+    def test_store_path_boundary_covers_sidecars_and_sentence_periods(self) -> None:
+        from session_analytics import snapshot as sn
+
+        pattern = sn._path_pattern("/srv/cct/sa.db", True)
+        text = "cannot read /srv/cct/sa.db-journal and open /srv/cct/sa.db."
+        self.assertEqual(pattern.sub("[REDACTED]", text), "cannot read [REDACTED] and open [REDACTED].")
+        self.assertEqual(pattern.sub("[REDACTED]", "/srv/cct/sa.db.bak"), "/srv/cct/sa.db.bak")
+
     def test_postgres_dsn_is_redacted_before_path_substitution(self) -> None:
         from session_analytics import snapshot as snap
 
@@ -415,6 +429,35 @@ class Runs(R._Ledgers, _Built):
                 self.assertIn("export input", err.getvalue())
                 self.assertEqual(state_file.read_bytes(), before)
 
+    def test_a_linked_ledger_file_cannot_bypass_opt_out_or_the_output_guard(self) -> None:
+        import shutil
+
+        target_root = Path(tempfile.mkdtemp(prefix="cct-linked-file-")).resolve()
+        self.addCleanup(shutil.rmtree, target_root, True)
+        state_target = target_root / "state.json"
+        state_target.write_text(json.dumps(R._state("77777-888888888")), encoding="utf-8")
+        events_target = target_root / "events.jsonl"
+        events_target.write_text("", encoding="utf-8")
+        ledger = self.root / C.AUTO_BUILD_LIVE_DIR / "linked-files"
+        ledger.mkdir()
+        (ledger / C.LEDGER_STATE_FILE).symlink_to(state_target)
+        (ledger / C.LEDGER_EVENTS_FILE).symlink_to(events_target)
+        with K.user_config(K.config_for(target_root, ingest_off=True)):
+            cfg = replace(load_config(dsn=self.dsn), auto_build=self.cfg)
+        with self.assertRaisesRegex(SnapshotError, "opted out"):
+            snapshot.build(self.db, cfg, C.SNAPSHOT_RUNS, Options(), now=NOW)
+        before = state_target.read_bytes()
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("session_analytics.cli.load_config", return_value=self.full), \
+             redirect_stdout(out), redirect_stderr(err):
+            code = main([
+                "export", "--db", self.dsn, "--format", C.EXPORT_FORMAT_HTML,
+                "--view", C.SNAPSHOT_RUNS, "--out", str(state_target),
+            ])
+        self.assertEqual(code, C.EXIT_USAGE)
+        self.assertIn("export input", err.getvalue())
+        self.assertEqual(state_target.read_bytes(), before)
+
     def test_out_must_not_overwrite_a_ledger_input(self) -> None:
         state_file = next(self.root.rglob("state.json"))
         before = state_file.read_bytes()
@@ -464,6 +507,35 @@ class Benchmark(_Built):
 
 
 class Routing(_Built):
+    def test_data_labels_collide_consistently_across_arms_and_values(self) -> None:
+        from session_analytics import snapshot as sn
+        from session_analytics.snapshot.views import DataKeys
+
+        with packaged_config():
+            cfg = replace(load_config(dsn="sqlite:///:memory:"), routing_evidence_roots=("/srv/evidence",))
+        data = {
+            "arms": DataKeys({
+                "armB": {"tasks": DataKeys({"/srv/evidence/b": {"quality": 1}}),
+                         "metrics": DataKeys({"/srv/evidence/m": 2})},
+                "armA": {"tasks": DataKeys({"/srv/evidence/a": {"quality": 3}, "/srv/evidence/b": {"quality": 4}}),
+                         "metrics": DataKeys({"/srv/evidence/m": 5})},
+            }),
+            "recs": [{"task_id": "/srv/evidence/b"}],
+        }
+        with sn._path_scope(cfg):
+            patterns = sn._PATH_CONTEXT.get()
+            lmap = sn._build_label_map(data, [], patterns)
+            with sn._label_scope(lmap):
+                cleaned = sn._clean(data, [])
+        a, b, m = lmap["/srv/evidence/a"], lmap["/srv/evidence/b"], lmap["/srv/evidence/m"]
+        self.assertEqual(len({a, b, m}), 3)
+        self.assertEqual(set(cleaned["arms"]["armA"]["tasks"]), {a, b})
+        self.assertEqual(set(cleaned["arms"]["armB"]["tasks"]), {b})
+        self.assertEqual(cleaned["arms"]["armA"]["metrics"], {m: 5})
+        self.assertEqual(cleaned["arms"]["armB"]["metrics"], {m: 2})
+        self.assertEqual(cleaned["recs"][0]["task_id"], b)
+        self.assertNotIn("/srv/evidence", repr(cleaned))
+
     def test_the_list_and_one_set_carry_the_served_figures(self) -> None:
         base = Path(tempfile.mkdtemp(prefix="cct-snapshot-evidence-"))
         E.TestEvidenceLoading._publish_fixture(self, base)

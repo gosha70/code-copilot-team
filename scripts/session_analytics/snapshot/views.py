@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -192,41 +191,27 @@ RUN_SUMMARY = {
 }
 
 
-def _refuse_opted_out_ledgers(cfg: Any, root: Any) -> None:
+def _refuse_opted_out_ledgers(cfg: Any, roots: Any) -> None:
     from ..ingest.project_key import ProjectKeyResolver
     from ..ingest.redaction import current_mode
 
     if not cfg.projects:
         return
-    override = ProjectKeyResolver(cfg.project_id_rules).override(cfg.projects, str(root))
-    if current_mode(cfg, override)[1]:
-        raise SnapshotError("the project that holds the run ledgers is opted out")
-
-
-def _resolved_ledger_paths(root: Path) -> list[Path]:
-    """The configured ledger root and every ledger directory the runs
-    scanner reads, resolved through any directory symlink."""
-    paths = [root if root.is_dir() else root.parent]
-    for sub in C.AUTO_BUILD_SUBDIRS:
-        base = root / sub
-        if not base.is_dir():
-            continue
-        try:
-            entries = list(base.iterdir())
-        except OSError:
-            continue
-        for ledger in entries:
-            if ledger.is_dir():
-                paths.append(Path(os.path.realpath(ledger)))
-    return paths
+    if isinstance(roots, (str, Path)):
+        roots = [roots]
+    resolver = ProjectKeyResolver(cfg.project_id_rules)
+    for root in roots:
+        override = resolver.override(cfg.projects, str(root))
+        if current_mode(cfg, override)[1]:
+            raise SnapshotError("the project that holds the run ledgers is opted out")
 
 
 def runs(db: Database, cfg: Any, policy: OutboundPolicy, opts: Options, now: datetime) -> View:
     from ..api import auto_build
 
     root = auto_build.resolve_root(cfg.auto_build)
-    for ledger_path in _resolved_ledger_paths(root):
-        _refuse_opted_out_ledgers(cfg, ledger_path)
+    ledger_paths = [root if root.is_dir() else root.parent, *auto_build.ledger_read_paths(root)]
+    _refuse_opted_out_ledgers(cfg, ledger_paths)
     if opts.id is not None:
         payload = auto_build.run_detail(db, cfg.auto_build, opts.id, now=now)
         if payload is None:

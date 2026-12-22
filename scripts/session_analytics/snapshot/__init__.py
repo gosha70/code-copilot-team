@@ -28,8 +28,16 @@ from .views import DataKeys, VIEWS, Options, SnapshotError
 __all__ = ["Options", "Snapshot", "SnapshotError", "build"]
 
 # Any home folder, not only the exporter's: a shared store holds other
-# people's project paths, and the name in one says who they are.
-_ANY_HOME = re.compile(r"(?<![\w./\\-])(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\\/\s\"'<>]+(?![^\\/\s\"'<>])")
+# people's project paths, and the name in one says who they are. A path may
+# carry leading directories or a file:// scheme; the user segment runs to the
+# next separator (a Windows name may contain spaces).
+_ANY_HOME = re.compile(
+    r'(?<![\w./:-])'
+    r'(?:file:/+|[A-Za-z]:[\\/]+|[/\\]+)'
+    r'(?:[^\\/\s"\'<>]+[/\\]+)*?'
+    r'(?:Users|home)[/\\]+'
+    r'[^\\/\s"\'<>]+(?:[ \t]+[^\\/\s"\'<>]+)*'
+)
 
 
 @dataclass(frozen=True)
@@ -107,11 +115,13 @@ def _locations(cfg: Any) -> list[str]:
 
 
 def _path_pattern(form: str, is_file: bool = False) -> re.Pattern[str]:
-    """A path-aware matcher for one form: never a bare word or identifier."""
+    """A path-aware matcher for one form: never a bare word or identifier.
+    A SQLite sidecar suffix belongs to the path; a trailing sentence period is
+    a boundary, an extension (``.bak``) is not."""
     esc = re.escape(form.rstrip("/\\") or form)
     absolute = form.startswith("/") or (len(form) > 2 and form[1] == ":" and form[2] in "\\/")
     if absolute or "/" in form or "\\" in form or is_file:
-        return re.compile(r"(?<![\w.-])" + esc + r"(?![A-Za-z0-9_.-])")
+        return re.compile(r"(?<![\w.-])" + esc + r"(?:-wal|-shm|-journal)?(?![\w-]|\.\w)")
     # single-component relative root: "runs" matches runs/... but never "runs"
     return re.compile(r"(?<![\w.-])" + esc + r"(?=[\\/])")
 
@@ -126,6 +136,16 @@ _PATH_CONTEXT: ContextVar[tuple[re.Pattern[str], ...]] = ContextVar("snapshot_pa
 # scrub values only, so a configured path named like a view ("runs") cannot
 # rename the renderer's own fields.
 _CLEAN_KEYS: ContextVar[bool] = ContextVar("snapshot_clean_keys", default=True)
+_LABEL_MAP: ContextVar[Optional[dict[str, str]]] = ContextVar("snapshot_label_map", default=None)
+
+
+@contextmanager
+def _label_scope(mapping: dict[str, str]):
+    token = _LABEL_MAP.set(mapping)
+    try:
+        yield
+    finally:
+        _LABEL_MAP.reset(token)
 
 
 @contextmanager
@@ -172,17 +192,57 @@ def _clean_text(text: str, secrets: list[str], patterns: tuple[re.Pattern[str], 
     return _ANY_HOME.sub("~", scrub(text, secret_values=()))
 
 
+def _assign_labels(originals: Any, secrets: list[str],
+                   patterns: tuple[re.Pattern[str], ...]) -> dict[str, str]:
+    """One original-to-cleaned label map, assigned in sorted order with a
+    numbered suffix on collisions so the same label is consistent everywhere
+    and no figure is lost."""
+    mapping: dict[str, str] = {}
+    used: set[str] = set()
+    for original in sorted(originals):
+        cleaned = _clean_text(original, secrets, patterns)
+        base, n = cleaned, 2
+        while cleaned in used:
+            cleaned = f"{base} ({n})"
+            n += 1
+        used.add(cleaned)
+        mapping[original] = cleaned
+    return mapping
+
+
+def _collect_data_labels(value: Any, seen: set[str]) -> None:
+    if isinstance(value, DataKeys):
+        for k in value:
+            if isinstance(k, str):
+                seen.add(k)
+        for v in value.values():
+            _collect_data_labels(v, seen)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _collect_data_labels(v, seen)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            _collect_data_labels(v, seen)
+
+
+def _build_label_map(data: Any, secrets: list[str],
+                     patterns: tuple[re.Pattern[str], ...]) -> dict[str, str]:
+    seen: set[str] = set()
+    _collect_data_labels(data, seen)
+    return _assign_labels(seen, secrets, patterns)
+
+
 def _clean_data_keys(value: DataKeys, secrets: list[str],
                      patterns: tuple[re.Pattern[str], ...]) -> dict[str, Any]:
-    """Scrub the data-derived labels of an ``Each`` mapping, giving a
-    colliding redacted label a numbered suffix so no figure is lost."""
+    labels = _LABEL_MAP.get()
+    if labels is None:
+        labels = _assign_labels([k for k in value if isinstance(k, str)], secrets, patterns)
     out: dict[str, Any] = {}
     for k, v in value.items():
-        key = _clean_text(k, secrets, patterns) if isinstance(k, str) else k
-        base, n = key, 2
-        while key in out:
-            key = f"{base} ({n})"
-            n += 1
+        if isinstance(k, str):
+            key = labels.get(k, _clean_text(k, secrets, patterns))
+        else:
+            key = k
         out[key] = _clean(v, secrets, patterns)
     return out
 
@@ -203,6 +263,9 @@ def _clean(value: Any, secrets: list[str], path_patterns: Optional[list[re.Patte
     if isinstance(value, (list, tuple)):
         return [_clean(v, secrets, patterns) for v in value]
     if isinstance(value, str):
+        labels = _LABEL_MAP.get()
+        if labels is not None and value in labels:
+            return labels[value]
         return _clean_text(value, secrets, patterns)
     return value
 
@@ -226,7 +289,10 @@ def build(db: Database, cfg: Any, view: str, opts: Options, *, now: Optional[dat
         clean_meta = _clean(meta, secrets)
         clean_meta["view"] = meta["view"]
         clean_meta["store"] = meta["store"]
-        html = page.render(clean_meta, _clean(made.data, secrets))
+        patterns = _PATH_CONTEXT.get()
+        with _label_scope(_build_label_map(made.data, secrets, patterns)):
+            clean_data = _clean(made.data, secrets)
+        html = page.render(clean_meta, clean_data)
     summary = (
         f"export: {view} snapshot: {made.left_out} session{'' if made.left_out == 1 else 's'} left out "
         f"(project opted out); session text {'included' if opts.with_text else 'left out'}"
