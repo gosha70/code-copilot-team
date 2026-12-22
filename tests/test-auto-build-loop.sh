@@ -10243,11 +10243,26 @@ assert_eq "#610: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(ls "$P"/
 assert_eq "#610: ...with no review record recorded" "unset" \
     "$(jq -r '.phases["1"].review_record // "unset"' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
 # The review runner's artifact is uncommitted when the archive failed; the
-# owner commits it to make the worktree clean before resuming.
+# owner commits it, with a source change, to make the worktree clean before
+# resuming. The source change must get its own review before the phase lands.
 git -C "$P" add specs/demo-feat/collaboration/build-review.md
-git -C "$P" commit -q -m "the review written before the failed archive"
-run_driver "$P" --resume
+echo "change after the review" > "$P/extra-src.txt"
+git -C "$P" add extra-src.txt
+git -C "$P" commit -q -m "the review and a source change after the failed archive"
+REC_REQ=$(mktemp); REC_PROF=$(mktemp)
+cat > "$REC_PROF" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cp {review_request} $REC_REQ && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+REVIEW_PROFILE="$REC_PROF" run_driver "$P" --resume
 assert_exit "#610: resuming finishes the pending archive and lands (exit 0)" 0 "$RC"
+assert_contains "#610: ...after reviewing the source change committed alongside the archive" \
+    "$(cat "$REC_REQ" 2>/dev/null)" "extra-src.txt"
 assert_eq "#610: ...naming this run's record in the ledger" "specs/demo-feat/collaboration/build-review-phase-1-rerun-1.md" \
     "$(jq -r '.phases["1"].review_record // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
 assert_eq "#610: ...whose file is the current review, not the older one" "0" \
@@ -10257,7 +10272,7 @@ assert_eq "#610: ...and the older review record is untouched" "older review" \
 assert_contains "#610: ...and the summary names this run's record" \
     "$(grep '^Review:' "$P/specs/demo-feat/automation-summary.md" | tail -1)" \
     "build-review-phase-1-rerun-1.md"
-rm -rf "$P" "$CPFAIL"
+rm -rf "$P" "$CPFAIL"; rm -f "$REC_REQ" "$REC_PROF"
 
 echo ""
 echo "=== #570: one report per run, from its ledger ==="

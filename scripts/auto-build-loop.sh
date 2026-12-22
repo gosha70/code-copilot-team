@@ -5137,7 +5137,8 @@ run_review_loop() {
                 mkdir -p "$phase_dir"
                 mv "$PROJECT_DIR/.cct/review" "$phase_dir/review"
                 archive_phase_review_artifact "$n" bypass \
-                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" "null"
+                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" \
+                        "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
                 journal "review_bypass_accepted" "phase $n via $appr"
                 return 0
             fi
@@ -5258,7 +5259,8 @@ run_review_loop() {
                 mkdir -p "$phase_dir"
                 mv "$PROJECT_DIR/.cct/review" "$phase_dir/review"
                 archive_phase_review_artifact "$n" pass \
-                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" "null"
+                    || dispose "git_anomaly" "phase $n review record could not be archived — refusing to continue without this run's record" \
+                        "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
                 journal "review_pass" "phase $n after $round round(s)"
                 return 0
                 ;;
@@ -5425,11 +5427,13 @@ phase_gate() {
             "{\"origin_check_exit\": $origin_exit}"
     fi
     complete_phase_review_archive "$n" \
-        || dispose "git_anomaly" "phase $n review record could not be archived — refusing to pass the gate without this run's record" "null"
+        || dispose "git_anomaly" "phase $n review record could not be archived — refusing to pass the gate without this run's record" \
+             "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
     local review_line _rl_rc=0
     review_line=$(phase_review_line "$n") || _rl_rc=$?
     if [[ $_rl_rc -ne 0 ]]; then
-        dispose "git_anomaly" "phase $n review record is missing — refusing to report an older review as this run's" "null"
+        dispose "git_anomaly" "phase $n review record is missing — refusing to report an older review as this run's" \
+            "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
     fi
     {
         echo ""
