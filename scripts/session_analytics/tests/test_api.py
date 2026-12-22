@@ -1545,6 +1545,45 @@ class TestStudioStartupConfig(RegistryResetTestCase):
             self.assertIn(f"sqlite:///{old}", pr.call_args.kwargs["configured_dsns"])
         self.assertEqual(app.title, "session-analytics Studio API")
 
+    def test_test_connection_refuses_a_saved_dsn_in_the_old_home(self) -> None:
+        import os
+        import shutil
+        import sqlite3
+
+        from session_analytics import config as cfgmod
+        from session_analytics.api.server import create_app
+        from fastapi.testclient import TestClient
+
+        tmp = Path(tempfile.mkdtemp(prefix="cct-sa-start-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        old = tmp / ".code-copilot-team" / "session-analytics.db"
+        old.parent.mkdir()
+        conn = sqlite3.connect(old)
+        conn.execute("CREATE TABLE copilot_session (id INTEGER PRIMARY KEY)")
+        conn.execute("CREATE TABLE schema_version (version INTEGER)")
+        conn.commit()
+        conn.close()
+        before = old.read_bytes()
+        new = f"sqlite:///{tmp / 'new.db'}"
+        env = dict(os.environ)
+        env["HOME"] = env["USERPROFILE"] = str(tmp)
+        for k in ("CCT_HOME", "CCT_SA_DB", "CCT_SA_DSN", "CCT_SA_KUZU_PATH"):
+            env.pop(k, None)
+        saved = {cfgmod.ENV_DB: f"sqlite:///{old}"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(cfgmod, "_USER_CONFIG", tmp / "none.json"), \
+             mock.patch.object(cfgmod, "parse_env_file", lambda *a, **k: saved):
+            app = create_app(new)
+            client = TestClient(app, base_url="http://127.0.0.1:8765")
+            r = client.post("/api/settings/test-connection", json={"dsn": f"sqlite:///{old}"})
+            self.assertEqual(r.status_code, 200)
+            body = r.json()
+            self.assertFalse(body["ok"])
+            self.assertEqual(body["error_code"], C.PROBE_ERR_LEGACY_HOME)
+            self.assertEqual(body["error"], C.PROBE_ERROR_MESSAGES[C.PROBE_ERR_LEGACY_HOME])
+            self.assertEqual(client.get("/api/config").json()["effective_dsn"], new)
+        self.assertEqual(old.read_bytes(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
