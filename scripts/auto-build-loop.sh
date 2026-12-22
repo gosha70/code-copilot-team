@@ -435,6 +435,34 @@ session_open_head_clear() {
     [[ -f "${STATE:-}" ]] && state_set 'del(.session_open_head)' >/dev/null 2>&1 || true
 }
 
+# An uncommitted edit a session left in tasks.md is the session's, not the
+# owner's: a resume message telling the owner to commit the dirty tree must
+# not turn the session's cut line into an owner-stated cut. Restore it to HEAD.
+session_discard_tasks_edits() {
+    local rel="$SPEC_REL/tasks.md"
+    [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]] || return 0
+    if git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+        echo "[auto-build] discarded uncommitted session changes to $rel before stopping" >&2
+        journal "tasks_md_restored" "uncommitted session edits to $rel discarded before the stop, so they cannot be read as the owner's"
+    else
+        journal "artifact_error" "could not restore uncommitted $rel before stopping"
+    fi
+}
+
+# On TERM/INT/HUP the foreground session process has exited by the time the
+# shell runs this trap; record its commits and discard an uncommitted
+# tasks.md edit so only a SIGKILL/crash leaves session_open_head behind.
+signal_session_cleanup() {
+    local _open=""
+    if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
+        _open="$RS_OPEN_HEAD"
+        RS_OPEN_HEAD=""
+        record_session_commits "$_open" && session_open_head_clear
+    fi
+    [[ -n "$_open" ]] && session_discard_tasks_edits
+    return 0
+}
+
 # ── Notification (FR-1, FR-2): pluggable, never blocking ─────
 
 # Placeholder values never enter the command string: each {placeholder} is
@@ -481,6 +509,7 @@ dispose() {
         local _rs_open="$RS_OPEN_HEAD"
         RS_OPEN_HEAD=""
         record_session_commits "$_rs_open" && session_open_head_clear
+        session_discard_tasks_edits
     fi
     if [[ "${PROFILE:-advisory}" != "unattended" ]]; then
         park "$@"
@@ -4684,9 +4713,13 @@ run_session() {
     # A session that ends in a dispose (an error result, a usage limit)
     # never returns here: dispose records from RS_OPEN_HEAD before it stops.
     RS_OPEN_HEAD=$(git -C "$PROJECT_DIR" rev-parse -q --verify HEAD 2>/dev/null || true)
-    if [[ -n "$RS_OPEN_HEAD" && -f "${STATE:-}" ]]; then
-        state_set '.session_open_head = $h' --arg h "$RS_OPEN_HEAD" \
-            || journal "artifact_error" "could not persist the session's starting HEAD before launch"
+    if [[ -z "$RS_OPEN_HEAD" || ! -f "${STATE:-}" ]] \
+        || ! state_set '.session_open_head = $h' --arg h "$RS_OPEN_HEAD" \
+        || [[ "$(state_get '.session_open_head // empty' 2>/dev/null)" != "$RS_OPEN_HEAD" ]]; then
+        echo "[auto-build] ERROR: could not persist the session's starting HEAD in the ledger — refusing to launch the session." >&2
+        RS_OPEN_HEAD=""
+        dispose "git_anomaly" "could not persist the session's starting HEAD in the ledger — refusing to launch the session" "null"
+        return 1
     fi
     case "$BACKEND" in
         pi)    run_pi_session "$@" ;;
@@ -4698,6 +4731,7 @@ run_session() {
     if record_session_commits "$_rs_head0"; then
         session_open_head_clear
     else
+        session_discard_tasks_edits
         dispose "git_anomaly" "the session's commits could not be recorded durably — refusing to continue without session attribution" "null"
     fi
     # ONE publication point for every backend, so the routed aggregate
@@ -4753,6 +4787,12 @@ reconcile_open_session_head() {
         if ! record_session_commits "$open"; then
             refuse_resume "the interrupted session's commits ($open) could not be recorded — fix the repository or ledger write problem, then --resume"
         fi
+        local _c
+        while IFS= read -r _c; do
+            [[ -n "$_c" ]] || continue
+            echo "[auto-build] reconcile: attributing $(git -C "$PROJECT_DIR" show -s --format='%h %s' "$_c" 2>/dev/null || echo "$_c") to the interrupted session" >&2
+        done <<< "$(git -C "$PROJECT_DIR" rev-list --reverse "$open..$cur" 2>/dev/null || true)"
+        echo "[auto-build] if the owner made one of those commits, restore its cut line or task-row change in a new commit, then run --resume again" >&2
         journal "session_reconciled" "commits made before an interrupted driver (${open:0:12}..${cur:0:12}) recorded as the session's"
     fi
     session_open_head_clear
@@ -4909,10 +4949,16 @@ is_session_commit() {  # <sha> <subject>: a driver commit, or one made while a s
     # (live or archived) is the record that still holds it.
     [[ "$2" == *"[auto-build]"* ]] && return 0
     [[ -f "${STATE:-}" ]] && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$STATE" >/dev/null 2>&1 && return 0
-    local scl _st
+    local scl _st _open
     while IFS= read -r _st; do
         if grep -qF -- "\"$1\"" "$_st" 2>/dev/null \
             && jq -e --arg c "$1" '(.session_commits // []) | index($c) != null' "$_st" >/dev/null 2>&1; then
+            return 0
+        fi
+        _open=$(jq -r '.session_open_head // empty' "$_st" 2>/dev/null || true)
+        if [[ -n "$_open" && "$_open" != "$1" ]] \
+            && git -C "$PROJECT_DIR" merge-base --is-ancestor "$_open" HEAD 2>/dev/null \
+            && git -C "$PROJECT_DIR" merge-base --is-ancestor "$_open" "$1" 2>/dev/null; then
             return 0
         fi
     done <<< "$(prior_ledger_states)"
@@ -5017,29 +5063,57 @@ phase_task_rows() {  # <n>; tasks.md on stdin -> "<task><TAB><File(s) cell>" per
 }
 
 task_cell_files() {
-    # <cell> -> one entry per line: the backticked tokens, else the
-    # comma-separated items. A bare name after a full path in the same cell
-    # ("`src/x/config.py`, `tools.py`") is that path's sibling: it is printed
-    # as "<dir>/<name><TAB><name>", and a changed file with that basename
-    # anywhere also satisfies it (wiki-studio cycle 16, US4).
-    local items item dir=""
-    if [[ "$1" == *'`'* ]]; then
-        items=$(grep -oE '`[^`]+`' <<< "$1" | tr -d '`' || true)
-    else
-        items=$(tr ',' '\n' <<< "$1")
-    fi
-    sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^\./##' <<< "$items" \
-        | { grep -vE '[[:space:]]|^$|^(-|—|–|n/a|N/A|none|None)$' || true; } \
-        | while IFS= read -r item; do
-            if [[ "$item" == */* ]]; then
-                dir="${item%/*}"
-                printf '%s\n' "$item"
-            elif [[ -n "$dir" ]]; then
-                printf '%s/%s\t%s\n' "$dir" "$item" "$item"
-            else
-                printf '%s\n' "$item"
+    # <cell> -> one entry per line: the backticked path-like tokens, else the
+    # comma-separated items. In a backticked cell a token is kept when it
+    # contains "/", looks like a file (a dot plus an extension), or is a bare
+    # sibling right after a full path in the same list; flags/prose like
+    # "`--json`" in a parenthetical are dropped. In an unbackticked cell a
+    # trailing parenthetical is stripped from each item. A bare name after a
+    # full path is that path's sibling: printed as "<dir>/<name><TAB><name>",
+    # and a changed file with that basename anywhere also satisfies it
+    # (wiki-studio cycle 16, US4).
+    local cell="$1" item dir="" rest before tok bt='`'
+    local sep_re='^[[:space:],;]*$' name_re='^[A-Za-z0-9_.*?+-]+$'
+    local file_re='^[^-[:space:]]*\.[A-Za-z0-9][A-Za-z0-9._-]*$'
+    if [[ "$cell" == *'`'* ]]; then
+        rest="$cell"; dir=""
+        while [[ "$rest" =~ ^([^$bt]*)${bt}([^$bt]*)${bt}(.*)$ ]]; do
+            before="${BASH_REMATCH[1]}"
+            tok="${BASH_REMATCH[2]}"
+            rest="${BASH_REMATCH[3]}"
+            tok=$(printf '%s' "$tok" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^\./##')
+            [[ -n "$tok" ]] || continue
+            case "$tok" in -|—|–|n/a|N/A|none|None) continue ;; esac
+            [[ "$tok" =~ [[:space:]] ]] && continue
+            if [[ "$tok" == */* ]]; then
+                dir="${tok%/*}"
+                printf '%s\n' "$tok"
+                continue
+            fi
+            if [[ "$tok" =~ $file_re ]]; then
+                if [[ -n "$dir" ]]; then printf '%s/%s\t%s\n' "$dir" "$tok" "$tok"; else printf '%s\n' "$tok"; fi
+                continue
+            fi
+            if [[ -n "$dir" ]] && [[ "$before" =~ $sep_re ]] && [[ "$tok" =~ $name_re ]]; then
+                printf '%s/%s\t%s\n' "$dir" "$tok" "$tok"
             fi
         done
+        return 0
+    fi
+    while IFS= read -r item; do
+        item=$(printf '%s' "$item" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^\./##; s/[[:space:]]*\([^)]*\)$//; s/[[:space:]]+$//; s#^\./##')
+        [[ -n "$item" ]] || continue
+        case "$item" in -|—|–|n/a|N/A|none|None) continue ;; esac
+        [[ "$item" =~ [[:space:]] ]] && continue
+        if [[ "$item" == */* ]]; then
+            dir="${item%/*}"
+            printf '%s\n' "$item"
+        elif [[ -n "$dir" ]]; then
+            printf '%s/%s\t%s\n' "$dir" "$item" "$item"
+        else
+            printf '%s\n' "$item"
+        fi
+    done <<< "$(tr ',' '\n' <<< "$cell")"
 }
 
 path_touched() {  # <entry> <changed paths, one per line> [basename]: a file, a directory or a glob
@@ -6231,9 +6305,9 @@ trap exit_cleanup EXIT
 # group (round-11 finding 3, caught by a real signal regression). These
 # handlers reap it and then exit, which lets the EXIT trap run the rest of
 # the cleanup normally.
-trap 'vg_signal_cleanup; exit 143' TERM
-trap 'vg_signal_cleanup; exit 130' INT
-trap 'vg_signal_cleanup; exit 129' HUP
+trap 'vg_signal_cleanup; signal_session_cleanup; exit 143' TERM
+trap 'vg_signal_cleanup; signal_session_cleanup; exit 130' INT
+trap 'vg_signal_cleanup; signal_session_cleanup; exit 129' HUP
 
 load_config
 true  # load_config done — all config values derived from the frozen snapshot

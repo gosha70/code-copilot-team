@@ -9359,6 +9359,9 @@ echo ""
 # be captured privately at startup, and an untrusted child must be
 # unable to see or forge the driver-owned artifact.
 G_TMP="$(mktemp -d "${TMPDIR:-/tmp}/cct-g-abl.XXXXXX")"
+G_PROJ="$G_TMP/proj"; git init -q "$G_PROJ"
+git -C "$G_PROJ" config user.email t@t; git -C "$G_PROJ" config user.name t
+echo x > "$G_PROJ/f"; git -C "$G_PROJ" add f; git -C "$G_PROJ" commit -q -m init
 assert_eq "G: the driver captures the usage channel into a PRIVATE variable" "1" \
     "$(grep -c '^ROUTED_USAGE_OUT="\${CCT_ROUTING_USAGE_OUT:-}"' "$DRIVER" | tr -d ' ')"
 assert_eq "G: ...and unsets the exported one before any backend launches" "1" \
@@ -9417,6 +9420,8 @@ assert_eq "G: an unwritable evidence channel FAILS rather than looking like abse
 G_CHAIN="$( set +e
   BACKEND=claude
   SCRIPT_DIR="$(cd "$(dirname "$DRIVER")" && pwd)"
+  PROJECT_DIR="$G_PROJ"; STATE="$G_TMP/state.json"; DRY_RUN=false
+  printf '{}' > "$STATE"
   ROUTED_USAGE_OUT="$G_TMP/no-such-dir/out.jsonl"   # a REQUESTED but unwritable channel
   DISPOSED=""
   dispose() { DISPOSED="$1"; }
@@ -9435,6 +9440,8 @@ assert_eq "G: run_session DISPOSES cost_accounting_failed when the requested cha
 G_CHAIN_OK="$( set +e
   BACKEND=claude
   SCRIPT_DIR="$(cd "$(dirname "$DRIVER")" && pwd)"
+  PROJECT_DIR="$G_PROJ"; STATE="$G_TMP/state.json"; DRY_RUN=false
+  printf '{}' > "$STATE"
   ROUTED_USAGE_OUT="$G_TMP/ok.jsonl"
   DISPOSED="none"
   dispose() { DISPOSED="$1"; }
@@ -10783,6 +10790,123 @@ MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
 assert_exit "#609: a resume after SIGTERM during a session still refuses the session's cut (exit 4)" 4 "$RC"
 assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
 rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$SIG_SCRIPT" "$SIG_MARK" "$SIG_COUNTER" "$P.sig.out"
+# A session that leaves an uncommitted cut line in tasks.md must not hand
+# it to the owner through the resume message: the edit is restored to HEAD
+# before the park and the resume cannot read the cut as the owner's.
+UNCUT_SCRIPT=$(mktemp)
+cat > "$UNCUT_SCRIPT" << 'SCRIPTLET'
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+exit 1
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+MOCK_CLAUDE_SCRIPT="$UNCUT_SCRIPT" run_driver "$P"
+assert_exit "#609: a session that leaves an uncommitted cut line parks (exit 4)" 4 "$RC"
+assert_eq "#609: ...as build_session_error" "build_session_error" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and its uncommitted tasks.md edit is discarded" "0" "$(git -C "$P" status --porcelain -- specs/demo-feat/tasks.md | grep -c . | tr -d ' ')"
+assert_eq "#609: ...so the cut line is no longer in tasks.md" "0" "$(grep -c 'cut: tasks 2' "$P/specs/demo-feat/tasks.md" || true)"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: resuming after the discarded edit refuses the unbuilt task (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...with no cut accepted" "0" "$(jq -r '.phases["1"].accepted_cuts // [] | length' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$UNCUT_SCRIPT"
+# After SIGTERM the trap records the session's commits and clears the
+# opening HEAD, so a cut the OWNER commits after the driver exited is the
+# owner's and is accepted on --resume.
+OSIG_SCRIPT=$(mktemp); OSIG_MARK=$(mktemp -u)
+cat > "$OSIG_SCRIPT" << SCRIPTLET
+touch "$OSIG_MARK"
+sleep 3
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+OSIG_COUNTER=$(mktemp)
+( cd "$P" && exec env CCT_PROJECT_DIR="$P" CCT_CLAUDE_BIN="$MOCK_BIN/claude" MOCK_CLAUDE_COUNTER="$OSIG_COUNTER" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" MOCK_CLAUDE_SCRIPT="$OSIG_SCRIPT" \
+    bash "$DRIVER" demo-feat ) > "$P.osig.out" 2>&1 &
+OSIG_PID=$!
+_sw=0; while [[ ! -e "$OSIG_MARK" && $_sw -lt 50 ]]; do sleep 0.2; _sw=$((_sw + 1)); done
+kill -TERM "$OSIG_PID" 2>/dev/null
+wait "$OSIG_PID" 2>/dev/null || true
+assert_eq "#609: SIGTERM with a session that made no commit leaves no pending opening HEAD" "empty" \
+    "$(jq -r '.session_open_head // "empty"' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+printf '\n<!-- cut: tasks 2 (owner, 2026-12-16) -->\n' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add specs/demo-feat/tasks.md && git -C "$P" commit -q -m "owner: cut task 2"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --resume
+assert_exit "#609: an owner cut committed after an interrupted driver is accepted on resume (exit 0)" 0 "$RC"
+assert_eq "#609: ...and recorded as the owner's cut" "2" "$(jq -r '.phases["1"].accepted_cuts[0] // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$OSIG_SCRIPT" "$OSIG_MARK" "$OSIG_COUNTER" "$P.osig.out"
+# A crash (SIGKILL) leaves session_open_head pending; archiving that ledger
+# and rerunning fresh must still recover the session's commits from it.
+KSIG_SCRIPT=$(mktemp); KSIG_MARK=$(mktemp -u)
+cat > "$KSIG_SCRIPT" << SCRIPTLET
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+echo '<!-- cut: tasks 2 (owner, 2026-12-16) -->' >> specs/demo-feat/tasks.md
+git commit -q -m "docs: cut 2 (owner)" -- specs/demo-feat/tasks.md
+touch "$KSIG_MARK"
+sleep 3
+SCRIPTLET
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+KSIG_COUNTER=$(mktemp)
+( cd "$P" && exec env CCT_PROJECT_DIR="$P" CCT_CLAUDE_BIN="$MOCK_BIN/claude" MOCK_CLAUDE_COUNTER="$KSIG_COUNTER" \
+    CCT_PROVIDER_PROFILE="$PASS_PROFILE" MOCK_CLAUDE_SCRIPT="$KSIG_SCRIPT" \
+    bash "$DRIVER" demo-feat ) > "$P.ksig.out" 2>&1 &
+KSIG_PID=$!
+_sw=0; while [[ ! -e "$KSIG_MARK" && $_sw -lt 50 ]]; do sleep 0.2; _sw=$((_sw + 1)); done
+assert_eq "#609: (setup) the mocked session committed its cut" "1" "$([[ -e "$KSIG_MARK" ]] && echo 1 || echo 0)"
+kill -KILL "$KSIG_PID" 2>/dev/null
+wait "$KSIG_PID" 2>/dev/null || true
+assert_eq "#609: a SIGKILLed session leaves session_open_head pending in its ledger" "1" \
+    "$([[ -n "$(jq -r '.session_open_head // empty' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)" ]] && echo 1 || echo 0)"
+rm -f "$P/demo.sh"
+mkdir -p "$P/.cct/auto-build-archive"
+mv "$P/.cct/auto-build/demo-feat" "$P/.cct/auto-build-archive/demo-feat"
+MOCK_CLAUDE_SCRIPT="$RERUN_CUT_SCRIPT" run_driver "$P" --start-phase 1
+assert_exit "#609: a fresh run recovers pending attribution from an archived ledger (exit 4)" 4 "$RC"
+assert_eq "#609: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+rm -rf "$P" "$BARE" "$GH_LOG"; rm -f "$KSIG_SCRIPT" "$KSIG_MARK" "$KSIG_COUNTER" "$P.ksig.out"
+# The starting HEAD must be persisted before the backend launches: a failed
+# ledger write refuses to launch the session at all.
+REAL_JQ=$(command -v jq)
+JQFAIL=$(mktemp -d)
+cat > "$JQFAIL/jq" << EOF
+#!/usr/bin/env bash
+for a in "\$@"; do
+    if [[ "\$a" == '.session_open_head = \$h' ]]; then exit 5; fi
+done
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$JQFAIL/jq"
+NOLAUNCH_SCRIPT=$(mktemp); NOLAUNCH_MARK=$(mktemp -u)
+printf 'touch "%s"\n' "$NOLAUNCH_MARK" > "$NOLAUNCH_SCRIPT"
+P=$(setup_project); cut_fixture "$P"
+BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
+OLD_PATH="$PATH"; PATH="$JQFAIL:$PATH"
+MOCK_CLAUDE_SCRIPT="$NOLAUNCH_SCRIPT" run_driver "$P"
+PATH="$OLD_PATH"
+assert_exit "#609: an unpersisted opening HEAD refuses before launching the backend (exit 4)" 4 "$RC"
+assert_eq "#609: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(cut_esc "$P")" 2>/dev/null)"
+assert_eq "#609: ...and the backend was never started" "0" "$([[ -e "$NOLAUNCH_MARK" ]] && echo 1 || echo 0)"
+rm -rf "$P" "$BARE" "$GH_LOG" "$JQFAIL"; rm -f "$NOLAUNCH_SCRIPT" "$NOLAUNCH_MARK"
+# task_cell_files: only path-like backticked tokens; strip a trailing
+# parenthetical from unbackticked items.
+TC_SCRIPT=$(mktemp)
+cat > "$TC_SCRIPT" << 'SCRIPTLET'
+DRIVER_PATH=$1
+eval "$(sed -n '/^task_cell_files()/,/^}/p' "$DRIVER_PATH")"
+show() { task_cell_files "$1" | paste -sd, -; }
+printf 'flag:%s\n' "$(show '`src/a.py` (adds the `--json` flag)')"
+printf 'paren:%s\n' "$(show 'src/a.py (new)')"
+printf 'twoparen:%s\n' "$(show 'src/a.py (new), src/b.py')"
+printf 'sib:%s\n' "$(show '`src/x/config.py`, `tools.py`')"
+SCRIPTLET
+TC_OUT=$(bash "$TC_SCRIPT" "$DRIVER")
+assert_contains "#609: a backticked File(s) cell ignores a flag in a parenthetical" "$TC_OUT" "flag:src/a.py"
+assert_contains "#609: an unbackticked File(s) item drops its trailing parenthetical" "$TC_OUT" "paren:src/a.py"
+assert_contains "#609: ...and keeps every item of a comma-separated cell" "$TC_OUT" "twoparen:src/a.py,src/b.py"
+assert_contains "#609: a bare sibling after a full path stays that path's sibling" "$TC_OUT" "sib:src/x/config.py,src/x/tools.py	tools.py"
+rm -f "$TC_SCRIPT"
 # The fallback stays out of driver phase commits even when .cct is not
 # ignored as a whole.
 P=$(setup_project); cut_fixture "$P"
