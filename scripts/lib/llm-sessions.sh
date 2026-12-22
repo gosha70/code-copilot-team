@@ -338,13 +338,14 @@ lss_stamp_launch() {
 # is read, by bash itself, so no awk's dialect matters; a first line Codex
 # is still writing is skipped. A fresh home with no sessions folder holds
 # none; a relevant session folder (year, month, day) or file that cannot be
-# read exits non-zero with no output, so no launch is settled on an
-# incomplete scan.
+# read, or a sessions link whose target is unavailable, exits non-zero with
+# no output, so no launch is settled on an incomplete scan.
 _lss_codex_sessions() {
     local ranges="$1" home root yr yrname mo moname d first last day from to hit f line raw=""
     home="$(lss_codex_home)"
     root="$home/sessions"
     if [[ ! -e "$root" ]]; then
+        [[ -L "$root" ]] && return 2   # an unresolved link is not a fresh home
         [[ -d "$home" && -r "$home" && -x "$home" ]] || return 2
         return 0
     fi

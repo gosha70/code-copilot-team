@@ -704,6 +704,20 @@ if denied -r "$ST_MONTH" "$T" "settle: ...and once the month folder can be read 
     assert_eq "settle: ...and once the month folder can be read the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
 fi
 
+# A sessions symlink whose target is unavailable is not a fresh home: the
+# scan is incomplete and the launch stays open until the target returns.
+LINK_HOME="$TMP/link-home"; LINK_TARGET="$TMP/link-target"
+mkdir -p "$LINK_HOME/.codex" "$LINK_TARGET/$(date -u +%Y/%m/%d)"
+ln -s "$LINK_TARGET" "$LINK_HOME/.codex/sessions"
+st_stamp "$SL" ".codex_process.codex_home = \"$LINK_HOME/.codex\""
+st_session_json "${SS}1" "$SL" > "$LINK_TARGET/$(date -u +%Y/%m/%d)/rollout-x-${SS}1.jsonl"
+mv "$LINK_TARGET" "$TMP/link-target.away"
+st_json CODEX_HOME="$LINK_HOME/.codex"
+assert_eq "settle: a sessions symlink with an unavailable target leaves its ended launch open" "0|false open" "$(st_got) $(st_settled "$ST_FILE")"
+mv "$TMP/link-target.away" "$LINK_TARGET"
+st_json CODEX_HOME="$LINK_HOME/.codex"
+assert_eq "settle: ...and once the target is back the session is claimed" "1| open" "$(st_got) $(st_settled "$ST_FILE")"
+
 # ── cct llm test --harness codex (FR-15, FR-16; the owner's rulings of 2026-11-30) ──
 echo "=== cct llm test --harness codex ==="
 gateway_stop
