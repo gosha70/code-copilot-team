@@ -1,19 +1,19 @@
 # Tasks: harness-refinement-loop (#550)
 
-**There are no build tasks.** The plan is a draft and the spec is a design
-for the owner to decide on. This file exists because full spec mode
-requires it; it has no `US` phase groups on purpose, so the auto-build
-driver has nothing to run.
+The owner adopted the D1–D11 planning defaults on 2026-12-23 and
+confirmed human review of every guardrail diff in every version.
+Option 1 is authorized for planning only. This draft has no build tasks.
 
-## Steps for the owner
+## Remaining steps
 
-| # | Step | Where |
-|---|---|---|
-| 1 | Read the mapping, the options and the recommendation | `spec.md` |
-| 2 | Take decisions D1 to D11, or accept the defaults | `spec.md`, "Decisions for the owner" |
-| 3 | Say whether the proof of concept (Option 1) should be planned | issue #550 |
+1. Review the proposed first behaviour, fixture, regression cases and
+   aggregate launch budget in `plan.md`. Grant implementation and paid-run
+   approval separately before those activities start.
+2. In an authorized pilot, verify that results from two separate plugin
+   copies compare cleanly, and report the observed cost and any regressions.
+3. If a real candidate later lands, record the landing SHA and use the
+   verified D8 workflow for the accepted lesson. Keep every decision
+   and its evidence in the run record.
 
-## After that
-
-A new plan with real tasks is written for the option chosen, approved,
-and only then built.
+Issue #550 tracks implementation. Epic #552 tracks the cross-repository
+work. D11's later auto-apply choice is deferred until the pilot has evidence.

@@ -8,14 +8,12 @@ issue: https://github.com/gosha70/code-copilot-team/issues/550
 
 # Spec: answer to the RFC on a propose–probe–compose loop for the harness (#550)
 
-**This is a design for the owner to decide on. It plans no build.** Issue
-#550 is an RFC under the epic #552. The epic puts a "Phase 0 — Foundations
-(before any automated loop)" first, and none of its items is settled: the
-patch schema, the trace schema, the first target task, the review gate.
-Those choices shape the design and they are the owner's. This document
-maps what the repository already has to what the RFC asks, gives three
-ways to build it, recommends one, and lists the decisions to take. Once
-they are taken, the build is a separate, small plan.
+**Owner decision, 2026-12-23.** Proceed with planning Option 1, a manually
+triggered pilot with one candidate. The owner adopted the D1–D11 defaults
+for the pilot and confirmed FR-1 for every version. Implementation and
+paid runs require a separate decision. The pilot tests one behaviour.
+The full spec-driven task, shared patch and trace contracts, and
+cross-repository integration remain with #550 and epic #552.
 
 Only this repository is in scope. The epic assigns the editor to
 `rlm-studio`, the probe sandbox to `haa`, the experience library to
@@ -38,7 +36,7 @@ changes them.
 
 ## What exists and what is missing
 
-Read on master at 77bbb4c. Command-line facts are from `claude --help`
+Repository survey on master at 77bbb4c. The Wiki Studio reviewer checked the pin and lesson workflow on a scratch copy of master at 1ceadfa. Command-line facts are from `claude --help`
 and `claude plugin eval --help` at CLI 2.1.355 (help text only; no eval
 was run for this design). wiki-studio facts are from the 0.11.0 package
 (`wiki_studio/harness_guidance.py`) and its `docs/harness-guidance.md`.
@@ -61,8 +59,8 @@ experience file", has `./scripts/wiki` (ingest, promote) and the
 wiki-studio 0.11.0 adds one more surface for that step, built for this
 epic: `wiki-studio propose --harness-edit <record.json>` turns one
 **already accepted** edit into a proposed `workflow` guidance page.
-Master pins 0.9.0 (`scripts/wiki-requirements.txt`); PR #622 moves the
-pin, and `./scripts/wiki` passes its arguments through. The record is
+PR #622 merged. Master pins 0.11.0 in `scripts/wiki-requirements.txt`,
+and `./scripts/wiki` passes its arguments through. The record is
 not a patch: it takes only `decision: accepted`, describes the edit in
 prose (`change_summary`, `when_to_use`, `steps`, `verification`), names
 the edited file by path and commit (`harness_file`), and carries no
@@ -122,7 +120,7 @@ cost ≈ cases × runs × (copies × c_with + baseline_arms × c_without)
 | Case | Estimate |
 |---|---|
 | The three existing cases, `--ablation none` | 3 × 3 × 2 × $0.066 = **$1.19** |
-| The same with the default no-plugin arm on both invocations | **$1.83** as twice the measured total; $1.93 from the rounded per-run figures |
+| The same with the default no-plugin arm on both invocations | **$1.83** (2 × the $0.9149 total reported in #363, rounded to cents) |
 | Each case added to the set, `--ablation none` | 3 × 2 × $0.066 = about **$0.40** |
 | A 20-case set, `--ablation none` | 20 × 3 × 2 × $0.066 = about **$7.92** |
 
@@ -194,9 +192,8 @@ epic has not agreed.
 
 ## Recommendation
 
-1. Take the Phase 0 decisions below first. Build nothing before that.
-2. Then build **Option 1** as the epic's Phase 1 proof of concept in this
-   repository: manual trigger, one candidate, a person or an interactive
+1. The owner adopted the CCT pilot defaults below. Track shared Phase 0 contracts under #552.
+2. Plan **Option 1** as a CCT experiment toward the epic's Phase 1 demo: manual trigger, one candidate, a person or an interactive
    session as the editor, plugin eval as the probe, a pull request as the
    only way to apply (FR-9, D11). It reuses what exists and gives a real
    answer to "does behavioural contrast tell us anything here" before
@@ -212,7 +209,11 @@ epic has not agreed.
 
 ## Decisions for the owner
 
-| # | Decision | Options | Default if none is given |
+The owner adopted the defaults below for planning on 2026-12-23. D11's
+later auto-apply choice remains deferred. See `plan.md` for the proposed
+target and budget. A build or paid run needs separate approval.
+
+| # | Decision | Options | Adopted planning default |
 |---|---|---|---|
 | D1 | Which files may the loop propose edits to first | (a) workflow and tool-guidance skills only; (b) also safety rules; (c) everything under `shared/` | (a). Safety rules, hooks, profiles and gates excluded |
 | D2 | The first target task | (a) one behaviour as eval cases; (b) one test-verified benchmark task; (c) one spec through auto-build | (a), with the behaviour named by the owner |
@@ -221,10 +222,29 @@ epic has not agreed.
 | D5 | Who the editor is | (a) a person or an interactive session; (b) a headless model call in the loop; (c) `rlm-studio` | (a) for the proof of concept |
 | D6 | Probe budget | Candidates per run, runs per arm, money cap, and who sets them | One candidate, three runs per arm, a cap the starter passes on the command line (#363 used $5), never read from a file the loop can edit |
 | D7 | What contrast measures without ground truth | (a) grader pass-rate difference on target cases plus all other cases as regression; (b) a judge model's reading of two traces; (c) session metrics (turns, errors, cost) | (a). Below a minimum number of runs the report says "inconclusive". The regression set has to be written first: three cases exist, all on one skill, and each case added costs an estimated $0.40 a try |
-| D8 | Where lessons go | (a) a wiki proposal through `./scripts/wiki`; for an accepted edit, wiki-studio 0.11.0's harness-edit record is the input (`propose --harness-edit`), once #622 moves the pin; (b) `memkernel`; (c) a local file | (a). The record takes accepted edits only, so a rejected edit stays in the run's own record (FR-4). (b) is another repository's work |
+| D8 | Where lessons go | (a) a wiki proposal for an accepted, merged skill or tool-guidance edit using the pinned 0.11.0 CLI (details below); (b) `memkernel`; (c) a local experience file | (a). Keep every decision, including rejection, in the run record (FR-4). The wiki page is a reusable lesson. |
 | D9 | The enable flag | (a) no stored flag, the loop runs only when invoked; (b) a project setting, off by default | (a), and (b) only if criterion 1 is read as requiring a stored flag |
 | D10 | Does this repository build stand-ins for the editor and the probe before `rlm-studio` and `haa` have theirs | (a) yes, from existing tools only; (b) wait | (a), with no new sandbox code |
 | D11 | The review surface, and whether anything may later be applied without a person. Both are open questions or opt-ins in the epic | Surface: (a) a pull request; (b) an approval step in a command; (c) a dashboard. Auto-apply for edits outside the guardrail set: (x) never; (y) opt-in per component in a later version, as the epic allows | (a) and no auto-apply in the first version (FR-9); (x) or (y) is left open until the proof of concept has run. A guardrail edit is read by a person under every answer (FR-1) |
+
+### D8 workflow for an accepted edit
+
+1. After the harness PR merges, write the accepted-edit JSON inside the
+   repository, for example under `.cct/`. An outside path exits 7.
+   Set `component` to `skill` or `tool_guidance`. The CLI rejects a
+   `diff` key or `decision: rejected` with exit 4.
+2. Set `harness_file.sha` to the commit that landed the edit on master.
+   For a squash merge, use the squash commit. The page cites that SHA and
+   `findings` checks it. A branch-only commit can disappear after squash.
+3. Use `./scripts/wiki propose --harness-edit <record.json>` to draft
+   `workflows/<slug>.md`, then lint against `knowledge/wiki/schema`.
+   The reviewer inspects the page, dry-runs promotion, then runs
+   `promote`. This wiki has no manifest and generates no separate approval
+   record. The person running promotion is the reviewer.
+
+The reviewer exercised this path on a scratch copy of the CCT wiki at
+1ceadfa with Wiki Studio 0.11.0. Draft, lint, dry-run and real promotion
+succeeded. Repeating the operation reported `up_to_date`.
 
 ## Constraints
 
@@ -249,8 +269,8 @@ pull request that carries it leaves #550 and #552 open.
 
 ## Follow-ups, after the decisions
 
-1. A plan for Option 1 (or the option chosen) with tasks and tests.
-2. After #622 moves the wiki-studio pin, try the harness-edit record as
-   the input for the lesson page of one accepted edit (D8).
+1. Review the Option 1 pilot plan and proposed test cases before authorizing implementation or spend.
+2. Use the verified D8 workflow after the first real pilot edit is accepted
+   and merged. Its scratch verification is complete.
 3. Epic Phase 0 items owned by other repositories: the trace schema
    (`haa`) and the experience record (`memkernel`).

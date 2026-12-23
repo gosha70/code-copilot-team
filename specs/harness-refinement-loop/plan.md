@@ -14,6 +14,7 @@ origin:
   user_messages:
     - "2026-11-27 (comment on the issue): this supports the epic, issue 552"
     - "2026-12-22: plan and implement every open, unassigned issue; agents may commit, push and open pull requests, never merge; manual review tomorrow"
+    - "2026-12-23: adopt the pilot defaults and authorize planning only"
   origin_claim: |
     An RFC: add an optional loop that records a baseline trace of a coding
     task, lets an editor propose limited structured edits to spec-workflow
@@ -27,9 +28,10 @@ origin:
 
 # Plan: answer the RFC with a design and a decision list (#550)
 
-**Status: draft. Not approved, and nothing is to be built from it.** The
-standing instruction of 2026-12-22 covers planning and building issues
-that can be built without the owner. This one cannot: see "Why no build".
+**Planning authorized on 2026-12-23.** The owner adopted the D1–D11
+defaults for a manual, one-candidate pilot and confirmed that a person
+must read every guardrail diff in every version. This draft records
+the pilot plan for review. It carries no build or paid-run approval.
 
 ## What this change contains
 
@@ -37,9 +39,9 @@ Only files under `specs/harness-refinement-loop/`:
 
 | File | What it is |
 |---|---|
-| `spec.md` | The answer to the RFC: what exists, what is missing, three options, a recommendation, eleven decisions (D1 to D11) with defaults, and the invariants any build must keep |
+| `spec.md` | The answer to the RFC: what exists, what is missing, three options, a recommendation, the adopted pilot defaults (D1 to D11), and the invariants any build must keep |
 | `plan.md` | This file |
-| `tasks.md` | States that there are no build tasks, and lists the owner's steps |
+| `tasks.md` | States that there are no build tasks, and lists the remaining approval and verification steps |
 | `origin-alignment-*.md` | The alignment record |
 
 There is no `automation.json`: there is nothing for the driver to run, and
@@ -47,11 +49,10 @@ a config with a `test.command` would present this as buildable.
 
 ## Why no build
 
-1. The epic (#552) puts Phase 0 "before any automated loop". Its items
-   (patch schema, trace schema, first target task, review gate) are open,
-   and its "Open questions" section asks which component is edited first
-   and where the patch schema lives. A build tonight would answer those
-   for the owner, in code.
+1. The owner authorized planning only. Epic #552 still owns the shared
+   patch and trace contracts and the choice of a full spec-driven task.
+   The CCT pilot can be planned with a branch diff and a local result
+   file while those decisions are pending.
 2. The epic assigns the editor, the probe sandbox and the lesson store to
    other repositories. This repository's share is the editable files, the
    trigger and the apply gate, and the apply gate already exists as the
@@ -60,12 +61,31 @@ a config with a `test.command` would present this as buildable.
    prove nothing about the claim the feature rests on (that contrast
    against a baseline picks good edits). A real probe costs money per
    candidate, with no cap agreed.
-4. The feature edits guardrails. A wrong first version costs more than a
-   day's delay.
+4. The pilot allows edits to workflow skills and tool guidance. Guardrail
+   files are outside its allowlist, and FR-1 requires human review of
+   their diffs in every version.
 
-## If the owner takes the defaults
+## Option 1 pilot plan
 
-The follow-up plan would be Option 1 of the spec, about this size:
+Proposed first behaviour (D2): when asked about a project workflow, the
+agent reads the wiki index and the linked workflow page before resorting
+to raw sources, as `shared/skills/wiki-first-query/SKILL.md` specifies.
+Use a scratch fixture with an index, one linked workflow and a raw source.
+Score observable file reads in order. Include a missing-page case where
+falling back to a raw source is correct. Keep the existing copyright
+cases as independent regression checks. Verify that the eval output
+exposes read order or an equivalent deterministic signal before spending.
+If it cannot, revise the case during planning.
+
+Proposed budget (D6): one candidate, three runs per case per copy, one
+$5 launch budget shared across both copies. With five cases, the formula
+below estimates $1.98. This is a proposal for later approval. Subtract
+the baseline spend before launching the candidate. An in-flight run can
+overrun the tool's launch budget. Report an incomplete comparison as
+inconclusive. A baseline that already passes every target trial leaves
+no observed weakness to fix.
+
+Planned work after implementation approval:
 
 - Eval cases, written and reviewed before any run: the cases for the
   chosen behaviour and a regression set. Three cases exist
@@ -110,11 +130,15 @@ eval run:
   holds an accepted edit in prose and no diff. It is an input for the
   lesson step (D8).
 
-Still to check before that plan is written, each needing a real run the
-owner authorises: that two `--ablation none` results from two copies
-compare cleanly; what a run costs with today's plugin; and, for
-Option 2 only, that `--plugin-dir` with `--bare` loads a candidate
-without the installed harness taking part.
+The Wiki Studio reviewer also verified the D4 rejection cases and the D8
+proposal, lint and promotion workflow in a scratch copy at master 1ceadfa.
+See the D8 workflow in `spec.md` for inputs, provenance and review.
+
+A separately authorized Option 1 run must show whether results from two
+copies using `--ablation none` compare cleanly and what the comparison
+costs with today's plugin. Only if Option 2 is pursued,
+check whether `--plugin-dir` with `--bare` isolates the candidate from
+the installed harness. That check is outside the Option 1 pilot.
 
 ## Test strategy
 
@@ -126,7 +150,7 @@ are recorded in the pull request.
 | Risk | Handling |
 |---|---|
 | The spec is read as approval to build | `status: draft` in both files, no `automation.json`, and `tasks.md` has no phases |
-| The defaults are taken as decisions | They are marked as defaults; each needs the owner's word |
+| Planning approval is mistaken for permission to spend | The proposed target, graders and budget go to the owner before the first paid run |
 | The design duplicates `haa` or `rlm-studio` work | Option 1 adds no sandbox and no editor; D10 asks the question |
-| Facts go stale (the wiki-studio pin, plugin-eval behaviour) | Each is cited with where it was read: master 77bbb4c, CLI 2.1.355, wiki-studio 0.11.0 |
+| Facts go stale (the wiki-studio pin, plugin-eval behaviour) | Each is cited with where it was read: repository survey at 77bbb4c, wiki review at 1ceadfa, CLI 2.1.355, wiki-studio 0.11.0 |
 | A cost estimate is quoted as a measurement | Every figure is marked as an estimate and derived from a formula whose inputs are named and sourced |
