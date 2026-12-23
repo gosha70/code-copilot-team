@@ -256,8 +256,14 @@ export function diffPixels(
       }
     }
   }
+  // FR-8: 100 is reserved for identical and 0 for no pixel in common, so
+  // rounding never reaches either bound from a partial match.
+  const total = width * height;
+  let scaled = Math.round((SCORE_SCALE * matching) / total);
+  if (matching < total) scaled = Math.min(scaled, SCORE_SCALE - 1);
+  if (matching > 0) scaled = Math.max(scaled, 1);
   return {
-    pixelScore: Math.round((SCORE_SCALE * matching) / (width * height)) / 100,
+    pixelScore: scaled / 100,
     sizeMismatch: shot.width !== ref.width || shot.height !== ref.height,
     diff: { width, height, data },
   };

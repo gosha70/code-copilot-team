@@ -357,13 +357,15 @@ export function composeFeedback(input: {
   // FR-19: the differences of a route below the threshold are for the coding
   // agent; token conflicts and the differences of a passing route are
   // reported under parity only.
-  for (const sc of parity?.scores ?? []) {
-    if (sc.structuralScore >= parity!.threshold) continue;
-    if (sc.differences.length === 0) {
-      fixes.push(`Parity ${sc.route}: structural score ${sc.structuralScore} is below the threshold ${parity!.threshold}.`);
-    }
-    for (const d of sc.differences) {
-      fixes.push(`Parity ${sc.route} (structural score ${sc.structuralScore}, threshold ${parity!.threshold}): ${d}`);
+  if (parity) {
+    for (const sc of parity.scores) {
+      if (sc.structuralScore >= parity.threshold) continue;
+      if (sc.differences.length === 0) {
+        fixes.push(`Parity ${sc.route}: structural score ${sc.structuralScore} is below the threshold ${parity.threshold}.`);
+      }
+      for (const d of sc.differences) {
+        fixes.push(`Parity ${sc.route} (structural score ${sc.structuralScore}, threshold ${parity.threshold}): ${d}`);
+      }
     }
   }
   const out: Feedback = {

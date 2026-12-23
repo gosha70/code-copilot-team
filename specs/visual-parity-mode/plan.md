@@ -134,7 +134,9 @@ harness does not depend on a Node version that has `zlib.crc32`.
 `diffPixels`: the canvas is `max(widths) × max(heights)`. A canvas pixel
 inside both images matches when the largest difference over the four
 channels is at most `tolerance`; a pixel only one image has does not match.
-`pixelScore = Math.round(10000 × matching / (canvasWidth × canvasHeight)) / 100`.
+`pixelScore = Math.round(10000 × matching / (canvasWidth × canvasHeight)) / 100`,
+held at 99.99 when any pixel does not match and at 0.01 when any pixel
+matches, so 100 and 0 keep the meaning FR-8 gives them.
 In `diff`: a pixel that does not match is `255, 0, 255, 255`; a pixel that
 matches is the screenshot's pixel with each colour channel `c` replaced by
 `c + (((255 - c) * 3) >> 2)` and alpha 255. No reference pixel is copied

@@ -681,6 +681,8 @@ OUT=$(run_parity_unit "const r = diffPixels(img(2, 2, $SHOT), img(2, 3, [...$SHO
 assert_eq "diff: 2x2 against 2x3 scores 66.67 and reports the size mismatch" "66.67 true" "$(cut -d' ' -f1,2 <<< "$OUT")"
 assert_eq "diff: …the diff covers the compared area (2x3)" "2x3" "$(cut -d' ' -f3 <<< "$OUT")"
 assert_eq "diff: …a pixel only one image has does not match" "255,0,255,255" "$(cut -d' ' -f4 <<< "$OUT")"
+OUT=$(run_parity_unit "const k = (v) => img(200, 200, Array.from({ length: 40000 }, () => [v,v,v,255])); const a = k(0); const one = k(0); one.data[0] = 255; const only = k(255); only.data.set([0,0,0,255], 0); console.log(diffPixels(a, one, PIXEL_TOLERANCE).pixelScore, diffPixels(a, only, PIXEL_TOLERANCE).pixelScore, diffPixels(a, k(255), PIXEL_TOLERANCE).pixelScore);")
+assert_eq "diff: one mismatch in 200x200 scores 99.99, one match 0.01, none 0" "99.99 0.01 0" "$OUT"
 OUT=$(run_parity_unit "const r = diffPixels(img(2, 2, $SHOT), img(2, 2, $SHOT), 0); console.log(decodePng(encodePng(r.diff)).width);")
 assert_eq "diff: the diff image is a PNG the reader takes back" "2" "$OUT"
 
