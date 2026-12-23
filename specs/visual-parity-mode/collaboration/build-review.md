@@ -11,7 +11,7 @@ runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d7803
 verdict: PASS
 blocking_findings_open: 0
 target_ref: feature/572-visual-parity-mode
-rounds_completed: 2
+rounds_completed: 1
 attempt_count: 1
 bypass: false
 ---
@@ -20,18 +20,19 @@ bypass: false
 
 **Reviewer**: deepseek
 **Scope**: both
-**Rounds**: 2
+**Rounds**: 1
 **Verdict**: PASS
 
 ## Summary
 
-The diff implements US2 (tasks 5–7) of the visual-parity-mode feature: `REFERENCE_DIR`/`PARITY_THRESHOLD` config with FR-4 refusals and FR-5 warning, parity comparisons and diff images after the gates, `critique-request.json` parity block, the vision request with image budget and prompt, `parity` on every artifact after the comparison step, the stub browser's `STUB_SHOT_PNG` copy, and the end-to-end tests with the updated assertion count. The Round 1 blocking findings were disputed/not-applicable with sound reasoning that holds up against the code, and the new code is correct on the paths I traced. I found no blocking issues; a few warnings and notes remain.
+The diff builds all five US3 tasks: the skill's Parity mode section, the agent critic's parity steps and output row, the harness template docs and team-review command, the regenerated adapter copies, and the auto-build doc plus CHANGELOG entry. The generated copies are byte-identical to `shared/skills/visual-review/SKILL.md` and the agent copies match `claude_code/.claude/agents/visual-reviewer.md`, so task 11's regeneration is consistent. The main correctness concern is that the skill and agent prose describe harness behaviour (validation order, `sizeMismatch`, `parity/` emptying, `CCT_VISUAL_REQUEST` ignoring the variables, the six-image cap) that must match `src/parity.ts` and `src/runner.ts`; the checkpoint's "variables checked against `runner.ts` by name" is not evidenced in the diff, and one documented claim — that a run failing a gate "compares nothing" — is worth verifying against the runner's actual ordering.
 
 ## Findings
 
-- [warning] f-619b5ca8: The duplicate reference-name check only compares `referenceName(route, widths[0])`. Two routes that collide at a different breakpoint (e.g. `/a-b` and `/a_b` at 1440 but not at 375, or vice versa) would not be refused, and the later `expected`/`present` lookup would silently map one reference file to two routes, with `compareWithReferences` finding the same screenshot for both and the second comparison overwriting the first's diff image. The check should run over every `(route, width)` pair, not just `widths[0]`. (shared/templates/ui-harness/harness/src/runner.ts)
-- [warning] f-7d47b23c: The diff file name is `${label}.diff.png` where `label = shotLabel(ref.route, ref.width)`. If two routes collide in `shotLabel` (the `\W+` → `_` mapping, e.g. `/a-b` and `/a_b` both → `a_b`), the second comparison overwrites the first's diff image and the artifact's `diff` path for the first comparison points at the second's pixels. The FR-4 duplicate-name check uses `referenceName`, which keeps case and may not collide the same way as `shotLabel`. (shared/templates/ui-harness/harness/src/runner.ts)
-- [warning] f-6396acb4: The builder's dispute of f-51192cc2 is correct per FR-14 (screenshots counted, not every image), and `sent` is the set of distinct screenshot paths. However, `sent.size` can exceed `MAX_CRITIC_AFTER_IMAGES` when there are more than six judged comparisons (the seven-judged test sends 14 images), and `Math.max(0, ...)` correctly clamps to 0. This is fine, but the `sent` set includes `paired` (AFTER images) and `judged` screenshots; if a judged screenshot is also in `paired`, it is counted once, which is correct. No change needed — noting for the record that the arithmetic is sound. (shared/templates/ui-harness/harness/src/runner.ts)
-- [note] f-4d0f2e48: `unjudgedParity(parity, reason)` returns `undefined` if `parity` is undefined, so the `parity` key is omitted from the artifact when parity is off. This matches FR-2 (today's keys only). Correct. (shared/templates/ui-harness/harness/src/runner.ts)
-- [note] f-61d1bdfc: The vision stub is now killed after the parity e2e tests instead of before section 6. This is required because the parity tests use the vision stub. The `run_parity` helper relies on the stub being alive; if any test in section 6c fails before the kill, the stub leaks until the script exits. Acceptable for a test script, but a `trap` would be more robust. (tests/test-ui-harness.sh)
-- [note] f-f7fc22f0: The count matches `tests/test-counts.env` (343). Consistent. (docs/repo-structure.md)
+- [warning] f-3bb99dfe: The skill states "A run that fails a gate compares nothing," but the loop diagram places the pixel diff after the a11y gate and screenshots and the structural score after the critic; if the runner exits on a gate failure before parity, this is accurate, but if parity runs before the critic's gate verdict the sentence is wrong. Verify against `src/runner.ts` ordering. (shared/skills/visual-review/SKILL.md)
+- [warning] f-38a4ce38: The skill asserts `parity/` is emptied at the start of every run and that `sizeMismatch` is reported, and the agent file asserts `parity` appears in `critique-request.json` with `judged: true` entries and a `parity.threshold` field. None of these field names or behaviours are exercised by any test in this diff; the checkpoint's "variables checked against `runner.ts` by name" is not shown. (shared/skills/visual-review/SKILL.md)
+- [warning] f-053438eb: The agent is told to read `parity` from `critique-request.json` and score each `judged: true` comparison, but the skill says the runner critic also sends the reference image in its paid vision call. If the agent critic is the one running (no API key path), the `parity` array may be absent or `unjudged`; the agent text does not say what to do when `parity` is missing entirely (as opposed to present-but-unjudged). (claude_code/.claude/agents/visual-reviewer.md)
+- [warning] f-8d9f369a: PROJECT.md says `PARITY_THRESHOLD` is "Read only when `REFERENCE_DIR` is set," but the skill says the run stops when `PARITY_THRESHOLD` is not a whole number 0–100 — without qualifying that this validation only applies when `REFERENCE_DIR` is set. A reader setting `PARITY_THRESHOLD=abc` with parity off could expect a stop that does not happen, or vice versa. (shared/templates/ui-harness/PROJECT.md)
+- [note] f-7160f7f4: The skill claims "the other screenshots fill what is left of the limit of six, and diff images are never sent." This is a precise contract on the runner critic's image budget; if `src/runner.ts` uses a different cap or sends diff images, the skill misleads the critic about what it will receive. (shared/skills/visual-review/SKILL.md)
+- [note] f-ee8449d2: The entry says "the critic scores structural parity ... and a route below `PARITY_THRESHOLD` (default 80) fails" but omits that `unjudged` also fails and that the pixel score never gates — both are load-bearing behaviours a user relying on the changelog would miss. (CHANGELOG.md)
+- [note] f-edee7d6e: The added sentence is a single very long line appended to an already long bullet; it is correct but hard to scan and duplicates the skill's parity paragraph almost verbatim, creating a second place to keep in sync. (shared/templates/ui-harness/commands/team-review.md)
