@@ -118,22 +118,26 @@ export function diffPixels(shot: Rgba, ref: Rgba, tolerance: number):
 export function referenceName(route: string, width: number): string;
 ```
 
-`decodePng`: check the 8-byte signature; walk the chunks; `IHDR` must be
-first; refuse a bit depth other than 8, a colour type other than 2 or 6, an
-interlace method other than 0; concatenate every `IDAT`; `zlib.inflateSync`;
-refuse a length other than `height × (1 + width × bpp)`; undo the filter of
-each row (0 None, 1 Sub, 2 Up, 3 Average, 4 Paeth; any other value is
-refused). Ancillary chunks are skipped. Chunk checksums are not verified on
-read. A thrown `zlib` error is rethrown as a `PngError`.
+`decodePng`: check the 8-byte signature; walk the chunks and verify each
+one's checksum; `IHDR` must be first and only once; refuse a bit depth other
+than 8, a colour type other than 2 or 6, a compression, filter or interlace
+method other than 0, and more than `MAX_PIXELS` (2^26) pixels; refuse `tRNS`
+and an unknown critical chunk; concatenate every `IDAT`; `zlib.inflateSync`
+with `maxOutputLength` set to `height × (1 + width × bpp)`; refuse any other
+length; undo the filter of each row (0 None, 1 Sub, 2 Up, 3 Average, 4
+Paeth; any other value is refused). Other ancillary chunks and `PLTE` are
+skipped. A thrown `zlib` error is rethrown as a `PngError`.
 
 `encodePng`: signature, `IHDR` (8-bit, colour type 6), one `IDAT`
 (`zlib.deflateSync` of the rows, each with filter byte 0), `IEND`. The
 chunk checksum is a table-driven CRC-32 written in this file, so the
 harness does not depend on a Node version that has `zlib.crc32`.
 
-`diffPixels`: the canvas is `max(widths) × max(heights)`. A canvas pixel
-inside both images matches when the largest difference over the four
-channels is at most `tolerance`; a pixel only one image has does not match.
+`diffPixels`: the canvas is `max(widths) × max(heights)`, refused above
+`MAX_PIXELS`: a tall and a wide image, each small, would otherwise allocate
+the product of their sides. A canvas pixel inside both images matches when
+the largest difference over the four channels is at most `tolerance`; a
+pixel only one image has does not match.
 `pixelScore = Math.round(10000 × matching / (canvasWidth × canvasHeight)) / 100`,
 held at 99.99 when any pixel does not match and at 0.01 when any pixel
 matches, so 100 and 0 keep the meaning FR-8 gives them.
@@ -202,12 +206,14 @@ beside `localConsistency`. `composeFeedback`:
 ### `runner.ts`
 
 1. Read the two variables; under a request drop them and warn (FR-6).
-2. At the start of `main`, remove `<OUT_DIR>/parity/` beside the removal of
-   `before/` (FR-10).
+2. Once step 3 has accepted the configuration, and only with parity on,
+   remove the files in `<OUT_DIR>/parity/` whose names end in
+   `__<width>.diff.png` (FR-10), with the helper that clears `before/`.
 3. Beside `localConfigError`, a `parityConfigError` applies FR-4 in the
    order the spec lists. It reads and decodes every reference that a
    configured route and breakpoint has, keeps the decoded images for step
-   4, and returns the message of the first failure. FR-5's warning is
+   4, and returns the message of the first failure. "Inside `parity/` or
+   `before/`" compares `fs.realpathSync.native` of both sides. FR-5's warning is
    printed from the same listing of the directory.
 4. After the browser is closed and before the critic: for each screenshot
    with a reference, decode the screenshot (a screenshot that cannot be
@@ -324,8 +330,8 @@ fixtures and a round trip has tied the writer to the reader.
 
 - **Directly on `parity.ts`** (a `run_parity_unit` beside `run_lc_unit`):
   every pixel of the three good fixtures against its formula; each refusal
-  (`grey16`, `palette`, a text file, a PNG cut short, an interlace byte set
-  to 1) is a `PngError` whose message names what was found; `encodePng`
+  (`grey16`, `palette`, a text file, a PNG cut short, an interlace method of
+  1) is a `PngError` whose message names what was found; `encodePng`
   then `decodePng` returns the same pixels; `diffPixels` for identical
   images (100, no magenta pixel), a difference of exactly the tolerance
   (100), one pixel of a 2×2 over it (75, that pixel magenta, the others
@@ -372,7 +378,8 @@ One new file. No new dependency, no change to `harness/package.json` or to
 
 - **A hand-written PNG reader.** It is tied to fixtures from two
   independent encoders that cover the five filters, both colour types and
-  split `IDAT` chunks. What it does not read it refuses by name before a
+  split `IDAT` chunks, and to altered copies of a Pillow file for each
+  refusal. What it does not read it refuses by name before a
   browser starts; it never guesses.
 - **A hand-written PNG writer.** The suite reads its output back with the
   harness's own reader only. The build opens one written diff image with

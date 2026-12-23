@@ -79,9 +79,10 @@ Terms used below:
     whole number from 0 to 100. Read only when `REFERENCE_DIR` is set.
     Default 80.
 - **FR-2**: With `REFERENCE_DIR` unset or empty the harness MUST behave as
-  it does on the #573 branch: no `parity/` directory, no image or text
-  added to the critic request, the same request body, and no new field in
-  `critique-feedback.json` or `critique-request.json`.
+  it does on the #573 branch: no `parity/` directory, no file removed from
+  one that exists, no image or text added to the critic request, the same
+  request body, and no new field in `critique-feedback.json` or
+  `critique-request.json`.
 - **FR-3**: The reference of a route at a breakpoint is the file
   `<REFERENCE_DIR>/<name>@<width>.png`. `<name>` is the route without its
   leading and trailing `/`, each remaining run of characters outside
@@ -92,13 +93,18 @@ Terms used below:
 - **FR-4**: A standalone run MUST stop with a failing artifact that names
   the variable or the file and the remedy, before a browser is launched,
   when:
-  1. `REFERENCE_DIR` is not an existing directory;
+  1. `REFERENCE_DIR` is not an existing directory, or it is, or lies
+     inside, `<OUT_DIR>/parity/` or `<OUT_DIR>/before/`, where the harness
+     writes and removes its own images. The real paths are compared, so a
+     link or a `..` does not get round it;
   2. `PARITY_THRESHOLD` is not a whole number from 0 to 100;
-  3. two routes in `ROUTES` give the same `<name>`;
+  3. two routes in `ROUTES` give the same `<name>`, or the same screenshot
+     label (`/x/` and `/x-` do);
   4. no route in `ROUTES` has a reference at any breakpoint in
      `BREAKPOINTS`;
   5. a reference that is present cannot be read as a PNG the harness
      supports (FR-7).
+  A run stopped here MUST NOT have removed any file from `parity/`.
 - **FR-5**: A `.png` file in `REFERENCE_DIR` that is the reference of no
   configured route and breakpoint MUST be named in one warning line. It
   does not stop the run.
@@ -113,7 +119,18 @@ Terms used below:
   scanline filters. Any other PNG (16-bit, palette, greyscale, interlaced)
   and any file that is not a PNG is refused with a message that names the
   file, what was found, and the remedy (save it as an 8-bit RGB or RGBA
-  PNG without interlacing).
+  PNG without interlacing). So is a PNG that:
+  - is damaged: the checksum of a chunk does not match;
+  - would need a guess: a second `IHDR`, a compression or filter method
+    other than 0, an unknown critical chunk, or a transparent colour key
+    (`tRNS`), which the harness does not apply (the remedy there is RGBA,
+    or no transparency);
+  - has more than 67,108,864 (2^26) pixels, width × height. A
+    3840-pixel-wide page 16384 pixels tall fits; the remedy is to capture
+    it at the breakpoint width;
+  - holds more image data than its header needs. Decompression MUST stop at
+    the size the header gives, so a small file cannot make the harness
+    allocate without a bound.
 - **FR-8**: After every route has passed the a11y and anti-slop gates and
   its screenshots are taken, the harness MUST compare each screenshot that
   has a reference with it, pixel by pixel from the top-left corner:
@@ -125,15 +142,22 @@ Terms used below:
     area, rounded to two decimals. 100 is identical within the tolerance;
     0 is no pixel in common.
   Images of different sizes are compared by this rule and reported
-  (`sizeMismatch`, both sizes). They are never an error and are never
-  resampled. A run that fails a gate compares nothing.
+  (`sizeMismatch`, both sizes). They are never resampled, and are an error
+  only when the compared area is past FR-7's limit of pixels: the run then
+  fails, naming both files and the area. A run that fails a gate
+  compares nothing.
 - **FR-9**: For each comparison the harness MUST write a diff image
   `<OUT_DIR>/parity/<label>.diff.png`, where `<label>` is the label of the
   screenshot, of the size of the compared area: a pixel that does not match
   is magenta (`#ff00ff`); a pixel that matches is the screenshot's pixel
   lightened. The diff image MUST NOT contain a pixel taken from the
   reference.
-- **FR-10**: `<OUT_DIR>/parity/` MUST be emptied at the start of every run.
+- **FR-10**: A run with parity on MUST remove the diff images an earlier run
+  left in `<OUT_DIR>/parity/`, once its configuration is accepted (FR-4) and
+  before a browser is launched, so none is ever read as this run's. It
+  removes only files under the names the harness gives
+  (`<label>.diff.png`). A run without parity (`REFERENCE_DIR` unset, or a
+  driver run) MUST leave the directory as it found it.
 - **FR-11**: The pixel score MUST NOT change `passed` or the exit code. It
   is reported in the artifact and shown to the critic as a signal.
 
@@ -267,10 +291,11 @@ Terms used below:
 
 - **AC-1**: `bash tests/test-ui-harness.sh` passes with new cases for:
   the PNG reader on fixtures written by an independent encoder (all five
-  filters, RGB and RGBA) and each refusal of FR-7; the pixel rule of FR-8
-  (identical, within tolerance, one pixel over, different sizes) and the
-  diff image of FR-9; the names of FR-3; each refusal of FR-4 (no browser
-  launched); FR-5; FR-6; FR-2 (no `parity/`); a comparison end to end (the
+  filters, RGB and RGBA) and each refusal of FR-7 (no browser launched);
+  the pixel rule of FR-8 (identical, within tolerance, one pixel over,
+  different sizes, an area past the limit) and the diff image of FR-9; the names of FR-3; each refusal of FR-4 (no browser
+  launched), with a reference directory inside `parity/` or `before/` left
+  as it was; FR-5; FR-6; FR-2 (no `parity/`); a comparison end to end (the
   diff file exists, `parity` in the artifact, the request to the stub
   endpoint holds exactly one more image than the same run without
   `REFERENCE_DIR`, the labels and the pixel score are in it); a score
@@ -280,7 +305,9 @@ Terms used below:
   `PARITY_THRESHOLD` moving the line; an answer refused under FR-16
   (`unjudged`, exit 1); no API key (`unjudged`, `passed` false, the pixel
   scores present); the agent critic's request file (FR-12); a stale
-  `parity/` file removed (FR-10); parity and Local consistency on the same
+  `parity/` diff image removed and every other file there kept, and
+  `parity/` untouched by a run without `REFERENCE_DIR` and by a driver run
+  (FR-10); parity and Local consistency on the same
   route (the screenshot sent once); more judged comparisons than the
   six-screenshot limit (every pair sent, no other screenshot).
 - **AC-2**: The 186 assertions the suite has on this branch pass

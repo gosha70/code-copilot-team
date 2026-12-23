@@ -21,6 +21,8 @@ export class PngError extends Error {}
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const REMEDY = 'save it as an 8-bit RGB or RGBA PNG without interlacing';
+const SIZE_REMEDY = 'capture it at the breakpoint width';
+const COLOUR_KEY_REMEDY = 'save it as an 8-bit RGBA PNG, or without transparency';
 const COLOUR_RGB = 2;
 const COLOUR_RGBA = 6;
 const BIT_DEPTH = 8;
@@ -37,11 +39,18 @@ const COLOUR_NAMES: Record<number, string> = {
 };
 const IHDR_LENGTH = 13;
 const CHUNK_OVERHEAD = 12; // length, type, CRC
+const ANCILLARY_BIT = 0x20; // set in a chunk type's first letter when a reader may skip the chunk
+/**
+ * FR-7, FR-8: the most pixels an image, or the area two images cover together,
+ * may have: 256 MiB at 4 bytes a pixel. A 3840-pixel-wide page 16384 pixels
+ * tall fits. It bounds what a small file can make the harness allocate.
+ */
+const MAX_PIXELS = 2 ** 26;
 const MAX_CHANNEL = 255;
 const OPAQUE = 255;
 
-function refuse(found: string): never {
-  throw new PngError(`${found}; ${REMEDY}`);
+function refuse(found: string, remedy = REMEDY): never {
+  throw new PngError(`${found}; ${remedy}`);
 }
 
 function paeth(a: number, b: number, c: number): number {
@@ -71,26 +80,42 @@ export function decodePng(bytes: Uint8Array): Rgba {
     const start = pos + 8;
     const end = start + length;
     if (end + 4 > buf.length) refuse(`a PNG cut short (the ${type} chunk is incomplete)`);
+    if (crc32(buf.subarray(pos + 4, end)) !== buf.readUInt32BE(end)) {
+      refuse(`a damaged PNG (the checksum of the ${type} chunk does not match)`);
+    }
     if (!header && type !== 'IHDR') refuse(`a PNG whose first chunk is ${type}, not IHDR`);
     if (type === 'IHDR') {
+      if (header) refuse('a PNG with a second IHDR chunk');
       if (length !== IHDR_LENGTH) refuse(`a PNG with an IHDR of ${length} bytes`);
       const width = buf.readUInt32BE(start);
       const height = buf.readUInt32BE(start + 4);
       const depth = buf[start + 8];
       const colour = buf[start + 9];
+      const compression = buf[start + 10];
+      const filterMethod = buf[start + 11];
       const interlace = buf[start + 12];
       if (width === 0 || height === 0) refuse(`a PNG of ${width}x${height} pixels`);
       if (colour !== COLOUR_RGB && colour !== COLOUR_RGBA) {
         refuse(`a ${depth}-bit ${COLOUR_NAMES[colour] ?? `colour type ${colour}`} PNG`);
       }
       if (depth !== BIT_DEPTH) refuse(`a ${depth}-bit ${COLOUR_NAMES[colour]} PNG`);
+      if (compression !== 0) refuse(`a PNG with an unknown compression method ${compression}`);
+      if (filterMethod !== 0) refuse(`a PNG with an unknown filter method ${filterMethod}`);
       if (interlace !== 0) refuse('an interlaced PNG');
+      if (width * height > MAX_PIXELS) {
+        refuse(`a PNG of ${width}x${height} pixels, more than the ${MAX_PIXELS} the harness accepts`, SIZE_REMEDY);
+      }
       header = { width, height, colour };
     } else if (type === 'IDAT') {
       idat.push(buf.subarray(start, end));
     } else if (type === 'IEND') {
       ended = true;
       break;
+    } else if (type === 'tRNS') {
+      // One colour is meant to be transparent: decoding it opaque would be a guess.
+      refuse('a PNG with a transparent colour key (a tRNS chunk)', COLOUR_KEY_REMEDY);
+    } else if (type !== 'PLTE' && (buf[pos + 4] & ANCILLARY_BIT) === 0) {
+      refuse(`a PNG with an unknown critical chunk ${type}`);
     }
     pos = end + 4;
   }
@@ -98,19 +123,21 @@ export function decodePng(bytes: Uint8Array): Rgba {
   if (!ended) refuse('a PNG cut short (no IEND chunk)');
   if (idat.length === 0) refuse('a PNG with no image data (no IDAT chunk)');
 
-  let raw: Buffer;
-  try {
-    raw = zlib.inflateSync(Buffer.concat(idat));
-  } catch (e) {
-    refuse(`a PNG whose image data cannot be decompressed (${(e as Error).message})`);
-  }
   const { width, height, colour } = header;
   const bpp = BYTES_PER_PIXEL[colour];
   const stride = width * bpp;
-  if (raw.length !== height * (1 + stride)) {
-    refuse(
-      `a PNG whose image data is ${raw.length} bytes, not the ${height * (1 + stride)} its header needs`,
-    );
+  const rawLength = height * (1 + stride);
+  let raw: Buffer;
+  try {
+    raw = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: rawLength });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') {
+      refuse(`a PNG whose image data is more than the ${rawLength} bytes its header needs`);
+    }
+    refuse(`a PNG whose image data cannot be decompressed (${(e as Error).message})`);
+  }
+  if (raw.length !== rawLength) {
+    refuse(`a PNG whose image data is ${raw.length} bytes, not the ${rawLength} its header needs`);
   }
 
   const rows = new Uint8Array(height * stride);
@@ -223,6 +250,12 @@ export function diffPixels(
 ): { pixelScore: number; sizeMismatch: boolean; diff: Rgba } {
   const width = Math.max(shot.width, ref.width);
   const height = Math.max(shot.height, ref.height);
+  if (width * height > MAX_PIXELS) {
+    refuse(
+      `the two images together cover ${width}x${height} pixels, more than the ${MAX_PIXELS} the harness accepts`,
+      'capture the reference at the breakpoint width',
+    );
+  }
   const data = new Uint8Array(width * height * 4);
   let matching = 0;
   for (let y = 0; y < height; y++) {

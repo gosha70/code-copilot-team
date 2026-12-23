@@ -81,11 +81,15 @@ The reference of a route at a breakpoint is `<REFERENCE_DIR>/<name>@<width>.png`
 where `<name>` is the route without its leading and trailing `/`, other runs of
 characters outside `[A-Za-z0-9_]` replaced by `_`, and `root` for `/`
 (`/admin/users` → `admin_users@1440.png`). References must be 8-bit RGB or RGBA
-PNGs without interlacing; any other file is refused with the remedy. `src/parity.ts`
+PNGs without interlacing, of at most 67,108,864 pixels (3840×16384 fits); any other
+file, a damaged one, and one with a transparent colour key (`tRNS`) are refused with
+the remedy. Keep them out of `tmp/ui-review/parity/` and `tmp/ui-review/before/`: the
+harness writes and removes its own images there, and refuses a `REFERENCE_DIR` in
+either. `src/parity.ts`
 compares each screenshot with its reference (a channel tolerance of 16 of 255) and
 writes the pixel score into `critique-feedback.json` and a diff image into
-`tmp/ui-review/parity/<label>.diff.png`; `parity/` is emptied at the start of every
-run. The pixel score is a signal and never gates: the critic scores structural
+`tmp/ui-review/parity/<label>.diff.png`; it first removes the diff images an earlier
+run left there, and no other file. The pixel score is a signal and never gates: the critic scores structural
 parity (layout, hierarchy, content present) and a route below the threshold fails;
 where a reference conflicts with a `DESIGN.md` token, the token wins and the
 conflict is listed.

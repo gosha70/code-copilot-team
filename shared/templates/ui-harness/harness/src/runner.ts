@@ -86,6 +86,8 @@ const PHASE_SCOPE = VISUAL_REQUEST ? '' : PHASE_SCOPE_ENV;
 const DEFAULT_PARITY_THRESHOLD = 80;
 const MAX_PARITY_THRESHOLD = 100;
 const PARITY_DIR = path.join(OUT_DIR, 'parity');
+// The names compareWithReferences gives: the only files the harness writes in PARITY_DIR.
+const DIFF_FILE = /__\d+\.diff\.png$/;
 const REFERENCE_DIR_ENV = (process.env.REFERENCE_DIR || '').trim();
 const PARITY_THRESHOLD_ENV = (process.env.PARITY_THRESHOLD || '').trim();
 // FR-6: the driver-owned gate reads a closed artifact, so a driver run
@@ -111,12 +113,20 @@ function pageAddress(url: string): string {
   return origin + pathname.replace(/\/+$/, '');
 }
 
-// FR-7: remove what an earlier run captured, and nothing else kept there.
-function clearBeforeShots(): void {
-  if (!fs.existsSync(BEFORE_DIR)) return;
-  for (const name of fs.readdirSync(BEFORE_DIR)) {
-    if (SHOT_FILE.test(name)) fs.rmSync(path.join(BEFORE_DIR, name));
+// #573 FR-7, #572 FR-10: remove what an earlier run wrote, and nothing else
+// kept there.
+function clearOwnFiles(dir: string, own: RegExp): void {
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir)) {
+    if (own.test(name)) fs.rmSync(path.join(dir, name));
   }
+}
+
+// Whether two paths meet on disk, through links, `..` and letter case.
+function isInside(dir: string, parent: string): boolean {
+  if (!fs.existsSync(parent)) return false;
+  const rel = path.relative(fs.realpathSync.native(parent), fs.realpathSync.native(dir));
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 // `full` only once a real browser is driving. Everything before that
@@ -194,6 +204,14 @@ function parityConfig(): ParityConfig | ConfigError {
       fix: 'Point REFERENCE_DIR at the directory that holds the reference images (<route>@<width>.png), or unset REFERENCE_DIR to turn parity off.',
     };
   }
+  // The harness writes and removes files in these two.
+  const own = [PARITY_DIR, BEFORE_DIR].find((dir) => isInside(REFERENCE_DIR, dir));
+  if (own) {
+    return {
+      summary: `REFERENCE_DIR=${REFERENCE_DIR_ENV} lies in ${own}, where the harness writes and removes its own images.`,
+      fix: 'Move the reference images to a directory of their own (for example design/reference/) and point REFERENCE_DIR at it.',
+    };
+  }
   let threshold = DEFAULT_PARITY_THRESHOLD;
   if (PARITY_THRESHOLD_ENV) {
     if (!/^\d+$/.test(PARITY_THRESHOLD_ENV) || Number(PARITY_THRESHOLD_ENV) > MAX_PARITY_THRESHOLD) {
@@ -207,6 +225,7 @@ function parityConfig(): ParityConfig | ConfigError {
   const routes = [...new Set(ROUTES)];
   const widths = [...new Set(BREAKPOINTS)];
   const owner = new Map<string, string>();
+  const shotOwner = new Map<string, string>();
   for (const route of routes) {
     const name = referenceName(route, widths[0]);
     const other = owner.get(name);
@@ -217,6 +236,16 @@ function parityConfig(): ParityConfig | ConfigError {
       };
     }
     owner.set(name, route);
+    // /x/ and /x- have their own references but one screenshot between them.
+    const label = shotLabel(route, widths[0]);
+    const shotOther = shotOwner.get(label);
+    if (shotOther !== undefined) {
+      return {
+        summary: `ROUTES ${shotOther} and ${route} give the same screenshot name (${label}.png at ${widths[0]}px), so one would be compared with the other's screenshot.`,
+        fix: 'Review the two routes in separate runs, or drop one of them from ROUTES, so each screenshot belongs to one route.',
+      };
+    }
+    shotOwner.set(label, route);
   }
   // One listing serves the presence check and FR-5's warning, so both use
   // the exact file names, whatever the file system's case rules.
@@ -244,7 +273,7 @@ function parityConfig(): ParityConfig | ConfigError {
     } catch (err) {
       return {
         summary: `The reference ${file} cannot be used: ${(err as Error).message}.`,
-        fix: `Save ${file} as an 8-bit RGB or RGBA PNG without interlacing, or remove it from REFERENCE_DIR.`,
+        fix: `Save ${file} as an 8-bit RGB or RGBA PNG without interlacing, captured at the breakpoint width, or remove it from REFERENCE_DIR.`,
       };
     }
   }
@@ -265,19 +294,21 @@ function compareWithReferences(
     // Unreachable: every reference belongs to a configured route and breakpoint.
     if (!shot) throw new Error(`no screenshot for ${ref.route} @ ${ref.width}px`);
     let image: Rgba;
+    let result: ReturnType<typeof diffPixels>;
     try {
       image = decodePng(fs.readFileSync(shot.file));
+      result = diffPixels(image, ref.image, PIXEL_TOLERANCE);
     } catch (err) {
       fail({
         passed: false,
         mode: 'full',
         source: 'Harness (parity)',
-        critiqueSummary: `The screenshot ${shot.file} cannot be compared with its reference: ${(err as Error).message}.`,
-        actionableFixes: ['Re-run the review; the screenshot is written by the browser and should be an 8-bit RGB or RGBA PNG.'],
+        critiqueSummary: `The screenshot ${shot.file} cannot be compared with its reference ${ref.file}: ${(err as Error).message}.`,
+        actionableFixes: ['Check that the reference shows the same screen at the same breakpoint, then re-run; the screenshot is written by the browser and should be an 8-bit RGB or RGBA PNG.'],
         localConsistency: unjudgedLocal(lc, 'The run stopped at the parity comparison, before the critic.'),
       });
     }
-    const { pixelScore, sizeMismatch, diff } = diffPixels(image, ref.image, PIXEL_TOLERANCE);
+    const { pixelScore, sizeMismatch, diff } = result;
     const diffFile = path.join(PARITY_DIR, `${label}.diff.png`);
     fs.mkdirSync(PARITY_DIR, { recursive: true });
     fs.writeFileSync(diffFile, encodePng(diff));
@@ -419,9 +450,7 @@ async function httpSmoke(url: string): Promise<boolean> {
 async function main(): Promise<void> {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   if (fs.existsSync(FEEDBACK)) fs.unlinkSync(FEEDBACK);
-  if (CHANGED_ROUTES.length > 0) clearBeforeShots();
-  // FR-10: a diff image from an earlier run is never read as this run's.
-  fs.rmSync(PARITY_DIR, { recursive: true, force: true });
+  if (CHANGED_ROUTES.length > 0) clearOwnFiles(BEFORE_DIR, SHOT_FILE);
   if (LOCAL_IGNORED) {
     console.warn('⚠️  CHANGED_ROUTES, BASE_URL and PHASE_SCOPE are ignored under a driver request (CCT_VISUAL_REQUEST): the driver-owned visual gate does not run Local consistency.');
   }
@@ -482,6 +511,8 @@ async function main(): Promise<void> {
       });
     }
     parityCfg = cfg;
+    // Only now: a refused run must not have removed anything.
+    clearOwnFiles(PARITY_DIR, DIFF_FILE);
   }
   const designMd = fs.readFileSync(DESIGN_MD, 'utf-8');
 

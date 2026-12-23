@@ -140,8 +140,9 @@ replaced by `_`, and `root` for `/`: `/` → `root@1440.png`, `/reports` →
 breakpoint with no such file takes no part in parity; a `.png` that is the
 reference of no configured route and breakpoint is named in one warning line.
 References must be 8-bit RGB or RGBA PNGs without interlacing (what
-Playwright, browsers and design tools export); any other file is refused,
-naming the file and the remedy.
+Playwright, browsers and design tools export), of at most 67,108,864 pixels
+(3840×16384 fits); any other file, a damaged one, and one with a transparent
+colour key (`tRNS`) are refused, naming the file and the remedy.
 
 ```bash
 # design/reference/reports@1440.png is the screen to match
@@ -149,9 +150,11 @@ REFERENCE_DIR="$PWD/design/reference" ROUTES=/reports npm run copilot:review
 ```
 
 The run stops before a browser is launched, naming the variable or file, when
-`REFERENCE_DIR` is not a directory, `PARITY_THRESHOLD` is not a whole number
-from 0 to 100, two routes give the same `<name>`, no route has a reference at
-any configured breakpoint, or a reference cannot be read.
+`REFERENCE_DIR` is not a directory or lies in the harness's own
+`tmp/ui-review/parity/` or `tmp/ui-review/before/`, `PARITY_THRESHOLD` is not a
+whole number from 0 to 100, two routes give the same `<name>` or the same
+screenshot name (`/x/` and `/x-`), no route has a reference at any configured
+breakpoint, or a reference cannot be read.
 
 **The pixel score is a signal, not a gate.** After the a11y and anti-slop
 gates pass and the screenshots are taken, the harness compares each
@@ -161,8 +164,8 @@ part only one image has (a full-page screenshot taller than its reference)
 does not match, and the sizes are reported (`sizeMismatch`), never resampled.
 The pixel score is the share of matching pixels, 0 to 100. A diff image goes
 to `tmp/ui-review/parity/<label>.diff.png` (magenta where pixels differ, the
-render lightened where they match); `parity/` is emptied at the start of
-every run. Fonts and renderers disturb the pixel score, so it never changes
+render lightened where they match); a parity run first removes the diff
+images an earlier run left there, and no other file. Fonts and renderers disturb the pixel score, so it never changes
 `passed` or the exit code: it is written into `critique-feedback.json` and
 shown to the critic.
 

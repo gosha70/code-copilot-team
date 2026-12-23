@@ -671,6 +671,25 @@ printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAWklEQVR4nG3LMQqDQBC
 printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAYAAAAFCAYAAABmWJ3mAAAAFElEQVR4nGNgYGD4r8HO8DqAj+F6hSjD4fjdvcEAAABMSURBVAUyDOtPKDPMZmQ2AkkIvkHHTEAJBmYjQSBWAmJjIHYB4lAGZrYUhgYxWaVvYrLaQGwMxDZA7PKNBayDHaiDHaiDHaiD3QWMAVcyGfPvel3lAAAAAElFTkSuQmCC' | base64 -d > "$FX/allfilters.png"
 printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACEAAAAAAHTY67AAAAC0lEQVR4nGNggAEAAAoAAX+AdF4AAAAASUVORK5CYII=' | base64 -d > "$FX/grey16.png"
 printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAEAgMAAADUn3btAAAADFBMVEX/AAAA/wAAAP/////7AGD2AAAAEElEQVR4nGOQZgpkcmUSBQADVgDNicrGRAAAAABJRU5ErkJggg==' | base64 -d > "$FX/palette.png"
+# Files the reader must refuse. Each starts from a 1x13 RGB image Pillow wrote;
+# the altered chunks were rebuilt by hand in Python, with a correct checksum
+# except in the two checksum cases. trns, ancillary, wide (8193x1) and tall
+# (1x8193) are Pillow's own output; bomb declares 1x1 and inflates to 64 MiB
+# (stored gzipped).
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAABEAAAABCAIAAADntZOlAAAAEklEQVR4nGNgYPjPJMz+lRQMAFnKDcwTEo20AAAAAElFTkSuQmCC' | base64 -d > "$FX/bad-ihdr-crc.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIAAADntZOlAAAAEklEQVR4nGNgYPjPJMz+lRQMAFnKDcwSEo20AAAAAElFTkSuQmCC' | base64 -d > "$FX/bad-idat-crc.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIAAADntZOlAAAADUlIRFIAAAARAAAAAQgCAAAAt9nSNgAAABJJREFUeJxjYGD4zyTM/pUUDABZyg3MExKNtAAAAABJRU5ErkJggg==' | base64 -d > "$FX/two-ihdr.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIBAADmd/mSAAAAEklEQVR4nGNgYPjPJMz+lRQMAFnKDcwTEo20AAAAAElFTkSuQmCC' | base64 -d > "$FX/compression.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIAAQD+rqLkAAAAEklEQVR4nGNgYPjPJMz+lRQMAFnKDcwTEo20AAAAAElFTkSuQmCC' | base64 -d > "$FX/filter-method.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIAAADntZOlAAAAAUNSSVR4RzfFvAAAABJJREFUeJxjYGD4zyTM/pUUDABZyg3MExKNtAAAAABJRU5ErkJggg==' | base64 -d > "$FX/critical.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIAAAGQsqMzAAAAEklEQVR4nGNgYPjPJMz+lRQMAFnKDcwTEo20AAAAAElFTkSuQmCC' | base64 -d > "$FX/interlaced.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIAAADntZOlAAAABnRSTlMAEwAHAPT2ecpDAAAAEklEQVR4nGNgYPjPJMz+lRQMAFnKDcwTEo20AAAAAElFTkSuQmCC' | base64 -d > "$FX/trns.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAIAEAACAACAIAAAASCjYwAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC' | base64 -d > "$FX/too-many-pixels.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAIAAAACAACAIAAAD9yF0OAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC' | base64 -d > "$FX/at-the-limit.png"
+printf '%s' 'H4sIAAAAAAACE+3cvy5DYRjA4a9U0lRKDRaWTq6hg4ZW0RqahppxAUZh0xCDrZM7sDJJrDZX4N8gLkAMIiZp9ZzLON/zJOecnJyc5R3ffPlddjubpeJCMYRQarea2+NnLrkKE+P74HjnPYThU7tZ7528fT7kkk/9wfD2q5D8AAAAAGRa//V8MlkGhMroeaO7CwAAAGTdwexMPl0K/O0t1o0DAAAAMu+iVi2nJwS+Tw/zxgEAAACZN//7sZruAh5Hd3M98wAAAIDMexEMAAAAgKgIBgAAAEBcBAMAAAAgLoIBAAAAEBnBAAAAAIiLYAAAAADERTAAAAAA4iIYAAAAAJERDAAAAIC4CAYAAABAXK5r1UpyMKD8MzpaaUwFAAAAYnI/vRxCbmtp7Sp5a693mjeN/bN/2hiM8w//AAA=' | base64 -d | gunzip -c > "$FX/bomb.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAANCAIAAADntZOlAAAACXRFWHRUaXRsZQByZWbd0QaMAAAACXBIWXMAAAsTAAALEwEAmpwYAAAAEklEQVR4nGNgYPjPJMz+lRQMAFnKDcwTEo20AAAAAElFTkSuQmCC' | base64 -d > "$FX/ancillary.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAIAEAAAABCAIAAAAW69wJAAAAL0lEQVR42u3BMQEAAADCoPVPbQlPoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgIcBYAQAAUjRz2kAAAAASUVORK5CYII=' | base64 -d > "$FX/wide.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAACABCAIAAABfympCAAAANUlEQVR42u3BAQEAAACAkP6v7ggKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAKgagAQAAa+1/sQAAAAASUVORK5CYII=' | base64 -d > "$FX/tall.png"
 
 run_parity_unit() {  # <ts-body> -> stdout
     cat > "$TMP/parity-unit.ts" << TSEOF
@@ -718,10 +737,13 @@ assert_contains "png: …naming what was found" "$OUT" "not a PNG"
 OUT=$(run_parity_unit "console.log(refusal(fs.readFileSync('$FX/rgba8.png').subarray(0, 40)));")
 assert_contains "png: a PNG cut short is a PngError" "$OUT" "PngError|"
 assert_contains "png: …naming what was found" "$OUT" "cut short"
-# Byte 28 is the interlace method of IHDR (8 signature + 8 chunk head + 12).
-OUT=$(run_parity_unit "const b = Buffer.from(fs.readFileSync('$FX/rgba8.png')); b[28] = 1; console.log(refusal(b));")
+OUT=$(run_parity_unit "console.log(refusal(fs.readFileSync('$FX/interlaced.png')));")
 assert_contains "png: an interlaced PNG is a PngError" "$OUT" "PngError|"
 assert_contains "png: …naming what was found" "$OUT" "interlaced"
+OUT=$(run_parity_unit "const i = read('ancillary.png'); console.log(i.width + 'x' + i.height, off(i, (x, y) => [y*19, y*7, 255-y*11, 255]));")
+assert_eq "png: ancillary chunks (tEXt, pHYs) are skipped" "1x13 0" "$OUT"
+OUT=$(run_parity_unit "console.log(refusal(fs.readFileSync('$FX/at-the-limit.png')));")
+assert_contains "png: 8192x8192 is within the pixel limit (its missing data is what is refused)" "$OUT" "image data is 4 bytes"
 
 OUT=$(run_parity_unit "const a = read('allfilters.png'); const b = decodePng(encodePng(a)); console.log(b.width + 'x' + b.height, Buffer.from(a.data).equals(Buffer.from(b.data)));")
 assert_eq "png: encodePng then decodePng returns the same pixels" "6x5 true" "$OUT"
@@ -878,6 +900,7 @@ for case in "REFERENCE_DIR=$TMP/no-such-dir|REFERENCE_DIR=$TMP/no-such-dir is no
             "REFERENCE_DIR=$REF75 PARITY_THRESHOLD=80.5|PARITY_THRESHOLD=80.5 is not a whole number|whole number from 0 to 100" \
             "REFERENCE_DIR=$REF75 PARITY_THRESHOLD=101|PARITY_THRESHOLD=101 is not a whole number|whole number from 0 to 100" \
             "REFERENCE_DIR=$REF75 ROUTES=/a-b,/a_b|ROUTES /a-b and /a_b give the same reference name|separate runs" \
+            "REFERENCE_DIR=$REF75 ROUTES=/x/,/x-|ROUTES /x/ and /x- give the same screenshot name|separate runs" \
             "REFERENCE_DIR=$EMPTY_REFS|holds no reference for any route|root@1440.png" \
             "REFERENCE_DIR=$BAD_REFS|$BAD_REFS/root@1440.png cannot be used: a 16-bit greyscale PNG|8-bit RGB or RGBA PNG without interlacing"; do
     envs="${case%%|*}"; rest="${case#*|}"; want="${rest%%|*}"; remedy="${rest#*|}"
@@ -888,6 +911,60 @@ for case in "REFERENCE_DIR=$TMP/no-such-dir|REFERENCE_DIR=$TMP/no-such-dir is no
     assert_contains "parity FR-4 [${envs##*/}]: names the variable or the file" "$(jq -r '.critiqueSummary' "$ART")" "$want"
     assert_contains "parity FR-4 [${envs##*/}]: names the remedy" "$(jq -r '.actionableFixes[0]' "$ART")" "$remedy"
     assert_eq "parity FR-4 [${envs##*/}]: no browser was launched" "absent" "$([[ -f "$D/launch.log" ]] && echo present || echo absent)"
+    rm -rf "$D"
+done
+
+# FR-7: a file that is damaged, that the reader would have to guess about, or
+# that would inflate without a bound is refused the same way.
+for case in "bad-ihdr-crc|the checksum of the IHDR chunk does not match|8-bit RGB" \
+            "bad-idat-crc|the checksum of the IDAT chunk does not match|8-bit RGB" \
+            "two-ihdr|a second IHDR chunk|8-bit RGB" \
+            "compression|unknown compression method 1|8-bit RGB" \
+            "filter-method|unknown filter method 1|8-bit RGB" \
+            "critical|unknown critical chunk CRIT|8-bit RGB" \
+            "trns|a transparent colour key (a tRNS chunk)|8-bit RGBA PNG, or without transparency" \
+            "too-many-pixels|8193x8192 pixels, more than the 67108864|capture it at the breakpoint width" \
+            "bomb|more than the 4 bytes its header needs|8-bit RGB"; do
+    f="${case%%|*}"; rest="${case#*|}"; want="${rest%%|*}"; remedy="${rest#*|}"
+    D=$(mk_browser_project clean)
+    R=$(mk_refs "root@1440.png=$FX/$f.png")
+    run_parity "$D" REFERENCE_DIR="$R"
+    assert_eq "parity FR-7 [$f]: exits non-zero" "1" "$RC"
+    assert_contains "parity FR-7 [$f]: names the file" "$(jq -r '.critiqueSummary' "$ART")" "$R/root@1440.png cannot be used"
+    assert_contains "parity FR-7 [$f]: …what was found" "$(jq -r '.critiqueSummary' "$ART")" "$want"
+    assert_contains "parity FR-7 [$f]: …and the remedy" "$(jq -r '.critiqueSummary' "$ART")" "$remedy"
+    assert_eq "parity FR-7 [$f]: no browser was launched" "absent" "$([[ -f "$D/launch.log" ]] && echo present || echo absent)"
+    rm -rf "$D"
+done
+
+# FR-4: references kept where the harness writes and removes its own images
+# are refused, however the path is spelled, and nothing there is removed.
+for case in "out/parity|out/parity" "out/parity/old|out/parity/old" "out/before|out/before" \
+            "out/../out/parity|out/parity" "link|out/parity" "design/reference|design/reference"; do
+    ref="${case%%|*}"; real="${case#*|}"
+    D=$(mk_browser_project clean)
+    mkdir -p "$D/$real"; cp "$PX/ref75.png" "$D/$real/root@1440.png"; echo old > "$D/$real/___1440.diff.png"
+    [[ "$ref" == link ]] && ln -s "$D/out/parity" "$D/link"
+    # The other way round: parity/ itself is a link to the references.
+    [[ "$ref" == design/reference ]] && mkdir -p "$D/out" && ln -s "$D/design/reference" "$D/out/parity"
+    run_parity "$D" REFERENCE_DIR="$D/$ref"
+    assert_eq "parity FR-4 [$ref]: exits non-zero" "1" "$RC"
+    assert_contains "parity FR-4 [$ref]: names the variable and why" "$(jq -r '.critiqueSummary' "$ART")" "where the harness writes and removes its own images"
+    assert_contains "parity FR-4 [$ref]: names the remedy" "$(jq -r '.actionableFixes[0]' "$ART")" "a directory of their own"
+    assert_eq "parity FR-4 [$ref]: nothing was removed" "___1440.diff.png root@1440.png" "$(ls "$D/$real" 2>/dev/null | LC_ALL=C sort | xargs)"
+    assert_eq "parity FR-4 [$ref]: no browser was launched" "absent" "$([[ -f "$D/launch.log" ]] && echo present || echo absent)"
+    rm -rf "$D"
+done
+
+# FR-2, FR-6, FR-10: a run without parity leaves parity/ as it found it, even a
+# file under a name the harness itself would write.
+for envs in "" "REFERENCE_DIR=$REF75 CCT_VISUAL_REQUEST=$TMP/request.json"; do
+    D=$(mk_browser_project clean)
+    mkdir -p "$D/out/parity"; echo mine > "$D/out/parity/mine.png"; echo mine > "$D/out/parity/___1440.diff.png"
+    set_answer "$PASS_ANSWER"
+    # shellcheck disable=SC2086
+    run_parity "$D" $envs
+    assert_eq "parity off${envs:+ (driver run)}: parity/ is left alone" "___1440.diff.png mine.png" "$(ls "$D/out/parity" 2>/dev/null | LC_ALL=C sort | xargs)"
     rm -rf "$D"
 done
 
@@ -919,11 +996,14 @@ rm -rf "$D"
 # A comparison end to end; a stale parity/ file is removed (FR-10).
 D=$(mk_browser_project clean)
 R=$(mk_refs "root@1440.png=$PX/ref75.png" "root@375.png=$PX/ref-tall.png")
-mkdir -p "$D/out/parity"; echo stale > "$D/out/parity/stale.diff.png"
+mkdir -p "$D/out/parity"; echo stale > "$D/out/parity/_old__1440.diff.png"
+echo mine > "$D/out/parity/mine.png"; echo mine > "$D/out/parity/notes.md"
 set_answer "$(score_answer 90 '["the header is taller"]')"
 run_parity "$D" REFERENCE_DIR="$R"
 assert_eq "parity: exits 0 at a score above the threshold" "0" "$RC"
-assert_eq "parity FR-10: a stale parity/ file is removed" "absent" "$([[ -e "$D/out/parity/stale.diff.png" ]] && echo present || echo absent)"
+assert_eq "parity FR-10: a stale parity/ file is removed" "absent" "$([[ -e "$D/out/parity/_old__1440.diff.png" ]] && echo present || echo absent)"
+assert_eq "parity FR-10: …and only the harness's own files are" "___1440.diff.png ___375.diff.png mine.png notes.md" \
+    "$(ls "$D/out/parity" | LC_ALL=C sort | xargs)"
 assert_eq "parity FR-9: a diff image per comparison" "yes yes" \
     "$([[ -f "$D/out/parity/___1440.diff.png" ]] && echo yes || echo no) $([[ -f "$D/out/parity/___375.diff.png" ]] && echo yes || echo no)"
 assert_eq "parity FR-9: …and none for a breakpoint without a reference" "absent" "$([[ -e "$D/out/parity/___768.diff.png" ]] && echo present || echo absent)"
@@ -1008,6 +1088,16 @@ D=$(mk_browser_project clean)
 run_local "$D" REFERENCE_DIR="$REF75"
 assert_eq "unreadable screenshot: exits 1" "1" "$RC"
 assert_contains "unreadable screenshot: names it" "$(jq -r '.critiqueSummary' "$ART")" "___1440.png cannot be compared with its reference"
+rm -rf "$D"
+
+# FR-8: two small files whose compared area would be past the pixel limit.
+D=$(mk_browser_project clean)
+R=$(mk_refs "root@1440.png=$FX/tall.png")
+run_local "$D" STUB_SHOT_PNG="$FX/wide.png" REFERENCE_DIR="$R"
+assert_eq "compared area past the limit: exits 1" "1" "$RC"
+assert_contains "compared area past the limit: names the reference" "$(jq -r '.critiqueSummary' "$ART")" "its reference $R/root@1440.png"
+assert_contains "compared area past the limit: names the area" "$(jq -r '.critiqueSummary' "$ART")" "together cover 8193x8193 pixels, more than the 67108864"
+assert_eq "compared area past the limit: no diff image" "absent" "$([[ -e "$D/out/parity/___1440.diff.png" ]] && echo present || echo absent)"
 rm -rf "$D"
 
 # FR-12: the agent critic's request file.
