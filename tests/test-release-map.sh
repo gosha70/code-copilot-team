@@ -115,6 +115,12 @@ run_on "$D" --check
 assert "a hand-edited page fails --check, naming the page" "[[ $RC -eq 1 ]] && grep -qF '$PAGE_NAME' <<<\"\$OUT\""
 
 D="$(fresh)"
+printf '\xff\xfe' >>"$D/$PAGE_NAME"
+run_on "$D" --check
+assert "a page that is not UTF-8 fails --check as unreadable, naming the page" \
+  "[[ $RC -eq 1 ]] && grep -qF '[UNREADABLE]' <<<\"\$OUT\" && grep -qF '$PAGE_NAME' <<<\"\$OUT\" && ! grep -qF '[STALE]' <<<\"\$OUT\""
+
+D="$(fresh)"
 rm "$D/$PAGE_NAME"
 run_on "$D" --check
 assert "a missing page fails --check, naming the page" \
@@ -284,6 +290,13 @@ edit "$D/CHANGELOG.md" "- **A second highlight.** It" "- A second highlight. It"
 run_on "$D" 9.9.0
 assert "a highlight without a bold lead is refused, naming the CHANGELOG and its line" \
   "[[ $RC -eq 1 ]] && grep -qE 'CHANGELOG\\.md:[0-9]+: .*bold lead' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+edit "$D/CHANGELOG.md" "- **A second highlight.** It" "* **A second highlight.** It"
+run_on "$D" 9.9.0
+assert "a * bullet in a CHANGELOG group is refused, naming the CHANGELOG and its line" \
+  "[[ $RC -eq 1 ]] && grep -qE 'CHANGELOG\\.md:[0-9]+: .*only - bullets' <<<\"\$OUT\""
 assert "  and the page is as it was" "page_kept"
 cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
 

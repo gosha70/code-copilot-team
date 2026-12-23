@@ -67,6 +67,8 @@ FROZEN_VALUES = {"true": True, "false": False}
 
 HIGHLIGHTS = "highlights"
 UPGRADE_SUFFIX = "upgrade notes"
+# Markdown bullet markers other than "- ": refused, not counted as text.
+OTHER_BULLETS = ("* ", "+ ")
 
 SUPPORT = ("enforced", "advisory", "neutral", "unsupported")
 SYM = {"enforced": "●", "advisory": "◐", "neutral": "○", "unsupported": "–"}
@@ -324,6 +326,8 @@ def read_notes(path: Path) -> dict:
         meta[key] = value.strip()
     if end is None:
         raise ReleaseMapError(path, "the frontmatter is not closed with ---", 1)
+    # Every key must be present. Only `released` may be empty: empty means the
+    # release is in preparation (FR-6); version, previous and frozen are checked below.
     missing = [k for k in FM_KEYS if k not in meta]
     if missing:
         raise ReleaseMapError(path, f"the frontmatter has no {', '.join(missing)}")
@@ -407,6 +411,10 @@ def read_changelog(path: Path, version: str) -> dict:
     summary, groups = split_headings(lines, "### ")
     out = {"summary": summary, "counts": [], "highlights": None, "upgrade": None}
     for name, num, glines in groups:
+        for lnum, line in glines:
+            if line.startswith(OTHER_BULLETS):
+                raise ReleaseMapError(path, f"a bullet under ### {name} starts with {line[:2].strip()}; "
+                                      "the reader knows only - bullets", lnum)
         key = name.lower()
         if key == HIGHLIGHTS:
             _, items = bullets(path, name, glines)
@@ -683,7 +691,12 @@ def cmd_check(args: argparse.Namespace) -> int:
         if not page_path.is_file():
             stale.append(f"[MISSING] {shown(page_path)} does not exist. Run: {rewrite}")
             continue
-        have = page_path.read_bytes().decode("utf-8", errors="replace")
+        try:
+            have = page_path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:
+            stale.append(f"[UNREADABLE] {shown(page_path)} is not UTF-8 ({exc.reason} at byte {exc.start}), "
+                         f"so it is not a page this command wrote. Look at it before you run: {rewrite}")
+            continue
         if have != want:
             diff = list(difflib.unified_diff(have.splitlines(), want.splitlines(), shown(page_path), "from the sources", lineterm=""))
             more = f"\n  ... {len(diff) - DIFF_LINES} more diff lines" if len(diff) > DIFF_LINES else ""
