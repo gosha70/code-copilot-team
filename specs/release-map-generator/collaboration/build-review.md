@@ -11,8 +11,8 @@ runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d7803
 verdict: PASS
 blocking_findings_open: 0
 target_ref: feature/576-release-map-generator
-rounds_completed: 5
-attempt_count: 2
+rounds_completed: 1
+attempt_count: 1
 bypass: false
 ---
 
@@ -20,15 +20,16 @@ bypass: false
 
 **Reviewer**: deepseek
 **Scope**: both
-**Rounds**: 5
+**Rounds**: 1
 **Verdict**: PASS
 
 ## Summary
 
-The Round 4 blocking findings are addressed: the `inline()` refused-target path now preserves `[label](target)` regardless of `links`, and the `OTHER_BULLETS` scan in `read_changelog` is present. The remaining issues are minor: the `fenced` toggle in the CHANGELOG scan still doesn't validate closure (warning carried over), and the `links=False` refused-target case still lacks a test (note carried over). No new blocking correctness issues found.
+The diff implements all five US2 tasks: the release-map check block in `check-doc-accuracy.sh`, the two workflow steps, the gate test, the `docs/releasing.md` release steps and notes format, and the CHANGELOG entry. The implementation is largely correct, but the gate test's assertion on the `ok:` line depends on the exact wording of the `[OK]` line emitted by the generator, and the `check-doc-accuracy.sh` block's `sed` extraction is fragile if the generator's OK line format differs from what the test expects.
 
 ## Findings
 
-- [warning] f-04d66139: The scan toggles `fenced` on any line starting with `FENCE` but never checks that the fence is closed. An unclosed fence in the CHANGELOG summary or a group means subsequent `* `/`+ ` lines are silently treated as fenced text and accepted by this scan; the error (if any) then surfaces later from `blocks()` with a different message, so the reported rule depends on check ordering. This is the same warning as Round 4 f-e3af22a8 and was not addressed. (scripts/lib/release_map.py)
-- [note] f-02af01f5: The Round 4 note f-a34511c3 asked for a test pinning the refused-target case under `links=False` (e.g. `render '[x](javascript:y)' 0` should give `[x](javascript:y)`). The fix is in place in `inline()`, but no test covers it, so a regression to the old label-only behaviour would pass the suite. (tests/test-release-map.sh)
-- [note] f-583bdb61: `VERSION_RE = ^\d+\.\d+\.\d+$` accepts leading zeros (`09.9.0.md`), and `version_key` would sort it as `(9,9,0)` while `read_changelog` looks for `## [09.9.0]`. Low risk, carried from Round 4 f-3f1e19e6; not a bug in practice but a silent misclassification if a notes file is misnamed. (scripts/lib/release_map.py)
+- [warning] f-d81a5c21: The `ok` message is built by stripping a `[OK] release maps: ` prefix from the generator's output; if the generator emits no matching line (e.g., a different prefix or a multi-line OK summary), the message becomes `release maps are current ()` with an empty parenthetical, which is misleading and the test's `grep -qF 'ok: release maps are current (compared 1 page, 0 frozen)'` would fail silently against a real regression in the generator's output format. (scripts/check-doc-accuracy.sh)
+- [warning] f-553129d0: The gate test hard-codes the exact OK-line text `compared 1 page, 0 frozen`; this couples the test to the generator's summary wording and to the fixture having exactly one page and zero frozen pages. Any future fixture addition or wording change breaks the test for reasons unrelated to the gate's behavior. (tests/test-release-map.sh)
+- [note] f-a61f12c3: MISSING (scripts/check-doc-accuracy.sh)
+- [note] f-92453a66: The notes format table lists `released` as "empty while the release is in preparation, then its date" but does not state the date format (ISO `YYYY-MM-DD` is implied by the fixture but not stated). Minor, but the format is normative for contributors. (docs/releasing.md)
