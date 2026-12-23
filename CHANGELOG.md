@@ -26,6 +26,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **The visual review checks that a change matches its screen.** A new
+  rubric item, Local consistency, compares the new and changed regions of a
+  screen that existed at the phase base with the components already beside
+  them: surface treatment, type roles, spacing rhythm, iconography, chart
+  palette. Name the changed routes in `CHANGED_ROUTES` and the base app's
+  address in `BASE_URL`; the harness saves a before render of each into
+  `tmp/ui-review/before/`. `[Blocker]` and `[High]` findings fail, unless
+  the difference follows a change recorded in `DESIGN.md`;
+  `PHASE_SCOPE=redesign` skips the item. The auto-build driver's visual
+  gate does not run it (#573).
 - **Share a Studio view as one HTML file.** `session-analytics export
   --format html --view sessions|runs|routing|benchmark` writes a page that
   opens with no network and no API, with a banner saying when it was taken

@@ -9,13 +9,15 @@
 //                                JSON verdict, gate via exit code.
 //
 // Config via env: DEV_URL, ROUTES (csv), BREAKPOINTS (csv), DESIGN_MD, OUT_DIR,
-// CRITIC, VISION_MODEL, ANTHROPIC_API_KEY (or VISION_API_KEY + VISION_API_URL).
-import type { Browser } from 'playwright';
+// CRITIC, VISION_MODEL, ANTHROPIC_API_KEY (or VISION_API_KEY + VISION_API_URL),
+// and for the Local consistency item CHANGED_ROUTES (csv), BASE_URL, PHASE_SCOPE.
+import type { Browser, Page, Response as PageResponse } from 'playwright';
 import { runAccessibilityAudit } from './audit.js';
 import { runRubricChecks } from './rubric.js';
 import {
-  loadRequest, uniformCriteria, adoptCriticVerdicts, composeFeedback,
+  loadRequest, uniformCriteria, adoptCriticVerdicts, composeFeedback, adoptLocalFindings,
   type VisualRequest, type Mode, type CriterionResult, type Feedback,
+  type LocalConsistency, type LocalRoute,
 } from './feedback.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -43,6 +45,57 @@ const DESIGN_MD = path.resolve(VISUAL_REQUEST?.designMdPath || process.env.DESIG
 const CRITIC = (process.env.CRITIC || 'agent').toLowerCase();
 const FEEDBACK = path.join(OUT_DIR, 'critique-feedback.json');
 const REQUEST = path.join(OUT_DIR, 'critique-request.json');
+const NAV_TIMEOUT_MS = 20000;
+const SETTLE_MS = 400;
+const VIEWPORT_HEIGHT_RATIO = 1.6;
+// Today's limit on after images per critic call. Each compared route's
+// before/after pair is always sent (FR-10) and takes one slot from the
+// other after images; with more compared routes than this, only the pairs go.
+const MAX_CRITIC_AFTER_IMAGES = 6;
+
+// #573 Local consistency. With CHANGED_ROUTES unset or empty the item is
+// off and every artifact is the one written before it existed (FR-2).
+const REDESIGN_SCOPE = 'redesign';
+const BEFORE_DIR = path.join(OUT_DIR, 'before');
+// One before image per changed route, at the widest configured breakpoint:
+// the properties compared do not depend on the breakpoint.
+const BEFORE_WIDTH = Math.max(...BREAKPOINTS);
+// The statuses that say the base did not have the route. Any other error
+// status says nothing about the route, so it fails the run (FR-6).
+const MISSING_AT_BASE_STATUSES: readonly number[] = [404, 410];
+const HTTP_ERROR_STATUS = 400;
+// The names shotLabel gives: the only files the harness writes in BEFORE_DIR.
+const SHOT_FILE = /__\d+\.png$/;
+const CHANGED_ROUTES_ENV = [...new Set(
+  (process.env.CHANGED_ROUTES || '').split(',').map((r) => r.trim()).filter(Boolean),
+)];
+const BASE_URL_ENV = (process.env.BASE_URL || '').trim();
+const PHASE_SCOPE_ENV = (process.env.PHASE_SCOPE || '').trim();
+// FR-4: the driver-owned gate reads a closed artifact, so a driver run
+// ignores all three and says so.
+const LOCAL_IGNORED =
+  VISUAL_REQUEST !== null && (CHANGED_ROUTES_ENV.length > 0 || BASE_URL_ENV !== '' || PHASE_SCOPE_ENV !== '');
+const CHANGED_ROUTES = VISUAL_REQUEST ? [] : CHANGED_ROUTES_ENV;
+const BASE_URL = VISUAL_REQUEST ? '' : BASE_URL_ENV;
+const PHASE_SCOPE = VISUAL_REQUEST ? '' : PHASE_SCOPE_ENV;
+
+function shotLabel(route: string, width: number): string {
+  return `${route.replace(/\W+/g, '_') || 'root'}__${width}`;
+}
+
+// Origin and path, without the trailing slash and the query a server may add.
+function pageAddress(url: string): string {
+  const { origin, pathname } = new URL(url);
+  return origin + pathname.replace(/\/+$/, '');
+}
+
+// FR-7: remove what an earlier run captured, and nothing else kept there.
+function clearBeforeShots(): void {
+  if (!fs.existsSync(BEFORE_DIR)) return;
+  for (const name of fs.readdirSync(BEFORE_DIR)) {
+    if (SHOT_FILE.test(name)) fs.rmSync(path.join(BEFORE_DIR, name));
+  }
+}
 
 // `full` only once a real browser is driving. Everything before that
 // point could still degrade, so the mode is decided at each write.
@@ -83,6 +136,119 @@ function unreached(reason: string): CriterionResult[] {
   return uniformCriteria(VISUAL_REQUEST, 'unreached', reason);
 }
 
+// FR-3: refuse a Local consistency request the run could not honour,
+// before any browser is launched. Null when the config is usable.
+function localConfigError(): { summary: string; fix: string } | null {
+  if (PHASE_SCOPE && PHASE_SCOPE !== REDESIGN_SCOPE) {
+    return {
+      summary: `PHASE_SCOPE=${PHASE_SCOPE} is not a known scope; the only value it takes is "${REDESIGN_SCOPE}".`,
+      fix: `Set PHASE_SCOPE=${REDESIGN_SCOPE} when the phase restyles its screens as a whole, or unset PHASE_SCOPE.`,
+    };
+  }
+  const unknown = CHANGED_ROUTES.filter((r) => !ROUTES.includes(r));
+  if (unknown.length > 0) {
+    return {
+      summary: `CHANGED_ROUTES names ${unknown.join(', ')}, which ROUTES (${ROUTES.join(', ')}) does not render.`,
+      fix: 'Add each changed route to ROUTES, or remove it from CHANGED_ROUTES.',
+    };
+  }
+  if (CHANGED_ROUTES.length > 0 && PHASE_SCOPE !== REDESIGN_SCOPE && !BASE_URL) {
+    return {
+      summary: 'CHANGED_ROUTES is set but BASE_URL is empty: the before render of each changed route needs the app at the phase base.',
+      fix: 'Start the app at the phase base (a throwaway git worktree on another port) and pass its address as BASE_URL, or unset CHANGED_ROUTES.',
+    };
+  }
+  return null;
+}
+
+// FR-5, FR-6: render each changed route from the phase base at the widest
+// breakpoint. A route the base answers with 404 or 410 is new. A base that
+// cannot be reached, answers another error status or lands on another address
+// did not answer for the route, and fails the run.
+async function captureBefore(page: Page, shots: { label: string; file: string }[]): Promise<LocalRoute[]> {
+  const routes: LocalRoute[] = [];
+  await page.setViewportSize({ width: BEFORE_WIDTH, height: Math.round(BEFORE_WIDTH * VIEWPORT_HEIGHT_RATIO) });
+  for (const route of CHANGED_ROUTES) {
+    const url = BASE_URL.replace(/\/$/, '') + route;
+    const failBase = (critiqueSummary: string, fix: string): never => fail({
+      passed: false,
+      mode: 'full',
+      source: 'Harness (Local consistency)',
+      critiqueSummary,
+      actionableFixes: [fix],
+    });
+    let res: PageResponse | null = null;
+    try {
+      res = await page.goto(url, { waitUntil: 'networkidle', timeout: NAV_TIMEOUT_MS });
+    } catch {
+      failBase(
+        `Could not load ${url}. Is the app at the phase base running at BASE_URL=${BASE_URL}?`,
+        'Start the app at the phase base and pass its address as BASE_URL, then re-run.',
+      );
+    }
+    // A null response is a navigation Playwright reports without one: loaded.
+    const status = res?.status() ?? 0;
+    if (MISSING_AT_BASE_STATUSES.includes(status)) {
+      routes.push({ route, state: 'new' });
+      continue;
+    }
+    if (status >= HTTP_ERROR_STATUS) {
+      failBase(
+        `The app at the phase base (BASE_URL=${BASE_URL}) answered ${route} with HTTP ${status}, so there is no before render to compare.`,
+        `Make the app at BASE_URL serve ${route} without an error or a sign-in, then re-run.`,
+      );
+    }
+    await page.waitForTimeout(SETTLE_MS);
+    // Read after the settle wait: a client-side redirect counts too.
+    const landed = pageAddress(page.url());
+    if (landed !== pageAddress(url)) {
+      failBase(
+        `The app at the phase base (BASE_URL=${BASE_URL}) sent ${route} to ${landed}, so there is no before render of ${route} to compare.`,
+        `Make the app at BASE_URL serve ${route} itself (a sign-in or the app's own configured address can redirect it). If ${route} only redirects, name the route it leads to in ROUTES and CHANGED_ROUTES; if it is new in this phase, leave it out of CHANGED_ROUTES.`,
+      );
+    }
+    const label = shotLabel(route, BEFORE_WIDTH);
+    const before = path.join(BEFORE_DIR, `${label}.png`);
+    fs.mkdirSync(BEFORE_DIR, { recursive: true });
+    await page.screenshot({ path: before, fullPage: true });
+    const after = shots.find((s) => s.label === label)?.file;
+    // Unreachable while CHANGED_ROUTES ⊆ ROUTES and BEFORE_WIDTH is a
+    // configured breakpoint; never pair a before with no after.
+    if (!after) throw new Error(`no after screenshot for ${route} @ ${BEFORE_WIDTH}px`);
+    routes.push({ route, state: 'compared', before, after });
+  }
+  return routes;
+}
+
+// The item's value for every artifact written after the capture step
+// (FR-13), and for critique-request.json (FR-9). Undefined: the item is off.
+function localConsistencyFor(routes: LocalRoute[]): LocalConsistency | undefined {
+  if (CHANGED_ROUTES.length === 0) return undefined;
+  if (PHASE_SCOPE === REDESIGN_SCOPE) {
+    return {
+      status: 'skipped',
+      reason: `PHASE_SCOPE=${REDESIGN_SCOPE}: the phase declares a redesign scope, so nothing was rendered from the phase base.`,
+      routes: [],
+      findings: [],
+    };
+  }
+  if (!routes.some((r) => r.state === 'compared')) {
+    return {
+      status: 'not-applicable',
+      reason: 'Every changed route was new at the phase base (BASE_URL answered it with 404 or 410).',
+      routes,
+      findings: [],
+    };
+  }
+  return { status: 'pending', reason: '', routes, findings: [] };
+}
+
+// A pending item no critic judged is unjudged, and unjudged fails (FR-14).
+// skipped and not-applicable carry through unchanged.
+function unjudgedLocal(lc: LocalConsistency | undefined, reason: string): LocalConsistency | undefined {
+  return lc && lc.status === 'pending' ? { ...lc, status: 'unjudged', reason } : lc;
+}
+
 // Never auto-install. Dynamic import so a missing `playwright` *package* (not
 // just missing browsers) degrades instead of crashing the module at load.
 async function launchBrowser(): Promise<Browser | null> {
@@ -108,6 +274,10 @@ async function httpSmoke(url: string): Promise<boolean> {
 async function main(): Promise<void> {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   if (fs.existsSync(FEEDBACK)) fs.unlinkSync(FEEDBACK);
+  if (CHANGED_ROUTES.length > 0) clearBeforeShots();
+  if (LOCAL_IGNORED) {
+    console.warn('⚠️  CHANGED_ROUTES, BASE_URL and PHASE_SCOPE are ignored under a driver request (CCT_VISUAL_REQUEST): the driver-owned visual gate does not run Local consistency.');
+  }
 
   // CRITIC=agent emits a request for a human/agent to judge and exits 0
   // without ever producing a verdict artifact. Under a DRIVER request
@@ -135,6 +305,17 @@ async function main(): Promise<void> {
       critiqueSummary: `Missing steering file ${DESIGN_MD}. The harness needs the DESIGN.md bundle.`,
       actionableFixes: ['Scaffold the ui-harness bundle (DESIGN.md + design/tokens.json) and re-run.'],
       criteria: uniformCriteria(VISUAL_REQUEST, 'unreached', `no DESIGN.md at ${DESIGN_MD} — nothing to judge the UI against`),
+    });
+  }
+  const localError = localConfigError();
+  if (localError) {
+    fail({
+      passed: false,
+      mode: 'degraded',
+      skipped: ['screenshots', 'dom-rubric', 'critic'],
+      source: 'Config',
+      critiqueSummary: localError.summary,
+      actionableFixes: [localError.fix],
     });
   }
   const designMd = fs.readFileSync(DESIGN_MD, 'utf-8');
@@ -176,14 +357,15 @@ async function main(): Promise<void> {
 
   const shots: { label: string; file: string }[] = [];
   const rubricFlags: string[] = [];
+  let localRoutes: LocalRoute[] = [];
   try {
     const page = await browser.newPage();
     for (const route of ROUTES) {
       const url = DEV_URL.replace(/\/$/, '') + route;
       for (const width of BREAKPOINTS) {
-        await page.setViewportSize({ width, height: Math.round(width * 1.6) });
+        await page.setViewportSize({ width, height: Math.round(width * VIEWPORT_HEIGHT_RATIO) });
         try {
-          await page.goto(url, { waitUntil: 'networkidle', timeout: 20000 });
+          await page.goto(url, { waitUntil: 'networkidle', timeout: NAV_TIMEOUT_MS });
         } catch {
           fail({
             passed: false,
@@ -194,7 +376,7 @@ async function main(): Promise<void> {
             criteria: unreached(`the run aborted before the critic: ${url} would not load`),
           });
         }
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(SETTLE_MS);
 
         // a11y gate — fail-fast, cheapest signal.
         const a11y = await runAccessibilityAudit(page);
@@ -231,32 +413,47 @@ async function main(): Promise<void> {
           });
         }
 
-        const label = `${route.replace(/\W+/g, '_') || 'root'}__${width}`;
+        const label = shotLabel(route, width);
         const file = path.join(OUT_DIR, `${label}.png`);
         await page.screenshot({ path: file, fullPage: true });
         shots.push({ label, file });
       }
+    }
+    // Only after every route passed its gates: a failing run renders
+    // nothing from the base (FR-5).
+    if (CHANGED_ROUTES.length > 0 && PHASE_SCOPE !== REDESIGN_SCOPE) {
+      localRoutes = await captureBefore(page, shots);
     }
   } finally {
     await browser.close();
   }
   console.log(`📸 Captured ${shots.length} screenshot(s) across ${ROUTES.length} route(s) × ${BREAKPOINTS.length} breakpoint(s).`);
   if (rubricFlags.length) console.log(`⚠️  ${rubricFlags.length} advisory rubric flag(s) for the critic to weigh.`);
+  const lc = localConsistencyFor(localRoutes);
+  if (lc) console.log(`🔁 Local consistency: ${lc.status}${lc.reason ? ` (${lc.reason})` : ''}.`);
 
   if (CRITIC === 'agent') {
     // Developer-facing mode only — a driver-owned run already refused it
     // at entry. The driving agent is the critic: emit a request it can
     // act on and stop.
-    fs.writeFileSync(REQUEST, JSON.stringify({ designMdPath: DESIGN_MD, screenshots: shots, advisoryFlags: rubricFlags }, null, 2));
+    fs.writeFileSync(REQUEST, JSON.stringify({
+      designMdPath: DESIGN_MD, screenshots: shots, advisoryFlags: rubricFlags,
+      ...(lc ? { localConsistency: lc } : {}),
+    }, null, 2));
     console.log(`✅ Gates passed. Screenshots + request written to ${OUT_DIR}. Agent critic must now read the PNGs and score against DESIGN.md.`);
     process.exit(0);
   }
 
   // Vision critic (tool-agnostic path).
-  await visionCritique(designMd, shots, rubricFlags);
+  await visionCritique(designMd, shots, rubricFlags, lc);
 }
 
-async function visionCritique(designMd: string, shots: { label: string; file: string }[], advisory: string[]): Promise<void> {
+async function visionCritique(
+  designMd: string,
+  shots: { label: string; file: string }[],
+  advisory: string[],
+  lc: LocalConsistency | undefined,
+): Promise<void> {
   const apiKey = process.env.ANTHROPIC_API_KEY || process.env.VISION_API_KEY;
   const apiUrl = process.env.VISION_API_URL || 'https://api.anthropic.com/v1/messages';
   const model = process.env.VISION_MODEL || 'claude-sonnet-5';
@@ -273,28 +470,56 @@ async function visionCritique(designMd: string, shots: { label: string; file: st
       critiqueSummary: 'No API key — vision critique SKIPPED.',
       actionableFixes: ['Set ANTHROPIC_API_KEY (or VISION_API_KEY) so the critic can judge the screenshots.'],
       criteria: uniformCriteria(VISUAL_REQUEST, 'skip', 'no API key — the critic never judged this criterion'),
+      localConsistency: unjudgedLocal(lc, 'No API key — no critic judged the before/after pairs.'),
     });
     process.exit(0);
   }
 
-  const images = shots.slice(0, 6).map((s) => ({
+  const image = (file: string) => ({
     type: 'image',
-    source: { type: 'base64', media_type: 'image/png', data: fs.readFileSync(s.file).toString('base64') },
-  }));
+    source: { type: 'base64', media_type: 'image/png', data: fs.readFileSync(file).toString('base64') },
+  });
+  // FR-10: each compared route as a labelled before/after pair, then the
+  // other after images in what is left of the limit. No pair: today's request.
+  const pairs = lc?.status === 'pending'
+    ? lc.routes.filter((r): r is Extract<LocalRoute, { state: 'compared' }> => r.state === 'compared')
+    : [];
+  const paired = new Set(pairs.map((p) => p.after));
+  const pairContent = pairs.flatMap((p) => [
+    { type: 'text', text: `Local consistency — route ${p.route} @ ${BEFORE_WIDTH}px — BEFORE (phase base)` },
+    image(p.before),
+    { type: 'text', text: `Local consistency — route ${p.route} @ ${BEFORE_WIDTH}px — AFTER (this phase)` },
+    image(p.after),
+  ]);
+  const images = [
+    ...pairContent,
+    ...shots
+      .filter((s) => !paired.has(s.file))
+      .slice(0, Math.max(0, MAX_CRITIC_AFTER_IMAGES - pairs.length))
+      .map((s) => image(s.file)),
+  ];
   const criteriaBlock = VISUAL_REQUEST
     ? `\n\n=== CRITERIA (answer EVERY one, in this exact order) ===\n${VISUAL_REQUEST.criteria
         .map((c, i) => `${i + 1}. ${c.criterion}`)
         .join('\n')}\n=== END CRITERIA ===\n`
     : '';
+  // FR-11: what the critic compares in each pair, and how it answers.
+  const localBlock = pairs.length
+    ? `\n\n=== LOCAL CONSISTENCY ===\nThis phase changed existing screens. For each route below you get its render at the phase base (BEFORE) and its render now (AFTER), at ${BEFORE_WIDTH}px, each image preceded by its label. Compare the new and changed regions of each AFTER with the neighbouring components that were already on the screen: surface treatment, type roles, spacing rhythm, iconography, chart palette. Report each inconsistency with a severity of Blocker, High, Medium or Nitpick. Set designChange to true only when the difference follows a change recorded in DESIGN.md above. Return an empty list when the changed regions match their neighbours.\nCompared routes: ${pairs.map((p) => p.route).join(', ')}\n=== END LOCAL CONSISTENCY ===\n`
+    : '';
   const prompt = `You are an elite, hyper-critical frontend design auditor. Score these screenshots of a running UI STRICTLY against the project's committed design steering below. Look for "AI slop" tells (default accent, centered-card monotony, generic hero + 3 feature cards, emoji icons, no hierarchy, missing empty/loading states) and violations of the stated tokens, layout grammar, and Do/Don'ts.\n\n=== DESIGN.md ===\n${designMd}\n=== END ===\n\nAdvisory rubric flags from the deterministic pre-filter: ${advisory.length ? advisory.join('; ') : 'none'}.\n\nRespond with ONLY raw JSON: {"passed": boolean, "critiqueSummary": string, "actionableFixes": string[]${
     VISUAL_REQUEST
       ? ', "criteria": [{"verdict": "pass"|"fail", "evidence": string}]'
+      : ''
+  }${
+    pairs.length
+      ? ', "localConsistency": [{"route": string, "severity": "Blocker"|"High"|"Medium"|"Nitpick", "finding": string, "designChange": boolean}]'
       : ''
   }}. passed=false if it reads as generic/AI-generated or violates the steering.${
     VISUAL_REQUEST
       ? ` Return EXACTLY ${VISUAL_REQUEST.criteria.length} criteria entries, one per numbered criterion above, in the same order. Do NOT echo the criterion text or any identifier — only your verdict and the evidence you observed.`
       : ''
-  }${criteriaBlock}`;
+  }${criteriaBlock}${localBlock}`;
 
   let text: string;
   try {
@@ -318,11 +543,12 @@ async function visionCritique(designMd: string, shots: { label: string; file: st
       critiqueSummary: `Vision call failed: ${(e as Error).message}`,
       actionableFixes: ['Re-run once the vision endpoint is reachable.'],
       criteria: uniformCriteria(VISUAL_REQUEST, 'skip', `the critic call failed (${(e as Error).message}) — this criterion was never judged`),
+      localConsistency: unjudgedLocal(lc, `The critic call failed (${(e as Error).message}).`),
     });
     process.exit(0);
   }
 
-  let raw: { passed?: boolean; critiqueSummary?: string; actionableFixes?: string[]; criteria?: unknown };
+  let raw: { passed?: boolean; critiqueSummary?: string; actionableFixes?: string[]; criteria?: unknown; localConsistency?: unknown };
   try {
     raw = JSON.parse(text.replace(/^```json\s*|```$/g, ''));
   } catch {
@@ -333,6 +559,7 @@ async function visionCritique(designMd: string, shots: { label: string; file: st
       critiqueSummary: `Critic returned unparseable output: ${text.slice(0, 200)}`,
       actionableFixes: ['Re-run the critic.'],
       criteria: unreached('the critic returned unparseable output, so no criterion received a verdict'),
+      localConsistency: unjudgedLocal(lc, 'The critic returned unparseable output.'),
     });
   }
 
@@ -356,6 +583,28 @@ async function visionCritique(designMd: string, shots: { label: string; file: st
     criteria = adopted;
   }
 
+  // FR-12: the findings are adopted only when every entry can be placed.
+  let local = lc;
+  if (lc?.status === 'pending') {
+    const findings = adoptLocalFindings(lc.routes, raw.localConsistency);
+    if (!findings) {
+      fail({
+        passed: false,
+        mode: 'full',
+        source: 'Vision LLM aesthetic gate',
+        critiqueSummary: 'Critic did not answer Local consistency with a list of findings, each naming a compared route, a severity (Blocker|High|Medium|Nitpick), a non-empty finding and a boolean designChange.',
+        actionableFixes: ['Re-run the critic.'],
+        localConsistency: unjudgedLocal(lc, 'The critic\'s Local consistency answer was refused.'),
+      });
+    }
+    local = {
+      ...lc,
+      status: 'checked',
+      reason: `${pairs.length} compared route(s) judged against their render at the phase base.`,
+      findings,
+    };
+  }
+
   const summary = typeof raw.critiqueSummary === 'string' ? raw.critiqueSummary : '';
   const fixes = Array.isArray(raw.actionableFixes) ? raw.actionableFixes.map(String) : [];
   // `passed` is derived from the criteria by composeFeedback whenever a
@@ -368,6 +617,7 @@ async function visionCritique(designMd: string, shots: { label: string; file: st
     critiqueSummary: summary,
     actionableFixes: fixes,
     criteria,
+    localConsistency: local,
   });
   if (!out.passed) {
     writeComposed(out);
