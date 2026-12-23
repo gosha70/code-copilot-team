@@ -167,7 +167,7 @@ class _Links:
                     evidence.append(ident)
                 continue
             base = self._ctx.spec_dir if area == C.EVIDENCE_AREA_SPEC else self._ctx.ledger
-            if base is None:
+            if base is None or any(part in ("", ".", "..") for part in rel.split("/")):
                 continue
             path = (base / rel).relative_to(self._ctx.project).as_posix()
             if path not in missing:
@@ -487,7 +487,7 @@ def _tasks_gate(ctx: _Run, key: str, n: int, entry: dict[str, Any], escs, links:
         reason = C.GATE_STOP_REASONS[C.GATE_KIND_TASKS]
         esc = next((e for e in reversed(escs) if not e["open"] and e["reason"] == reason and e["phase"] == n), None)
         gate["decision"] = _bypass_decision(ctx, esc, esc["id"] if esc else None, links, decision_file=False)
-        gate["at"] = gate["decision"]["resolved_at"]
+        gate["at"] = gate["decision"]["resolved_at"] or gate["at"]
         gate["detail"] = f"the owner resumed phase {n} after {reason}; the task check did not pass"
     _park(gate, _open_for(escs, C.GATE_STOP_REASONS[C.GATE_KIND_TASKS], n, landing=False), links)
     return gate
@@ -505,8 +505,10 @@ def _review_gate(ctx: _Run, key: str, n: int, entry: dict[str, Any], escs, links
             (e for e in reversed(escs) if not e["open"] and e["reason"] == reason and e["phase"] == n), None)
         decision = _bypass_decision(ctx, esc, ident or (esc["id"] if esc else None), links, decision_file=True)
         at = _newest_ts(_phase_events(ctx.events, [C.LEDGER_EVENT_REVIEW_BYPASS], n)) or decision["resolved_at"]
-        gate = _gate(gid, n, C.GATE_KIND_REVIEW, C.GATE_BYPASSED, C.SUMMARY_BYPASS_KEY, at,
-                     f"phase {n} was accepted on a human bypass, not on a reviewer verdict", link)
+        detail = f"phase {n} was accepted on a human bypass, not on a reviewer verdict"
+        if ident and esc is None:
+            detail += f"; the escalation {ident!r} it names is not in the ledger"
+        gate = _gate(gid, n, C.GATE_KIND_REVIEW, C.GATE_BYPASSED, C.SUMMARY_BYPASS_KEY, at, detail, link)
         gate["decision"] = decision
     elif not summary_path.is_file():
         gate = _gate(gid, n, C.GATE_KIND_REVIEW, C.GATE_MISSING, None, None,
@@ -817,6 +819,7 @@ def evidence_text(cfg: AutoBuildConfig, key: str, evidence_id: str, *,
                 break
             chunks.append(chunk)
             remaining -= len(chunk)
+        more = remaining == 0 and bool(os.read(fd, 1))
     except OSError:
         return None
     finally:
@@ -829,5 +832,5 @@ def evidence_text(cfg: AutoBuildConfig, key: str, evidence_id: str, *,
         "path": entry["path"],
         "text": _relativizer(ctx.project)(text),
         "bytes": info.st_size,
-        "truncated": info.st_size > len(data),
+        "truncated": more or info.st_size > len(data),
     }

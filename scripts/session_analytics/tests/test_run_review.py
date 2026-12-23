@@ -278,6 +278,26 @@ class TestStateTable(_Temp):
         self.assertEqual(gate["decision"]["resolved_at"], "2026-12-20T11:00:00Z")
         self.assertEqual(gate["decision"]["evidence"], ["ledger--escalations--esc-1.json"])
 
+    def test_owner_resolved_tasks_without_a_resolution_time_keep_the_event_time(self) -> None:
+        rec = self.record(
+            _state(status="building", phases=self._phase(task_check="owner_resolved"), escalations=["esc-1"]),
+            events=[("2026-12-20T10:30:00Z", sorted(C.LEDGER_EVENT_TASK_CHECKS)[0], "phase 1 owner_resolved")],
+            files={"escalations/esc-1.json": {"id": "esc-1", "reason": "incomplete_phase", "phase": 1,
+                                              "resolved": True}})
+        self.assertEqual(_gate(rec, "phase-1/tasks")["at"], "2026-12-20T10:30:00Z")
+
+    def test_a_bypass_naming_an_absent_escalation_says_so(self) -> None:
+        rec = self.record(_state(status="building", phases=self._phase(**{C.STATE_BYPASS_APPROVED_KEY: "esc-9"})))
+        gate = _gate(rec, "phase-1/review")
+        self.assertEqual(gate["state"], C.GATE_BYPASSED)
+        self.assertIn("'esc-9' it names is not in the ledger", gate["detail"])
+        self.assertIn(f".cct/auto-build/{FID}/escalations/esc-9.json", gate["decision"]["missing"])
+
+    def test_a_ledger_name_that_walks_out_of_its_directory_is_not_a_missing_path(self) -> None:
+        rec = self.record(_state(status="building", phases=self._phase(**{C.STATE_BYPASS_APPROVED_KEY: "../../x"})))
+        decision = _gate(rec, "phase-1/review")["decision"]
+        self.assertEqual((decision["evidence"], decision["missing"]), ([], []))
+
     def test_review_gate(self) -> None:
         summary = "phase-1/" + C.LEDGER_REVIEW_SUMMARY
         cases = (
@@ -583,6 +603,10 @@ class TestEvidence(_Temp):
         body = RR.evidence_text(_cfg(self.root, max_bytes=16), KEY, "ledger--phase-1--test-1.log", now=NOW)
         self.assertEqual((body["text"], body["bytes"], body["truncated"]), ("x" * 16, 40, True))
 
+    def test_a_file_exactly_at_the_size_is_not_marked(self) -> None:
+        body = RR.evidence_text(_cfg(self.root, max_bytes=40), KEY, "ledger--phase-1--test-1.log", now=NOW)
+        self.assertEqual((body["text"], body["truncated"]), ("x" * 40, False))
+
     def test_sc4_an_unknown_id_a_dotdot_and_a_listed_but_absent_file_return_nothing(self) -> None:
         cfg = _cfg(self.root)
         for ident in ("ledger--nope.json", "ledger--..--..--etc--passwd", "../state.json", "..",
@@ -643,10 +667,12 @@ class TestRoutes(unittest.TestCase):
         register_all()
         tmp = tempfile.mkdtemp(prefix="cct-review-api-")
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("CCT_SA_")}
+        env[cfgmod.ENV_AUTO_BUILD_ROOT] = str(FIXTURE / "project" / ".cct")
         patches = [
             mock.patch.object(cfgmod, "_USER_CONFIG", Path("/nonexistent/session-analytics.json")),
             mock.patch.object(cfgmod, "parse_env_file", return_value={}),
-            mock.patch.dict("os.environ", {cfgmod.ENV_AUTO_BUILD_ROOT: str(FIXTURE / "project" / ".cct")}),
+            mock.patch.dict("os.environ", env, clear=True),
         ]
         for p in patches:
             p.start()
