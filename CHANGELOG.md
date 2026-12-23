@@ -116,15 +116,6 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   not in the HTML snapshot export. See `docs/auto-build.md`, "The Review
   View".
 
-### Changed
-
-- **The Runs list says `bypassed` for a phase a person accepted without a
-  passing review.** A phase accepted through `/review-decide approve` (the
-  state has `bypass_approved`, or its review summary has `bypass: true`)
-  reported the summary's verdict as `review_verdict`; it now reports the
-  word `bypassed`, in the Runs tab, `session-analytics runs show` and the
-  HTML snapshot, so a bypass never reads as a reviewer's verdict.
-
 ### Fixed
 
 - **The origin-alignment record's age no longer depends on the checkout.**
@@ -259,6 +250,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Changed
 
+- **The Runs list says `bypassed` for a phase a person accepted without a
+  passing review.** A phase accepted through `/review-decide approve` (the
+  state has `bypass_approved`, or its review summary has `bypass: true`)
+  reported the summary's verdict as `review_verdict`; it now reports the
+  word `bypassed`, in the Runs tab, `session-analytics runs show` and the
+  HTML snapshot, so a bypass never reads as a reviewer's verdict.
 - **The wiki commands behave as wiki-studio 0.11.0 does.** The schema
   fingerprint is now `4313b339…`; it was `db33e494…`.
   `citation-rules.md`, `ingest-rules.md` and `page-types.md` in
