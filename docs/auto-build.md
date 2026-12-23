@@ -346,6 +346,12 @@ exits before the first phase. The conformance example above carries it too.
   copilot:review`. Under `CCT_VISUAL_REQUEST` the harness ignores
   `CHANGED_ROUTES`, `BASE_URL` and `PHASE_SCOPE` with one warning line and
   writes the artifact the gate reads today, with no new key.
+- **The gate does not run parity mode.** Comparing each screenshot with a
+  reference image and scoring structural parity (#572) is a standalone
+  check the build agent runs with `npm run copilot:review`. Under
+  `CCT_VISUAL_REQUEST` the harness ignores `REFERENCE_DIR` and
+  `PARITY_THRESHOLD` with one warning line of its own and writes the
+  artifact the gate reads today, with no new key.
 
 ## A Session That Did Not Finish
 

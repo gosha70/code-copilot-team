@@ -80,4 +80,6 @@ Every data-bearing component ships: **empty** (helpful, actionable — not a bla
 Before writing any component: read this file + `design/tokens.json`; wire semantic
 tokens into `tokens.css`; build within the layout grammar (§5); ship all states
 (§9); then run `npm run copilot:review` and fix every finding in
-`tmp/ui-review/critique-feedback.json` until it passes.
+`tmp/ui-review/critique-feedback.json` until it passes. Where a reference image
+(parity mode, `REFERENCE_DIR`) and these tokens disagree, the tokens win: the
+review lists the conflict and does not count it against the screen.
