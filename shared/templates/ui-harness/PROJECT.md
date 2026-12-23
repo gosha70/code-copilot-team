@@ -58,7 +58,8 @@ Local consistency (when the phase changed screens that existed at the phase base
 - `BASE_URL`: the address of a running instance of the app at the phase base
   (a throwaway `git worktree` started on another port). Required when
   `CHANGED_ROUTES` is set, unless the scope is `redesign`.
-- `PHASE_SCOPE`: `redesign` skips the item; no other value is accepted.
+- `PHASE_SCOPE`: `redesign` skips the item; any other value is an error and
+  the run stops, naming the variable.
 
 The harness renders each changed route from `BASE_URL` at the widest breakpoint
 into `tmp/ui-review/before/<label>.png`, beside the after screenshot of the same

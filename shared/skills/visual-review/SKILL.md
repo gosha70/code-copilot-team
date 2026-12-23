@@ -66,7 +66,8 @@ frontend-design, shiplightai):
 
 **When it applies.** The phase modified a screen that existed at the *phase
 base* (the commit the phase started from). A route that is new in this phase
-has nothing to be consistent with and is reported `new`. The item is off when
+has nothing to be consistent with: the base answers it with status 400 or
+above, and the harness records it `new`. The item is off when
 `CHANGED_ROUTES` is unset or empty.
 
 **Finding the changed routes.** Take them from the phase's declared scope (its
@@ -105,8 +106,8 @@ of the phase base, started on another port, removed afterwards:
 BASE_DIR="$(mktemp -d)/base"
 git worktree add --detach "$BASE_DIR" <phase-base-sha>
 # in "$BASE_DIR": install and start the app on another port, e.g. 3001
-# then, from the project root, with the working tree's dev server at DEV_URL:
-CHANGED_ROUTES=/reports BASE_URL=http://localhost:3001 npm run copilot:review
+# then, from the project root, with the working tree's dev server on 3000:
+DEV_URL=http://localhost:3000 CHANGED_ROUTES=/reports BASE_URL=http://localhost:3001 npm run copilot:review
 # stop the base app, then:
 git worktree remove --force "$BASE_DIR"
 ```
