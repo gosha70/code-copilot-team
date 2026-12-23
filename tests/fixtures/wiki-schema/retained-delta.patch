@@ -1,24 +1,3 @@
-diff upstream/WIKI_MAINTAINER.md project/WIKI_MAINTAINER.md
---- upstream/WIKI_MAINTAINER.md
-+++ project/WIKI_MAINTAINER.md
-@@ -65,7 +65,7 @@
-    that is not reachable from `index.md` is invisible.
- 8. **Log.** Append a one-line entry to [`../log.md`](../log.md):
-    `- YYYY-MM-DD — <verb> <slug> (<page-type>): <one-line why>`.
--9. **Lint.** Run `bash knowledge/wiki/scripts/lint-wiki.sh`. If it
-+9. **Lint.** Run `./scripts/wiki lint`. If it
-    fails, fix the violation; do not silence it.
- 10. **Stop.** Do not "improve" adjacent pages while you are here —
-     drive-by edits make review impossible. Open a new turn for each
-@@ -80,7 +80,7 @@
- - **Edit a generated artifact.** AGENTS.md, Cursor rules, Copilot
-   instructions, Windsurf rules, and Aider conventions are produced
-   by `scripts/generate.sh`. Edit `shared/skills/` and regenerate.
--- **Bypass the linter.** If `lint-wiki.sh` is wrong, fix the linter
-+- **Bypass the linter.** If `wiki lint` is wrong, fix the linter
-   in a separate change. Do not commit lint violations.
- - **Mix promotion and curation in one turn.** Promote *or* refactor;
-   not both.
 diff upstream/audit-rules.md project/audit-rules.md
 --- upstream/audit-rules.md
 +++ project/audit-rules.md
@@ -52,7 +31,7 @@ diff upstream/lint-rules.md project/lint-rules.md
  `ingest-log.md` NDJSON schema and the `.audit/proposals/<dir>/`
  structure.
  
-@@ -176,7 +176,7 @@
+@@ -178,7 +178,7 @@
  ## Running it
  
  ```bash
