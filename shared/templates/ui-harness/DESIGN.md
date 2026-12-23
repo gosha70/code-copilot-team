@@ -54,6 +54,7 @@ Use semantic tokens (`design/tokens.json`) — never hardcode hex in components.
 
 ## 8. Components — composition grammar
 - ← UPDATE how primitives combine for *this* product (the "wrong composition" is the top failure). No card-in-card.
+- An addition to an existing screen matches its neighbours: surface treatment, type roles, spacing rhythm, iconography, chart palette (the `visual-review` rubric's Local consistency item). A deliberate departure is recorded here first; a recorded change is reported by the item, not failed.
 
 ## 9. States (required — non-negotiable)
 Every data-bearing component ships: **empty** (helpful, actionable — not a blank box),
@@ -79,4 +80,6 @@ Every data-bearing component ships: **empty** (helpful, actionable — not a bla
 Before writing any component: read this file + `design/tokens.json`; wire semantic
 tokens into `tokens.css`; build within the layout grammar (§5); ship all states
 (§9); then run `npm run copilot:review` and fix every finding in
-`tmp/ui-review/critique-feedback.json` until it passes.
+`tmp/ui-review/critique-feedback.json` until it passes. Where a reference image
+(parity mode, `REFERENCE_DIR`) and these tokens disagree, the tokens win: the
+review lists the conflict and does not count it against the screen.

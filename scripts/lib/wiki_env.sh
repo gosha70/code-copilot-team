@@ -15,7 +15,7 @@
 #   CCT_WIKI_PIP_ARGS  extra pip arguments  (tests: --no-index --find-links <dir>)
 
 WIKI_STUDIO_DIST="wiki-studio"
-WIKI_STUDIO_VERSION="0.9.0"
+WIKI_STUDIO_VERSION="0.11.0"
 # The package declares >=3.11,<3.14; CCT's non-wiki features keep 3.10.
 WIKI_PY_MIN_MINOR=11
 WIKI_PY_MAX_MINOR=13
