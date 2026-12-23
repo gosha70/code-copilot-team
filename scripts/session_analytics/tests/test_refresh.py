@@ -257,6 +257,21 @@ class TestConfig(_Base):
             os.environ.pop("CCT_HOME", None)
             with self.assertRaisesRegex(RefreshConfigError, "cct home migrate"):
                 load_refresh_config()
+            # a refresh-state.json or refresh.lock left in the old home
+            # refuses the command instead of creating a shadowing entry
+            (home / ".code-copilot-team" / "refresh.json").unlink()
+            for legacy in ("refresh-state.json", "refresh.lock"):
+                (home / ".code-copilot-team" / legacy).write_text("{}", encoding="utf-8")
+                out, err = io.StringIO(), io.StringIO()
+                rc = run_cli(["--dry-run"], out=out, err=err, repo_root=_REPO,
+                             state_path=home / ".cct" / "refresh-state.json",
+                             lock_path=home / ".cct" / "refresh.lock",
+                             config_path=home / ".cct" / "refresh.json",
+                             analytics_cfg=self.analytics)
+                self.assertEqual(rc, 2)
+                self.assertIn("cct home migrate", err.getvalue())
+                self.assertFalse((home / ".cct" / legacy).exists())
+                (home / ".code-copilot-team" / legacy).unlink()
 
 
 class TestValidation(_Base):

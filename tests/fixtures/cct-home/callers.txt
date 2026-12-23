@@ -14,6 +14,7 @@ adapters/pi/runtime/policy/audit.ts	1	creates pi/audit.log
 adapters/pi/setup.sh	1	creates pi/
 scripts/auto-build-loop.sh	3	reads providers.toml
 scripts/benchmark_runner/routing_eval/scenario_config.py	1	reads routing.toml
+scripts/benchmark_runner/routing_eval/refresh_runner.py	1	reads harness.json
 scripts/cooldown-supervisor.sh	2	reads routing.toml, providers.toml
 scripts/lib/analytics_layers.py	1	reads session-analytics.json
 scripts/lib/cct-home.sh	1	the resolver
@@ -30,6 +31,7 @@ scripts/review-round-runner.sh	1	reads providers.toml
 scripts/routing-cli.sh	2	reads routing.toml, routing-state.json
 scripts/session_analytics/config.py	4	reads session-analytics.json, harness-stamps.jsonl; creates the store and the graph
 scripts/session_analytics/home.py	1	the resolver
+scripts/session_analytics/refresh.py	3	reads refresh.json; creates refresh-state.json and refresh.lock (refuses an unmigrated entry)
 scripts/session_analytics/routing_registry.py	1	reads routing.toml
 scripts/session_analytics/setup_cmd.py	1	creates the store (names it in .env)
 scripts/session_analytics/snapshot/__init__.py	1	reads harness.json

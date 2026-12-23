@@ -306,6 +306,16 @@ def parse_refresh_config(data: Any, *, source: Path) -> RefreshConfig:
     )
 
 
+def _refuse_unmigrated_home_entries(*paths: Path) -> None:
+    """#594: a refresh entry still in the legacy home stops the command
+    (naming `cct home migrate`) instead of letting a new state or lock
+    file shadow it."""
+    for path in paths:
+        note = unmigrated_note(path)
+        if note:
+            raise RefreshConfigError(note)
+
+
 def default_config_path() -> Path:
     return cct_home_path(CONFIG_FILENAME)
 
@@ -1549,7 +1559,11 @@ def run_cli(
     args = parser.parse_args(list(argv))
 
     root = Path(repo_root) if repo_root is not None else _repo_root()
+    st_path = Path(state_path) if state_path is not None else default_state_path()
+    lk_path = Path(lock_path) if lock_path is not None else default_lock_path()
+    cfg_path = Path(config_path) if config_path is not None else default_config_path()
     try:
+        _refuse_unmigrated_home_entries(cfg_path, st_path, lk_path)
         config = load_refresh_config(config_path)
         if args.job is not None and config.job(args.job) is None:
             raise RefreshConfigError(
@@ -1560,7 +1574,6 @@ def run_cli(
 
             analytics_cfg = load_config()
         validated = validate_config(config, analytics_cfg, repo_root=root)
-        st_path = Path(state_path) if state_path is not None else default_state_path()
         state = load_state(st_path)
     except Exception as exc:  # noqa: BLE001 — config/state conditions, exit 2
         from .config import ConfigError
@@ -1583,7 +1596,6 @@ def run_cli(
             print(line, file=out)
         return 0
 
-    lk_path = Path(lock_path) if lock_path is not None else default_lock_path()
     try:
         with refresh_lock(lk_path):
             executor = executor_factory(
