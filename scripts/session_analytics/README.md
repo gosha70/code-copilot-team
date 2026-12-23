@@ -1628,6 +1628,79 @@ observation outlives the ledger and is counted as
 `verdicts_without_ledger` once the directory is gone. The Studio's
 Runs tab polls while any run has not `concluded` (`lib/runsView.ts`).
 
+A phase accepted on a human bypass (the state has `bypass_approved` for
+it, or its review summary has `bypass: true`) reports `review_verdict` as
+the word `bypassed`, never the summary's verdict, so the Runs list,
+`runs show` and the HTML snapshot cannot print a reviewer verdict for it.
+
+### The review view of one run (issue #532, ide-review-view)
+
+Two more read-only routes, in `api/run_review.py`, back the Studio page
+`/runs/<key>`. Both accept `GET` only and give 404, as `GET
+/api/runs/{key}` does, for a key no ledger carries.
+
+- `GET /api/runs/{key}/review` returns the run's review record, derived
+  on each request from the ledger directory, `specs/<feature-id>/` and
+  git, and stored nowhere. The project directory is the parent of the
+  ledger root (the driver writes `<project>/.cct/auto-build/<feature-id>/`);
+  the live status comes from the ledger only. Its keys: `key`,
+  `feature_id`, `page` (`/runs/<key>`), `spec_dir` (or `spec_reason` when
+  the feature id is not a directory name), `run` (the record `GET
+  /api/runs/{key}` returns), `staleness` (`status`: the
+  `active_window_seconds` rule; `branch`: whether commits without
+  `[auto-build]` in their subject followed the newest reviewed commit,
+  with `checked` and a `reason` when git could not say), `checkpoints`
+  (`start` and `resume-<k>`, one per `resumed` event) and
+  `last_checkpoint`, `phases` (each with `since_checkpoint`, `base`,
+  `head`, `changed_files` from `git diff --name-status` or
+  `changed_files_reason`, and the newest round's `findings`), `gates`
+  (`id`, `phase`, `kind`, `state`, `recorded`, `at`, `detail`,
+  `evidence`, `missing`, `escalation`, `decision`, `prior_state`),
+  `decision` (null unless the run is parked, paused at a milestone or
+  terminated) and `evidence`. A gate's `state` is one of `passed`,
+  `failed`, `parked`, `bypassed`, `inconclusive`, `missing` and `stale`;
+  `docs/auto-build.md`, "The Review View", gives the rule for each. Git
+  is run as `git -C <project>` with fixed arguments and a timeout, never
+  through a shell; a ref from the ledger reaches it only when it is a hex
+  commit id, a branch only as `refs/heads/<name>` after `git
+  check-ref-format` accepts it. A git failure is a reason in the record,
+  never an error from the route.
+- `GET /api/runs/{key}/evidence/{evidence_id}` returns one file of the
+  record's `evidence` list as `{id, label, path, text, bytes, truncated}`.
+  The file is found by id in that list, never by a path from the request,
+  and is read only when its real path is a regular file inside the ledger
+  or the spec directory; an unknown id, an absent file and a symlink that
+  leaves both give 404 with no text. At most
+  `auto_build.evidence_max_bytes` (default 262144) bytes are read, and
+  `truncated` says when there was more. The text is not redacted: it is
+  served over the loopback API to the person whose machine holds it, and
+  is never part of `export --format html`.
+
+The evidence list is data, `config_data/run-evidence.json`: per area
+(`spec`, `ledger`, and each `phase-<n>/` of the ledger) the files listed
+whether or not they exist and the globs listed for what they match. An
+entry is `{id, label, path, exists}`; the id is the area and the relative
+path with `/` written as `--` (`ledger--phase-3--test-2.log`), the path is
+relative to the project, and a file whose name has a character outside
+`[A-Za-z0-9._-]` is not listed. Build and fix session results, prompts and
+the config snapshot are not on the list. No payload of either route
+carries an absolute path: the project directory's prefix is dropped from
+every string, file text included.
+
+The sample run `sample-greeting` under `tests/fixtures/review_view/`
+(phase 1 reviewed, phase 2 bypassed by a person and resumed, phase 3
+parked on failing tests) and its record `expected-review.json` are
+compared in `tests/test_run_review.py`; the Studio's states check renders
+the page from the same file. To serve it on its own port, with an empty
+store, beside a Studio you may already be running:
+
+```bash
+CCT_SA_AUTO_BUILD_ROOT="$PWD/scripts/session_analytics/tests/fixtures/review_view/project/.cct" \
+  ./scripts/session-analytics serve --no-ui --api-port 8532 --db "sqlite:///$(mktemp -d)/sample.db"
+curl -s http://127.0.0.1:8532/api/runs/41001-532000001/review
+curl -s http://127.0.0.1:8532/api/runs/41001-532000001/evidence/ledger--phase-3--test-2.log
+```
+
 ## Team store (#174, Slices B2 + C + E)
 
 `GET /api/team/status[?window=N]` and `session-analytics team status
