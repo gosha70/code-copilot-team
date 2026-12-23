@@ -68,6 +68,18 @@ else
     fail "llms.txt is stale — run scripts/generate-llms-txt.sh"
 fi
 
+# A release map with a notes file is generated from the CHANGELOG and the
+# feature catalog, which keep changing while the release is prepared (#576).
+# The generator's tagged lines name each stale page and its command; its diff
+# is left out here.
+echo "check-doc-accuracy: release maps"
+if release_map_out=$(bash "$ROOT/scripts/generate-release-map.sh" --check 2>&1); then
+    ok "release maps are current ($(sed -n 's/^\[OK\] release maps: //p' <<< "$release_map_out"))"
+else
+    grep -E '^\[(STALE|MISSING|UNREADABLE|ERROR|FAIL)\]' <<< "$release_map_out" | sed 's/^/    /' >&2 || true
+    fail "release maps are stale — run scripts/generate-release-map.sh <version>"
+fi
+
 echo "check-doc-accuracy: counts"
 
 # ── Sources of truth ──

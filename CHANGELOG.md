@@ -76,6 +76,17 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `docs/releasing.md` gives the one-time setup: a trusted publisher on PyPI,
   and a `pypi` environment on GitHub that only the owner can approve and
   only `master` or an `agentic-records-v*` tag can use.
+- **The release map is generated.** `scripts/generate-release-map.sh X.Y.Z`
+  writes `docs/visual/cct-X.Y.Z-release-map.html` from one template, the
+  release's `## [X.Y.Z]` CHANGELOG section (its summary, counts, highlights
+  and upgrade notes), the feature catalog (the tool matrix) and a short notes
+  file, `scripts/release-map/notes/X.Y.Z.md`, for the narrative. The page is
+  one file that opens offline, with no web fonts. `--check` fails on a page
+  that is behind its sources, on every pull request and in
+  `scripts/check-doc-accuracy.sh`; `frozen: true` in the notes marks a
+  finished page after the tag. The 2.1.0 and 2.2.0 maps stay as they were
+  built. `docs/releasing.md` gives the notes format and when to run it
+  (#576).
 
 ### Fixed
 
