@@ -1318,6 +1318,14 @@ try {
   else if (!rvwRender(rvwTerm).includes(rvwEsc(rvw.terminationResumeLine(rvwTerm.decision))) || !/can be resumed/.test(rvw.terminationResumeLine(rvwTerm.decision)) || !/Terminated: cost_cap/.test(rvwRender(rvwTerm))) fail("a termination does not say what its record says about resuming");
   else console.log("  ok  nothing-to-decide is one line; a review breaker shows the three /review-decide choices and effects; a milestone its sign-off line, file and resume command; a termination whether it can resume");
 
+  // Notices (review follow-ups, FR-10): one banner each above the first section, none for the fixture.
+  const rvwNoticeText = "state.json has schema_version 99; this view knows version 1. <check>";
+  const rvwNoticeHtml = rvwRender({ ...rvwClone(), notices: [rvwNoticeText] });
+  if (review.notices.length !== 0 || /data-review="notice"/.test(rvwHtml)) fail("the fixture renders a notice banner");
+  else if (rvwNoticeHtml.split('data-review="notice"').length !== 2 || !rvwNoticeHtml.includes(`>${rvwEsc(rvwNoticeText)}</p>`)) fail("a notice does not render one banner with its text");
+  else if (rvwNoticeHtml.indexOf('data-review="notice"') > rvwNoticeHtml.indexOf('id="where"')) fail("the notice banner is not above the first section");
+  else console.log("  ok  a notice renders one banner with its text above the first section; the fixture renders none");
+
   // The page states: not found is not a failure, a failure is not not-found.
   const rvwNotFound = renderToStaticMarkup(React.createElement(ReviewNotFound, { runKey: "1-404" }));
   if (rvw.reviewPageState({ ok: false, status: 404, message: "GET → 404" }) !== "not-found" || rvw.reviewPageState({ ok: false, status: 500, message: "GET → 500" }) !== "error" || rvw.reviewPageState({ ok: true, report: review }) !== "review") fail("the review page states");

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -30,7 +31,7 @@ _COMMIT_RE = re.compile(C.GIT_COMMIT_ID_PATTERN)
 _NAME_RE = re.compile(C.EVIDENCE_NAME_PATTERN)
 _EVENT_PHASE_RE = re.compile(C.LEDGER_EVENT_PHASE_PATTERN)
 _EVENT_RC_RE = re.compile(C.LEDGER_EVENT_RC_PATTERN)
-_PHASE_DIR_RE = re.compile(rf"^{re.escape(C.LEDGER_PHASE_DIR_PREFIX)}(\d+)$")
+_PHASE_DIR_RE = re.compile(rf"{re.escape(C.LEDGER_PHASE_DIR_PREFIX)}({C.PHASE_KEY_PATTERN})")
 
 
 # ── finding the run ────────────────────────────────────────────────────
@@ -44,6 +45,8 @@ class _Run:
     spec_reason: Optional[str]
     state: dict[str, Any]
     events: list[dict[str, Any]]
+    phases: dict[str, Any]
+    unread_keys: int
 
 
 def _find(cfg: AutoBuildConfig, key: str, now: datetime) -> Optional[_Run]:
@@ -56,19 +59,109 @@ def _find(cfg: AutoBuildConfig, key: str, now: datetime) -> Optional[_Run]:
     if run is None:
         return None
     ledger = root / run["ledger"]
-    state = AB._read_json(ledger / C.LEDGER_STATE_FILE)
+    state = _json_inside(ledger, C.LEDGER_STATE_FILE)
     if not isinstance(state, dict):
         return None
     project = root.parent
     feature_id = run.get("feature_id")
     spec_dir: Optional[Path] = None
     spec_reason: Optional[str] = None
-    if isinstance(feature_id, str) and _FEATURE_ID_RE.match(feature_id):
+    if isinstance(feature_id, str) and _FEATURE_ID_RE.fullmatch(feature_id):
         spec_dir = project / C.SPECS_DIR / feature_id
     else:
         spec_reason = f"the feature id {feature_id!r} is not a directory name; the spec directory is not read"
+    # FR-9: a phase key reaches a path only when it is ASCII digits; the
+    # others are left out once, here, and counted for a notice.
+    raw = state.get("phases") if isinstance(state.get("phases"), dict) else {}
+    phases = {k: v for k, v in raw.items() if AB.phase_key_readable(k)}
     return _Run(run=run, project=project, ledger=ledger, spec_dir=spec_dir, spec_reason=spec_reason,
-                state=state, events=AB._read_events(ledger / C.LEDGER_EVENTS_FILE))
+                state=state, events=_events_inside(ledger, C.LEDGER_EVENTS_FILE),
+                phases=phases, unread_keys=len(raw) - len(phases))
+
+
+# ── the one way to open a file below the ledger or the spec directory (FR-6)
+
+def _open_inside(base: Path, rel: str) -> Optional[tuple[int, os.stat_result]]:
+    """An open descriptor and its fstat for the regular file `rel` below
+    `base`, or None. The base is opened at its real path (it may sit under
+    a symlink its owner made); every component below it is opened in turn
+    from its parent's descriptor with O_NOFOLLOW, so a symlink at any
+    component — also one pointing inside the base — is refused, and no
+    path is resolved twice. The file is accepted only when it is a regular
+    file with exactly one link. Anything else gives None, also on a
+    platform without dir_fd or O_NOFOLLOW (fail closed)."""
+    parts = rel.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return None
+    nofollow = getattr(os, "O_NOFOLLOW", None)
+    directory = getattr(os, "O_DIRECTORY", None)
+    if nofollow is None or directory is None or os.open not in os.supports_dir_fd:
+        return None
+    try:
+        fd = os.open(os.path.realpath(base), os.O_RDONLY | directory)
+    except OSError:
+        return None
+    try:
+        for part in parts[:-1]:
+            child = os.open(part, os.O_RDONLY | directory | nofollow, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        last = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | nofollow, dir_fd=fd)
+    except OSError:
+        os.close(fd)
+        return None
+    os.close(fd)
+    try:
+        info = os.fstat(last)
+    except OSError:
+        os.close(last)
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        os.close(last)
+        return None
+    return last, info
+
+
+def _exists_inside(base: Optional[Path], rel: str) -> bool:
+    opened = _open_inside(base, rel) if base is not None else None
+    if opened is None:
+        return False
+    os.close(opened[0])
+    return True
+
+
+def _text_file_inside(base: Path, rel: str):
+    """The file opened through _open_inside as a text file object, or None."""
+    opened = _open_inside(base, rel)
+    if opened is None:
+        return None
+    try:
+        return os.fdopen(opened[0], encoding="utf-8")
+    except OSError:
+        os.close(opened[0])
+        return None
+
+
+def _json_inside(base: Path, rel: str) -> Optional[Any]:
+    """The parsed JSON of a file opened through _open_inside; None for a
+    refused, missing or unreadable file, as the Runs list reads one."""
+    fh = _text_file_inside(base, rel)
+    if fh is None:
+        return None
+    try:
+        with fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _events_inside(base: Path, rel: str) -> list[dict[str, Any]]:
+    """events.jsonl through _open_inside, parsed as the Runs list parses it."""
+    fh = _text_file_inside(base, rel)
+    if fh is None:
+        return []
+    with fh:
+        return AB.parse_events(fh)
 
 
 # ── evidence (FR-10) ───────────────────────────────────────────────────
@@ -84,35 +177,30 @@ def _real(path: Path) -> Optional[str]:
         return None
 
 
-def _roots(ledger: Path, spec_dir: Optional[Path]) -> list[str]:
-    return [r for r in (_real(ledger), _real(spec_dir) if spec_dir else None) if r]
-
-
-def _contained(path: Path, roots: list[str]) -> Optional[str]:
-    """The real path of a regular file inside one of `roots`, or None."""
-    real = _real(path)
-    if real is None or not any(real.startswith(r + os.sep) for r in roots):
-        return None
-    return real if os.path.isfile(real) else None
-
-
 def _listed(rel: str) -> bool:
-    return all(_NAME_RE.match(part) for part in rel.split("/"))
+    return all(_NAME_RE.fullmatch(part) for part in rel.split("/"))
 
 
 def evidence_entries(project: Path, ledger: Path, spec_dir: Optional[Path]) -> list[dict[str, Any]]:
     """The closed list of a run's evidence files, from the patterns in
     config_data/run-evidence.json. A named file is listed whether or not
     it exists; a glob lists what it matches. A file whose path has a
-    character outside [A-Za-z0-9._-] is not listed. `exists` is true only
-    for a regular file whose real path is inside the ledger or the spec
-    directory — the only files the evidence route will read."""
+    character outside [A-Za-z0-9._-] is not listed. `exists` is the answer
+    of _open_inside for the file's path below its area (the ledger or the
+    spec directory) — the only files the evidence route will read."""
+    return [entry for entry, _, _ in _evidence_files(project, ledger, spec_dir)]
+
+
+def _evidence_files(project: Path, ledger: Path,
+                    spec_dir: Optional[Path]) -> list[tuple[dict[str, Any], Path, str]]:
+    """Each entry of evidence_entries with its area's base and its path
+    below that base: what _open_inside is given, so the route never
+    re-derives a path from an id."""
     areas = load_map(C.RUN_EVIDENCE_SPEC_FILE)["areas"]
-    roots = _roots(ledger, spec_dir)
-    out: list[dict[str, Any]] = []
+    out: list[tuple[dict[str, Any], Path, str]] = []
     seen: set[str] = set()
 
-    def add(area: str, base: Path, prefix: str, label: str, spec: dict[str, Any]) -> None:
+    def add(area: str, area_base: Path, base: Path, prefix: str, label: str, spec: dict[str, Any]) -> None:
         rels: list[str] = list(spec.get("files") or [])
         for pattern in spec.get("globs") or []:
             try:
@@ -127,23 +215,23 @@ def evidence_entries(project: Path, ledger: Path, spec_dir: Optional[Path]) -> l
                 continue
             seen.add(ident)
             path = base / rel
-            out.append({
+            out.append(({
                 "id": ident,
                 "label": f"{label}: {rel}",
                 "path": path.relative_to(project).as_posix(),
-                "exists": _contained(path, roots) is not None,
-            })
+                "exists": _exists_inside(area_base, prefix + rel),
+            }, area_base, prefix + rel))
 
     if spec_dir is not None:
-        add(C.EVIDENCE_AREA_SPEC, spec_dir, "", areas["spec"]["label"], areas["spec"])
-    add(C.EVIDENCE_AREA_LEDGER, ledger, "", areas["ledger"]["label"], areas["ledger"])
+        add(C.EVIDENCE_AREA_SPEC, spec_dir, spec_dir, "", areas["spec"]["label"], areas["spec"])
+    add(C.EVIDENCE_AREA_LEDGER, ledger, ledger, "", areas["ledger"]["label"], areas["ledger"])
     try:
-        phase_dirs = [p for p in ledger.iterdir() if p.is_dir() and _PHASE_DIR_RE.match(p.name)]
+        phase_dirs = [p for p in ledger.iterdir() if p.is_dir() and _PHASE_DIR_RE.fullmatch(p.name)]
     except OSError:
         phase_dirs = []
-    for phase_dir in sorted(phase_dirs, key=lambda p: int(_PHASE_DIR_RE.match(p.name).group(1))):
-        n = _PHASE_DIR_RE.match(phase_dir.name).group(1)
-        add(C.EVIDENCE_AREA_LEDGER, phase_dir, f"{phase_dir.name}/",
+    for phase_dir in sorted(phase_dirs, key=lambda p: int(_PHASE_DIR_RE.fullmatch(p.name).group(1))):
+        n = _PHASE_DIR_RE.fullmatch(phase_dir.name).group(1)
+        add(C.EVIDENCE_AREA_LEDGER, ledger, phase_dir, f"{phase_dir.name}/",
             f"{areas['phase']['label']} {n}", areas["phase"])
     return out
 
@@ -219,14 +307,16 @@ def _git(project: Path, *args: str) -> tuple[Optional[str], Optional[str]]:
     a shell. (stdout, None) on success, (None, reason) otherwise. The
     ceiling stops git at the project directory: a repository above it is
     not the project's, and no GIT_* variable of the caller's (a hook's
-    GIT_DIR, say) points git at another repository."""
+    GIT_DIR, say) points git at another repository. log.showSignature is
+    off for every command, so git never starts the repository's
+    gpg.program and `git log` stays one line per commit (FR-11)."""
     real = _real(project) or str(project)
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0",
                 "GIT_CEILING_DIRECTORIES": os.path.dirname(real)})
     try:
         proc = subprocess.run(
-            ["git", "-C", real, *args], capture_output=True, text=True, encoding="utf-8",
+            ["git", "-c", "log.showSignature=false", "-C", real, *args], capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=C.REVIEW_GIT_TIMEOUT_SEC, env=env, check=False,
         )
     except FileNotFoundError:
@@ -253,7 +343,7 @@ def _work_tree(project: Path) -> Optional[str]:
 
 def _commit(ref: Any) -> Optional[str]:
     """A ref from the ledger, only when it is a hex commit id."""
-    return ref if isinstance(ref, str) and _COMMIT_RE.match(ref) else None
+    return ref if isinstance(ref, str) and _COMMIT_RE.fullmatch(ref) else None
 
 
 def _has_commit(project: Path, sha: str) -> bool:
@@ -297,8 +387,7 @@ def _branch_staleness(ctx: _Run, git_reason: Optional[str]) -> dict[str, Any]:
     if not (run["concluded"] or run["status"] == C.STATUS_MILESTONE_PAUSED):
         out["reason"] = "the run has not concluded or paused at a milestone; its evidence is still being written"
         return out
-    raw = ctx.state.get("phases") if isinstance(ctx.state.get("phases"), dict) else {}
-    done = [(AB._int(k), v) for k, v in raw.items()
+    done = [(AB._int(k), v) for k, v in ctx.phases.items()
             if isinstance(v, dict) and v.get("status") == "done" and v.get("last_reviewed_ref")]
     done = [(n, v) for n, v in done if n is not None]
     if not done:
@@ -354,8 +443,8 @@ def _escalations(ctx: _Run) -> list[dict[str, Any]]:
     for entry in entries:
         if isinstance(entry, dict):
             data, ident = entry, AB._str(entry.get("id"))
-        elif isinstance(entry, str) and _NAME_RE.match(entry) and entry not in (".", ".."):
-            data, ident = AB._read_json(ctx.ledger / C.LEDGER_ESCALATIONS_DIR / f"{entry}.json"), entry
+        elif isinstance(entry, str) and _NAME_RE.fullmatch(entry) and entry not in (".", ".."):
+            data, ident = _json_inside(ctx.ledger, f"{C.LEDGER_ESCALATIONS_DIR}/{entry}.json"), entry
         else:
             continue
         if not isinstance(data, dict):
@@ -452,7 +541,7 @@ def _tests_gate(ctx: _Run, key: str, n: int, entry: dict[str, Any], escs, links:
     rc = AB._int(entry.get("test_rc"))
     log = entry.get("test_log")
     log_name = os.path.basename(log) if isinstance(log, str) else None
-    link = links(_phase(key, log_name)) if log_name and _NAME_RE.match(log_name) else {"evidence": [], "missing": []}
+    link = links(_phase(key, log_name)) if log_name and _NAME_RE.fullmatch(log_name) else {"evidence": [], "missing": []}
     at = _newest_ts(_phase_events(ctx.events, [C.LEDGER_EVENT_PHASE_TESTS], n))
     gid = f"{C.LEDGER_PHASE_DIR_PREFIX}{key}/{C.GATE_KIND_TESTS}"
     if rc is None:
@@ -495,8 +584,8 @@ def _tasks_gate(ctx: _Run, key: str, n: int, entry: dict[str, Any], escs, links:
 
 def _review_gate(ctx: _Run, key: str, n: int, entry: dict[str, Any], escs, links: _Links) -> dict[str, Any]:
     gid = f"{C.LEDGER_PHASE_DIR_PREFIX}{key}/{C.GATE_KIND_REVIEW}"
-    summary_path = ctx.ledger / f"{C.LEDGER_PHASE_DIR_PREFIX}{key}" / C.LEDGER_REVIEW_SUMMARY
-    summary = AB._read_json(summary_path)
+    summary_rel = f"{C.LEDGER_PHASE_DIR_PREFIX}{key}/{C.LEDGER_REVIEW_SUMMARY}"
+    summary = _json_inside(ctx.ledger, summary_rel)
     link = links(_phase(key, C.LEDGER_REVIEW_SUMMARY))
     if AB.phase_bypassed(entry, summary):
         ident = AB._str(entry.get(C.STATE_BYPASS_APPROVED_KEY))
@@ -510,7 +599,7 @@ def _review_gate(ctx: _Run, key: str, n: int, entry: dict[str, Any], escs, links
             detail += f"; the escalation {ident!r} it names is not in the ledger"
         gate = _gate(gid, n, C.GATE_KIND_REVIEW, C.GATE_BYPASSED, C.SUMMARY_BYPASS_KEY, at, detail, link)
         gate["decision"] = decision
-    elif not summary_path.is_file():
+    elif not _exists_inside(ctx.ledger, summary_rel):
         gate = _gate(gid, n, C.GATE_KIND_REVIEW, C.GATE_MISSING, None, None,
                      f"no review summary for phase {n}: its review has not finished", link)
     elif not isinstance(summary, dict) or not AB._str(summary.get("verdict")):
@@ -534,7 +623,7 @@ def _verifier_gates(ctx: _Run, links: _Links) -> list[dict[str, Any]]:
     verifiers = contract.get("verifiers") if isinstance(contract, dict) else None
     vset = verifiers.get("set") if isinstance(verifiers, dict) else None
     if vset is None:
-        frozen = AB._read_json(ctx.ledger / C.LEDGER_FROZEN_CONTRACT_FILE)
+        frozen = _json_inside(ctx.ledger, C.LEDGER_FROZEN_CONTRACT_FILE)
         verifiers = frozen.get("verifiers") if isinstance(frozen, dict) else None
         vset = verifiers.get("set") if isinstance(verifiers, dict) else None
     mapped: list[str] = []
@@ -542,7 +631,7 @@ def _verifier_gates(ctx: _Run, links: _Links) -> list[dict[str, Any]]:
         fr = AB._str(item.get("fr")) if isinstance(item, dict) else None
         if fr and fr not in mapped:
             mapped.append(fr)
-    raw = AB._read_json(ctx.ledger / C.LEDGER_VERIFICATION_FILE)
+    raw = _json_inside(ctx.ledger, C.LEDGER_VERIFICATION_FILE)
     results = raw.get("frs") if isinstance(raw, dict) and isinstance(raw.get("frs"), dict) else {}
     green_at = next((AB._str(e.get("ts")) for e in reversed(ctx.events)
                      if e["event"] == C.LEDGER_EVENT_VERIFIER_GATE), None)
@@ -613,7 +702,7 @@ def _findings(key: str, ledger: Path, links: _Links) -> Optional[dict[str, Any]]
     if newest is None:
         return None
     rel = f"{C.LEDGER_REVIEW_DIR}/{C.LEDGER_FINDINGS_PREFIX}{newest}.json"
-    data = AB._read_json(review / f"{C.LEDGER_FINDINGS_PREFIX}{newest}.json")
+    data = _json_inside(ledger, f"{C.LEDGER_PHASE_DIR_PREFIX}{key}/{rel}")
     out: dict[str, Any] = {"round": newest, "readable": isinstance(data, dict), "reviewer_provider": None,
                            "verdict": None, "items": [], "counts": {}, **links(_phase(key, rel))}
     if not isinstance(data, dict):
@@ -636,7 +725,7 @@ def _findings(key: str, ledger: Path, links: _Links) -> Optional[dict[str, Any]]
 
 def _phases(ctx: _Run, checkpoint_at: Optional[datetime], git_reason: Optional[str],
             links: _Links) -> list[dict[str, Any]]:
-    raw = ctx.state.get("phases") if isinstance(ctx.state.get("phases"), dict) else {}
+    raw = ctx.phases
     feature_id = ctx.run.get("feature_id")
     spec_prefix = f"{C.SPECS_DIR}/{feature_id}/" if ctx.spec_dir is not None else None
     out = []
@@ -711,7 +800,7 @@ def _decision(ctx: _Run, escs: list[dict[str, Any]], links: _Links) -> Optional[
                           **links(_spec(C.SPEC_SUMMARY_FILE))}
         out["resume_command"] = C.RESUME_COMMAND_TEMPLATE.format(feature_id=feature_id)
     else:
-        term = AB._read_json(ctx.ledger / C.LEDGER_TERMINATION_FILE)
+        term = _json_inside(ctx.ledger, C.LEDGER_TERMINATION_FILE)
         term = term if isinstance(term, dict) else {}
         out["at"] = AB._str(term.get("created"))
         out["resumable"] = term.get("resumable") if isinstance(term.get("resumable"), bool) else None
@@ -722,6 +811,29 @@ def _decision(ctx: _Run, escs: list[dict[str, Any]], links: _Links) -> Optional[
 
 
 # ── the record ─────────────────────────────────────────────────────────
+
+def _notices(ctx: _Run) -> list[str]:
+    """What the page must say above its first section (FR-10): a state
+    file in a version the view does not know, and phase keys it did not
+    read. Only counts and version numbers, never a key's text."""
+    out: list[str] = []
+    version = ctx.state.get(C.STATE_SCHEMA_VERSION_KEY)
+    known = ", ".join(str(v) for v in C.STATE_SCHEMA_VERSIONS_KNOWN)
+    is_number = isinstance(version, int) and not isinstance(version, bool)
+    if not (is_number and version in C.STATE_SCHEMA_VERSIONS_KNOWN):
+        if version is None:
+            found = f"{C.LEDGER_STATE_FILE} has no {C.STATE_SCHEMA_VERSION_KEY}"
+        elif is_number:
+            found = f"{C.LEDGER_STATE_FILE} has {C.STATE_SCHEMA_VERSION_KEY} {version}"
+        else:
+            found = f"the {C.STATE_SCHEMA_VERSION_KEY} of {C.LEDGER_STATE_FILE} is not a version number"
+        out.append(f"{found}; this view knows version {known}. A state shown as missing may be "
+                   f"this view not understanding the file.")
+    if ctx.unread_keys:
+        out.append(f"{ctx.unread_keys} phase key(s) of {C.LEDGER_STATE_FILE} are not numbers; "
+                   f"those phases were not read and are not shown.")
+    return out
+
 
 def review_record(cfg: AutoBuildConfig, key: str, *, now: Optional[datetime] = None) -> Optional[dict[str, Any]]:
     """The review record of the run whose attempt id is `key`, or None."""
@@ -739,9 +851,8 @@ def review_record(cfg: AutoBuildConfig, key: str, *, now: Optional[datetime] = N
     phases = _phases(ctx, AB._aware(last["at"]), git_reason, links)
 
     gates: list[dict[str, Any]] = []
-    raw = ctx.state.get("phases") if isinstance(ctx.state.get("phases"), dict) else {}
-    for key_n in sorted(raw, key=AB._phase_order):
-        entry, n = raw.get(key_n), AB._int(key_n)
+    for key_n in sorted(ctx.phases, key=AB._phase_order):
+        entry, n = ctx.phases.get(key_n), AB._int(key_n)
         if not isinstance(entry, dict) or n is None:
             continue
         gates.append(_tests_gate(ctx, key_n, n, entry, escs, links))
@@ -780,6 +891,7 @@ def review_record(cfg: AutoBuildConfig, key: str, *, now: Optional[datetime] = N
         "gates": gates,
         "decision": _decision(ctx, escs, links),
         "evidence": entries,
+        "notices": _notices(ctx),
     }
     return _scrub(record, _relativizer(ctx.project))
 
@@ -788,29 +900,26 @@ def evidence_text(cfg: AutoBuildConfig, key: str, evidence_id: str, *,
                   now: Optional[datetime] = None) -> Optional[dict[str, Any]]:
     """The text of one listed evidence file, found by id in the run's
     closed list and never by a path from the request; None for an id not
-    in the list, a missing file, or a file whose real path leaves the
-    ledger and the spec directory. Text past auto_build.evidence_max_bytes
-    is cut and marked. The one change made to the text is that the
-    project directory's own absolute prefix is dropped (FR-10)."""
+    in the list, or a file _open_inside refuses (missing, a symlink at any
+    component below the ledger or the spec directory, more than one hard
+    link, not a regular file). Text past auto_build.evidence_max_bytes is
+    cut and marked. The one change made to the text is that the project
+    directory's own absolute prefix is dropped (FR-10)."""
     now = now or datetime.now(timezone.utc)
     ctx = _find(cfg, key, now)
     if ctx is None:
         return None
-    entry = next((e for e in evidence_entries(ctx.project, ctx.ledger, ctx.spec_dir) if e["id"] == evidence_id), None)
-    if entry is None or not entry["exists"]:
+    found = next((f for f in _evidence_files(ctx.project, ctx.ledger, ctx.spec_dir) if f[0]["id"] == evidence_id),
+                 None)
+    if found is None or not found[0]["exists"]:
         return None
-    real = _contained(ctx.project / entry["path"], _roots(ctx.ledger, ctx.spec_dir))
-    if real is None:
+    entry, base, rel = found
+    opened = _open_inside(base, rel)
+    if opened is None:
         return None
+    fd, info = opened
     limit = cfg.evidence_max_bytes
     try:
-        fd = os.open(real, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
-    except OSError:
-        return None
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            return None
         chunks: list[bytes] = []
         remaining = limit
         while remaining > 0:

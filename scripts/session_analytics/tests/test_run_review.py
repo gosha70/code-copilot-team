@@ -198,6 +198,9 @@ class TestFixture(unittest.TestCase):
             self.assertNotIn("prompt", name)
             self.assertNotEqual(name, "config.snapshot.json")
 
+    def test_sc6_the_fixture_has_no_notice(self) -> None:
+        self.assertEqual(self.rec["notices"], [])
+
     def test_an_unknown_key_has_no_record(self) -> None:
         self.assertIsNone(RR.review_record(self.cfg, "no-such-run", now=NOW))
         self.assertIsNone(RR.evidence_text(self.cfg, "no-such-run", "ledger--state.json", now=NOW))
@@ -565,13 +568,35 @@ class TestGit(_Temp):
         self.assertFalse(any(bad in arg for call in calls for arg in call))
         self.assertIn("not a commit id; git was not asked", rec["staleness"]["branch"]["reason"])
         self.assertIn("not a commit id; git was not asked", rec["phases"][0]["changed_files_reason"])
-        self.assertTrue(all(call[:3] == ["git", "-C", os.path.realpath(self.project)] for call in calls))
+        self.assertTrue(all(call[:5] == ["git", "-c", "log.showSignature=false", "-C", os.path.realpath(self.project)]
+                            for call in calls))
 
     def test_a_branch_name_git_refuses_is_not_used(self) -> None:
         state = self.state(self.built)
         state["branch"] = "bad..name"
         rec = self.record(state, files=self.files())
         self.assertIn("not a valid branch name", rec["staleness"]["branch"]["reason"])
+
+    def test_sc7_git_does_not_run_the_repositorys_signature_program(self) -> None:
+        ran = self.tmp / "signature-program-ran"
+        program = self.tmp / "stand-in-gpg"
+        program.write_text(f"#!/bin/sh\necho ran >> '{ran}'\nexit 1\n", encoding="utf-8")
+        program.chmod(0o755)
+        self.git("config", "log.showSignature", "true")
+        self.git("config", "gpg.program", str(program))
+        tree = self.git("rev-parse", f"{self.built}^{{tree}}")
+        body = (f"tree {tree}\nparent {self.built}\n"
+                "author t <t@example.invalid> 1797757200 +0000\n"
+                "committer t <t@example.invalid> 1797757200 +0000\n"
+                "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQEzBAABCAAdFiEE\n -----END PGP SIGNATURE-----\n"
+                "\nsigned by hand\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        signed = subprocess.run(["git", "-C", str(self.project), "hash-object", "-t", "commit", "-w", "--stdin"],
+                                input=body, check=True, capture_output=True, text=True, env=env).stdout.strip()
+        self.git("update-ref", "refs/heads/feature/demo", signed)
+        rec = self.record(self.state(self.built), files=self.files())
+        self.assertEqual(rec["staleness"]["branch"]["commits_after"], [{"sha": signed, "subject": "signed by hand"}])
+        self.assertFalse(ran.exists())
 
     def test_a_project_below_another_repository_is_not_that_repository(self) -> None:
         inner = self.project / "sub"
@@ -648,6 +673,125 @@ class TestEvidence(_Temp):
             text = json.dumps(payload)
             self.assertNotIn(str(self.tmp), text)
             self.assertNotIn(os.path.realpath(self.tmp), text)
+
+
+# ── the follow-ups of #627's review: what the opener refuses ─────────────
+
+MARKER = "OUTSIDE-MARKER-7f3a"
+
+
+class TestOpener(_Temp):
+    """SC-4 to SC-6 and SC-8. Every hostile file is made in this test's
+    temporary directory; the outside files carry MARKER, which must not
+    come back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = _ledger(self.project, _state(phases={"1": {"title": "US1", "status": "building"}}),
+                            files={"phase-1/test-1.log": "plain\n", "phase-1/build-result.json": MARKER})
+        self.ledger = self.root / C.AUTO_BUILD_LIVE_DIR / FID
+        self.outside = self.tmp / "outside"
+        self.outside.mkdir()
+
+    def assert_refused(self, ident: str) -> None:
+        cfg = _cfg(self.root)
+        rec = RR.review_record(cfg, KEY, now=NOW)
+        entry = next(e for e in rec["evidence"] if e["id"] == ident)
+        self.assertFalse(entry["exists"])
+        self.assertIsNone(RR.evidence_text(cfg, KEY, ident, now=NOW))
+        self.assertNotIn(MARKER, json.dumps(rec))
+
+    def test_sc4_a_listed_name_that_links_to_an_unlisted_ledger_file(self) -> None:
+        (self.ledger / "phase-1" / "test-2.log").symlink_to(self.ledger / "phase-1" / "build-result.json")
+        self.assert_refused("ledger--phase-1--test-2.log")
+
+    def test_sc4_a_hard_link_to_a_file_outside_the_project(self) -> None:
+        secret = self.outside / "secret.log"
+        secret.write_text(MARKER, encoding="utf-8")
+        os.link(secret, self.ledger / "phase-1" / "test-3.log")
+        self.assert_refused("ledger--phase-1--test-3.log")
+
+    def test_sc4_a_regular_file_under_a_symlinked_phase_directory(self) -> None:
+        (self.outside / "test-1.log").write_text(MARKER, encoding="utf-8")
+        (self.ledger / "phase-2").symlink_to(self.outside, target_is_directory=True)
+        self.assert_refused("ledger--phase-2--test-1.log")
+
+    def test_a_fifo_is_not_served_and_does_not_block(self) -> None:
+        os.mkfifo(self.ledger / "phase-1" / "test-4.log")
+        self.assert_refused("ledger--phase-1--test-4.log")
+
+    def test_a_plain_listed_file_is_still_served(self) -> None:
+        body = RR.evidence_text(_cfg(self.root), KEY, "ledger--phase-1--test-1.log", now=NOW)
+        self.assertEqual(body["text"], "plain\n")
+
+    def test_sc5_a_phase_key_and_an_escalation_that_leave_the_ledger(self) -> None:
+        review = self.outside / C.LEDGER_REVIEW_DIR
+        review.mkdir()
+        (review / "findings-round-1.json").write_text(json.dumps({
+            "verdict": MARKER, "reviewer_provider": MARKER,
+            "fallback": {"from": MARKER, "error": MARKER},
+            "findings": [{"id": MARKER, "description": MARKER}]}), encoding="utf-8")
+        (self.outside / C.LEDGER_REVIEW_SUMMARY).write_text(
+            json.dumps({"verdict": MARKER, "rounds_completed": 1}), encoding="utf-8")
+        (self.outside / "build-result-1.json").write_text(
+            json.dumps({"type": "result", "session_id": MARKER}), encoding="utf-8")
+        (self.outside / "escalation.json").write_text(
+            json.dumps({"id": "esc-9", "reason": MARKER, "detail": MARKER, "phase": 1}), encoding="utf-8")
+        crafted = "1/" + os.path.relpath(self.outside, self.ledger / "phase-1")
+        self.assertTrue((self.ledger / f"phase-{crafted}" / C.LEDGER_REVIEW_DIR / "findings-round-1.json").is_file())
+        state = _state(escalations=["esc-9"], phases={
+            "1": {"title": "US1", "status": "building"},
+            crafted: {"title": "US2", "status": "done"},
+        })
+        root = _ledger(self.project, state, files={})
+        (self.ledger / C.LEDGER_ESCALATIONS_DIR).mkdir()
+        (self.ledger / C.LEDGER_ESCALATIONS_DIR / "esc-9.json").symlink_to(self.outside / "escalation.json")
+
+        rec = RR.review_record(_cfg(root), KEY, now=NOW)
+        self.assertNotIn(MARKER, json.dumps(rec))
+        runs = AB.scan_runs(root, now=NOW, active_window_seconds=WINDOW).runs
+        self.assertNotIn(MARKER, json.dumps(runs))
+        self.assertEqual([p["n"] for p in rec["phases"]], [1])
+        self.assertEqual({g["phase"] for g in rec["gates"] if g["phase"] is not None}, {1})
+        rows = rec["run"]["phases"]["items"]
+        self.assertEqual([(p["n"], p["rounds"], p["review_verdict"], p["session"]) for p in rows],
+                         [(1, None, None, None), (None, None, None, None)])
+        self.assertEqual(len(rec["notices"]), 1)
+        self.assertIn("1 phase key(s)", rec["notices"][0])
+        self.assertNotIn(crafted, rec["notices"][0])
+        esc = rec["decision"]["escalations"]
+        self.assertEqual([(e["id"], e["detail"]) for e in esc], [("esc-9", "the escalation file is unreadable")])
+
+    def test_sc6_an_unknown_or_absent_schema_version_gives_one_notice(self) -> None:
+        state = _state(schema_version=99)
+        rec = self.record(state)
+        self.assertEqual(len(rec["notices"]), 1)
+        self.assertIn("schema_version 99", rec["notices"][0])
+        self.assertIn("knows version 1", rec["notices"][0])
+        absent = _state()
+        del absent["schema_version"]
+        rec = self.record(absent)
+        self.assertEqual(len(rec["notices"]), 1)
+        self.assertIn("has no schema_version", rec["notices"][0])
+        for odd in (True, MARKER, [1]):
+            with self.subTest(version=odd):
+                rec = self.record(_state(schema_version=odd))
+                self.assertEqual(len(rec["notices"]), 1)
+                self.assertNotIn(MARKER, rec["notices"][0])
+        self.assertEqual(self.record(_state())["notices"], [])
+
+    def test_sc8_a_value_ending_in_a_newline_is_refused(self) -> None:
+        self.assertIsNone(RR._commit(HEX[1] + "\n"))
+        self.assertEqual(RR._commit(HEX[1]), HEX[1])
+        self.assertFalse(RR._listed("state.json\n"))
+        self.assertTrue(RR._listed("state.json"))
+        self.assertIsNone(RR._PHASE_DIR_RE.fullmatch("phase-1\n"))
+        self.assertFalse(AB.phase_key_readable("1\n"))
+        rec = self.record(_state(feature_id=FID + "\n"))
+        self.assertIsNone(rec["spec_dir"])
+        self.assertIn("not a directory name", rec["spec_reason"])
+        rec = self.record(_state(escalations=["esc-1\n"]))
+        self.assertEqual(rec["decision"]["escalations"], [])
 
 
 # ── the routes (SC-5) ──────────────────────────────────────────────────

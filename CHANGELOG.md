@@ -86,8 +86,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   one setting, `auto_build.evidence_max_bytes`, caps the text one evidence
   request returns. This is the first step of issue #532; the VS Code
   companion extension it also asks for is not part of it, and the view is
-  not in the HTML snapshot export. See `docs/auto-build.md`, "The Review
-  View".
+  not in the HTML snapshot export. Every file the page reads, evidence
+  included, is opened one path component at a time below the ledger or the
+  spec directory: a symlink anywhere below it, or a file with more than one
+  hard link, reads as absent, and a phase key that is not a number reaches
+  no path. The record's `notices`, shown as a banner, say when `state.json`
+  has a version the view does not know or phase keys it did not read. See
+  `docs/auto-build.md`, "The Review View".
 
 ### Changed
 

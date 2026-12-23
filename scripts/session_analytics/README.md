@@ -1658,20 +1658,38 @@ Two more read-only routes, in `api/run_review.py`, back the Studio page
   (`id`, `phase`, `kind`, `state`, `recorded`, `at`, `detail`,
   `evidence`, `missing`, `escalation`, `decision`, `prior_state`),
   `decision` (null unless the run is parked, paused at a milestone or
-  terminated) and `evidence`. A gate's `state` is one of `passed`,
-  `failed`, `parked`, `bypassed`, `inconclusive`, `missing` and `stale`;
-  `docs/auto-build.md`, "The Review View", gives the rule for each. Git
-  is run as `git -C <project>` with fixed arguments and a timeout, never
-  through a shell; a ref from the ledger reaches it only when it is a hex
+  terminated), `evidence` and `notices` (strings the page shows in a
+  banner above its first section, empty when there is nothing to say: a
+  `schema_version` in `state.json` that is absent or not one the view
+  knows, today only 1, and the number of phase keys it did not read). A
+  gate's `state` is one of `passed`, `failed`, `parked`, `bypassed`,
+  `inconclusive`, `missing` and `stale`; `docs/auto-build.md`, "The
+  Review View", gives the rule for each. Every
+  file the route reads itself (the state, the events, an escalation, a
+  phase's review summary and findings, the frozen contract, the
+  verification results, the termination record) is opened under the same
+  rules as an evidence file below; a refused file reads as an absent one,
+  and never makes a gate `passed`. A phase key of `state.json` reaches a
+  path only when it is ASCII digits: any other phase is left out and
+  counted in `notices`, and its row in `run` reads no file. Git is run as
+  `git -c log.showSignature=false -C <project>` with fixed arguments and
+  a timeout, never through a shell, so it never starts the repository's
+  `gpg.program`; a ref from the ledger reaches it only when it is a hex
   commit id, a branch only as `refs/heads/<name>` after `git
   check-ref-format` accepts it. A git failure is a reason in the record,
   never an error from the route.
 - `GET /api/runs/{key}/evidence/{evidence_id}` returns one file of the
   record's `evidence` list as `{id, label, path, text, bytes, truncated}`.
   The file is found by id in that list, never by a path from the request,
-  and is read only when its real path is a regular file inside the ledger
-  or the spec directory; an unknown id, an absent file and a symlink that
-  leaves both give 404 with no text. At most
+  and is opened one path component at a time below the ledger or the spec
+  directory. It is read only when no component below that directory is a
+  symlink (also one that points inside the ledger) and the file is a
+  regular file with exactly one link; the list's `exists` is the same
+  answer. An unknown id, an absent file, a symlink, a file with more than
+  one hard link, a directory or a FIFO give 404 with no text. A session
+  that can write in the ledger can still put any text under a listed name:
+  the list says which names are read, not who wrote them, and a hard link
+  whose other name was removed has one link and is not detected. At most
   `auto_build.evidence_max_bytes` (default 262144) bytes are read, and
   `truncated` says when there was more. The text is not redacted: it is
   served over the loopback API to the person whose machine holds it, and

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,6 +28,8 @@ from ..mcp.tools import _parse_ts
 from ..relational import runs as runs_store
 from ..relational.db import Database, now_iso
 from ..sources.auto_build import ledger_run_key
+
+_PHASE_KEY_RE = re.compile(C.PHASE_KEY_PATTERN)
 
 
 @dataclass
@@ -52,24 +55,34 @@ def _read_json(path: Path) -> Optional[Any]:
         return None
 
 
-def _read_events(path: Path) -> list[dict[str, Any]]:
-    """events.jsonl in append order; a malformed line is dropped, not fatal."""
+def parse_events(fh) -> list[dict[str, Any]]:
+    """The events of an open events.jsonl in append order; a malformed
+    line is dropped, not fatal. Shared with run_review, which opens the
+    file its own way."""
     out: list[dict[str, Any]] = []
     try:
-        with path.open(encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(row, dict) and row.get("event"):
-                    out.append({"ts": row.get("ts"), "event": str(row["event"]), "detail": row.get("detail")})
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("event"):
+                out.append({"ts": row.get("ts"), "event": str(row["event"]), "detail": row.get("detail")})
     except OSError:
         pass
     return out
+
+
+def _read_events(path: Path) -> list[dict[str, Any]]:
+    """events.jsonl in append order; a malformed line is dropped, not fatal."""
+    try:
+        with path.open(encoding="utf-8") as fh:
+            return parse_events(fh)
+    except OSError:
+        return []
 
 
 def _iso(epoch: Any) -> Optional[str]:
@@ -106,6 +119,12 @@ def _str(value: Any) -> Optional[str]:
     is never coerced: the API declares these `string | null`, and the
     repr of a dict is not a provider name or a verdict."""
     return value if isinstance(value, str) and value else None
+
+
+def phase_key_readable(key: Any) -> bool:
+    """A state.json phase key is used to build a path only when the whole
+    key is ASCII digits (#532 follow-up, FR-9): `1/../../x` reads nothing."""
+    return isinstance(key, str) and _PHASE_KEY_RE.fullmatch(key) is not None
 
 
 def _phase_order(key: str) -> tuple[int, int, str]:
@@ -234,7 +253,9 @@ def _phases(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
         entry = raw.get(key) or {}
         if not isinstance(entry, dict):
             continue
-        summary = _read_json(ledger / f"{C.LEDGER_PHASE_DIR_PREFIX}{key}" / C.LEDGER_REVIEW_SUMMARY)
+        # A key that is not a number keeps its row and reads no file.
+        readable = phase_key_readable(key)
+        summary = _read_json(ledger / f"{C.LEDGER_PHASE_DIR_PREFIX}{key}" / C.LEDGER_REVIEW_SUMMARY) if readable else None
         rounds = review_verdict = None
         if isinstance(summary, dict):
             rounds = _int(summary.get("rounds_completed"))
@@ -253,7 +274,7 @@ def _phases(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
             "review_verdict": review_verdict,
             "fix_sessions": _int(entry.get("fix_sessions")) or 0,
             "commits": len(commits) if isinstance(commits, list) else 0,
-            "session": _phase_session(ledger, key),
+            "session": _phase_session(ledger, key) if readable else None,
         })
     return out
 
@@ -295,7 +316,12 @@ def _escalation(state: dict[str, Any], ledger: Path) -> dict[str, Any]:
         return last
     if not isinstance(last, str) or "/" in last or last in (".", ".."):
         return {}
-    data = _read_json(ledger / C.LEDGER_ESCALATIONS_DIR / f"{last}.json")
+    # A parked run's disposition is shown on its review page, so this one
+    # read goes through the review view's opener: a symlinked or
+    # hard-linked escalation adds nothing from outside the ledger (SC-5).
+    from . import run_review
+
+    data = run_review._json_inside(ledger, f"{C.LEDGER_ESCALATIONS_DIR}/{last}.json")
     return data if isinstance(data, dict) else {}
 
 
@@ -364,6 +390,8 @@ def _fallbacks(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
     if not isinstance(raw, dict):
         return out
     for key in sorted(raw, key=_phase_order):
+        if not phase_key_readable(key):
+            continue
         review = ledger / f"{C.LEDGER_PHASE_DIR_PREFIX}{key}" / C.LEDGER_REVIEW_DIR
         try:
             candidates = list(review.glob(C.LEDGER_FINDINGS_GLOB))

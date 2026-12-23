@@ -659,13 +659,44 @@ ledger's `state.json`, `events.jsonl`, `run-report.md`, `triage-report.md`,
 phase `test*.log`, `review-context.md`, `advisory-findings-*.json`,
 `review/loop-summary.json` and `review/findings-round-*.json`. Build and fix
 session results, prompts and the config snapshot are not listed. A file is
-served by its id from that list and never by a path, only from inside the
-ledger or the spec directory, cut at `auto_build.evidence_max_bytes`
-(default 262144). Its text is shown as it is on disk, except that the
+served by its id from that list and never by a path, cut at
+`auto_build.evidence_max_bytes` (default 262144). It is opened one path
+component at a time below the ledger or the spec directory, and a listed
+name is not served, and is shown as missing, when any part of its path
+below that directory is a symlink (also one that points inside the
+ledger), when it is not a regular file, or when the file has more than one
+hard link. Its text is shown as it is on disk, except that the
 project directory's absolute prefix is dropped; it is not redacted, since
 it is served over the loopback API to the person whose machine holds it.
 An item whose file is absent links nothing and says the file is missing.
 The review view is not part of `session-analytics export --format html`.
+
+The files the page is built from (the state, the events, an escalation, a
+phase's review summary and findings, the frozen contract, the verification
+results, the termination record) are opened under the same rules. A
+refused file reads as an absent one: a gate is missing or inconclusive, an
+escalation is open and unreadable, and no refused file makes a gate
+passed. A phase key in `state.json` reaches a path only when it is ASCII
+digits; a phase with any other key is left out of the page. The run's
+card from the Runs list, which the record carries, reads its own files as
+the Runs list does, except that such a key reads no file there either and
+a parked run's escalation is opened under the same rules. Git runs with
+`-c log.showSignature=false`, so a repository that sets
+`log.showSignature` does not start its `gpg.program`.
+
+**Notices.** The record's `notices` are shown in a banner each above the
+first section, and nothing is shown when there are none. A notice says
+that `state.json` has no `schema_version` or one the view does not know
+(it knows 1), so a gate shown as missing may be the view not understanding
+the file; or how many phase keys were not read.
+
+**What the closed list does not do.** A session that can write in the
+ledger can put any text in a file with a listed name. The list says which
+names are read; it does not say who wrote them. So build and fix session
+results are not listed, but a session could copy their text into a listed
+file. A hard link whose other name was removed has one link and is served
+like any other ledger file: it is not detected. A listed file someone
+hard-linked on purpose is no longer served.
 
 **Identifiers for a later editor extension.** These are stable and are what
 the extension of issue #532 is to use:
