@@ -127,13 +127,17 @@ export function adoptLocalFindings(routes: LocalRoute[], answers: unknown): Loca
    FR-3 beside the `DESIGN.md` check, through `fail` with `mode: 'degraded'`
    and `skipped: ['screenshots', 'dom-rubric', 'critic']`, as that check
    does.
-2. At the start of `main`, remove `<OUT_DIR>/before/` (FR-7), beside the
-   removal of the stale feedback file.
+2. At the start of `main`, when `CHANGED_ROUTES` is in effect, remove the
+   before images an earlier run left in `<OUT_DIR>/before/` (FR-7): only
+   files under the names the harness gives, and nothing when the item is
+   off or the run is the driver's.
 3. After the route loop, inside the same browser session and before it is
    closed: when the feature is on and the scope is not `redesign`, for each
    changed route open `BASE_URL + route` at the widest breakpoint. A thrown
-   navigation fails the run and names `BASE_URL`. A response with status 400
-   or above marks the route `new`. Otherwise wait as the after capture does
+   navigation fails the run and names `BASE_URL`. A response with status 404
+   or 410 marks the route `new`; any other status of 400 or above, or a
+   page that lands on another address, fails the run like an unreachable
+   base (FR-6). Otherwise wait as the after capture does
    and take a full-page screenshot into `before/<label>.png`. No axe run and
    no rubric run on the base.
 4. Build the `LocalConsistency` value once: `skipped` (redesign),
@@ -229,7 +233,7 @@ No new file, no new dependency, no change to `scripts/auto-build-loop.sh`.
   image count and the absence of labels.
 - **A stub that hides a real Playwright difference.** `page.goto` returns
   `null` for some navigations; the runner treats a null response as loaded
-  and only a status of 400 or above as `new`.
+  and only a status of 404 or 410 as `new`.
 - **A base that shows a styled 404 with status 200.** The route is then
   compared against the 404 page. The skill tells the agent to list only
   routes that existed at the base.
