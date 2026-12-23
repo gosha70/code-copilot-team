@@ -50,5 +50,6 @@ design and the test list.
 | 16 | [P] | `[Unreleased]`: the review view, the `bypassed` word in the Runs list, and that #532's extension is not part of it | `CHANGELOG.md` | build | [ ] |
 
 **Checkpoint US3**
-- [ ] Every command and route a changed page shows was run or requested once against the fixture
+- [x] Every command and route a changed page shows was run or requested once against the fixture
+  - Run 2026-12-23 (review round 1, f-33c7bfc0): the README's `serve --no-ui --api-port 8532` block against `tests/fixtures/review_view/project/.cct`. `/review` gave 200 (key `41001-532000001`, feature `sample-greeting`, page `/runs/41001-532000001`, phase-2 review `bypassed`, phase-3 tests `parked`) and `/evidence/ledger--phase-3--test-2.log` gave 200 (180 bytes, not truncated). `docs/auto-build.md`'s `serve` was run with the Studio on `--ui-port 3532` instead of 3000, which another process on this host holds. `GET /api/runs` listed `41001-532000001`, and `/runs/41001-532000001` compiled and gave 200. All processes were stopped by pid.
 - [ ] No close keyword stands before an issue number in any changed document or commit message; #532 is referred to as "issue #532"

@@ -620,7 +620,9 @@ its state, the ledger's own word for it (`test_rc=0`, `skipped`, `PASS`,
    ("stale · was bypassed"), and the page lists those commits. A recovery
    commit made during a park is listed too, even when a recovery review
    covered it, because the ledger does not tie that review to a commit.
-   When the check cannot be made (no git work tree, no done phase, the
+   Only a later done phase clears it: once that phase's `last_reviewed_ref`
+   has the commit in its history, the commit is no longer after the
+   reference. Until then the gates stay `stale`. When the check cannot be made (no git work tree, no done phase, the
    branch or commit not in this checkout) the page gives the reason and
    does not call the run fresh.
 
@@ -677,7 +679,7 @@ the extension of issue #532 is to use:
 | Checkpoint | `start`, `resume-<k>` (the k-th `resumed` event) |
 | Evidence file | `<area>--<path with / written as -->`, for example `ledger--phase-3--test-2.log` or `spec--tasks.md`; its project-relative path is in the record |
 | Page | `/runs/<key>` in the Studio |
-| HTML ids on the page | `phase-<n>`, `gates-run`, `gate-<gate id with / written as ->` (`gate-phase-2-review`), `checkpoint-<id>`, `decision`, `evidence` |
+| HTML ids on the page | `phase-<n>`, `gates-run`, `gate-<gate id>` with each `/` of the gate id written as a single `-`, unlike evidence ids, which use `--` (`phase-2/review` gives `gate-phase-2-review`), `checkpoint-<id>`, `decision`, `evidence` |
 
 The record (`GET /api/runs/<key>/review`) and one file's text
 (`GET /api/runs/<key>/evidence/<evidence-id>`) are described in

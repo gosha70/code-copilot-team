@@ -1632,6 +1632,7 @@ A phase accepted on a human bypass (the state has `bypass_approved` for
 it, or its review summary has `bypass: true`) reports `review_verdict` as
 the word `bypassed`, never the summary's verdict, so the Runs list,
 `runs show` and the HTML snapshot cannot print a reviewer verdict for it.
+The review view below shows the same phase's review gate as `bypassed`.
 
 ### The review view of one run (issue #532, ide-review-view)
 
