@@ -43,6 +43,18 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `automation-summary.md`, without the recorded error text. The ledger now
   records cost and time per phase, how an escalation was resolved, and
   whether a termination can be resumed (#570).
+- **Steer a running auto-build with a note.** `cct run note <feature-id>
+  "…"` leaves a note in the run's inbox (`.cct/auto-build/<id>/inbox/`). The
+  driver reads it only when the next phase's build session is about to start,
+  keeps a copy and its SHA-256 in the ledger, and gives it to that phase's
+  build, fix and review sessions as advice. A note cannot change the spec, the
+  tasks, the checks or the caps: no gate reads it, a cut line in a note is not
+  a cut, and a session asked for such a change is told to decline and say so.
+  The driver refuses what is not a note (a symlink, an empty, oversized or
+  non-UTF-8 file, one past the per-phase bound). `unattended` runs read the
+  inbox only with `guidance.enabled: true` in `automation.json`, which also
+  sets the two bounds. The run report lists every note, refusal and unread
+  note; the committed copy carries no note text (#575).
 - **`agentic-records` is published to PyPI.** Publishing an
   `agentic-records-vX.Y.Z` GitHub release starts
   `.github/workflows/publish-agentic-records.yml`, which uploads that

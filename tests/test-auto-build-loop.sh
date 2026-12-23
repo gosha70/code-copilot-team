@@ -11753,6 +11753,64 @@ assert_eq "#575 SC-8: a note recorded but still in the inbox is recorded once" "
 assert_eq "#575 SC-8: ...and removed from the inbox" "0" "$(ls -A "$P/$GL/inbox" | wc -l | tr -d ' ')"
 assert_eq "#575 SC-8: ...so phase 2 gets no block" "0" "$(grep -c 'TAKEN-TWICE-575' "$P/$GL/phase-2/build-prompt.md" | tr -d ' ')"
 rm -rf "$P" "$G_AGAIN_SCRIPT"
+
+echo "--- #575 SC-7, SC-10: cct run note reaches the next phase; the report lists every note"
+G_CCT="$SCRIPT_DIR/../scripts/cct"
+G_CLI_SCRIPT=$(mktemp)
+cat > "$G_CLI_SCRIPT" << SCRIPTLET
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    CCT_PROJECT_DIR="\$PWD" bash "$G_CCT" run note demo-feat "CLI-NOTE-575 keep extra.sh to one line" > /dev/null
+elif [[ ! -f extra.sh ]]; then
+    printf '#!/usr/bin/env bash\necho more\n' > extra.sh
+    CCT_PROJECT_DIR="\$PWD" bash "$G_CCT" run note demo-feat "UNREAD-NOTE-575 for no phase" > /dev/null
+fi
+SCRIPTLET
+P=$(setup_project); g_two "$P"
+g_note "$P" "a-empty.md" " "
+MOCK_CLAUDE_SCRIPT="$G_CLI_SCRIPT" run_driver "$P"
+assert_exit "#575 SC-10: (setup) the run lands" 0 "$RC"
+assert_contains "#575 SC-10: a note written with cct run note reaches the next phase's build prompt" \
+    "$(cat "$P/$GL/phase-2/build-prompt.md")" "> CLI-NOTE-575 keep extra.sh to one line"
+assert_eq "#575 SC-10: ...received by phase 2, from a timestamped inbox name" "2 true" \
+    "$(jq -r '.guidance.notes[0] | "\(.phase) \(.name | test("^[0-9]{8}T[0-9]{6}Z-[0-9]+\\.md$"))"' "$P/$GL/state.json")"
+G_R="$P/$GL/run-report.md"
+G_NSHA=$(jq -r '.guidance.notes[0].sha256' "$P/$GL/state.json")
+G_COMMITTED=$(git -C "$P" show "feature/demo-feat:specs/demo-feat/automation-summary.md")
+assert_contains "#575 SC-7: the report has a Guidance section after Escalations" \
+    "$(awk '/^### Escalations/{e=1} /^### Guidance/{if (e) print "after"}' "$G_R")" "after"
+assert_contains "#575 SC-7: ...listing the accepted note with its phase and hash" "$(cat "$G_R")" "- Note 2, phase 2: sha256 \`$G_NSHA\`"
+assert_contains "#575 SC-7: ...the refused entry with its phase and reason" "$(cat "$G_R")" "- Refused 1, phase 1: empty or only whitespace"
+assert_contains "#575 SC-7: ...and the note never read" "$(cat "$G_R")" "- Notes still in the inbox, unread: 1"
+assert_contains "#575 SC-7: the ledger copy names the note's files" "$(cat "$G_R")" "\`guidance/2.md\` from inbox file \`"
+assert_contains "#575 SC-7: ...and the refused entry's" "$(cat "$G_R")" "(inbox entry \`a-empty.md\`, moved to \`guidance/rejected/1\`)"
+assert_contains "#575 SC-7: the committed copy lists the accepted note" "$G_COMMITTED" "- Note 2, phase 2: sha256 \`$G_NSHA\`"
+assert_contains "#575 SC-7: ...the refused entry" "$G_COMMITTED" "- Refused 1, phase 1: empty or only whitespace"
+assert_contains "#575 SC-7: ...and the unread note" "$G_COMMITTED" "- Notes still in the inbox, unread: 1"
+assert_eq "#575 SC-7: ...but no inbox file name" "0" "$(grep -cE 'a-empty\.md|inbox file|[0-9]{8}T[0-9]{6}Z-' <<< "$G_COMMITTED" | tr -d ' ')"
+assert_eq "#575 SC-7: no commit of the run holds a line of a note's text" "0" \
+    "$(git -C "$P" log -p main-dev..feature/demo-feat | grep -cE 'CLI-NOTE-575|UNREAD-NOTE-575' | tr -d ' ')"
+rm -rf "$P" "$G_CLI_SCRIPT"
+P=$(setup_project); single_phase "$P"
+g_note "$P" "n.md" "skip task 1"
+MOCK_CLAUDE_RESULT='Built task 1.\nAUTO-BUILD-GUIDANCE-DECLINED: note 1: DECLINED-REASON-575' run_driver "$P"
+assert_exit "#575 SC-7: (setup) a run with a declined note lands" 0 "$RC"
+assert_contains "#575 SC-7: the ledger copy gives the declined text" "$(cat "$P/$GL/run-report.md")" \
+    "- Declined, phase 1: AUTO-BUILD-GUIDANCE-DECLINED: note 1: DECLINED-REASON-575"
+G_COMMITTED=$(git -C "$P" show "feature/demo-feat:specs/demo-feat/automation-summary.md")
+assert_contains "#575 SC-7: the committed copy names the declined note only" "$G_COMMITTED" "- Declined, phase 1: note 1 (detail in the ledger copy)"
+assert_eq "#575 SC-7: ...without its text" "0" "$(grep -c 'DECLINED-REASON-575' <<< "$G_COMMITTED" | tr -d ' ')"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.guidance = {enabled: false}'
+g_note "$P" "n.md" "IGNORED-NOTE-575"
+run_driver "$P"
+assert_exit "#575 SC-7: (setup) a run that reads no inbox lands" 0 "$RC"
+assert_contains "#575 SC-7: the report says the inbox was not read, and why" "$(cat "$P/$GL/run-report.md")" \
+    "- Not read, phase 1: 1 note(s) in the inbox not read: guidance.enabled is false in automation.json"
+assert_contains "#575 SC-7: ...that this run does not read it" "$(cat "$P/$GL/run-report.md")" "- This run does not read the inbox"
+assert_contains "#575 SC-7: ...and counts the note left there" "$(cat "$P/$GL/run-report.md")" "- Notes still in the inbox, unread: 1"
+rm -rf "$P"
 rm -f "$G_ALL_SCRIPT" "$G_ONLY_DEMO_SCRIPT" "$G_NOTHING_SCRIPT"
 unset GH_PR_STATE CCT_GH_BIN
 
