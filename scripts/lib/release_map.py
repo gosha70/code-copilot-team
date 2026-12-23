@@ -227,7 +227,12 @@ def blocks(lines: list[tuple[int, str]], path: Path) -> list[tuple]:
             out.append(("code", "\n".join(body)))
             i += 1
             continue
-        if line.startswith("|") and i + 1 < len(lines) and TABLE_SEP_RE.match(lines[i + 1][1].strip()):
+        # The reader does not guess at a shape it does not know.
+        if line.startswith(OTHER_BULLETS):
+            raise ReleaseMapError(path, f"a bullet starts with {line[:2].strip()}; the reader knows only - bullets", num)
+        if line.startswith("|"):
+            if not (i + 1 < len(lines) and TABLE_SEP_RE.match(lines[i + 1][1].strip())):
+                raise ReleaseMapError(path, "a table needs a |---| separator row after its header", num)
             header = table_cells(line)
             rows: list[list[str]] = []
             i += 2
@@ -238,6 +243,8 @@ def blocks(lines: list[tuple[int, str]], path: Path) -> list[tuple]:
                         path, f"a table row has {len(cells)} cells and its header {len(header)}", lines[i][0])
                 rows.append(cells)
                 i += 1
+            if not rows:
+                raise ReleaseMapError(path, "a table has no rows under its separator", num)
             out.append(("table", header, rows))
             continue
         if line.startswith("- "):
@@ -254,9 +261,7 @@ def blocks(lines: list[tuple[int, str]], path: Path) -> list[tuple]:
         para: list[str] = []
         while i < len(lines):
             text = lines[i][1]
-            if not text.strip() or text.startswith(FENCE) or text.startswith("- "):
-                break
-            if text.startswith("|") and i + 1 < len(lines) and TABLE_SEP_RE.match(lines[i + 1][1].strip()):
+            if not text.strip() or text.startswith((FENCE, "- ", "|", *OTHER_BULLETS)):
                 break
             para.append(text.strip())
             i += 1
@@ -306,6 +311,8 @@ def split_headings(lines: list[tuple[int, str]], marker: str) -> tuple[list, lis
 def read_notes(path: Path) -> dict:
     """{"meta": {...}, "frozen": bool, "sections": {name: {"intro": blocks,
     "boxes": [{"title", "line", "rest"}]}}}"""
+    if not VERSION_RE.match(path.stem):
+        raise ReleaseMapError(path, f"a notes file is named <version>.md, as 2.3.0.md; {path.name} is not")
     text = read_text(path, "the notes file")
     raw = text.split("\n")
     if not raw or raw[0].strip() != "---":
@@ -430,7 +437,13 @@ def read_changelog(path: Path, version: str) -> dict:
             intro, items = bullets(path, name, glines)
             out["upgrade"] = {"intro": intro, "steps": [bold_lead(path, name, n, t) for n, t in items]}
         else:
-            out["counts"].append((name, sum(1 for _, line in glines if line.startswith("- "))))
+            count, fenced = 0, False
+            for _, line in glines:
+                if line.startswith(FENCE):
+                    fenced = not fenced
+                elif not fenced and line.startswith("- "):
+                    count += 1
+            out["counts"].append((name, count))
     return out
 
 

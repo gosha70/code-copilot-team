@@ -243,19 +243,22 @@ assert "a fenced block has a Copy button" "grep -qF '</code></pre><button class=
 assert "a relative link points at the tag on GitHub" "grep -qF 'href=\"https://github.com/gosha70/code-copilot-team/blob/v9.9.0/docs/releasing.md\"' '$PAGE'"
 assert "an issue number links to the issue" "grep -qF 'href=\"https://github.com/gosha70/code-copilot-team/issues/201\"' '$PAGE'"
 assert "an issue number inside code stays text" "grep -qF '<code>code #7</code>' '$PAGE'"
-# One line of text through the library's inline renderer.
+# One line of text through the library's inline renderer; a second argument
+# of 0 renders it as inside a box's button (links=False).
 render() {
-  python3 - "$REPO_DIR/scripts/lib" "$1" <<'PY'
+  python3 - "$REPO_DIR/scripts/lib" "$1" "${2:-1}" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 import release_map
-print(release_map.inline(sys.argv[2], release_map.Context("https://github.com/o/r", "9.9.0")))
+print(release_map.inline(sys.argv[2], release_map.Context("https://github.com/o/r", "9.9.0"), links=sys.argv[3] == "1"))
 PY
 }
 assert "a link whose label starts with code is a link holding the code" \
   "[[ \"\$(render '[\`code\`](docs/a.md)')\" == '<a href=\"https://github.com/o/r/blob/v9.9.0/docs/a.md\" target=\"_blank\" rel=\"noopener\"><code>code</code></a>' ]]"
 assert "a refused link shows its target as written and its label read" \
   "[[ \"\$(render '[**b** <i>](javascript:x)')\" == '[<b>b</b> &lt;i&gt;](javascript:x)' ]]"
+assert "inside a button a link shows its label, as a button holds no link" \
+  "[[ \"\$(render 'see [the **steps**](docs/a.md) and #5' 0)\" == 'see the <b>steps</b> and #5' ]]"
 assert "a feature new in the release is marked" "grep -qF '<span class=\"tag new\">v9.9.0</span>' '$PAGE'"
 
 # ── escaping ────────────────────────────────────────────────
@@ -321,6 +324,53 @@ assert "a * bullet in the CHANGELOG summary is refused, naming the CHANGELOG and
   "[[ $RC -eq 1 ]] && grep -qE 'CHANGELOG\\.md:[0-9]+: .*summary.*only - bullets' <<<\"\$OUT\""
 assert "  and the page is as it was" "page_kept"
 cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+edit "$D/CHANGELOG.md" "- **Three.** An added entry.
+" "- **Three.** An added entry.
+
+\`\`\`
+- a dash line in a code sample
+\`\`\`
+"
+run_on "$D" 9.9.0
+assert "a - line in a fenced block under ### Added is not counted" "[[ $RC -eq 0 ]] && page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+edit "$D/notes/9.9.0.md" "It starts Claude Code in a cmux workspace." "* It starts Claude Code in a cmux workspace."
+run_on "$D" 9.9.0
+assert "a * bullet in the notes is refused, naming the notes file and its line" \
+  "[[ $RC -eq 1 ]] && grep -qE 'notes/9\\.9\\.0\\.md:48: .*only - bullets' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/notes.bak" "$D/notes/9.9.0.md"
+
+edit "$D/notes/9.9.0.md" "|---|---|---|
+| The launcher" "| The launcher"
+run_on "$D" 9.9.0
+assert "a table with no separator row is refused, naming the notes file and its line" \
+  "[[ $RC -eq 1 ]] && grep -qE 'notes/9\\.9\\.0\\.md:39: .*separator' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/notes.bak" "$D/notes/9.9.0.md"
+
+edit "$D/notes/9.9.0.md" "| Start a session | \`cct start\` | \`cct start\` |
+" ""
+run_on "$D" 9.9.0
+assert "a table with no rows is refused, naming the notes file and its line" \
+  "[[ $RC -eq 1 ]] && grep -qE 'notes/9\\.9\\.0\\.md:71: .*no rows' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/notes.bak" "$D/notes/9.9.0.md"
+
+sed 's/^version: 9\.9\.0$/version: foo/' "$TMP/notes.bak" >"$TMP/foo.md"
+RC=0
+OUT="$(python3 - "$REPO_DIR/scripts/lib" "$TMP/foo.md" 2>&1 <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import release_map
+release_map.read_notes(Path(sys.argv[2]))
+PY
+)" || RC=$?
+assert "the library refuses a notes file not named <version>.md, naming it" \
+  "[[ $RC -ne 0 ]] && grep -qF 'foo.md is not' <<<\"\$OUT\""
 
 run_on "$D" 9.8.0
 assert "a version with no notes file is never written" \
