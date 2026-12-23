@@ -271,7 +271,7 @@ Terms used below:
   driver run's artifact must not gain one (FR-6, FR-20).
 - Nothing of #573 is renamed: `CHANGED_ROUTES`, `BASE_URL`, `PHASE_SCOPE`,
   `localConsistency`, `before/`, their messages and their tests stay.
-- The 186 assertions `tests/test-ui-harness.sh` has on this branch pass
+- The 215 assertions `tests/test-ui-harness.sh` has on this branch pass
   unchanged.
 - The `description` of the skill and of the agent stay as they are: both
   are copied into generated tables.
@@ -310,7 +310,7 @@ Terms used below:
   (FR-10); parity and Local consistency on the same
   route (the screenshot sent once); more judged comparisons than the
   six-screenshot limit (every pair sent, no other screenshot).
-- **AC-2**: The 186 assertions the suite has on this branch pass
+- **AC-2**: The 215 assertions the suite has on this branch pass
   unchanged.
 - **AC-3**: `scripts/generate.sh` leaves `adapters/` unchanged when run on
   the finished branch.
