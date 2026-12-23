@@ -36,6 +36,17 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   the difference follows a change recorded in `DESIGN.md`;
   `PHASE_SCOPE=redesign` skips the item. The auto-build driver's visual
   gate does not run it (#573).
+- **The visual review can measure a rebuild against the screen it
+  replaces.** Parity mode, off unless `REFERENCE_DIR` is set, reads a
+  reference PNG per route and breakpoint (`<REFERENCE_DIR>/<name>@<width>.png`,
+  for example `design/reference/reports@1440.png`). The harness writes a
+  pixel score and a diff image into `tmp/ui-review/parity/`, as a signal
+  only; the critic scores structural parity (layout, hierarchy, content
+  present) and a route below `PARITY_THRESHOLD` (default 80) fails. Where a
+  reference conflicts with a `DESIGN.md` token, the token wins and the
+  conflict is listed. A confidential reference can live in a git-ignored
+  directory. No new package; the auto-build driver's visual gate does not
+  run it (#572).
 - **Share a Studio view as one HTML file.** `session-analytics export
   --format html --view sessions|runs|routing|benchmark` writes a page that
   opens with no network and no API, with a banner saying when it was taken
