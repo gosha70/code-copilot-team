@@ -3,7 +3,7 @@
 # test-wiki-launcher.sh — scripts/wiki and scripts/wiki-ingest, the
 # provenance-bound launchers for CCT's wiki tooling (#384 Task 2, FR-3/FR-4).
 #
-# A throwaway wiki_studio-0.9.0 wheel with a __main__ that echoes what it
+# A throwaway wiki_studio-0.11.0 wheel with a __main__ that echoes what it
 # received stands in for the engine, so the contract under test is the
 # launcher's alone: it runs the managed venv's interpreter and nothing
 # else, refuses a missing venv / missing package / wrong version before
@@ -63,7 +63,7 @@ fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# ── a throwaway engine: wiki_studio 0.9.0 (or another version) that echoes ──
+# ── a throwaway engine: wiki_studio 0.11.0 (or another version) that echoes ──
 build_wheel() {
   # build_wheel <version> <out-dir>
   "$HOST_PY" - "$1" "$2" <<'PY'
@@ -103,7 +103,7 @@ PY
 }
 
 WHEELS="$WORK/wheels"
-build_wheel 0.9.0 "$WHEELS"
+build_wheel 0.11.0 "$WHEELS"
 build_wheel 0.8.0 "$WHEELS"
 
 make_venv() {
@@ -144,18 +144,18 @@ assert_eq "...and the venv was not touched (still no package)" "" "$(CCT_WIKI_VE
 V_OLD="$WORK/venv-old"; make_venv "$V_OLD" 0.8.0
 run_wiki "$V_OLD" lint
 assert_eq "wrong version: exit 3" 3 "$RC"
-assert_contains "...naming both versions" "$ERR" "wiki-studio 0.8.0 is installed in $V_OLD; CCT requires exactly 0.9.0"
+assert_contains "...naming both versions" "$ERR" "wiki-studio 0.8.0 is installed in $V_OLD; CCT requires exactly 0.11.0"
 assert_eq "...and the engine did not run" "" "$OUT"
 
 echo "=== scripts/wiki: runs the venv's engine and nothing else ==="
-V_OK="$WORK/venv-ok"; make_venv "$V_OK" 0.9.0
+V_OK="$WORK/venv-ok"; make_venv "$V_OK" 0.11.0
 # Hostile PATH: a wiki-studio binary and a python3 that must never be picked.
 HOSTILE="$WORK/hostile"; mkdir -p "$HOSTILE"
 printf '#!/usr/bin/env bash\necho HOSTILE-WIKI-STUDIO\nexit 0\n' > "$HOSTILE/wiki-studio"
 printf '#!/usr/bin/env bash\necho HOSTILE-PYTHON\nexit 0\n' > "$HOSTILE/python3"
 chmod +x "$HOSTILE/wiki-studio" "$HOSTILE/python3"
 RC=0; OUT=$(PATH="$HOSTILE:$PATH" CCT_WIKI_VENV="$V_OK" bash "$WIKI" --version 2>/dev/null) || RC=$?
-assert_eq "--version runs the venv's package" "0.9.0" "$OUT"
+assert_eq "--version runs the venv's package" "0.11.0" "$OUT"
 assert_not_contains "...never a wiki-studio or python3 on PATH" "$OUT" "HOSTILE"
 run_wiki "$V_OK" lint --health --paths a b
 assert_eq "arguments are forwarded untouched" "WS-ARGS: lint --health --paths a b" "$(printf '%s\n' "$OUT" | sed -n 1p)"

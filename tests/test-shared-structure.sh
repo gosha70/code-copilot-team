@@ -1095,6 +1095,18 @@ for copy in "$REPO_DIR/adapters/claude-code/plugin/commands/promote-lesson.md" "
   rc=0; grep -q 'Without a CCT checkout' "$copy" || rc=1
   assert_ok "promote-lesson copy states the plugin-only prerequisite: ${copy#"$REPO_DIR"/}" "$rc"
 done
+# WIKI_MAINTAINER.md is the package's text and lets an agent approve its own
+# pages unless the project reserves approval, in exactly this line (#620).
+PL_RESERVED='A person approves wiki pages here; do not run `wiki-studio approve`.'
+for f in "$PL_SRC" "$REPO_DIR/adapters/claude-code/plugin/commands/promote-lesson.md" \
+  "$REPO_DIR/adapters/pi/resources/prompts/promote-lesson.md" "$REPO_DIR/knowledge/wiki/schema/POLICY.md"; do
+  rc=0; grep -qF "$PL_RESERVED" "$f" || rc=1
+  assert_ok "wiki approval is reserved for a person: ${f#"$REPO_DIR"/}" "$rc"
+done
+rc=0; grep -q 'differ, this command applies' "$PL_SRC" || rc=1
+assert_ok "promote-lesson (source) says its direct edit applies over WIKI_MAINTAINER.md" "$rc"
+rc=0; grep -q 'this page differ, this page applies' "$REPO_DIR/knowledge/wiki/workflows/promote-lesson-to-wiki.md" || rc=1
+assert_ok "the promote-lesson workflow page says its direct edit applies over WIKI_MAINTAINER.md" "$rc"
 # ── #384 FR-14: the two wiki workflows install what production runs. The
 # contract workflow has NO paths filter (its inputs — the live wiki, what
 # its pages cite, the doctor — are dynamic; an external review found the

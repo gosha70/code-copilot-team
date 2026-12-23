@@ -23,9 +23,38 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   hide the old one. `cct home` and `cct doctor` list what is left (#594).
 - **A `CCT_SA_DB` in `.env` may name the old home.** Setup before 2.1 wrote
   that path. Session Analytics stops on it and prints the new path to use.
+- **The wiki runs wiki-studio 0.11.0: run `bash scripts/setup-wiki.sh` after
+  you pull.** The lock now pins `wiki-studio==0.11.0` by hash (it was 0.9.0),
+  and `./scripts/wiki` refuses any other installed version, naming that
+  remedy. `./scripts/setup.sh` also runs it, before the adapters. Without a
+  CCT checkout (the Claude Code plugin alone, or copied adapter files),
+  nothing installs it for you: install `wiki-studio==0.11.0` yourself, and
+  `/promote-lesson` checks `wiki-studio --version` before it lints. The
+  `[mcp]` extra is still not installed (#620).
 
 ### Added
 
+- **The visual review checks that a change matches its screen.** A new
+  rubric item, Local consistency, compares the new and changed regions of a
+  screen that existed at the phase base with the components already beside
+  them: surface treatment, type roles, spacing rhythm, iconography, chart
+  palette. Name the changed routes in `CHANGED_ROUTES` and the base app's
+  address in `BASE_URL`; the harness saves a before render of each into
+  `tmp/ui-review/before/`. `[Blocker]` and `[High]` findings fail, unless
+  the difference follows a change recorded in `DESIGN.md`;
+  `PHASE_SCOPE=redesign` skips the item. The auto-build driver's visual
+  gate does not run it (#573).
+- **The visual review can measure a rebuild against the screen it
+  replaces.** Parity mode, off unless `REFERENCE_DIR` is set, reads a
+  reference PNG per route and breakpoint (`<REFERENCE_DIR>/<name>@<width>.png`,
+  for example `design/reference/reports@1440.png`). The harness writes a
+  pixel score and a diff image into `tmp/ui-review/parity/`, as a signal
+  only; the critic scores structural parity (layout, hierarchy, content
+  present) and a route below `PARITY_THRESHOLD` (default 80) fails. Where a
+  reference conflicts with a `DESIGN.md` token, the token wins and the
+  conflict is listed. A confidential reference can live in a git-ignored
+  directory. No new package; the auto-build driver's visual gate does not
+  run it (#572).
 - **Share a Studio view as one HTML file.** `session-analytics export
   --format html --view sessions|runs|routing|benchmark` writes a page that
   opens with no network and no API, with a banner saying when it was taken
@@ -55,6 +84,17 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `docs/releasing.md` gives the one-time setup: a trusted publisher on PyPI,
   and a `pypi` environment on GitHub that only the owner can approve and
   only `master` or an `agentic-records-v*` tag can use.
+- **The release map is generated.** `scripts/generate-release-map.sh X.Y.Z`
+  writes `docs/visual/cct-X.Y.Z-release-map.html` from one template, the
+  release's `## [X.Y.Z]` CHANGELOG section (its summary, counts, highlights
+  and upgrade notes), the feature catalog (the tool matrix) and a short notes
+  file, `scripts/release-map/notes/X.Y.Z.md`, for the narrative. The page is
+  one file that opens offline, with no web fonts. `--check` fails on a page
+  that is behind its sources, on every pull request and in
+  `scripts/check-doc-accuracy.sh`; `frozen: true` in the notes marks a
+  finished page after the tag. The 2.1.0 and 2.2.0 maps stay as they were
+  built. `docs/releasing.md` gives the notes format and when to run it
+  (#576).
 - **A review page for one auto-build run.** Each card of the Studio's Runs
   tab links to `/runs/<key>`, which shows where the run stands (both
   staleness rules: a quiet driver is not called running, and commits made
@@ -216,6 +256,33 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   it from happening again: the install test fails when a built wheel lacks
   the README as its Markdown description, and a new test runs the quick
   start as written and checks it prints what the README says.
+
+### Changed
+
+- **The wiki commands behave as wiki-studio 0.11.0 does.** The schema
+  fingerprint is now `4313b339…`; it was `db33e494…`.
+  `citation-rules.md`, `ingest-rules.md` and `page-types.md` in
+  `knowledge/wiki/schema/` were replaced by the package's 0.11.0 text, so
+  every proposal the engine writes from now on records the new
+  fingerprint (`knowledge/wiki/schema/POLICY.md` has the reconciliation).
+  `WIKI_MAINTAINER.md` now describes a propose, promote and approve loop.
+  `/promote-lesson` still edits the wiki directly and leaves the diff for
+  you to review, and it now says that a person approves wiki pages: an agent
+  does not run `wiki-studio approve`.
+  `./scripts/wiki propose` lists up to five similar existing pages for each
+  new page, as `similar:` lines on stderr. The list is advisory: no exit code
+  changes. `WIKI_STUDIO_SIMILAR_PAGES=off` turns it off, and any value other
+  than `on` or `off` makes a verb that reads the wiki exit 1 (`lint` does;
+  `--version` does not). `./scripts/wiki findings` checks each page's cited
+  `path:` with `sha:` against git, read-only and offline, and reports two
+  new kinds, `source-not-at-revision` and `source-revision-changed`. Its
+  `revision check:` line says whether the check ran. A shallow clone is
+  skipped, not reported, and `lint` does not run this check. Two verbs are
+  new through the launcher: `./scripts/wiki similar <page>` takes a path
+  inside `knowledge/wiki/` (such as `workflows/run-wiki-ingest.md`) and lists
+  the pages most like it, and `./scripts/wiki nightly` is a propose-only pass
+  that prints one report and never promotes or approves. It drafts proposals
+  only when given an explicit `--backend` (#620).
 
 ## [2.2.0]
 

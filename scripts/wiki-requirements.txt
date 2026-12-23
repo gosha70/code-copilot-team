@@ -8,9 +8,9 @@
 # transitive graph under --require-hashes.
 #
 # Provenance: PyPI's Trusted Publisher attestation (gosha70/wiki-studio,
-# release.yml) ties this wheel to upstream tag v0.9.0, which resolves to
-# commit b66b3be82e0bfe17747907b30d71975fcf9d9f81. The hash below is the
-# PyPI SHA-256 of wiki_studio-0.9.0-py3-none-any.whl.
+# release.yml, environment pypi) ties this wheel to upstream tag v0.11.0,
+# which resolves to commit b69e1e313959e6fbaaba2553944f973aa3e10aa6. The
+# hash below is the PyPI SHA-256 of wiki_studio-0.11.0-py3-none-any.whl.
 #
 # The [mcp] extra is deliberately NOT requested: it requires mcp>=2.3,<3,
 # which conflicts with Session Analytics' mcp>=1,<2 in the same .venv.
@@ -21,5 +21,5 @@
 # is knowledge/wiki-studio-dependency.md.
 --require-hashes
 --only-binary=:all:
-wiki-studio==0.9.0 \
-    --hash=sha256:91d0b10582725e8f5a4b1807b1ac9d807f4a8df7a72d27b8059fe681cc3bbfc6
+wiki-studio==0.11.0 \
+    --hash=sha256:50674a11cb63e2abf413f5230475bc0fb4c6801d7bae3b724f143d90016f66df

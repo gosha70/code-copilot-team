@@ -586,7 +586,7 @@ out of date with the current code:
 In Claude Code, the `/promote-lesson <description>` slash command
 runs the promotion workflow on your behalf. Other adapters can
 follow the workflow document directly. Its final lint runs
-wiki-studio 0.9.0 through `./scripts/wiki lint` from a CCT checkout
+wiki-studio 0.11.0 through `./scripts/wiki lint` from a CCT checkout
 (`bash scripts/setup-wiki.sh` installs it); a plugin-only install
 provides the package itself and checks the version before linting.
 

@@ -3,7 +3,7 @@
 # test-wiki-setup.sh — scripts/setup-wiki.sh and scripts/lib/wiki_env.sh,
 # the managed install of CCT's wiki tooling (#384 Task 1, FR-1/FR-2/FR-16).
 #
-# No network: a throwaway wheel named wiki_studio-0.9.0-py3-none-any.whl is
+# No network: a throwaway wheel named wiki_studio-0.11.0-py3-none-any.whl is
 # built here, its SHA-256 written into a test lock, and pip is pointed at
 # the directory with --no-index --find-links. That proves the mechanism —
 # hashed install, idempotence, hash refusal, version verification,
@@ -91,11 +91,11 @@ PY
 }
 
 WHEELS="$WORK/wheels"
-GOOD_SHA=$(build_wheel 0.9.0 "$WHEELS")
+GOOD_SHA=$(build_wheel 0.11.0 "$WHEELS")
 LOCK="$WORK/lock.txt"
-printf -- '--require-hashes\n--only-binary=:all:\nwiki-studio==0.9.0 \\\n    --hash=sha256:%s\n' "$GOOD_SHA" > "$LOCK"
+printf -- '--require-hashes\n--only-binary=:all:\nwiki-studio==0.11.0 \\\n    --hash=sha256:%s\n' "$GOOD_SHA" > "$LOCK"
 BAD_LOCK="$WORK/bad-lock.txt"
-printf -- '--require-hashes\n--only-binary=:all:\nwiki-studio==0.9.0 \\\n    --hash=sha256:%s\n' "$(printf '0%.0s' {1..64})" > "$BAD_LOCK"
+printf -- '--require-hashes\n--only-binary=:all:\nwiki-studio==0.11.0 \\\n    --hash=sha256:%s\n' "$(printf '0%.0s' {1..64})" > "$BAD_LOCK"
 
 run_setup() {
   # run_setup <venv> <lock> [args...] → RC, OUTPUT
@@ -113,44 +113,44 @@ echo "=== setup-wiki: exact install, idempotence, verification ==="
 V1="$WORK/venv1"
 run_setup "$V1" "$LOCK"
 assert_eq "a fresh venv gets the locked wheel (exit 0)" 0 "$RC"
-assert_contains "...and says it is ready" "$OUTPUT" "[done] wiki-studio 0.9.0 ready"
-assert_eq "...the installed distribution is exactly 0.9.0" "0.9.0" "$(installed_version "$V1")"
+assert_contains "...and says it is ready" "$OUTPUT" "[done] wiki-studio 0.11.0 ready"
+assert_eq "...the installed distribution is exactly 0.11.0" "0.11.0" "$(installed_version "$V1")"
 run_setup "$V1" "$LOCK"
 assert_eq "a second run reinstalls the locked bytes (exit 0)" 0 "$RC"
 assert_contains "...saying why it does not trust the version stamp" "$OUTPUT" "reported present in $V1 — reinstalling the locked wheel"
-assert_contains "...and ends ready" "$OUTPUT" "[done] wiki-studio 0.9.0 ready"
+assert_contains "...and ends ready" "$OUTPUT" "[done] wiki-studio 0.11.0 ready"
 run_setup "$V1" "$LOCK" --check
 assert_eq "--check is 0 when healthy" 0 "$RC"
-assert_contains "...and names the state" "$OUTPUT" "expected 0.9.0: ok"
+assert_contains "...and names the state" "$OUTPUT" "expected 0.11.0: ok"
 # cct doctor parses this exact line; a format change must fail here first.
-assert_eq "...on the exact line the doctor parses" "wiki-studio expected 0.9.0: ok ($V1/bin/python)" "$(printf '%s\n' "$OUTPUT" | sed -n 1p)"
+assert_eq "...on the exact line the doctor parses" "wiki-studio expected 0.11.0: ok ($V1/bin/python)" "$(printf '%s\n' "$OUTPUT" | sed -n 1p)"
 
 echo "=== setup-wiki: a mismatched install is replaced by the lock ==="
 # Pretend an older release is installed: rewrite its metadata version.
-META=$(find "$V1" -path '*wiki_studio-0.9.0.dist-info/METADATA' | head -1)
-sed -i.bak 's/^Version: 0.9.0$/Version: 0.8.0/' "$META"; rm -f "$META.bak"
+META=$(find "$V1" -path '*wiki_studio-0.11.0.dist-info/METADATA' | head -1)
+sed -i.bak 's/^Version: 0.11.0$/Version: 0.8.0/' "$META"; rm -f "$META.bak"
 run_setup "$V1" "$LOCK" --check
 assert_eq "--check is non-zero on a version mismatch" 1 "$RC"
 assert_contains "...naming the installed version" "$OUTPUT" "mismatch:0.8.0"
 run_setup "$V1" "$LOCK"
 assert_eq "setup reinstalls the locked version (exit 0)" 0 "$RC"
-assert_contains "...saying what it found" "$OUTPUT" "wiki-studio 0.8.0 installed, expected 0.9.0"
-assert_eq "...and 0.9.0 is back" "0.9.0" "$(installed_version "$V1")"
+assert_contains "...saying what it found" "$OUTPUT" "wiki-studio 0.8.0 installed, expected 0.11.0"
+assert_eq "...and 0.11.0 is back" "0.11.0" "$(installed_version "$V1")"
 
-echo "=== setup-wiki: an impostor that reports 0.9.0 is replaced by the locked bytes ==="
+echo "=== setup-wiki: an impostor that reports 0.11.0 is replaced by the locked bytes ==="
 # Review of PR #443: an editable checkout, a repacked wheel or an [mcp]
-# install all report 0.9.0; a version check alone would call them ready.
+# install all report 0.11.0; a version check alone would call them ready.
 IMPOSTOR="$WORK/impostor"
-build_wheel 0.9.0 "$IMPOSTOR" impostor >/dev/null
+build_wheel 0.11.0 "$IMPOSTOR" impostor >/dev/null
 VI="$WORK/venv-impostor"
 "$HOST_PY" -m venv "$VI" >/dev/null
-"$VI/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --no-index --find-links "$IMPOSTOR" "wiki-studio==0.9.0"
-assert_eq "fixture: the impostor is installed and reports 0.9.0" "0.9.0 impostor" \
+"$VI/bin/python" -m pip install --quiet --disable-pip-version-check --no-deps --no-index --find-links "$IMPOSTOR" "wiki-studio==0.11.0"
+assert_eq "fixture: the impostor is installed and reports 0.11.0" "0.11.0 impostor" \
   "$("$VI/bin/python" -c 'import importlib.metadata as m, wiki_studio; print(m.version("wiki-studio"), wiki_studio.MARKER)')"
 run_setup "$VI" "$LOCK"
 assert_eq "setup against the good lock exits 0" 0 "$RC"
 assert_eq "...and the impostor's file is gone" "0" "$([[ -e "$(ls -d "$VI"/lib/python*/site-packages/wiki_studio)/impostor.py" ]] && echo 1 || echo 0)"
-assert_eq "...and the module is the locked wheel's (no MARKER)" "0.9.0 absent" \
+assert_eq "...and the module is the locked wheel's (no MARKER)" "0.11.0 absent" \
   "$("$VI/bin/python" -c 'import importlib.metadata as m, wiki_studio; print(m.version("wiki-studio"), getattr(wiki_studio, "MARKER", "absent"))')"
 
 echo "=== setup-wiki: a wrong hash is refused ==="
@@ -242,7 +242,7 @@ assert_eq "--wiki alone, no adapter detected: exits 0 with the wiki ready" 0 "$R
 assert_contains "...says it proceeds for the wiki only" "$OUTPUT" "No tools detected; --wiki was given"
 assert_contains "...installs zero adapters" "$OUTPUT" "Adapters: 0 installed, 0 failed"
 assert_contains "...and reports the wiki ready" "$OUTPUT" "Wiki tooling: ready"
-assert_eq "...with the locked wheel in the venv" "0.9.0" "$(installed_version "$V9")"
+assert_eq "...with the locked wheel in the venv" "0.11.0" "$(installed_version "$V9")"
 V10="$WORK/venv10"
 RC=0; OUTPUT=$(HOME="$NOHOME" PATH="$BARE_PATH" CCT_WIKI_VENV="$V10" CCT_WIKI_LOCK="$BAD_LOCK" CCT_WIKI_PYTHON="$HOST_PY" \
   CCT_WIKI_PIP_ARGS="--no-index --find-links $WHEELS" bash "$ROOT_SETUP" --wiki 2>&1) || RC=$?

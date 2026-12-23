@@ -9,9 +9,9 @@
 #   2. create the venv only when it does not exist (never replaces one);
 #   3. install the exact hashed base wheel from scripts/wiki-requirements.txt,
 #      always, with --force-reinstall: a distribution that merely reports
-#      0.9.0 (an editable checkout, a repacked wheel, an [mcp] install) is
+#      0.11.0 (an editable checkout, a repacked wheel, an [mcp] install) is
 #      not the reviewed artifact, and only the hashed wheel proves the bytes;
-#   4. verify through package metadata that wiki-studio == 0.9.0.
+#   4. verify through package metadata that wiki-studio == 0.11.0.
 #
 # Exit status (owner ruling 2026-11-10): an unavailable or failed
 # prerequisite is reported with its cause and remedy and the script exits 0,
@@ -98,7 +98,7 @@ fi
 
 # 3. Install the locked wheel, always. A version stamp cannot prove the
 #    artifact (an editable checkout, a repacked wheel or an [mcp] install
-#    all report 0.9.0), so --force-reinstall puts the hashed bytes in place
+#    all report 0.11.0), so --force-reinstall puts the hashed bytes in place
 #    whatever is there; pip's wheel cache usually makes that a local copy,
 #    and --require-hashes verifies it either way.
 current="$(wiki_installed_version)" || current=""
