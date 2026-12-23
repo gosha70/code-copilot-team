@@ -48,8 +48,9 @@ const REQUEST = path.join(OUT_DIR, 'critique-request.json');
 const NAV_TIMEOUT_MS = 20000;
 const SETTLE_MS = 400;
 const VIEWPORT_HEIGHT_RATIO = 1.6;
-// Today's limit on after images per critic call. The before image of each
-// compared route comes on top of it.
+// Today's limit on after images per critic call. Each compared route's
+// before/after pair is always sent (FR-10) and takes one slot from the
+// other after images; with more compared routes than this, only the pairs go.
 const MAX_CRITIC_AFTER_IMAGES = 6;
 
 // #573 Local consistency. With CHANGED_ROUTES unset or empty the item is

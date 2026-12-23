@@ -498,6 +498,17 @@ assert_eq "compared: the route is recorded compared" "compared" "$(jq -r '.local
 assert_eq "compared: passed is true" "true" "$(jq -r '.passed' "$ART")"
 rm -rf "$D"
 
+# FR-10: more compared routes than the after-image limit — every pair is
+# sent and no other after image is.
+D=$(mk_browser_project clean)
+set_answer "$(local_answer '[]')"
+MANY=/a,/b,/c,/d,/e,/f,/g
+run_local "$D" ROUTES="$MANY" CHANGED_ROUTES="$MANY" BASE_URL="$BASE"
+assert_eq "seven compared: exits 0" "0" "$RC"
+assert_eq "seven compared: the request holds the seven pairs only" "14" "$(images_sent)"
+assert_eq "seven compared: each pair is labelled" "7" "$(texts_sent | grep -c -- '— BEFORE' || true)"
+rm -rf "$D"
+
 # A route the base answers with 404 is new: no before image, today's request.
 D=$(mk_browser_project clean)
 set_answer "$PASS_ANSWER"

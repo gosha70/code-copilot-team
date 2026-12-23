@@ -70,7 +70,14 @@ export type LocalStatus = 'pending' | 'checked' | 'unjudged' | 'skipped' | 'not-
 
 /** `new`: the base answered the route with a status of 400 or above. */
 export type LocalRoute =
-  | { route: string; state: 'compared'; before: string; after: string }
+  | {
+      route: string;
+      state: 'compared';
+      /** Absolute path of the PNG rendered from the phase base (OUT_DIR/before/). */
+      before: string;
+      /** Absolute path of the PNG rendered from this phase, at the same breakpoint. */
+      after: string;
+    }
   | { route: string; state: 'new' };
 
 export interface LocalFinding {
