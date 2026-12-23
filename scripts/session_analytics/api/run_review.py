@@ -104,14 +104,14 @@ def _open_inside(base: Path, rel: str) -> Optional[tuple[int, os.stat_result]]:
     try:
         for part in parts[:-1]:
             child = os.open(part, os.O_RDONLY | directory | nofollow, dir_fd=fd)
-            os.close(fd)
-            fd = child
+            fd, parent = child, fd
+            os.close(parent)
         last = os.open(parts[-1], os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | nofollow, dir_fd=fd)
     except OSError:
         os.close(fd)
         return None
-    os.close(fd)
     try:
+        os.close(fd)
         info = os.fstat(last)
     except OSError:
         os.close(last)
