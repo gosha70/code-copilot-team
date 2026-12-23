@@ -1,0 +1,21 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {"name": "feature/532-ide-review-view", "base": "master", "remote": "origin"},
+  "phases": {"source": "tasks.md", "milestone_every": 20, "max_phases": 6},
+  "build": {"max_turns": 200, "permission_mode": "acceptEdits", "max_fix_sessions_per_phase": 3},
+  "test": {
+    "command": "env LC_ALL=en_US.UTF-8 PATH=\"/Users/gosha/.nvm/versions/node/v24.11.1/bin:$PATH\" PYTHONPATH=scripts:packages/agentic-records:. sh -c 'python3.11 -m pytest -p no:dash -p no:cacheprovider -q scripts/session_analytics/tests --deselect scripts/session_analytics/tests/test_export.py::TestParquetRoundTrip && cd studio && npm run states-check && npm run build'",
+    "timeout_sec": 2400
+  },
+  "review": {
+    "reviewers": [{"provider": "deepseek", "specialization": "correctness", "scope": "both", "gating": true}],
+    "max_rounds": 4, "loop_timeout_sec": 7200, "diff_max_lines": 4000
+  },
+  "caps": {"wall_clock_sec": 28800, "cost_usd": 120},
+  "unattended": {"on_review_breaker": "terminate", "on_stale_finding": "terminate", "on_origin_gate": "terminate",
+                 "budget": {"meter_all_invocations": true, "estimate_unmetered": true, "estimate_usd_per_invocation": 2.0}},
+  "notify": {"command": ""},
+  "pr": {"closes": "none", "title": "feat(studio): a review view for one auto-build run (issue #532, first step)"},
+  "merge": {"enabled": false, "require_branch_protection": true, "method": "squash"}
+}

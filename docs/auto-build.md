@@ -542,6 +542,152 @@ up to what the cap counted. A ledger from before the report has no such
 record, and the report says "not recorded". A report that cannot be written is
 journaled as `artifact_error` and changes nothing else.
 
+## The Review View
+
+Harness Studio has a page for one run, `/runs/<key>`, opened from the
+"Review →" link on each card of the Runs tab (`./scripts/session-analytics
+serve`, then `http://127.0.0.1:3000/runs/<key>`). It is the first step of
+issue #532; the editor extension that issue also asks for is not built. The
+page answers three questions from what the driver recorded: where the run
+stands, what changed since a person last looked, and what it is waiting for.
+Its sections, in order:
+
+1. **Where the run is**: feature, run, branch, status, current phase, the
+   last state write, and both staleness rules below.
+2. **What needs a decision**, or one line saying nothing does (see "What
+   it waits for").
+3. **Since the last human checkpoint**: each phase that finished or stopped
+   after it, with its two commit ids, its changed files and the reviewer's
+   findings.
+4. **Gates**, by phase and for the run, each with one of seven states.
+5. **Evidence**: the run's files; a click shows a file's text and its path.
+
+It reads the ledger, `specs/<feature-id>/` and git on every request
+(`GET /api/runs/<key>/review`) and stores nothing. It polls while the run
+has not concluded, as the Runs list does.
+
+**It enforces nothing.** The page says once that it shows what the driver
+recorded: the gates, caps and decisions are the driver's. It only reads. It
+has no approve, retry, resume or verdict control, and its two routes accept
+`GET` only. Decisions are made as before, with `/review-decide`, the
+milestone sign-off line and `--resume`, which the page shows as text to
+copy. A run under the `advisory` profile also says that a task gap or a
+review finding was noted and did not stop the run.
+
+**Gates and their states.** A gate is `phase-<n>/tests`, `phase-<n>/tasks`,
+`phase-<n>/review`, `run/verifier/<FR>` or `run/landing-tests`. Each shows
+its state, the ledger's own word for it (`test_rc=0`, `skipped`, `PASS`,
+`green=false`), when that was recorded, and the files it stands on.
+
+| Gate | passed | failed | inconclusive | missing |
+|---|---|---|---|---|
+| tests | `test_rc` is 0 | `test_rc` is not 0 | — | no `test_rc` |
+| tasks | `task_check` is `passed` | `noted` | `skipped` | no `task_check` |
+| review | the summary's verdict is `PASS` | any other verdict | the summary is unreadable or has no verdict | no summary |
+| verifier (per FR) | `green` is true | `green` is false | — | mapped at admission, no result |
+| landing tests | the newest `landing_tests` event has `rc=0` | another rc | the event has no readable rc | no such event |
+
+- **parked**: an open escalation of the same phase whose reason is the
+  gate's own stop reason (`test_failure` for tests, `incomplete_phase` for
+  tasks, `review_breaker` for review; a `test_failure` whose history has
+  `landing_rc` belongs to the landing tests). Any other open escalation is
+  the run's stop and appears under "What needs a decision", not on a gate.
+- **bypassed**: a person accepted the phase without the check passing. The
+  review gate is bypassed when the state has `bypass_approved` for the
+  phase or its review summary has `bypass: true`; the tasks gate when
+  `task_check` is `owner_resolved` (the owner resumed after
+  `incomplete_phase`). The gate names the escalation, who resolved it, when,
+  and the resolution text, and links the escalation and the kept decision
+  file. A bypass is never shown as passed. For the same reason the run
+  record's `review_verdict` for such a phase is the word `bypassed`, so the
+  Runs list, `session-analytics runs show` and the HTML snapshot do not
+  print a reviewer verdict for it either.
+- **stale**: the second staleness rule below.
+- **missing**: nothing is recorded; the gate says what is absent. No state
+  is guessed.
+
+**Two staleness rules**, both from recorded facts:
+
+1. *Status.* A run that has not concluded and whose last state write is
+   older than `auto_build.active_window_seconds` (default 900) is not
+   called running: the page says how long ago the driver last wrote.
+2. *Evidence against the branch.* For a run that has concluded or is paused
+   at a milestone, the reference is the newest `last_reviewed_ref` of a done
+   phase. Commits on the run's branch after it whose subject lacks
+   `[auto-build]` (the tag of every driver commit) came after the last
+   recorded review. When there is one or more, every passed, failed,
+   bypassed or inconclusive gate becomes `stale`, keeps its recorded word
+   ("stale · was bypassed"), and the page lists those commits. A recovery
+   commit made during a park is listed too, even when a recovery review
+   covered it, because the ledger does not tie that review to a commit.
+   Only a later done phase clears it: once that phase's `last_reviewed_ref`
+   has the commit in its history, the commit is no longer after the
+   reference. Until then the gates stay `stale`. When the check cannot be made (no git work tree, no done phase, the
+   branch or commit not in this checkout) the page gives the reason and
+   does not call the run fresh.
+
+**Human checkpoints** are the run's start (it was started under an approved
+plan) and every `resumed` event in `events.jsonl` (a person ran `--resume`
+after a decision, a sign-off or a fix); the ledger has no other record of a
+person looking. A phase is "since the checkpoint" when it is not done or
+finished after the last checkpoint; a done phase with no recorded finish
+(an older ledger) is listed as "not recorded". Its changed files are
+`git diff --name-status` between the phase's base and its last commit, with
+files under `specs/<feature-id>/` marked. The diff itself stays in git.
+The findings are the newest round's, labelled as written by the reviewer
+model; a finding with no disposition is shown as open. Nothing on the page
+is generated: there is no LLM call.
+
+**What it waits for.** When the run is parked, paused at a milestone or
+terminated, the page gives the reason, detail, phase and time, and for each
+open escalation its recorded `human_actions` word for word and whether
+`--resume` can continue it. An open `review_breaker` lists the three
+`/review-decide` choices: approve (the phase is accepted on a bypass that
+every report names), reject (the run is aborted, branch and ledger kept) and
+retry (the review loop runs again). A milestone pause gives the sign-off
+line `approved-by: <name> <date>`, the file it goes in
+(`specs/<feature-id>/automation-summary.md`) and the resume command. A
+termination gives its reason and links the run report, which says whether
+it can be resumed.
+
+**Evidence** is a closed list, `config_data/run-evidence.json` in Session
+Analytics: the spec directory's `spec.md`, `plan.md`, `tasks.md`,
+`automation.json`, `automation-summary.md` and `collaboration/*.md`; the
+ledger's `state.json`, `events.jsonl`, `run-report.md`, `triage-report.md`,
+`termination*.json`, `verification-results.json`, `landing-test.log`,
+`reviewer-probe.json`, `escalations/*.json` and `conformance/*.log`; and per
+phase `test*.log`, `review-context.md`, `advisory-findings-*.json`,
+`review/loop-summary.json` and `review/findings-round-*.json`. Build and fix
+session results, prompts and the config snapshot are not listed. A file is
+served by its id from that list and never by a path, only from inside the
+ledger or the spec directory, cut at `auto_build.evidence_max_bytes`
+(default 262144). Its text is shown as it is on disk, except that the
+project directory's absolute prefix is dropped; it is not redacted, since
+it is served over the loopback API to the person whose machine holds it.
+An item whose file is absent links nothing and says the file is missing.
+The review view is not part of `session-analytics export --format html`.
+
+**Identifiers for a later editor extension.** These are stable and are what
+the extension of issue #532 is to use:
+
+| What | Identifier |
+|---|---|
+| Feature | its `feature_id` |
+| Run | its attempt id, the `key` of `GET /api/runs` |
+| Phase | its number |
+| Gate | `phase-<n>/tests`, `phase-<n>/tasks`, `phase-<n>/review`, `run/verifier/<FR>`, `run/landing-tests` |
+| Checkpoint | `start`, `resume-<k>` (the k-th `resumed` event) |
+| Evidence file | `<area>--<path with / written as -->`, for example `ledger--phase-3--test-2.log` or `spec--tasks.md`; its project-relative path is in the record |
+| Page | `/runs/<key>` in the Studio |
+| HTML ids on the page | `phase-<n>`, `gates-run`, `gate-<gate id>` with each `/` of the gate id written as a single `-`, unlike evidence ids, which use `--` (`phase-2/review` gives `gate-phase-2-review`), `checkpoint-<id>`, `decision`, `evidence` |
+
+The record (`GET /api/runs/<key>/review`) and one file's text
+(`GET /api/runs/<key>/evidence/<evidence-id>`) are described in
+`scripts/session_analytics/README.md`, "The review view of one run". A
+committed sample run, `sample-greeting` under
+`scripts/session_analytics/tests/fixtures/review_view/`, shows a reviewed
+phase, a bypassed one and a parked one; the tests render the page from it.
+
 ## Landing Test Gate
 
 After the last phase, and before the driver pushes or opens a PR, it runs the

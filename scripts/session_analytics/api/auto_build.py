@@ -216,6 +216,14 @@ def _attach_sessions(runs: list[dict[str, Any]], db: Database) -> None:
                     break
 
 
+def phase_bypassed(entry: dict[str, Any], summary: Any) -> bool:
+    """A phase's review stands on a human bypass: the state names the
+    approving escalation, or the archived review summary says bypass."""
+    return bool(_str(entry.get(C.STATE_BYPASS_APPROVED_KEY))) or (
+        isinstance(summary, dict) and summary.get(C.SUMMARY_BYPASS_KEY) is True
+    )
+
+
 def _phases(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
     """Per-phase facts from the state plus each phase's review summary."""
     out: list[dict[str, Any]] = []
@@ -232,6 +240,10 @@ def _phases(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
             rounds = _int(summary.get("rounds_completed"))
             verdict = summary.get("verdict")
             review_verdict = str(verdict) if verdict else None
+        # FR-4 (#532): a phase accepted on a human bypass was not reviewed
+        # to a verdict, so no surface may print the summary's word for it.
+        if phase_bypassed(entry, summary):
+            review_verdict = C.REVIEW_VERDICT_BYPASSED
         commits = entry.get("commits") or []
         out.append({
             "n": _int(key),

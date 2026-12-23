@@ -135,6 +135,12 @@ function RunCard({
           {run.profile ?? "?"} · {run.branch ?? "?"} from {run.base_ref ?? "?"}{" "}
           · {run.ledger}
         </span>
+        <Link
+          href={`/runs/${encodeURIComponent(run.key)}`}
+          className="text-xs text-blue-700 hover:underline"
+        >
+          Review →
+        </Link>
         {run.pr.number && run.pr.url && (
           <a
             href={run.pr.url}

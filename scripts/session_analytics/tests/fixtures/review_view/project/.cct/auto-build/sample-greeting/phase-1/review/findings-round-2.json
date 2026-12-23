@@ -1,0 +1,20 @@
+{
+  "round": 2,
+  "verdict": "PASS",
+  "reviewer_provider": "deepseek",
+  "invocation_cost_usd": 0.02,
+  "findings": [
+    {
+      "id": "f-5b0d44a2",
+      "severity": "note",
+      "category": "style",
+      "file": "src/greeting.py",
+      "line_hint": "4",
+      "description": "the fallback greeting is a literal; a named constant would read better",
+      "suggested_fix": "",
+      "first_seen_round": 2,
+      "disposition": null
+    }
+  ],
+  "raw_output": "### Summary\n(the reviewer's text is kept here)\n"
+}

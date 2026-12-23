@@ -1,0 +1,20 @@
+{
+  "round": 1,
+  "verdict": "FAIL",
+  "reviewer_provider": "deepseek",
+  "invocation_cost_usd": 0.02,
+  "findings": [
+    {
+      "id": "f-3a9c21e7",
+      "severity": "blocking",
+      "category": "correctness",
+      "file": "src/greeting.py",
+      "line_hint": "12",
+      "description": "greet() returns None for an empty name instead of the fallback greeting",
+      "suggested_fix": "",
+      "first_seen_round": 1,
+      "disposition": null
+    }
+  ],
+  "raw_output": "### Summary\n(the reviewer's text is kept here)\n"
+}

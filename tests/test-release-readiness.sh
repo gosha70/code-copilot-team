@@ -349,6 +349,9 @@ PYC
 import os, sys
 sys.path.insert(0, "$REPO_DIR/scripts"); sys.path.insert(0, "$REPO_DIR")
 os.chdir("$REPO_DIR")
+# The committed sample run (#532), so the Runs page and its review page
+# have a run to open and the gate never reads the checkout's own ledgers.
+os.environ["CCT_SA_AUTO_BUILD_ROOT"] = "$REPO_DIR/scripts/session_analytics/tests/fixtures/review_view/project/.cct"
 if os.fork(): os._exit(0)
 os.setsid()
 if os.fork(): os._exit(0)
