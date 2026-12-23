@@ -10,7 +10,7 @@ driver has nothing to run.
 | # | Step | Where |
 |---|---|---|
 | 1 | Read the mapping, the options and the recommendation | `spec.md` |
-| 2 | Take decisions D1 to D10, or accept the defaults | `spec.md`, "Decisions for the owner" |
+| 2 | Take decisions D1 to D11, or accept the defaults | `spec.md`, "Decisions for the owner" |
 | 3 | Say whether the proof of concept (Option 1) should be planned | issue #550 |
 
 ## After that

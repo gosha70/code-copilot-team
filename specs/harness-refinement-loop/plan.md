@@ -37,7 +37,7 @@ Only files under `specs/harness-refinement-loop/`:
 
 | File | What it is |
 |---|---|
-| `spec.md` | The answer to the RFC: what exists, what is missing, three options, a recommendation, ten decisions with defaults, and the invariants any build must keep |
+| `spec.md` | The answer to the RFC: what exists, what is missing, three options, a recommendation, eleven decisions (D1 to D11) with defaults, and the invariants any build must keep |
 | `plan.md` | This file |
 | `tasks.md` | States that there are no build tasks, and lists the owner's steps |
 | `origin-alignment-*.md` | The alignment record |
@@ -67,12 +67,24 @@ a config with a `test.command` would present this as buildable.
 
 The follow-up plan would be Option 1 of the spec, about this size:
 
+- Eval cases, written and reviewed before any run: the cases for the
+  chosen behaviour and a regression set. Three cases exist
+  (`specs/plugin-eval-one-skill/eval/`), all about `copyright-headers`.
 - One command (working name `scripts/harness-probe.sh`) that takes a
-  candidate branch or diff, refuses paths outside the allowlist, builds
-  the plugin from master and from the candidate into two scratch
-  directories with `scripts/generate.sh`, runs `claude plugin eval` on
-  each with the cap the caller passed, and writes a record and a
-  Markdown report under `.cct/harness-refinement/<run-id>/`.
+  candidate branch or diff, refuses paths outside the allowlist, gets
+  the plugin from master and from the candidate, runs
+  `claude plugin eval` once on each copy with the cap the caller passed,
+  compares the two results, and writes a record and a Markdown report
+  under `.cct/harness-refinement/<run-id>/`.
+- Getting the two plugin copies is more than one command.
+  `scripts/generate.sh` takes no arguments and writes into the
+  `adapters/` of the checkout it sits in; it has no output directory.
+  So each side is a checkout: master's `adapters/claude-code/plugin` is
+  committed and kept in step by `sync-check`, and the candidate's is
+  produced by running the generator inside a detached worktree of the
+  candidate. Each plugin directory is then copied to a scratch directory
+  with the eval cases placed inside it as `evals/`, as #363 did by hand
+  for one copy.
 - Tests with a stub `claude` on `PATH`, as the driver's suite does: path
   allowlist, cap passed through and never raised, partial result reported
   as inconclusive, nothing written outside the scratch and `.cct/`.
@@ -80,10 +92,29 @@ The follow-up plan would be Option 1 of the spec, about this size:
   `findings.md`, as #363 P3 was.
 - Docs: a section in `docs/` and the CHANGELOG entry.
 
-To check before that plan is written, not assumed here: whether
-`claude plugin eval` can compare two plugin copies directly or only a
-plugin against no plugin (#363 used the second), and whether wiki-studio
-0.11.0's harness-edit record fits as the patch schema.
+Estimated cost of a try, from the one measurement there is (#363, about
+$0.066 a run with the plugin): cases × runs × 2 copies × $0.066, which
+is $1.19 for the three existing cases at three runs with
+`--ablation none`, and about $0.40 more for each case added. The spec
+gives the formula and its inputs ("What a probe costs"). None of it was
+measured for this design.
+
+Checked for this revision, from help text and package sources, with no
+eval run:
+
+- `claude plugin eval` compares a plugin against no plugin only
+  (`--ablation none | with-without`). It cannot compare two plugin
+  copies; that is two invocations and a comparison written here.
+- `claude` has `--plugin-dir`; `claude plugin eval` does not.
+- wiki-studio 0.11.0's harness-edit record is not a patch schema: it
+  holds an accepted edit in prose and no diff. It is an input for the
+  lesson step (D8).
+
+Still to check before that plan is written, each needing a real run the
+owner authorises: that two `--ablation none` results from two copies
+compare cleanly; what a run costs with today's plugin; and, for
+Option 2 only, that `--plugin-dir` with `--bare` loads a candidate
+without the installed harness taking part.
 
 ## Test strategy
 
@@ -97,4 +128,5 @@ are recorded in the pull request.
 | The spec is read as approval to build | `status: draft` in both files, no `automation.json`, and `tasks.md` has no phases |
 | The defaults are taken as decisions | They are marked as defaults; each needs the owner's word |
 | The design duplicates `haa` or `rlm-studio` work | Option 1 adds no sandbox and no editor; D10 asks the question |
-| Facts go stale (the wiki-studio pin, plugin-eval behaviour) | Each is cited with where it was read, at master 77bbb4c |
+| Facts go stale (the wiki-studio pin, plugin-eval behaviour) | Each is cited with where it was read: master 77bbb4c, CLI 2.1.355, wiki-studio 0.11.0 |
+| A cost estimate is quoted as a measurement | Every figure is marked as an estimate and derived from a formula whose inputs are named and sourced |
