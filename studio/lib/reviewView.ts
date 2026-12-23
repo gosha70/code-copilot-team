@@ -263,7 +263,12 @@ export interface GateGroup {
 /** Phase gates by phase, in the record's order, then the run's own gates. */
 export function gatesByPhase(r: RunReview): GateGroup[] {
   const groups: GateGroup[] = [];
+  // One group per phase number: a repeated entry would repeat its gates
+  // and emit a duplicate HTML id.
+  const seen = new Set<number | null>();
   for (const p of r.phases) {
+    if (seen.has(p.n)) continue;
+    seen.add(p.n);
     const gates = r.gates.filter((g) => g.phase !== null && g.phase === p.n);
     groups.push({
       anchor: phaseAnchor(p.n),
@@ -273,10 +278,7 @@ export function gatesByPhase(r: RunReview): GateGroup[] {
     });
   }
   // A phase gate whose phase the record lists no entry for is still shown.
-  const known = new Set(r.phases.map((p) => p.n));
-  const orphans = r.gates.filter(
-    (g) => g.phase !== null && !known.has(g.phase),
-  );
+  const orphans = r.gates.filter((g) => g.phase !== null && !seen.has(g.phase));
   for (const n of [...new Set(orphans.map((g) => g.phase as number))]) {
     groups.push({
       anchor: phaseAnchor(n),

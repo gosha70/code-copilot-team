@@ -170,13 +170,13 @@ function GateRow({
       {d && (
         <div className="mt-1 text-xs text-slate-700 border-l-2 border-violet-300 pl-2">
           <p>
-            Human decision: escalation {d.escalation ?? "not recorded"}
+            Human decision: escalation {d.escalation || "not recorded"}
             {d.reason ? ` (${d.reason})` : ""}, resolved by{" "}
-            {d.resolved_by ?? "no one recorded"} at {formatAt(d.resolved_at)}
+            {d.resolved_by || "no one recorded"} at {formatAt(d.resolved_at)}
           </p>
           <p>
             Resolution as recorded:{" "}
-            {d.resolution ?? "no resolution text recorded"}
+            {d.resolution || "no resolution text recorded"}
           </p>
           <p className="mt-0.5">
             Decision files:{" "}
@@ -326,8 +326,11 @@ function ChangedFiles({ phase }: { phase: ReviewPhase }) {
       </p>
     );
   }
-  const row = (f: { status: string; path: string }) => (
-    <li key={`${f.status}:${f.path}`} className="font-mono text-xs break-all">
+  const row = (f: { status: string; path: string }, i: number) => (
+    <li
+      key={`${f.status}:${f.path}:${i}`}
+      className="font-mono text-xs break-all"
+    >
       {f.status} {f.path}
     </li>
   );
@@ -376,7 +379,7 @@ function Findings({
             <ul className="mt-1 space-y-1">
               {f.items.map((it, i) => (
                 <li
-                  key={it.id ?? i}
+                  key={`${it.id ?? "noid"}-${i}`}
                   className="border-l-2 border-slate-200 pl-2 break-words"
                 >
                   <span className="font-mono">{it.id ?? "no id"}</span> ·{" "}

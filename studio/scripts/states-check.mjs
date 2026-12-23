@@ -1189,7 +1189,9 @@ try {
     const at = html.indexOf(`id="${rvw.gateAnchor(id)}"`);
     if (at < 0) return "";
     const start = html.lastIndexOf("<li", at);
-    return html.slice(start, html.indexOf("</li>", at) + 5);
+    const row = html.slice(start, html.indexOf("</li>", at) + 5);
+    // A nested <li> would cut the slice short: return nothing so the check fails.
+    return row.indexOf("<li", 3) < 0 ? row : "";
   };
   const rvwHtml = rvwRender(review);
 
@@ -1204,7 +1206,7 @@ try {
       !row.includes(`>${rvwEsc(rvw.gateLabel(g))}</span>`)
     );
   });
-  if (rvwWant.some((s) => !rvwStates.has(s))) fail(`the fixture lacks a state of SC-1: has ${[...rvwStates].join(",")}`);
+  if (rvwWant.some((s) => !rvwStates.has(s))) fail(`the fixture lacks a non-stale state of SC-1 (stale is checked below): has ${[...rvwStates].join(",")}`);
   else if (rvwBadRow) fail(`gate ${rvwBadRow.id} does not render once with its state word ${rvwBadRow.state}`);
   else if (Object.keys(rvw.GATE_STATE_LABEL).sort().join(",") !== "bypassed,failed,inconclusive,missing,parked,passed,stale") fail("the seven state words");
   else if (Object.keys(rvw.GATE_STATE_LABEL).some((s) => rvw.GATE_STATE_LABEL[s] !== s)) fail("a state's label is not its own word");

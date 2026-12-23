@@ -92,7 +92,7 @@ check "a session page keeps Sessions marked" "[[ '$got' == 'Sessions' ]]" "marke
 P goto "$URL/runs" >/dev/null 2>&1; settle 3
 REVIEW_PATH=$(ev '() => { const a=document.querySelector("a[href^=\"/runs/\"]"); return a ? a.getAttribute("href") : ""; }')
 if [[ -z "$REVIEW_PATH" ]]; then
-  echo "  FAIL: no /runs/ review link on the Runs page — the review page was NOT checked"
+  echo "  FAIL: no /runs/ review link on the Runs page — the review page was NOT checked, and the contrast and reflow checks below skip it"
   FAIL=$((FAIL + 1))
 else
   P goto "$URL$REVIEW_PATH" >/dev/null 2>&1; settle 3
@@ -208,7 +208,8 @@ for path in "/" "/sessions" "/settings" "/learn" "/analysis" "/routing" "/benchm
   # On the review page, open one evidence file first so its text block
   # is measured too.
   if [[ -n "$REVIEW_PATH" && "$path" == "$REVIEW_PATH" ]]; then
-    ev '() => { const b=document.querySelector("#evidence button[data-evidence]"); if(b) b.click(); return "ok" }' >/dev/null
+    clicked=$(ev '() => { const b=document.querySelector("#evidence button[data-evidence]"); if(!b) return "none"; b.click(); return "ok" }')
+    check "the review page opens an evidence file before measuring" "[[ '$clicked' == 'ok' ]]" "no present evidence file to open"
     settle 2
   fi
   # The document is only worth measuring if it actually renders a fence.
@@ -246,7 +247,8 @@ for width in 1440 768 390; do
     check "no sideways scroll at 1440" "[[ '$over' -le 0 ]]" "overflow ${over}px"
     if [[ -n "$REVIEW_PATH" ]]; then
       P goto "$URL$REVIEW_PATH" >/dev/null 2>&1; settle 3
-      ev '() => { const b=document.querySelector("#evidence button[data-evidence]"); if(b) b.click(); return "ok" }' >/dev/null
+      clicked=$(ev '() => { const b=document.querySelector("#evidence button[data-evidence]"); if(!b) return "none"; b.click(); return "ok" }')
+      check "the review page opens an evidence file at 1440" "[[ '$clicked' == 'ok' ]]" "no present evidence file to open"
       settle 2
       over=$(ev '() => String(document.documentElement.scrollWidth - document.documentElement.clientWidth)')
       check "no sideways scroll at 1440 on the review page" "[[ '$over' -le 0 ]]" "overflow ${over}px"

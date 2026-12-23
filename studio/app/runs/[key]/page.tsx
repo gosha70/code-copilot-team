@@ -19,13 +19,20 @@ import { ErrorNote, Loading, describeError, useApi } from "@/components/ui";
 
 const POLL_MS = 5_000;
 
+// Keyed on the run so a move to another run starts from nothing: no
+// record, pane, poll cadence or evidence request carries over.
 export default function RunReviewPage() {
   const params = useParams();
   const key = String(params.key ?? "");
+  return <RunReviewOf key={key} runKey={key} />;
+}
+
+function RunReviewOf({ runKey: key }: { runKey: string }) {
   const [polling, setPolling] = useState(false);
   const [last, setLast] = useState<RunReview | null>(null);
   const [pane, setPane] = useState<EvidencePane>({ state: "idle" });
-  const asked = useRef<string | null>(null);
+  // Each evidence request gets a token; only the latest one may set the pane.
+  const asked = useRef(0);
   const { data, error, loading } = useApi(
     () => api.runReview(key),
     [key],
@@ -41,13 +48,13 @@ export default function RunReviewPage() {
 
   const open = useCallback(
     (id: string) => {
-      asked.current = id;
+      const token = ++asked.current;
       setPane({ state: "loading", id });
       document
         .getElementById(EVIDENCE_ANCHOR)
         ?.scrollIntoView({ block: "start" });
       api.runEvidence(key, id).then((o) => {
-        if (asked.current !== id) return;
+        if (asked.current !== token) return;
         if (o.ok) setPane({ state: "text", body: o.report });
         else
           setPane({
@@ -84,7 +91,7 @@ export default function RunReviewPage() {
     <ErrorNote
       error={
         data.ok
-          ? "the API did not answer"
+          ? `the API returned a record for a different run (${data.report.key})`
           : describeError(new Error(data.message))
       }
     />
