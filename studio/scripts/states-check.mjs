@@ -97,6 +97,8 @@ try {
         join(STUDIO, "lib/benchmarkIntro.ts"),
         join(STUDIO, "lib/teamView.ts"),
         join(STUDIO, "lib/runsView.ts"),
+        join(STUDIO, "lib/reviewView.ts"),
+        join(STUDIO, "components/RunReview.tsx"),
         join(STUDIO, "components/GraphCatalogue.tsx"),
         join(STUDIO, "components/GraphExplorer.tsx"),
         join(STUDIO, "global.d.ts"),
@@ -1166,6 +1168,175 @@ try {
   if (rvFoot.length !== 3 || !/broken/.test(rvFoot[0]) || !/already listed/.test(rvFoot[1]) || !/2 verdicts kept/.test(rvFoot[2])) fail(`footnotes: ${rvFoot.join(" | ")}`);
   else if (rv.footnotes(rvPayload([rvRun()])).length !== 0) fail("no footnotes when nothing was skipped");
   else console.log("  ok  skipped directories, duplicates and orphaned verdicts are said in the footnotes");
+
+  // ── the review view of one run (#532): rendered from the fixture's record ──
+  // The same expected-review.json the API test compares the sample run's
+  // record with, so a change to the record's shape fails both.
+  console.log("\nreview view:");
+  const rvw = await import(pathToFileURL(join(out, "lib/reviewView.js")));
+  const { default: RunReviewView, ReviewNotFound } = await import(
+    pathToFileURL(join(out, "components/RunReview.js"))
+  );
+  const REVIEW_FIXTURE = join(STUDIO, "..", "scripts/session_analytics/tests/fixtures/review_view/expected-review.json");
+  const review = JSON.parse(readFileSync(REVIEW_FIXTURE, "utf8"));
+  const rvwClone = () => JSON.parse(JSON.stringify(review));
+  const rvwRender = (r, pane = { state: "idle" }) =>
+    renderToStaticMarkup(React.createElement(RunReviewView, { review: r, pane, onOpen: () => {} }));
+  // React's escaping of text, so a recorded string can be found in markup.
+  const rvwEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
+  // One gate row's markup: a GateRow is one <li> holding no other <li>.
+  const rvwGate = (html, id) => {
+    const at = html.indexOf(`id="${rvw.gateAnchor(id)}"`);
+    if (at < 0) return "";
+    const start = html.lastIndexOf("<li", at);
+    return html.slice(start, html.indexOf("</li>", at) + 5);
+  };
+  const rvwHtml = rvwRender(review);
+
+  // FR-3 / SC-1: one row per gate, its state as a word on the row and the badge.
+  const rvwStates = new Set(review.gates.map((g) => g.state));
+  const rvwWant = ["passed", "failed", "parked", "bypassed", "inconclusive", "missing"];
+  const rvwBadRow = review.gates.find((g) => {
+    const row = rvwGate(rvwHtml, g.id);
+    return (
+      rvwHtml.split(`data-gate="${g.id}"`).length !== 2 ||
+      !row.includes(`data-state="${g.state}"`) ||
+      !row.includes(`>${rvwEsc(rvw.gateLabel(g))}</span>`)
+    );
+  });
+  if (rvwWant.some((s) => !rvwStates.has(s))) fail(`the fixture lacks a state of SC-1: has ${[...rvwStates].join(",")}`);
+  else if (rvwBadRow) fail(`gate ${rvwBadRow.id} does not render once with its state word ${rvwBadRow.state}`);
+  else if (Object.keys(rvw.GATE_STATE_LABEL).sort().join(",") !== "bypassed,failed,inconclusive,missing,parked,passed,stale") fail("the seven state words");
+  else if (Object.keys(rvw.GATE_STATE_LABEL).some((s) => rvw.GATE_STATE_LABEL[s] !== s)) fail("a state's label is not its own word");
+  else console.log(`  ok  ${review.gates.length} gates, each rendered once with its state as a word (${rvwWant.join(", ")})`);
+
+  // FR-4 / SC-2: a bypass reads as the human decision it is, never PASS.
+  const rvwBypassed = review.gates.filter((g) => g.decision && g.kind === "review");
+  const rvwBypassRow = rvwGate(rvwHtml, "phase-2/review");
+  const rvwDec = review.gates.find((g) => g.id === "phase-2/review").decision;
+  if (!rvwBypassed.length || rvwBypassed.some((g) => g.state === "passed")) fail("SC-2: a gate with a recorded bypass is passed in the record");
+  else if (!/data-state="bypassed"/.test(rvwBypassRow) || /PASS/.test(rvwBypassRow)) fail(`SC-2: the bypassed gate puts PASS on the page: ${rvwBypassRow}`);
+  else if (![rvwDec.escalation, rvwDec.resolved_by, rvwDec.resolution, rvw.formatAt(rvwDec.resolved_at)].every((t) => rvwBypassRow.includes(rvwEsc(t)))) fail("the bypass does not name its escalation, who, when and the recorded resolution");
+  else if (rvwDec.evidence.some((id) => !rvwBypassRow.includes(`data-evidence="${id}"`))) fail("the bypass does not link the escalation and the kept decision file");
+  else if (!/bypassed/.test(rv.phaseLine(review.run.phases.items[1])) || /PASS/.test(rv.phaseLine(review.run.phases.items[1]))) fail(`SC-2: the Runs list prints a reviewer verdict for the bypassed phase: ${rv.phaseLine(review.run.phases.items[1])}`);
+  else console.log("  ok  the bypassed review gate reads bypassed with the escalation, who, when and the resolution, never PASS; the Runs list says bypassed");
+
+  // FR-9: the decision panel — the recorded actions word for word.
+  const rvwEscs = review.decision.escalations;
+  if (!/data-decision="parked"/.test(rvwHtml)) fail("the parked run has no decision panel");
+  else if (!rvwHtml.includes(rvwEsc(rvw.decisionHeadline(review.decision))) || !/Parked on test_failure \(phase 3\)/.test(rvw.decisionHeadline(review.decision))) fail(`decision headline: ${rvw.decisionHeadline(review.decision)}`);
+  else if (rvwEscs.some((e) => e.human_actions.some((a) => !rvwHtml.includes(`data-human-action="true">${rvwEsc(a)}</li>`) && !rvwHtml.includes(`data-human-action="">${rvwEsc(a)}</li>`)))) fail("a recorded human action is not shown word for word");
+  else if (!rvwHtml.includes(rvwEsc(rvw.resumableLine(rvwEscs[0]))) || !/can continue it/.test(rvw.resumableLine(rvwEscs[0]))) fail("whether --resume can continue the escalation is not said");
+  else if (!/id="decision"/.test(rvwHtml) || !rvwHtml.includes(`href="#${rvw.DECISION_ANCHOR}"`)) fail("the parked gate does not point at the decision panel");
+  else console.log("  ok  the decision panel says why the run stopped and shows the recorded actions word for word, with whether --resume continues it");
+
+  // FR-10 / SC-3: every item links to a listed file, or says the file is missing.
+  const rvwItems = [
+    ...review.gates, ...review.gates.map((g) => g.decision).filter(Boolean), ...review.checkpoints,
+    ...review.phases.map((p) => p.findings).filter(Boolean), review.decision, ...review.decision.escalations,
+  ];
+  const rvwListed = new Set(review.evidence.filter((e) => e.exists).map((e) => e.id));
+  const rvwUnlinked = rvwItems.flatMap((i) => i.evidence).find((id) => !rvwListed.has(id) || !rvwHtml.includes(`data-evidence="${id}"`));
+  const rvwMissing = rvwItems.flatMap((i) => i.missing);
+  const rvwP3 = rvwGate(rvwHtml, "phase-3/review");
+  if (rvwUnlinked) fail(`SC-3: evidence id ${rvwUnlinked} is not listed or not linked`);
+  else if (!rvwMissing.length || rvwMissing.some((p) => !rvwHtml.includes(rvwEsc(rvw.missingFileLine(p))))) fail("a missing file is not said to be missing");
+  else if (!rvwP3.includes(rvwEsc(rvw.missingFileLine(".cct/auto-build/sample-greeting/phase-3/review/loop-summary.json")))) fail(`the unfinished review does not name its missing summary: ${rvwP3}`);
+  else if (review.evidence.filter((e) => !e.exists).some((e) => !rvwHtml.includes(`${rvwEsc(e.label)} — file missing`))) fail("an absent evidence file is offered as a link");
+  else if (review.evidence.filter((e) => e.exists).some((e) => !rvwHtml.includes(`data-evidence="${e.id}"`))) fail("a present evidence file has no button");
+  else console.log("  ok  every gate, decision, checkpoint and finding links a listed file or says the file is missing");
+
+  // FR-11/FR-12: the sections in order, the enforcement note once, advisory said.
+  const rvwOrder = ['id="where"', 'id="decision"', 'id="since"', 'id="gates"', 'id="evidence"'].map((m) => rvwHtml.indexOf(m));
+  if (rvwOrder.some((i) => i < 0) || rvwOrder.some((i, k) => k && i < rvwOrder[k - 1])) fail(`sections out of order: ${rvwOrder}`);
+  else if (rvwHtml.split(rvwEsc(rvw.ENFORCEMENT_NOTE)).length !== 2) fail("the enforcement note is not said exactly once");
+  else if (!rvwHtml.includes(rvwEsc(rvw.advisoryNote(review))) || !/did not stop the run/.test(rvw.advisoryNote(review)) || rvw.advisoryNote({ ...review, run: { ...review.run, profile: "unattended" } }) !== "") fail("the advisory profile is not said, or said for another profile");
+  else if (["phase-1", "phase-2", "phase-3", "checkpoint-start", "checkpoint-resume-1"].some((id) => !rvwHtml.includes(`id="${id}"`))) fail("a phase or checkpoint has no HTML id");
+  else console.log("  ok  five sections in the order of FR-11; enforcement said once; the advisory profile is said; every phase, gate and checkpoint has an id");
+
+  // FR-6 to FR-8: since the last checkpoint, with changed files and the reviewer's words labelled.
+  const rvwF2 = review.phases[1].findings;
+  if (!/data-since-phase="2"/.test(rvwHtml) || !/data-since-phase="3"/.test(rvwHtml) || /data-since-phase="1"/.test(rvwHtml)) fail("the phases since the last checkpoint are not phases 2 and 3");
+  else if (!rvwHtml.includes(rvwEsc(rvw.lastCheckpointLine(review))) || !/resume-1/.test(rvw.lastCheckpointLine(review))) fail(`last checkpoint: ${rvw.lastCheckpointLine(review)}`);
+  else if (!rvwHtml.includes(rvwEsc(rvw.REVIEWER_TEXT_NOTE)) || rvwF2.items.some((f) => !rvwHtml.includes(rvwEsc(f.description)))) fail("the reviewer's findings are not shown as recorded and labelled");
+  else if (!/· open/.test(rvwHtml) || rvw.dispositionWord(null) !== "open") fail("a finding with no disposition is not shown as open");
+  else if (!rvwHtml.includes(rvwEsc("Changed files not listed: the project directory is not a git work tree"))) fail("the phase without git does not say why its files are not listed");
+  else console.log("  ok  phases 2 and 3 are since resume-1, each with its test result, why git could not list files, and the reviewer's findings labelled as the reviewer's");
+  const rvwGit = rvwClone();
+  rvwGit.phases[1].changed_files = [
+    { status: "M", path: "specs/sample-greeting/tasks.md", spec: true },
+    { status: "A", path: "src/greeting_fr.py", spec: false },
+  ];
+  rvwGit.phases[1].changed_files_reason = null;
+  const rvwGitHtml = rvwRender(rvwGit);
+  const rvwSpecList = /<ul data-spec-files="true">([\s\S]*?)<\/ul>/.exec(rvwGitHtml);
+  if (!rvwSpecList || !rvwSpecList[1].includes("M specs/sample-greeting/tasks.md") || rvwSpecList[1].includes("greeting_fr")) fail("the spec files of a phase are not set apart");
+  else if (!rvwGitHtml.includes("A src/greeting_fr.py") || !/2 changed files/.test(rvwGitHtml)) fail("the other changed files are not named");
+  else console.log("  ok  changed files are named with their status, spec, plan and task edits set apart");
+
+  // FR-5: staleness — both rules, the unchecked reason, stale keeps its word.
+  const rvwStale = rvwClone();
+  rvwStale.staleness.branch = { ...rvwStale.staleness.branch, checked: true, reason: null, stale: true,
+    commits_after: [{ sha: "9".repeat(40), subject: "hand fix of the greeting" }] };
+  for (const g of rvwStale.gates) if (["passed", "failed", "bypassed", "inconclusive"].includes(g.state)) { g.prior_state = g.state; g.state = "stale"; }
+  const rvwStaleHtml = rvwRender(rvwStale);
+  const rvwStaleBypass = rvwGate(rvwStaleHtml, "phase-2/review");
+  if (!rvwHtml.includes(rvwEsc("not checked — the project directory is not a git work tree")) || !/not described as fresh/.test(rvwHtml)) fail("the unchecked branch rule does not give its reason");
+  else if (!/data-state="stale"/.test(rvwStaleBypass) || !rvwStaleBypass.includes("stale · was bypassed") || /PASS/.test(rvwStaleBypass)) fail(`a stale bypass reads as a pass or loses its word: ${rvwStaleBypass}`);
+  else if (!rvwGate(rvwStaleHtml, "phase-1/tests").includes("stale · was passed") || !rvwGate(rvwStaleHtml, "phase-1/tests").includes("recorded test_rc=0")) fail("a stale gate does not keep its recorded word");
+  else if (!rvwGate(rvwStaleHtml, "phase-3/tests").includes('data-state="parked"')) fail("a parked gate turned stale");
+  else if (!rvwStaleHtml.includes("hand fix of the greeting") || !/stale — 1 commit on feature\/sample-greeting/.test(rvw.branchStalenessLine(rvwStale))) fail(`the commits after the last review are not listed: ${rvw.branchStalenessLine(rvwStale)}`);
+  else if (!/other than the driver&#x27;s own \[auto-build\] commits/.test(rvwRender({ ...rvwClone(), staleness: { ...review.staleness, branch: { ...review.staleness.branch, checked: true, reason: null } } }))) fail("a checked, fresh branch is not said to be fresh");
+  else console.log("  ok  stale keeps the recorded word (a stale bypass reads 'stale · was bypassed'), lists the commits after the last review; an unchecked branch gives its reason");
+  const rvwRunning = (o) => ({ ...rvwClone(), run: { ...review.run, concluded: false, status: "building" }, staleness: { ...review.staleness, status: { ...review.staleness.status, ...o } } });
+  if (!/concluded \(status parked\)/.test(rvw.statusStalenessLine(review))) fail(`concluded status line: ${rvw.statusStalenessLine(review)}`);
+  else if (rvw.statusStalenessLine(rvwRunning({ stale: true, seconds_since_write: 1800 })) !== "The driver last wrote its state 30m 0s ago, longer than the 15m 0s active window: the status is stale and this page does not call the run running.") fail(`stale status line: ${rvw.statusStalenessLine(rvwRunning({ stale: true, seconds_since_write: 1800 }))}`);
+  else if (!/^In progress — the driver last wrote its state 12s ago/.test(rvw.statusStalenessLine(rvwRunning({ stale: false, seconds_since_write: 12 })))) fail("a live run's status line");
+  else if (rvw.shouldPollReview(review) || !rvw.shouldPollReview(rvwRunning({})) || rvw.shouldPollReview(null)) fail("polling: only while the run has not concluded");
+  else console.log("  ok  the status rule says how long since the last write and does not call a quiet run running; polls only while not concluded");
+
+  // FR-9 variants: nothing to decide, a review breaker, a milestone, a termination.
+  const rvwNone = rvwRender({ ...rvwClone(), decision: null });
+  const rvwBreaker = rvwClone();
+  rvwBreaker.decision.escalations = [{ ...rvwBreaker.decision.escalations[0], id: "esc-9", reason: "review_breaker",
+    review_decide: { command: "/review-decide", choices: ["approve", "reject", "retry"] } }];
+  const rvwBreakerHtml = rvwRender(rvwBreaker);
+  const rvwMile = { ...rvwClone(), decision: { kind: "milestone", reason: "milestone", detail: "paused after phase 2", phase: 2, at: "2026-12-20T10:00:00Z",
+    escalations: [], signoff: { line: "approved-by: <name> <date>", file: "specs/sample-greeting/automation-summary.md", evidence: ["spec--automation-summary.md"], missing: [] },
+    resumable: null, resume_command: "scripts/auto-build-loop.sh sample-greeting --resume", evidence: ["ledger--run-report.md"], missing: [] } };
+  const rvwMileHtml = rvwRender(rvwMile);
+  const rvwTerm = { ...rvwClone(), decision: { ...rvwMile.decision, kind: "terminated", reason: "cost_cap", signoff: null, resume_command: null, resumable: true } };
+  if (!rvwNone.includes(rvwEsc(rvw.NOTHING_TO_DECIDE)) || /data-decision="parked"/.test(rvwNone)) fail("nothing to decide is not said in one line");
+  else if (/data-decision="none"/.test(rvwHtml)) fail("the parked run says nothing needs a decision");
+  else if (["approve", "reject", "retry"].some((c) => !rvwBreakerHtml.includes(`/review-decide ${c}</code> — ${rvwEsc(rvw.REVIEW_DECIDE_EFFECT[c])}`))) fail("the three /review-decide choices and what each does are not shown");
+  else if (!/accepted on a bypass/.test(rvw.REVIEW_DECIDE_EFFECT.approve) || !/aborted/.test(rvw.REVIEW_DECIDE_EFFECT.reject) || !/runs again/.test(rvw.REVIEW_DECIDE_EFFECT.retry)) fail("the /review-decide effects");
+  else if (/review-decide approve/.test(rvwHtml)) fail("the review choices are offered for a test_failure park");
+  else if (!rvwMileHtml.includes(rvwEsc("approved-by: <name> <date>")) || !rvwMileHtml.includes("specs/sample-greeting/automation-summary.md") || !rvwMileHtml.includes("scripts/auto-build-loop.sh sample-greeting --resume")) fail("the milestone sign-off line, its file and the resume command are not shown");
+  else if (!/Paused at a milestone after phase 2/.test(rvwMileHtml)) fail("milestone headline");
+  else if (!rvwRender(rvwTerm).includes(rvwEsc(rvw.terminationResumeLine(rvwTerm.decision))) || !/can be resumed/.test(rvw.terminationResumeLine(rvwTerm.decision)) || !/Terminated: cost_cap/.test(rvwRender(rvwTerm))) fail("a termination does not say what its record says about resuming");
+  else console.log("  ok  nothing-to-decide is one line; a review breaker shows the three /review-decide choices and effects; a milestone its sign-off line, file and resume command; a termination whether it can resume");
+
+  // The page states: not found is not a failure, a failure is not not-found.
+  const rvwNotFound = renderToStaticMarkup(React.createElement(ReviewNotFound, { runKey: "1-404" }));
+  if (rvw.reviewPageState({ ok: false, status: 404, message: "GET → 404" }) !== "not-found" || rvw.reviewPageState({ ok: false, status: 500, message: "GET → 500" }) !== "error" || rvw.reviewPageState({ ok: true, report: review }) !== "review") fail("the review page states");
+  else if (!rvwNotFound.includes(rvwEsc(rvw.notFoundLine("1-404"))) || !/data-review="not-found"/.test(rvwNotFound) || /data-review="not-found"/.test(rvwHtml) || /data-review="record"/.test(rvwNotFound)) fail("the not-found state is not distinct from the record");
+  else console.log("  ok  an unknown run renders the not-found state; any other failure is an error, never not-found");
+
+  // FR-10/FR-11: a click shows the file's text and its path; a cut file says so.
+  const rvwText = rvwRender(review, { state: "text", body: { id: "ledger--run-report.md", label: "Ledger: run-report.md", path: ".cct/auto-build/sample-greeting/run-report.md", text: "# Run report <parked>", bytes: 70000, truncated: true } });
+  if (!rvwText.includes(rvwEsc("# Run report <parked>")) || !rvwText.includes(".cct/auto-build/sample-greeting/run-report.md · 70000 bytes · cut at auto_build.evidence_max_bytes")) fail("the evidence text, its path and the cut are not shown");
+  else if (!/<pre[^>]*break-all/.test(rvwText)) fail("evidence text can push the page sideways");
+  else console.log("  ok  an opened file shows its path, size and text as it is on disk; a cut file says it was cut");
+
+  // SC-5: the page and its component call only the two GETs, and nothing else.
+  const rvwSrc = ["app/runs/[key]/page.tsx", "components/RunReview.tsx", "lib/reviewView.ts"].map((f) => readFileSync(join(STUDIO, f), "utf8")).join("\n");
+  const rvwCalls = [...new Set([...rvwSrc.matchAll(/\bapi\.(\w+)/g)].map((m) => m[1]))].sort();
+  const rvwApiSrc = readFileSync(join(STUDIO, "lib/api.ts"), "utf8");
+  if (rvwCalls.join(",") !== "runEvidence,runReview") fail(`SC-5: the review page calls ${rvwCalls.join(",")}`);
+  else if (/\bfetch\(|method\s*:|<form|setRunVerdict|clearRunVerdict|postOrFailure|\bpost\(|\bput\(/.test(rvwSrc)) fail("SC-5: the review page has a way to send something other than GET");
+  else if (!/runReview: \(key: string\) =>\s*getOrFailure<RunReview>/.test(rvwApiSrc) || !/runEvidence: \(key: string, evidenceId: string\) =>\s*getOrFailure<RunEvidence>/.test(rvwApiSrc)) fail("SC-5: the two review calls are not plain GETs");
+  else if (!/href=\{`\/runs\/\$\{encodeURIComponent\(run\.key\)\}`\}[\s\S]{0,200}Review →/.test(readFileSync(join(STUDIO, "app/runs/page.tsx"), "utf8"))) fail("a run card does not link to its review page");
+  else console.log("  ok  the review page calls only runReview and runEvidence (GET); it has no form, fetch or method; every run card links to it");
 
   // ── trace tree (#371 A1) ────────────────────────────────────────────
   console.log("\ntrace tree:");

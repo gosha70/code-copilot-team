@@ -1701,6 +1701,181 @@ export interface AutoBuildRuns {
   verdicts: RunVerdict[];
 }
 
+// ── The review record of one run (#532, GET /api/runs/{key}/review) ──
+// Derived from the run's ledger, its spec directory and git on each
+// request; the page reads it and changes nothing.
+
+/** The seven states of a gate (FR-3). */
+export type GateState =
+  | "passed"
+  | "failed"
+  | "parked"
+  | "bypassed"
+  | "inconclusive"
+  | "missing"
+  | "stale";
+
+export type GateKind =
+  "tests" | "tasks" | "review" | "verifier" | "landing-tests";
+
+/** The evidence ids an item stands on, and the project-relative paths
+ *  of the files it names that are missing. */
+export interface EvidenceLinks {
+  evidence: string[];
+  missing: string[];
+}
+
+/** The human decision a bypassed gate stands on (FR-4). */
+export interface GateDecision extends EvidenceLinks {
+  escalation: string | null;
+  reason: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  resolution: string | null;
+}
+
+export interface ReviewGate extends EvidenceLinks {
+  /** phase-<n>/<kind>, run/verifier/<FR> or run/landing-tests (FR-2). */
+  id: string;
+  phase: number | null;
+  kind: GateKind;
+  state: GateState;
+  /** The ledger's own word: test_rc=0, noted, PASS, bypass, rc=1 … */
+  recorded: string | null;
+  at: string | null;
+  detail: string | null;
+  /** The open escalation that parks this gate. */
+  escalation: string | null;
+  decision: GateDecision | null;
+  /** For a stale gate (FR-5 rule 2): the state it had before. */
+  prior_state: GateState | null;
+}
+
+export interface ReviewCheckpoint extends EvidenceLinks {
+  /** start or resume-<k> (FR-2, FR-6). */
+  id: string;
+  at: string | null;
+  text: string | null;
+}
+
+export interface ReviewFinding {
+  id: string | null;
+  severity: string | null;
+  file: string | null;
+  line_hint: string | null;
+  description: string | null;
+  disposition: string | null;
+}
+
+/** The newest findings round of a phase, as the reviewer wrote it (FR-8). */
+export interface ReviewFindings extends EvidenceLinks {
+  round: number;
+  readable: boolean;
+  reviewer_provider: string | null;
+  verdict: string | null;
+  items: ReviewFinding[];
+  counts: Record<string, number>;
+}
+
+export interface ChangedFile {
+  status: string;
+  path: string;
+  /** Under specs/<feature-id>/: a spec, plan or task edit. */
+  spec: boolean;
+}
+
+export interface ReviewPhase {
+  n: number | null;
+  title: string | null;
+  status: string | null;
+  since_checkpoint: boolean;
+  finished_at: string | null;
+  finish_recorded: boolean;
+  base: string | null;
+  head: string | null;
+  changed_files: ChangedFile[] | null;
+  changed_files_reason: string | null;
+  findings: ReviewFindings | null;
+}
+
+export interface ReviewEscalation extends EvidenceLinks {
+  id: string | null;
+  reason: string | null;
+  detail: string | null;
+  phase: number | null;
+  created: string | null;
+  /** The driver's recorded actions, word for word. */
+  human_actions: string[];
+  resumable: boolean | null;
+  /** For an open review_breaker: the guarded command and its choices. */
+  review_decide: { command: string; choices: string[] } | null;
+}
+
+export interface ReviewDecision extends EvidenceLinks {
+  kind: "parked" | "milestone" | "terminated";
+  reason: string | null;
+  detail: string | null;
+  phase: number | null;
+  at: string | null;
+  escalations: ReviewEscalation[];
+  signoff: ({ line: string; file: string } & EvidenceLinks) | null;
+  /** For a termination: what its record says about --resume. */
+  resumable: boolean | null;
+  resume_command: string | null;
+}
+
+export interface EvidenceEntry {
+  /** One URL segment: <area>--<path with / written as -->. */
+  id: string;
+  label: string;
+  /** Relative to the project directory. */
+  path: string;
+  exists: boolean;
+}
+
+export interface RunReview {
+  key: string;
+  feature_id: string | null;
+  /** /runs/<key> */
+  page: string;
+  spec_dir: string | null;
+  spec_reason: string | null;
+  run: AutoBuildRun;
+  staleness: {
+    status: {
+      stale: boolean;
+      last_write_at: string | null;
+      seconds_since_write: number | null;
+      window_seconds: number;
+    };
+    branch: {
+      checked: boolean;
+      reason: string | null;
+      stale: boolean;
+      reference: string | null;
+      reference_phase: number | null;
+      branch: string | null;
+      commits_after: { sha: string; subject: string }[];
+    };
+  };
+  checkpoints: ReviewCheckpoint[];
+  last_checkpoint: string;
+  phases: ReviewPhase[];
+  gates: ReviewGate[];
+  decision: ReviewDecision | null;
+  evidence: EvidenceEntry[];
+}
+
+/** GET /api/runs/{key}/evidence/{evidence_id}: one listed file's text. */
+export interface RunEvidence {
+  id: string;
+  label: string;
+  path: string;
+  text: string;
+  bytes: number;
+  truncated: boolean;
+}
+
 export interface TeamStatus {
   store: { dialect: string; shared: boolean };
   alerts?: TeamAlerts;
@@ -1869,6 +2044,15 @@ export const api = {
   autoBuildRuns: () => get<AutoBuildRuns>("/api/runs"),
   autoBuildRun: (key: string) =>
     get<AutoBuildRunDetail>(`/api/runs/${encodeURIComponent(key)}`),
+  /** #532: the review record of one run. The status is kept so the page
+   *  can tell an unknown run (404) from a failure. GET only. */
+  runReview: (key: string) =>
+    getOrFailure<RunReview>(`/api/runs/${encodeURIComponent(key)}/review`),
+  /** #532: the text of one file of the run's closed evidence list, by id. GET only. */
+  runEvidence: (key: string, evidenceId: string) =>
+    getOrFailure<RunEvidence>(
+      `/api/runs/${encodeURIComponent(key)}/evidence/${encodeURIComponent(evidenceId)}`,
+    ),
   /** Record the human verdict on a run's PR; returns the run. */
   setRunVerdict: async (key: string, verdict: RunVerdict, note: string | null) => {
     const r = await fetch(`${BASE}/api/runs/${encodeURIComponent(key)}/verdict`, {
