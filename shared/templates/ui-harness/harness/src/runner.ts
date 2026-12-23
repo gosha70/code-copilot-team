@@ -173,6 +173,9 @@ async function captureBefore(page: Page, shots: { label: string; file: string }[
     fs.mkdirSync(BEFORE_DIR, { recursive: true });
     await page.screenshot({ path: before, fullPage: true });
     const after = shots.find((s) => s.label === label)?.file;
+    // Unreachable while CHANGED_ROUTES ⊆ ROUTES and BEFORE_WIDTH is a
+    // configured breakpoint; never pair a before with no after.
+    if (!after) throw new Error(`no after screenshot for ${route} @ ${BEFORE_WIDTH}px`);
     routes.push({ route, state: 'compared', before, after });
   }
   return routes;
@@ -440,13 +443,15 @@ async function visionCritique(
   });
   // FR-10: each compared route as a labelled before/after pair, then the
   // other after images in what is left of the limit. No pair: today's request.
-  const pairs = lc?.status === 'pending' ? lc.routes.filter((r) => r.state === 'compared') : [];
+  const pairs = lc?.status === 'pending'
+    ? lc.routes.filter((r): r is Extract<LocalRoute, { state: 'compared' }> => r.state === 'compared')
+    : [];
   const paired = new Set(pairs.map((p) => p.after));
   const pairContent = pairs.flatMap((p) => [
     { type: 'text', text: `Local consistency — route ${p.route} @ ${BEFORE_WIDTH}px — BEFORE (phase base)` },
-    image(p.before as string),
+    image(p.before),
     { type: 'text', text: `Local consistency — route ${p.route} @ ${BEFORE_WIDTH}px — AFTER (this phase)` },
-    image(p.after as string),
+    image(p.after),
   ]);
   const images = [
     ...pairContent,

@@ -397,6 +397,10 @@ OUT=$(run_lc_unit "try { composeFeedback({...base, localConsistency: lc('checked
 assert_contains "compose: localConsistency beside driver criteria is refused" "$OUT" "beside driver criteria"
 OUT=$(run_lc_unit "try { composeFeedback({...base, localConsistency: lc('pending')}); } catch (e) { console.log((e as Error).message); }")
 assert_contains "compose: a pending item is refused in the feedback artifact" "$OUT" "belongs in the request"
+for st in skipped not-applicable unjudged; do
+    OUT=$(run_lc_unit "try { composeFeedback({...base, localConsistency: lc('$st', [{route:'/', severity:'High', finding:'f', designChange:false}])}); } catch (e) { console.log((e as Error).message); }")
+    assert_contains "compose: a $st item carrying a finding is refused" "$OUT" "cannot carry findings"
+done
 
 # 5b. End to end: the stub browser, and a local stub of the vision endpoint
 # that saves each request body and answers with the text in VISION_ANSWER.

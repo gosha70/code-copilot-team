@@ -68,13 +68,10 @@ export const FAILING_SEVERITIES: readonly Severity[] = ['Blocker', 'High'];
 /** `pending` is written only to critique-request.json, never to the feedback artifact. */
 export type LocalStatus = 'pending' | 'checked' | 'unjudged' | 'skipped' | 'not-applicable';
 
-export interface LocalRoute {
-  route: string;
-  /** `new`: the base answered the route with a status of 400 or above. */
-  state: 'compared' | 'new';
-  before?: string;
-  after?: string;
-}
+/** `new`: the base answered the route with a status of 400 or above. */
+export type LocalRoute =
+  | { route: string; state: 'compared'; before: string; after: string }
+  | { route: string; state: 'new' };
 
 export interface LocalFinding {
   route: string;
@@ -85,6 +82,7 @@ export interface LocalFinding {
 
 export interface LocalConsistency {
   status: LocalStatus;
+  /** Human-readable explanation of `status`; empty for `pending`. */
   reason: string;
   routes: LocalRoute[];
   findings: LocalFinding[];
@@ -222,6 +220,12 @@ export function composeFeedback(input: {
   }
   if (lc && lc.status === 'pending') {
     throw new Error('localConsistency "pending" belongs in the request, not in the feedback artifact');
+  }
+  if (lc && lc.status !== 'checked' && lc.findings.length > 0) {
+    // Only a critic's judgement produces findings (FR-12); a skipped,
+    // not-applicable or unjudged item carrying one would fail the run
+    // for a check that never ran.
+    throw new Error(`localConsistency "${lc.status}" cannot carry findings; only "checked" does`);
   }
   if (input.mode === 'full' && skipped.length > 0) {
     throw new Error('mode "full" cannot declare skipped checks — say degraded');
