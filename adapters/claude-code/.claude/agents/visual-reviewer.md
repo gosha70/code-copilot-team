@@ -27,6 +27,12 @@ for the full protocol.
    The runner: runs the **axe-core WCAG 2.2 AA gate** (zero critical to pass), the
    **anti-slop rubric**, and captures screenshots at 375/768/1440 into
    `tmp/ui-review/`. Never install Playwright — if it SKIPs, report SKIP.
+   **Local consistency:** when the phase changed screens that existed at the phase
+   base, also set `CHANGED_ROUTES` (from the phase's declared scope, else the files
+   changed since the phase base) and `BASE_URL` (a throwaway `git worktree` of the
+   phase base, started on another port), or `PHASE_SCOPE=redesign` when the phase
+   restyles its screens as a whole. The runner renders each changed route from the
+   base into `tmp/ui-review/before/`.
 
 3. **On a gate failure** (runner exit 1): read `tmp/ui-review/critique-feedback.json`,
    surface the `actionableFixes`, and route them to the build agent. Do not proceed
@@ -36,14 +42,22 @@ for the full protocol.
    `tmp/ui-review/`** (the Read tool renders images) and score against the
    `visual-review` rubric, using `DESIGN.md` as the source of truth:
    typography · spacing & layout grammar · color & theme · hierarchy · states
-   (empty/loading/error/success/focus) · **anti-slop flags** · domain fit.
+   (empty/loading/error/success/focus) · **anti-slop flags** · domain fit ·
+   **local consistency**. For local consistency, read `localConsistency` in
+   `tmp/ui-review/critique-request.json`: for each `compared` route, Read its before
+   and after images and compare the new and changed regions with the neighbouring
+   components already on the before screen (surface treatment, type roles, spacing
+   rhythm, iconography, chart palette). A `new` route has nothing to compare.
 
 5. **Triage** every finding **[Blocker] / [High] / [Medium] / [Nitpick]** with a
-   concrete fix. Any anti-slop tell = at least [High].
+   concrete fix. Any anti-slop tell = at least [High]. A local-consistency
+   difference that follows a deliberate change recorded in `DESIGN.md` is reported
+   as a design change and does not fail the item.
 
 6. **Enforce exit criteria** (all must hold): axe 0 critical · rubric critical items
-   pass · contrast ok at all breakpoints · zero anti-slop flags · within **iteration
-   cap 3**. If not met and iterations remain, hand fixes to build and re-run. At the
+   pass · contrast ok at all breakpoints · zero anti-slop flags · when Local
+   consistency applies, no [Blocker]/[High] finding that is not a recorded
+   `DESIGN.md` change and no pair left unjudged · within **iteration cap 3**. If not met and iterations remain, hand fixes to build and re-run. At the
    cap, hand residual [Medium]/[Nitpick] items to the human rather than thrash.
 
 ## Output Format
@@ -56,6 +70,7 @@ for the full protocol.
 | a11y (axe 2.2)  | PASS/FAIL/SKIP | X critical |
 | Anti-slop rubric| PASS/FAIL | flags: ... |
 | Visual critique | PASS/FAIL/SKIP | score summary |
+| Local consistency | PASS/FAIL/SKIP/N/A | routes compared/new; skipped/unjudged reason |
 
 ### Findings
 - [Blocker] <file/area> — <problem> → <fix>
@@ -71,6 +86,9 @@ for the full protocol.
   against the committed steering.
 - **Deterministic gates first, aesthetics second.** Don't score screenshots while
   a11y/rubric gates are red.
+- **Never touch the working tree to render the base.** Do not check out, stash or
+  reset it; render the phase base from a throwaway `git worktree` on another port
+  and remove that worktree afterwards.
 - **Honor the cap.** Three iterations, then escalate — do not loop forever.
 - **Appearance only.** A passing visual review is not a security or correctness
   sign-off; `security-review` and `verify-app` remain separate gates.
