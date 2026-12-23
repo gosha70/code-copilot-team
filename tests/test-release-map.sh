@@ -259,6 +259,8 @@ assert "a refused link shows its target as written and its label read" \
   "[[ \"\$(render '[**b** <i>](javascript:x)')\" == '[<b>b</b> &lt;i&gt;](javascript:x)' ]]"
 assert "inside a button a link shows its label, as a button holds no link" \
   "[[ \"\$(render 'see [the **steps**](docs/a.md) and #5' 0)\" == 'see the <b>steps</b> and #5' ]]"
+assert "inside a button a refused link shows its label alone too" \
+  "[[ \"\$(render '[x](javascript:y)' 0)\" == 'x' ]]"
 assert "a feature new in the release is marked" "grep -qF '<span class=\"tag new\">v9.9.0</span>' '$PAGE'"
 
 # ── escaping ────────────────────────────────────────────────
@@ -335,6 +337,76 @@ edit "$D/CHANGELOG.md" "- **Three.** An added entry.
 run_on "$D" 9.9.0
 assert "a - line in a fenced block under ### Added is not counted" "[[ $RC -eq 0 ]] && page_kept"
 cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+# An unclosed fence turns every heading after it into text (FR-1): the line
+# named is the fence's own.
+edit "$D/CHANGELOG.md" "indented line.
+
+### Upgrade notes" "indented line.
+
+### Notes
+
+\`\`\`
+an unclosed block
+
+### Upgrade notes"
+run_on "$D" 9.9.0
+assert "an unclosed fence in a ### group before ### Upgrade notes is refused, naming the CHANGELOG and the fence's line" \
+  "[[ $RC -eq 1 ]] && grep -qF 'CHANGELOG.md:26: a fenced block is not closed' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+edit "$D/CHANGELOG.md" "- **Security one.** A security entry.
+" "- **Security one.** A security entry.
+
+\`\`\`
+an unclosed block
+"
+run_on "$D" 9.9.0
+assert "an unclosed fence in the section's last group is refused, naming the CHANGELOG and the fence's line" \
+  "[[ $RC -eq 1 ]] && grep -qF 'CHANGELOG.md:52: a fenced block is not closed' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+edit "$D/CHANGELOG.md" "and #101." "and #101.
+
+\`\`\`
+an unclosed block"
+run_on "$D" 9.9.0
+assert "an unclosed fence in the section's summary is refused, naming the CHANGELOG and the fence's line" \
+  "[[ $RC -eq 1 ]] && grep -qF 'CHANGELOG.md:18: a fenced block is not closed' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+# A derived group given twice would replace the first (FR-2).
+edit "$D/CHANGELOG.md" "### Security" "### Highlights
+
+- **Again.** A second highlights group.
+
+### Security"
+run_on "$D" 9.9.0
+assert "a second ### Highlights is refused, naming the CHANGELOG and its line" \
+  "[[ $RC -eq 1 ]] && grep -qF 'CHANGELOG.md:48: ### Highlights is given twice' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+edit "$D/CHANGELOG.md" "### Security" "### Upgrade notes
+
+- **Again.** A second upgrade notes group.
+
+### Security"
+run_on "$D" 9.9.0
+assert "a second upgrade notes group is refused, naming the CHANGELOG and its line" \
+  "[[ $RC -eq 1 ]] && grep -qF 'CHANGELOG.md:48: ### Upgrade notes is given twice: the section already has upgrade notes' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+printf '\n```\nan unclosed block\n' >>"$D/notes/9.9.0.md"
+run_on "$D" 9.9.0
+assert "an unclosed fence in the notes is refused, naming the notes file and the fence's line" \
+  "[[ $RC -eq 1 ]] && grep -qF 'notes/9.9.0.md:84: a fenced block is not closed' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/notes.bak" "$D/notes/9.9.0.md"
 
 edit "$D/notes/9.9.0.md" "It starts Claude Code in a cmux workspace." "* It starts Claude Code in a cmux workspace."
 run_on "$D" 9.9.0
@@ -422,7 +494,7 @@ RC=0
 bash "$GEN" 2.2.0 >/dev/null 2>&1 || RC=$?
 assert "the hand-built 2.2.0 page, with no notes file, is not written" "[[ $RC -eq 1 ]]"
 assert "the hand-built pages are what git has" \
-  "git -C '$REPO_DIR' diff --quiet HEAD -- ${HAND_BUILT[*]} && [[ -z \"\$(git -C '$REPO_DIR' status --porcelain -- docs/visual)\" ]]"
+  "git -C '$REPO_DIR' diff --quiet HEAD -- ${HAND_BUILT[*]} && [[ -z \"\$(git -C '$REPO_DIR' status --porcelain -- ${HAND_BUILT[*]})\" ]]"
 
 echo ""
 echo "========================================="

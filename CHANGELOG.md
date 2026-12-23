@@ -64,8 +64,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   that is behind its sources, on every pull request and in
   `scripts/check-doc-accuracy.sh`; `frozen: true` in the notes marks a
   finished page after the tag. The 2.1.0 and 2.2.0 maps stay as they were
-  built. `docs/releasing.md` gives the notes format and when to run it
-  (#576).
+  built. A fenced block that is not closed, and a second `### Highlights`
+  or upgrade notes group, stop the command with the file and the line
+  instead of writing a page that lost them. `docs/releasing.md` gives the
+  notes format and when to run it (#576).
 - **A review page for one auto-build run.** Each card of the Studio's Runs
   tab links to `/runs/<key>`, which shows where the run stands (both
   staleness rules: a quiet driver is not called running, and commits made
