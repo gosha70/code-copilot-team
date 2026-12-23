@@ -51,6 +51,21 @@ Config via env: `DEV_URL`, `ROUTES`, `BREAKPOINTS`, `DESIGN_MD`, `CRITIC`,
 `VISION_MODEL`. Never auto-installs Playwright — if absent, it runs an HTTP-200 smoke
 and SKIPs the visual pass (DOM rubric + critique need a browser); a dead server still fails.
 
+Local consistency (when the phase changed screens that existed at the phase base):
+
+- `CHANGED_ROUTES`: comma-separated routes the phase changed; each must be in
+  `ROUTES`. Unset or empty turns the item off.
+- `BASE_URL`: the address of a running instance of the app at the phase base
+  (a throwaway `git worktree` started on another port). Required when
+  `CHANGED_ROUTES` is set, unless the scope is `redesign`.
+- `PHASE_SCOPE`: `redesign` skips the item; no other value is accepted.
+
+The harness renders each changed route from `BASE_URL` at the widest breakpoint
+into `tmp/ui-review/before/<label>.png`, beside the after screenshot of the same
+label; `before/` is emptied at the start of every run. A route the base answers
+with status 400 or above is recorded `new`. Under the auto-build driver
+(`CCT_VISUAL_REQUEST`) the three variables are ignored.
+
 ## Skills & agent
 
 - Read the `design-system` skill before building UI (derive direction, override the

@@ -340,6 +340,12 @@ exits before the first phase. The conformance example above carries it too.
   worktree and swap-and-restore races by an active same-user process
   are out of scope. The gate bounds an unattended pipeline against a
   drifting or sloppy harness, not against a hostile local user.
+- **The gate does not run Local consistency.** The `visual-review` rubric
+  item that compares a changed screen with its render at the phase base
+  (#573) is a standalone check the build agent runs with `npm run
+  copilot:review`. Under `CCT_VISUAL_REQUEST` the harness ignores
+  `CHANGED_ROUTES`, `BASE_URL` and `PHASE_SCOPE` with one warning line and
+  writes the artifact the gate reads today, with no new key.
 
 ## A Session That Did Not Finish
 
