@@ -178,14 +178,38 @@ def arc_feasibility_errors(
             "and reconciliation legs cannot be proven"
         )
     else:
-        if quota_indices and not any(
-            j > quota_indices[0] for j in delegate_indices
-        ):
-            errors.append(
-                "the preset's delegate task does not follow the "
-                "quota_exhausted task — the provisional leg must come after "
-                "the failover"
-            )
+        if quota_indices:
+            first_fail = quota_indices[0]
+            if any(j < first_fail for j in delegate_indices):
+                errors.append(
+                    "the preset has a delegate task before the "
+                    "quota_exhausted task — the provisional leg must follow "
+                    "the failover"
+                )
+            later = [j for j in delegate_indices if j > first_fail]
+            if not later:
+                errors.append(
+                    "the preset's delegate task does not follow the "
+                    "quota_exhausted task — the provisional leg must come "
+                    "after the failover"
+                )
+            else:
+                next_delegate = min(later)
+                # Inside the quota task the preferred profile is rejected as
+                # already attempted, which the arc does not accept as the
+                # failover witness; the next ordinary task's fresh selection
+                # must see it in its unavailable state first.
+                if not any(
+                    first_fail < i < next_delegate and tasks[i] not in delegates
+                    for i in range(len(tasks))
+                ):
+                    errors.append(
+                        "the preset has no ordinary task between the "
+                        "quota_exhausted task and the next delegate task — "
+                        "the failover witness needs a later ordinary "
+                        "decision rejecting the preferred profile in its "
+                        "unavailable state"
+                    )
         last_delegate = max(delegate_indices)
         if not any(i > last_delegate and t not in delegates
                    for i, t in enumerate(tasks)):
@@ -402,11 +426,12 @@ def publish_routing_set(
     sleep_cmd: str = "sleep",
 ):
     """Call the existing production entrypoint with the live harness for
-    the ordinary/sweep roles. The command is wrapped in ``LiveHarness`` so
+    every role. Ordinary/sweep commands are wrapped in ``LiveHarness`` so
     the supervisor composes the preset's declared failure events (replayed
-    deterministically) with real backend attempts past the stream, instead
-    of bypassing event injection. Delegate/reconcile pass no override: the
-    supervisor's own real packet branch executes the backend."""
+    deterministically) with real backend attempts past the stream; the
+    delegate/reconcile legs use the same harness in stdin mode, so backend
+    stderr never reaches the supervisor's priced transcript there either."""
+    stdin_live = live_harness_command(repo_root, stdin=True)
     return publish_evidence_set(
         scenario, registry_path, output_root,
         repo_root=repo_root,
@@ -422,14 +447,14 @@ def publish_routing_set(
             LiveHarness(ordinary_harness_cmd)
             if ordinary_harness_cmd is not None else None
         ),
-        delegate_harness_cmd=None,
-        reconcile_harness_cmd=None,
+        delegate_harness_cmd=LiveHarness(stdin_live),
+        reconcile_harness_cmd=LiveHarness(stdin_live),
         sweep_harness_cmd=(
             LiveHarness(sweep_harness_cmd)
             if sweep_harness_cmd is not None else None
         ),
-        sweep_delegate_harness_cmd=None,
-        sweep_reconcile_harness_cmd=None,
+        sweep_delegate_harness_cmd=LiveHarness(stdin_live),
+        sweep_reconcile_harness_cmd=LiveHarness(stdin_live),
         budget=budget,
         sleep_cmd=sleep_cmd,
     )

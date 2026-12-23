@@ -36,9 +36,12 @@ Refresh produces evidence only and never touches live routing.
   digest, provider, model, task set revision). Before spending anything the
   preset and registry are checked against the ordered arc the evidence-set
   publisher requires (an initial preferred record before a
-  `quota_exhausted` failover trigger on a later ordinary task, a delegate
-  task after it, an ordinary task after the delegate, a tier1-only control,
-  and a reconciler independent of the tier-2 builder). It then re-runs the held-out calibration evaluation
+  `quota_exhausted` failover trigger on a later ordinary task, an ordinary
+  task strictly between that quota task and the next delegate — no
+  delegate before the quota, a delegate task after it, an ordinary task
+  after the delegate, a tier1-only control, and a reconciler independent of
+  the tier-2 builder). The shipped `hybrid-routing` preset has that shape
+  and is exercised end to end through the live harness. It then re-runs the held-out calibration evaluation
   so the persisted report binds the new corpus and the Calibration panel
   stops rendering it stale. Earlier sets are kept; the new set joins the
   corpus as history.
@@ -122,7 +125,10 @@ Refresh produces evidence only and never touches live routing.
   revision, and `toolchain_digest` from the harness identity; then runs
   the existing `publish_evidence_set` entrypoint into the job's evidence
   root using the real backend seam (set-atomic publication, write-time
-  redaction, manifest validation, unchanged evidence-set schema). After a
+  redaction, manifest validation, unchanged evidence-set schema). Every
+  role that executes the backend — ordinary, sweep, delegate and
+  reconcile — runs through the live harness; delegate and reconcile feed
+  the supervisor's stdin prompt to it. After a
   set is published it runs the held-out calibration evaluation
   (`run_evaluation`) so the persisted report binds the new corpus; an
   evaluation failure is reported on the job while the published set
@@ -141,11 +147,15 @@ Refresh produces evidence only and never touches live routing.
   reason, and correlate skips every partial-marked tree. A failed or
   capped run is never ingested.
 - **FR-6 — Caps enforced, partial marked.** Every job runs under its own
-  caps from its start: wall clock is a deadline; cost is cumulative
-  spend over its completed invocations. Remaining wall time bounds each
-  child invocation (the supervisor's `--max-wall-sec`, a benchmark
-  attempt's timeout); spend is checked before starting the next
-  invocation. When a cap is hit the job starts no further work and
+  caps from its start: wall clock is an absolute deadline; cost is
+  cumulative spend over its completed invocations. Every child
+  invocation (the supervisor's `--max-wall-sec`, a benchmark attempt's
+  timeout, and the absolute deadline the live harness's backend is given)
+  is bounded by the deadline plus a small kill grace, and its whole
+  process group is terminated at it; an invocation that starts after the
+  deadline launches no backend. Ctrl-C/SIGTERM kills the running child
+  and its backend and exits 130/143. Spend is checked before starting the
+  next invocation. When a cap is hit the job starts no further work and
   records a partial marked `partial: true` with the reason
   (`cost_cap`, `wall_clock_cap`, or `spend_unaccountable`), the caps, the
   spend and time reached, provenance, and the completed artifacts. A
@@ -153,7 +163,8 @@ Refresh produces evidence only and never touches live routing.
   retained, and a failed benchmark run is never ingested). A failed
   invocation's measured transcript cost is charged before its failure is
   raised (or the failure is `spend_unaccountable`), never debited as
-  zero. A partial
+  zero; a wall-deadline kill keeps the reason `wall_clock_cap` rather
+  than `spend_unaccountable` when the killed transcript carries no cost. A partial
   routing result lives where evidence discovery cannot see it (a hidden
   partial entry) and is never a valid set, gate input, or served payload;
   a partial benchmark run carries the partial marker and correlate skips
@@ -163,7 +174,11 @@ Refresh produces evidence only and never touches live routing.
   the backend transcript, else an estimate from token usage and the
   operator price table, else unavailable. Unavailable spend stops the job
   (the cost cap cannot be verified) and records the partial with
-  `spend_unaccountable` — never a zero debit. Every job outcome and the
+  `spend_unaccountable` — never a zero debit. In a live routing
+  evaluation, the deterministic replay attempts injected for preset
+  failure events are not priced; only real backend attempts' transcripts
+  are, so a real attempt after a replayed failure is charged its own
+  measured cost. Every job outcome and the
   evidence set record provenance: harness version (installed harness
   identity, `~/.cct/harness.json`, else the checkout's version and
   commit), backend, provider, model. In an evidence set, provider and
@@ -179,7 +194,13 @@ Refresh produces evidence only and never touches live routing.
   time plus a small grace and its process group is killed at the deadline,
   so a hung backend can never hold the refresh lock forever. The live
   harness captures the backend's stderr separately and never forwards it
-  into the transcript the supervisor classifies and prices. Failed or capped
+  into the transcript the supervisor classifies and prices; on failure or
+  timeout it writes the scrubbed stderr tail to a side file outside
+  `transcript-*.log` (under the feature's routing runtime directory,
+  else `.cct/live-harness/`) and names that file in the failure reason,
+  while a successful invocation discards stderr. It forwards
+  SIGTERM/SIGINT/SIGHUP to the backend's process group so interrupting
+  the refresh cannot leave an orphan backend. Failed or capped
   jobs wait cadence plus backoff.
   Refresh reads the routing registry and never writes the registry,
   routing state, profiles, or any key the router reads; it promotes no

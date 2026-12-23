@@ -588,6 +588,8 @@ class TestHybridPreset(unittest.TestCase):
                       [e.outcome for e in cfg.event_stream
                        if e.at_task_index == quota[0].at_task_index])
         delegated_index = cfg.task_filter.index("python/book-store")
+        self.assertEqual(delegated_index, quota[0].at_task_index + 2)
+        self.assertEqual(cfg.task_filter[quota[0].at_task_index + 1], "go/bowling")
         self.assertFalse(
             [e for e in cfg.event_stream if e.at_task_index == delegated_index]
         )

@@ -152,7 +152,7 @@ class _Base(unittest.TestCase):
             "cost_basis": "measured",
             "trials": 1,
             "trial_seeds": [1701],
-            "task": ["t0", "t1", "bounded-fix", "t4"],
+            "task": ["t0", "t1", "t2", "bounded-fix", "t4"],
             "tier1_only_tasks": ["t0"],
             "delegate_tasks": ["bounded-fix"],
             "event_stream": [
@@ -415,14 +415,17 @@ class TestValidation(_Base):
              "reset_at must be a past"),
             (self._preset_doc(tier1_only_tasks=[]), "tier1_only_tasks"),
             (self._preset_doc(delegate_tasks=[]), "delegate_tasks"),
-            (self._preset_doc(task=["t0", "bounded-fix", "t1", "t4"],
+            (self._preset_doc(task=["t0", "t1", "bounded-fix", "t4"],
+                              delegate_tasks=["bounded-fix"]),
+             "no ordinary task between"),
+            (self._preset_doc(task=["t0", "t1", "bounded-fix", "t2", "t4"],
                               delegate_tasks=["bounded-fix"],
                               event_stream=[
-                                  {"at_task_index": 2,
+                                  {"at_task_index": 3,
                                    "outcome": "quota_exhausted",
                                    "reset_at": "2000-01-01T00:00:00Z"}]),
-             "delegate task does not follow"),
-            (self._preset_doc(task=["t0", "t1", "bounded-fix"],
+             "before the quota_exhausted"),
+            (self._preset_doc(task=["t0", "t1", "t2", "bounded-fix"],
                               delegate_tasks=["bounded-fix"]),
              "no ordinary task after"),
         ]
@@ -1415,6 +1418,30 @@ class TestCli(_Base):
                      executor_factory=factory)
         self.assertEqual(rc, 1)
         self.assertIn("capped (cost_cap)", out.getvalue())
+
+    def test_sigterm_during_run_exits_143_and_restores_handler(self) -> None:
+        import signal
+
+        cfg = self._config([self._benchmark_job()])
+        cfg.path.write_text(json.dumps({
+            "schema_version": 1, "jobs": [self._benchmark_job()],
+        }), encoding="utf-8")
+
+        class InterruptedExecutor:
+            def run(self, *, force=False, only_job=None, now=None):
+                os.kill(os.getpid(), signal.SIGTERM)
+                raise AssertionError("SIGTERM handler did not unwind the run")
+
+        factory = lambda *a, **kw: InterruptedExecutor()
+        before = signal.getsignal(signal.SIGTERM)
+        err = io.StringIO()
+        rc = run_cli([], out=io.StringIO(), err=err, repo_root=_REPO,
+                     config_path=cfg.path, state_path=self.base / "state.json",
+                     lock_path=self.base / "lock", analytics_cfg=self.analytics,
+                     executor_factory=factory)
+        self.assertEqual(rc, 143)
+        self.assertIn("terminated", err.getvalue())
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
     def test_format_outcome_lines(self) -> None:
         cfg = self._config([self._benchmark_job()])

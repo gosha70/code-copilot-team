@@ -70,7 +70,16 @@ read.
     stdin when the supervisor supplies one (delegate/reconcile) or from
     the worktree's `specs/*/benchmark-prompt.md` (ordinary), and writes
     the raw backend transcript to stdout so the supervisor's existing
-    model-identity, usage and cost readers work unchanged.
+    model-identity, usage and cost readers work unchanged. Backend stderr
+    is captured on a pipe, never merged into that transcript; on failure
+    or timeout the scrubbed tail is written to `live-stderr-<pid>.log` in
+    the feature's routing runtime directory (else `.cct/live-harness/`)
+    and named in the failure reason, and on success it is discarded. The
+    backend runs in its own process group; the harness forwards
+    SIGTERM/SIGINT/SIGHUP to it, enforces an ABSOLUTE deadline
+    (`CCT_REFRESH_WALL_DEADLINE_EPOCH`, so a late attempt outliving the
+    outer kill cannot run past the job's wall cap) and refuses to launch
+    a backend once the deadline has passed (exit 124).
   - a new `refresh_runner.py`: derives the production evaluation
     parameters from the registry (`preferred_profile` from `[policy]`,
     tier-2 profiles from `capability_tier = tier2`, reconciler =
@@ -82,10 +91,14 @@ read.
     (default off, existing callers unchanged): a budget object is checked
     before each invocation, charged with the invocation's resolved cost
     after it, and its remaining wall time bounds the supervisor's
-    `--max-wall-sec`; a live run passes the real sleep command instead of
-    the test zero-sleep so provider cooldowns are honoured. A
-    `BudgetExceeded` exception carries the completed records/cells for
-    the partial record.
+    `--max-wall-sec`; the absolute deadline is also passed to the live
+    harness. Each supervisor child runs in its own process group: at the
+    deadline it gets SIGTERM, a short grace (`WALL_KILL_GRACE_SEC`), then
+    SIGKILL, and on Ctrl-C/SIGTERM/any exception the child group is
+    killed and reaped before unwinding; a live run passes the real sleep
+    command instead of the test zero-sleep so provider cooldowns are
+    honoured. A `BudgetExceeded` exception carries the completed
+    records/cells for the partial record.
 - **Benchmark runner** — `scripts/benchmark_runner/run.py`:
   `run_benchmark` accepts an optional attempt guard (duck-typed, default
   absent): `before_attempt()` may stop before the next attempt,
@@ -168,7 +181,10 @@ whole invocation (exit 2) before anything is written or spent.
 - The attempt is recorded `in_progress` before the job runs; a leftover
   `in_progress` record on the next invocation becomes a `failed`
   (`interrupted`) record with the normal backoff. State is read only while
-  holding the single-flight lock.
+  holding the single-flight lock. `run_cli` installs a SIGTERM handler
+  during the run: it raises so the running child group is killed, the
+  job records its partial/failed state, and the CLI exits 143 (Ctrl-C
+  exits 130).
 - Due when never attempted or `now >= next_due_at`.
 - Success: `next_due_at = attempt_at + cadence_sec`, failures reset.
 - Failure or cap: `next_due_at = attempt_at + cadence_sec + backoff`,
@@ -189,9 +205,16 @@ zero debit, no conservative estimate configuration.
 Each job carries a budget: wall deadline = start + `wall_clock_sec`; cost
 cap = `cost_usd`; spend accumulated from resolved invocation costs. Before
 each invocation: if the deadline has passed or spend >= cap, stop. Each
-child invocation is bounded by the remaining wall time. After each
+child invocation is bounded by the ABSOLUTE deadline (the remaining wall
+time at launch, shrinking for later attempts; the live harness receives
+the deadline epoch and launches nothing once it has passed). After each
 invocation: charge its cost; unavailable cost stops with
-`spend_unaccountable`.
+`spend_unaccountable`, except that a nonzero exit after the wall
+deadline keeps `wall_clock_cap`. In a live routing evaluation the
+synthetic replay transcripts the preset's failure events create are not
+priced: the replay attempt count is `min(claim-* files, stream-count)`,
+so real passthrough attempts past the replay stream keep their measured
+cost.
 
 On any stop the job writes a partial marked `partial: true` with the
 reason (`cost_cap` | `wall_clock_cap` | `spend_unaccountable`), caps,
@@ -234,19 +257,27 @@ A partial is recorded in the state as the job's `last_outcome`
    derive `task_set_revision` and `toolchain_digest`.
 3b. Preflight the ordered arc against the preset and registry before any
    spend: a `quota_exhausted` failover event on a later ordinary task
-   (not task 0, where failover would share the initial record), a delegate
-   task after it with a following ordinary task, a tier1-only control, a
-   second tier1 build profile, and a tier2 bounded-build builder
-   independent of the preferred reconciler. Refuse up front, naming why.
+   (not task 0, where failover would share the initial record), no
+   delegate before the quota, an ordinary task strictly between the quota
+   task and the next delegate (so the failover decision is made by an
+   ordinary leg, not by a delegate), a delegate task after it with a
+   following ordinary task, a tier1-only control, a second tier1 build
+   profile, and a tier2 bounded-build builder independent of the preferred
+   reconciler. The shipped `hybrid-routing` preset orders
+   `python/book-store` (delegate) after `go/bowling` for this shape.
+   Refuse up front, naming why.
 4. Run `publish_evidence_set(..., budget=..., output_root=evidence_root,
-   ordinary_harness_cmd=LiveHarness(live), delegate_harness_cmd=None,
-   reconcile_harness_cmd=None, sweep_harness_cmd=LiveHarness(live), ...)`:
-   the LiveHarness wrapper makes the supervisor replays the preset's
-   declared failure outcomes deterministically and exec the real backend
-   past the stream; declared `success` events are not replayed (the real
-   backend runs) and are not stamped as injected. Delegate/reconcile use
-   the supervisor's own real packet branch — the refresh passes no
-   override, matching the supervisor's production path.
+   ordinary_harness_cmd=LiveHarness(live),
+   delegate_harness_cmd=LiveHarness(live_stdin),
+   reconcile_harness_cmd=LiveHarness(live_stdin),
+   sweep_harness_cmd=LiveHarness(live), ...)`: the LiveHarness wrapper
+   makes the supervisor replay the preset's declared failure outcomes
+   deterministically and exec the real backend past the stream; declared
+   `success` events are not replayed (the real backend runs) and are not
+   stamped as injected. Delegate and reconcile run the same live harness
+   in stdin mode (`live_harness_command(repo_root, stdin=True)`), so
+   packet-branch backend stderr cannot enter the priced transcript there
+   either.
    The completed set lands in `<evidence_root>/<set_id>/` through the
    existing atomic publisher; identical content is an idempotent no-op.
 5. On success run `session_analytics.routing_calibration.run_evaluation`
@@ -337,7 +368,16 @@ cct refresh [--dry-run] [--force] [--job <name>]
   `correlate` partial skip.
 - End-to-end test without paid calls: fixture adapter or stub + fake
   backend CLI through the refresh runner, proving a published valid set,
-  fresh calibration report (stale cleared), and ingest.
+  fresh calibration report (stale cleared), and ingest. A second
+  end-to-end case runs the shipped `hybrid-routing` preset's exact task
+  order and event stream with a fake backend: every record's cost is the
+  real attempt's measured 0.01 (quota record priced from its real attempt,
+  never 0.0, never backend stderr's poison cost) and delegate/reconcile
+  legs succeed through the live harness. Unit tests cover the absolute
+  wall deadline (never launches once passed; shrinks for later attempts),
+  SIGTERM forwarding to the backend group, the scrubbed stderr sidecar,
+  the `min(claims, stream-count)` replay count, and the wall-clock reason
+  on a nonzero exit after the deadline.
 - Run `scripts/validate-spec.sh --all`, the session-analytics suite
   (python3.11), benchmark_runner tests, and any shell suites whose counts
   change; update `tests/test-counts.env` and `docs/repo-structure.md`
@@ -349,12 +389,17 @@ cct refresh [--dry-run] [--force] [--job <name>]
   checked between invocations and remaining wall bounds each invocation;
   overshoot is bounded by one invocation, recorded honestly in the
   partial. Unaccountable spend stops rather than continuing uncapped.
-- **A hung backend holds the lock.** Every supervisor/tick child and the
-  live harness's backend process group is bounded by the remaining wall
-  budget plus a small grace (`WALL_KILL_GRACE_SEC`) and killed at the
-  deadline; the command fails as a wall-clock partial, the lock releases,
-  and later scheduled runs proceed. Backend stderr is captured separately
-  and never enters the supervisor's classified/priced transcript.
+- **A hung backend holds the lock or is orphaned.** Every supervisor/tick
+  child and the live harness's backend are bounded by the job's ABSOLUTE
+  deadline plus a small grace (`WALL_KILL_GRACE_SEC`) and their process
+  groups are killed at it; the harness forwards Ctrl-C/SIGTERM/SIGHUP to
+  the backend group, and the supervisor kills its child group on
+  timeout, interrupt or any exception before unwinding. The command fails
+  as a wall-clock partial (never `spend_unaccountable` for a deadline
+  kill), the lock releases, and later scheduled runs proceed. Backend
+  stderr is captured on a separate pipe, never enters the supervisor's
+  classified/priced transcript, and lands in a scrubbed side file named
+  in the failure reason only when the backend fails.
 - **The live harness diverges from production backends.** It mirrors the
   supervisor's packet-branch invocations and is tested against fake
   binaries for each backend; the transcript format stays the supervisor's

@@ -11,8 +11,8 @@
   "task": [
     "python/bowling",
     "python/affine-cipher",
-    "python/book-store",
     "go/bowling",
+    "python/book-store",
     "javascript/grade-school",
     "rust/bowling"
   ],
@@ -31,7 +31,7 @@
       "outcome": "success"
     },
     {
-      "at_task_index": 3,
+      "at_task_index": 2,
       "outcome": "success"
     },
     {

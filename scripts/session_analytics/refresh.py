@@ -27,6 +27,7 @@ import platform
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,17 @@ class BudgetExceeded(Exception):
     def __init__(self, reason: str, message: str = "") -> None:
         super().__init__(message or reason)
         self.reason = reason
+
+
+class _Terminated(BaseException):
+    """SIGTERM turned into an exception so a scheduler stop unwinds the
+    same path as Ctrl-C: child process groups are killed, the lock is
+    released, and the in_progress state record is left for the next
+    invocation to normalize as an interrupted failure."""
+
+
+def _sigterm_handler(signum: int, _frame: Any) -> None:
+    raise _Terminated()
 
 
 # ── configuration model and validation ────────────────────────────────
@@ -1751,6 +1763,12 @@ def run_cli(
             print(line, file=out)
         return 0
 
+    previous_sigterm = None
+    try:
+        previous_sigterm = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, _sigterm_handler)
+    except (ValueError, OSError):
+        previous_sigterm = None
     try:
         with refresh_lock(lk_path):
             # state is read only once the lock is held: a concurrent
@@ -1764,6 +1782,12 @@ def run_cli(
             results = executor.run(
                 force=args.force, only_job=args.job,
             )
+    except _Terminated:
+        print("cct refresh: terminated", file=err)
+        return 143
+    except KeyboardInterrupt:
+        print("cct refresh: interrupted", file=err)
+        return 130
     except RefreshBusyError as exc:
         print(f"cct refresh: {exc}", file=err)
         return 1
@@ -1773,6 +1797,12 @@ def run_cli(
     except RefreshError as exc:
         print(f"cct refresh: {exc}", file=err)
         return 1
+    finally:
+        if previous_sigterm is not None:
+            try:
+                signal.signal(signal.SIGTERM, previous_sigterm)
+            except (ValueError, OSError):
+                pass
     for job, outcome, due in results:
         print(format_outcome(job, outcome, due), file=out)
     failed = any(

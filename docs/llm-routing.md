@@ -376,14 +376,17 @@ What a run does:
 
 - **routing-eval** validates the preset and registry against the ordered
   arc before spending anything (initial preferred, a `quota_exhausted`
-  failover on a later ordinary task, a delegate task after it with an
-  ordinary task after that, a tier1-only control, and a tier-2 builder
-  whose provider and model differ from the preferred reconciler), derives
-  the profiles from the registry, runs the scenario through the real
-  supervisor and backends, and publishes a new evidence set under the
-  job's evidence root (the existing set-atomic publisher, write-time
-  redaction and manifest validation; provider/model in the manifest's
-  `execution_identity`, harness identity in `toolchain_digest`). Declared
+  failover on a later ordinary task, an ordinary task between that quota
+  task and the next delegate — no delegate before the quota — a delegate
+  task after it with an ordinary task after that, a tier1-only control,
+  and a tier-2 builder whose provider and model differ from the preferred
+  reconciler), derives the profiles from the registry, runs the scenario
+  through the real supervisor and backends, and publishes a new evidence
+  set under the job's evidence root (the existing set-atomic publisher,
+  write-time redaction and manifest validation; provider/model in the
+  manifest's `execution_identity`, harness identity in
+  `toolchain_digest`). Every role that runs the backend — ordinary,
+  sweep, delegate and reconcile — goes through the live harness. Declared
   provider *failure* events are injected deterministically at their task
   boundary and the real backend executes the attempts past the stream; a
   declared `success` event injects no transcript (the real backend runs
@@ -396,12 +399,23 @@ What a run does:
   correlates the runs root into the store (the same path as
   `session-analytics correlate`), so the Benchmark tab shows the attempts.
 
-Caps stop a job: wall clock is a deadline from job start (every child
-invocation is bounded by the remaining wall time and its process group is
-killed at the deadline, so a hung backend cannot hold the lock forever),
-and cost is cumulative spend checked before the next invocation. Spend is a measured transcript `total_cost_usd`, else an
+Caps stop a job: wall clock is an absolute deadline from job start (every
+child invocation is bounded by the time remaining to that deadline — a
+late attempt gets only what is left, and the live harness launches no
+backend once it has passed — and its process group is killed at the
+deadline, so a hung backend cannot hold the lock forever; Ctrl-C or
+SIGTERM kills the running child and backend and exits 130/143), and cost
+is cumulative spend checked before the next invocation. In a live routing
+evaluation only real backend attempts are priced: the deterministic replay
+attempts injected for preset failure events are not, so a real attempt
+after a replayed failure keeps its measured cost. The live harness
+captures backend stderr separately from the transcript the supervisor
+classifies and prices; on failure it writes the scrubbed tail to a side
+file named in the failure reason, and on success discards it. Spend is a measured transcript `total_cost_usd`, else an
 estimate from token usage and the operator price table, else unavailable —
-and unavailable spend stops the job rather than continuing uncapped. A job
+and unavailable spend stops the job rather than continuing uncapped. A
+wall-deadline kill keeps the reason `wall_clock_cap` even when the killed
+transcript carries no cost. A job
 that hits a cap writes a **partial result marked partial**: a dot-prefixed
 `.partial-<job>-<stamp>/` directory under the evidence root (invisible to
 evidence discovery, never a valid set or gate input) or a `partial.json`
