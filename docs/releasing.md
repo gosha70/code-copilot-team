@@ -22,6 +22,7 @@ Cut a branch from `master` (`git switch -c release/vX.Y.Z --no-track origin/mast
 - **The feature catalog:** every entry with `since: unreleased` in `shared/features/catalog.yaml` gets `since: vX.Y.Z`, then `bash scripts/generate-feature-index.sh`.
 - **The install pins:** the clone line and the "Released as" banner in `README.md`, the clone and update lines in `docs/install.md`, and the version in `docs/codespace-tour.md`. Then `bash scripts/generate-readme-inserts.sh` and `bash scripts/generate-llms-txt.sh`.
 - **The CHANGELOG:** a `## [X.Y.Z]` section under an empty `## [Unreleased]`, holding a short summary, `### Highlights`, `### Upgrade notes`, and the entries that were under `[Unreleased]`. `scripts/prepare-release.sh` publishes this section as the release notes.
+- **The release map:** write `scripts/release-map/notes/X.Y.Z.md` (its format is under [The release map notes](#the-release-map-notes)), then `bash scripts/generate-release-map.sh X.Y.Z`, which writes `docs/visual/cct-X.Y.Z-release-map.html` from the notes, the `## [X.Y.Z]` section and the feature catalog. Run it again after any change to one of the three: `bash scripts/generate-release-map.sh --check` runs on every pull request and in the readiness check, and fails on a page that is behind its sources.
 
 Open the pull request with `scripts/pre-pr-check.sh` first, as for any other. A release pull request closes no issue.
 
@@ -53,8 +54,27 @@ The tag starts `release.yml`. It runs the capability, SBOM and Pi gates, runs `s
 
 ### 5. After the tag
 
-- The release map in `docs/visual/` (`cct-X.Y.Z-release-map.html`) is finished with what actually happened: the merge, the tag's commit, the workflow run and the published release.
+- The release map is finished with what actually happened, in a pull request: in `scripts/release-map/notes/X.Y.Z.md`, the Release status section gets the merge, the tag's commit, the workflow run and the published release, and `released:` the release's date. Run `bash scripts/generate-release-map.sh X.Y.Z` again, then set `frozen: true`. From then on the page is a record: the catalog moves on after the tag, so `--check` only requires that the page exists, and the command refuses to write it again.
 - Anything an earlier release promised for this one is either done or moved, in the CHANGELOG and wherever the code says it.
+
+### The release map notes
+
+`scripts/release-map/notes/X.Y.Z.md` holds what the sources cannot give: how the release went, who does what, a first session, the old and new commands, what comes next. `tests/fixtures/release-map/notes/9.9.0.md` is a complete worked example, and `tests/fixtures/release-map/cct-9.9.0-release-map.html` the page made from it. The 2.1.0 and 2.2.0 maps were built by hand and have no notes file; the command never writes a page without one.
+
+It starts with plain `key: value` lines between `---` lines, every key present:
+
+| Key | Value |
+| --- | --- |
+| `version` | `X.Y.Z`, the file's own name |
+| `previous` | the release this one upgrades from, shown as "Upgrade from …" |
+| `released` | empty while the release is in preparation, then its date |
+| `frozen` | `false`, then `true` once the page is finished after the tag |
+
+Then `##` sections, each one tab, in this order, any left out: Release status, What's new, Who does what, First session, Upgrade, Commands, Tool support, What comes next. Any other `##` heading stops the command. A section's text before its first `###` introduces the tab. Each `###` is a box: its heading is the title, its first paragraph the line under the title, the rest the detail shown when the box is selected.
+
+Three tabs are filled from the sources, and their notes sections only add to them: What's new shows the CHANGELOG section's summary, a count per `###` group and a box per highlight; Upgrade shows a step per upgrade note; Tool support shows the feature catalog's totals per tool and its matrix. Their introduction comes above that content and their boxes after it. Each highlight and upgrade note needs a bold lead (`- **Title.** detail`).
+
+The text, in the notes and in the CHANGELOG section, is a small part of Markdown: paragraphs, one level of `- ` bullets, fenced code blocks (shown with a Copy button), pipe tables with a separator row, `` `code` ``, `**bold**`, `[text](target)`, and `#123` as a link to that issue. A target with no scheme is a path in the repository and points at it on GitHub at the tag `vX.Y.Z`. Anything else is shown as written, and no HTML from a source reaches the page.
 
 ## agentic-records
 

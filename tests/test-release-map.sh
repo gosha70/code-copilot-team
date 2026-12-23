@@ -393,6 +393,26 @@ for args in "" "9.9" "9.9.0x" "--write" "9.9.0 9.9.1" "--check extra"; do
   assert "usage error for '${args}' (exit 2)" "[[ $RC -eq 2 ]]"
 done
 
+# ── the gate ────────────────────────────────────────────────
+echo "--- the gate: check-doc-accuracy.sh"
+gate_on() {
+  local d="$1"
+  RC=0
+  OUT="$(CCT_RELEASE_MAP_NOTES_DIR="$d/notes" CCT_RELEASE_MAP_CHANGELOG="$d/CHANGELOG.md" \
+    CCT_RELEASE_MAP_CATALOG="$d/catalog.yaml" CCT_RELEASE_MAP_OUT_DIR="$d" \
+    bash "$REPO_DIR/scripts/check-doc-accuracy.sh" --counts-only 2>&1)" || RC=$?
+}
+gate_on "$FIX"
+assert "the gate reports the current fixture page as current" \
+  "grep -qF 'ok: release maps are current (compared 1 page, 0 frozen)' <<<\"\$OUT\""
+D="$(fresh)"
+edit "$D/CHANGELOG.md" "**A second highlight.**" "**A changed highlight.**"
+gate_on "$D"
+assert "the gate fails on a stale release map with a DRIFT line for the release maps" \
+  "[[ $RC -eq 1 ]] && grep -qF 'DRIFT: release maps are stale' <<<\"\$OUT\""
+assert "  and names the page and its command" \
+  "grep -qF '[STALE]' <<<\"\$OUT\" && grep -qF '$PAGE_NAME' <<<\"\$OUT\" && grep -qF 'generate-release-map.sh 9.9.0' <<<\"\$OUT\""
+
 # ── the repository and the hand-built pages ─────────────────
 echo "--- the repository"
 RC=0
