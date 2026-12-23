@@ -24,6 +24,8 @@
 #     ALL increments (never auto-resolved — #190 §4)
 #   - unattended.budget.* keys typed; estimate_usd_per_invocation > 0
 #   - pr.closes: a list of issue numbers, or "none" (the PR closes no issue)
+#   - guidance (#575): a closed object; enabled boolean, max_notes_per_phase
+#     1..100, max_note_bytes 1..65536 (schema_version 1 and 2)
 
 set -euo pipefail
 
@@ -608,6 +610,29 @@ if [[ "$(q 'has("routing")')" == "true" ]]; then
                     violation "routing.recovery.auto_failback_enabled must be a boolean"
                 fi
             fi
+        fi
+    fi
+fi
+
+# ── guidance (#575): the inbox opt-in and its two bounds. Closed. ──
+if [[ "$(q 'has("guidance")')" == "true" ]]; then
+    if ! is_type '.guidance' object; then
+        violation "guidance must be an object (got $(q '.guidance | type'))"
+    else
+        for k in $(jq -r '.guidance | keys[] | select(. != "enabled" and . != "max_notes_per_phase" and . != "max_note_bytes")' "$CONFIG" 2>/dev/null || true); do
+            violation "unknown key 'guidance.$k' (the schema is closed — see shared/schemas/automation.schema.json)"
+        done
+        if [[ "$(q '.guidance | has("enabled")')" == "true" ]] \
+           && ! jq -e '.guidance.enabled | type == "boolean"' "$CONFIG" >/dev/null 2>&1; then
+            violation "guidance.enabled must be a boolean"
+        fi
+        if [[ "$(q '.guidance | has("max_notes_per_phase")')" == "true" ]] \
+           && ! jq -e '.guidance.max_notes_per_phase | type == "number" and . == floor and . >= 1 and . <= 100' "$CONFIG" >/dev/null 2>&1; then
+            violation "guidance.max_notes_per_phase must be an integer from 1 to 100"
+        fi
+        if [[ "$(q '.guidance | has("max_note_bytes")')" == "true" ]] \
+           && ! jq -e '.guidance.max_note_bytes | type == "number" and . == floor and . >= 1 and . <= 65536' "$CONFIG" >/dev/null 2>&1; then
+            violation "guidance.max_note_bytes must be an integer from 1 to 65536"
         fi
     fi
 fi

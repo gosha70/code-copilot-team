@@ -96,6 +96,10 @@ accepted.
 | `routing.recovery` | object |  | #257 (increment D of #109), promoted refused->implemented->behaviorally-tested. RESTRICTION ONLY: false may forbid automatic wake or failback for this repository; true/absent restricts nothing. Probe cadence and health thresholds are user-registry policy and are deliberately absent here — a repo can never widen what the user registry permits. |
 | `routing.recovery.wake_enabled` | boolean |  |  |
 | `routing.recovery.auto_failback_enabled` | boolean |  |  |
+| `guidance` | object |  | #575: the guidance inbox, `.cct/auto-build/<feature-id>/inbox/`. The driver takes notes in only when a phase's build session is about to start and gives them to that phase's sessions and reviewers as advice; no note changes the spec, the tasks, the verification, the caps or any gate. Read from the frozen config snapshot, so an edit during a run changes nothing. |
+| `guidance.enabled` | boolean |  | advisory, pr and merge read the inbox unless this is false; unattended reads it only when this is true. |
+| `guidance.max_notes_per_phase` | integer |  | Notes a phase accepts; a note past the bound is refused, not deferred. |
+| `guidance.max_note_bytes` | integer |  | Largest note, in bytes; a larger one is refused. |
 | `unattended` | object |  |  |
 | `unattended.on_review_breaker` | `terminate` |  |  |
 | `unattended.on_stale_finding` | `terminate` |  |  |

@@ -198,6 +198,16 @@
         }
       }
     },
+    "guidance": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "#575: the guidance inbox, `.cct/auto-build/<feature-id>/inbox/`. The driver takes notes in only when a phase's build session is about to start and gives them to that phase's sessions and reviewers as advice; no note changes the spec, the tasks, the verification, the caps or any gate. Read from the frozen config snapshot, so an edit during a run changes nothing.",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "advisory, pr and merge read the inbox unless this is false; unattended reads it only when this is true." },
+        "max_notes_per_phase": { "type": "integer", "minimum": 1, "maximum": 100, "default": 10, "description": "Notes a phase accepts; a note past the bound is refused, not deferred." },
+        "max_note_bytes": { "type": "integer", "minimum": 1, "maximum": 65536, "default": 8192, "description": "Largest note, in bytes; a larger one is refused." }
+      }
+    },
     "unattended": {
       "type": "object",
       "additionalProperties": false,
