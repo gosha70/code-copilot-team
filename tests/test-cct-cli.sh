@@ -32,7 +32,7 @@ echo "=== cct CLI ==="
 
 assert "cct is executable" "[[ -x '$CCT' ]]"
 HELP=$(bash "$CCT" help)
-for c in start init templates sync build permissions playwright features list routing doctor config home help; do
+for c in start init templates sync build permissions playwright features list routing refresh doctor config home help; do
   assert "help documents: $c" "grep -qE '^  $c ' <<<\"\$HELP\""
 done
 # Capture, then grep: these commands exit nonzero by design, and under

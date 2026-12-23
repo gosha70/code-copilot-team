@@ -580,6 +580,24 @@ nothing — the page says which of those the last scan found. With the
 folder unset the step is skipped by Run all, and the Benchmark page
 says what to set.
 
+### 8.3.1 Refresh the benchmark subsets and routing evidence
+
+`cct refresh` re-runs the evaluations behind the Benchmark tab and the
+Calibration panel under explicit per-run cost and time caps, on a cadence
+you configure in `~/.cct/refresh.json` (off by default; no daemon). A
+`benchmark` job runs a benchmark subset into the configured runs folder and
+correlates it, so its attempts appear here without pressing **Link
+benchmark runs**; a `routing-eval` job publishes a new evidence set and
+re-runs the held-out calibration evaluation, so the Routing tab's stale
+banner clears. `cct refresh --dry-run` prints the plan and history-based
+estimates without running anything.
+
+Caps are required (`caps.cost_usd`, `caps.wall_clock_sec`). A run that hits
+a cap is marked partial — for a benchmark run, a `partial.json` marker that
+the Link step skips — and is never presented as a verdict. See
+[LLM Routing](llm-routing.md#refreshing-the-evidence-cct-refresh-574) for
+the config, the cap/partial rule and cron/launchd/systemd/CI examples.
+
 ### 8.4 A team store
 
 Every page above reads one store, and that store can be shared. The

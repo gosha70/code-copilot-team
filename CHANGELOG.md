@@ -26,6 +26,17 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Capped, scheduled refresh of calibration and benchmark evidence.**
+  `cct refresh` runs the jobs in `~/.cct/refresh.json` whose cadence has
+  elapsed: a routing-evaluation preset publishes a new evidence set (with
+  harness/provenance in its manifest) and re-runs the held-out calibration
+  evaluation so stale banners clear, and a benchmark subset runs into the
+  runs folder and is correlated into the store. Every job requires
+  `caps.cost_usd` and `caps.wall_clock_sec`; a run that hits a cap records
+  a marked partial (a hidden `.partial-*` entry, or a `partial.json` marker
+  `correlate` skips) and never a verdict. `cct refresh --dry-run` prints
+  the plan and history-based estimates. Off by default, no daemon, and
+  read-only toward live routing (#574).
 - **Share a Studio view as one HTML file.** `session-analytics export
   --format html --view sessions|runs|routing|benchmark` writes a page that
   opens with no network and no API, with a banner saying when it was taken

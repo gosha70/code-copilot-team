@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -74,8 +75,17 @@ def run_benchmark(
     runs_root: Path,
     task_filter: Optional[list[str]] = None,
     attempt_timeout_seconds: Optional[int] = None,
+    attempt_guard: object = None,
 ) -> Path:
-    """Execute the benchmark; return the produced run directory."""
+    """Execute the benchmark; return the produced run directory.
+
+    ``attempt_guard`` (#574) is an optional duck-typed budget hook:
+    ``run_started(run_dir)`` after the directory is allocated,
+    ``before_attempt()`` before each attempt (may raise to stop),
+    ``remaining_wall_seconds()`` bounds the attempt timeout, and
+    ``after_attempt(attempt_dir)`` runs after the attempt's records are
+    written (may raise to stop). The harness contracts stay dollar-free;
+    the guard lives outside them."""
     if runs < 1:
         raise ValueError(f"--runs must be >= 1; got {runs}")
     if attempt_timeout_seconds is not None and (
@@ -102,6 +112,8 @@ def run_benchmark(
     tasks = _filter_tasks(all_tasks, task_filter)
 
     run_dir = _make_run_dir(runs_root, benchmark_id, backend.backend_id)
+    if attempt_guard is not None and hasattr(attempt_guard, "run_started"):
+        attempt_guard.run_started(run_dir)
 
     # Live-progress setup (D2).
     # Total = tasks × runs × max_attempts gives an upper bound; in
@@ -127,6 +139,18 @@ def run_benchmark(
             prior: Optional[VerifyResult] = None
             for attempt in range(1, max_attempts + 1):
                 attempt_idx += 1
+                effective_timeout = attempt_timeout_seconds
+                if attempt_guard is not None:
+                    if hasattr(attempt_guard, "before_attempt"):
+                        attempt_guard.before_attempt()
+                    if hasattr(attempt_guard, "remaining_wall_seconds"):
+                        remaining = attempt_guard.remaining_wall_seconds()
+                        if remaining is not None:
+                            bound = max(1, int(math.floor(remaining)))
+                            effective_timeout = (
+                                bound if effective_timeout is None
+                                else min(effective_timeout, bound)
+                            )
                 attempt_verify = _execute_attempt(
                     adapter=adapter,
                     backend=backend,
@@ -140,7 +164,8 @@ def run_benchmark(
                     attempt_idx=attempt_idx,
                     attempt_total=attempt_total,
                     candidate_name=candidate_name,
-                    attempt_timeout_seconds=attempt_timeout_seconds,
+                    attempt_timeout_seconds=effective_timeout,
+                    attempt_guard=attempt_guard,
                 )
                 # Stop early on success — there is no value in burning
                 # a second attempt for a task that already passed.
@@ -172,6 +197,7 @@ def _execute_attempt(
     attempt_total: int = 0,
     candidate_name: str = "",
     attempt_timeout_seconds: Optional[int] = None,
+    attempt_guard: object = None,
 ) -> VerifyResult:
     attempt_dir = run_dir / _slug(task.task_id) / f"attempt-{attempt:02d}-{run_id}"
     attempt_dir.mkdir(parents=True, exist_ok=False)
@@ -405,6 +431,9 @@ def _execute_attempt(
         verify_output = timeout_note + ("\n" + verify_output if verify_output else "")
     if verify_output:
         (attempt_dir / "verify-output.txt").write_text(verify_output, encoding="utf-8")
+
+    if attempt_guard is not None and hasattr(attempt_guard, "after_attempt"):
+        attempt_guard.after_attempt(attempt_dir)
 
     return verify_result
 

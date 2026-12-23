@@ -7,7 +7,7 @@ justification: |
   sets the calibration gates read, adds a `cct refresh` command and a new
   user config file, and touches routing eval, benchmark runner, session
   analytics ingest and docs.
-status: draft
+status: approved
 date: 2026-12-22
 issue: https://github.com/gosha70/code-copilot-team/issues/574
 origin:

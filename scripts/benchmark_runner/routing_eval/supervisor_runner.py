@@ -120,6 +120,29 @@ class SupervisorRunner:
         "--profile", "advisory", "--max-attempts", "3",
         "--max-cooldowns", "2", "--cooldown-sec", "0", "--max-wall-sec", "120",
     )
+    #: #574 refresh budget (duck-typed): when set, check() runs before
+    #: every invocation and each invocation's wall bound is the budget's
+    #: remaining wall time instead of the fixed test default.
+    budget: Any = None
+    #: The test zero-sleep preserves existing behavior; a live refresh
+    #: passes "sleep" so real provider cooldowns are honoured.
+    sleep_cmd: str = "true"
+
+    def _check_budget(self) -> None:
+        if self.budget is not None:
+            self.budget.check()
+
+    def _budget_wall_args(self, args: Sequence[str]) -> list[str]:
+        out = list(args)
+        if self.budget is None:
+            return out
+        wall = str(self.budget.child_wall_seconds())
+        for i, tok in enumerate(out):
+            if tok == "--max-wall-sec" and i + 1 < len(out):
+                out[i + 1] = wall
+                return out
+        out += ["--max-wall-sec", wall]
+        return out
 
     def for_trial(self, trial: int) -> "SupervisorRunner":
         """A CLEAN execution context for one trial.
@@ -172,6 +195,7 @@ class SupervisorRunner:
         events: Sequence[InjectedEvent],
         harness_cmd: "str | None" = None,
     ) -> list[Mapping[str, Any]]:
+        self._check_budget()
         feature = self._feature_id(task, trial)
 
         # FRESHNESS BOUNDARY: this invocation's evidence directories
@@ -209,14 +233,14 @@ class SupervisorRunner:
             CCT_ROUTING_REGISTRY=str(self.registry_path),
             CCT_ROUTING_STATE=str(self.state_path),
             CCT_SUPERVISOR_DIR=str(self.ledger_root),
-            CCT_SUPERVISOR_SLEEP="true",  # cooldowns elapse without wall-clock
+            CCT_SUPERVISOR_SLEEP=self.sleep_cmd,
         )
         if harness_cmd is not None:
             env["CCT_SUPERVISOR_HARNESS_CMD"] = harness_cmd
         proc = subprocess.run(
             ["bash", str(self.repo_root / "scripts" / "cooldown-supervisor.sh"),
              feature, "--routing", "--worktree", str(exec_wt),
-             *self.supervisor_args],
+             *self._budget_wall_args(self.supervisor_args)],
             env=env, capture_output=True, text=True, cwd=self.repo_root,
         )
         if proc.returncode != 0:
@@ -696,6 +720,7 @@ class SupervisorRunner:
         creation, selection, verification, the provisional ledger — is
         the unmodified supervisor.
         """
+        self._check_budget()
         feature = self._feature_id(task, trial)
         ledger_dir = self.ledger_root / feature
         if ledger_dir.exists():
@@ -777,6 +802,7 @@ class SupervisorRunner:
         """Run the REAL --reconcile flow for the task's provisional
         packet; the durable outcome is the ledger verdict flipping to
         accepted/accepted_with_changes with the reconciler identity."""
+        self._check_budget()
         feature = self._feature_id(task, trial)
         ledger_dir = self.ledger_root / feature
         events_file = ledger_dir / "events.jsonl"
@@ -870,6 +896,7 @@ class SupervisorRunner:
         """One REAL `cct routing tick --due --once` with the probe seam
         answered by the T2 replay; returns the tick's stdout so the
         caller can loop until the due probe was claimed."""
+        self._check_budget()
         replay_dir = self.ledger_root / "replays" / "probe"
         probe_cmd = materialize_replay(list(probe_events), replay_dir, seam="probe")
         env = dict(os.environ)
@@ -893,7 +920,7 @@ class SupervisorRunner:
             CCT_ROUTING_REGISTRY=str(self.registry_path),
             CCT_ROUTING_STATE=str(self.state_path),
             CCT_SUPERVISOR_DIR=str(self.ledger_root),
-            CCT_SUPERVISOR_SLEEP="true",
+            CCT_SUPERVISOR_SLEEP=self.sleep_cmd,
         )
         if harness_cmd is not None:
             # None means the REAL backend: the supervisor launches the
@@ -902,7 +929,8 @@ class SupervisorRunner:
         target = exec_worktree if exec_worktree is not None else self.worktree
         return subprocess.run(
             ["bash", str(self.repo_root / "scripts" / "cooldown-supervisor.sh"),
-             feature, "--routing", "--worktree", str(target), *extra],
+             feature, "--routing", "--worktree", str(target),
+             *self._budget_wall_args(extra)],
             env=env, capture_output=True, text=True, cwd=self.repo_root,
         )
 

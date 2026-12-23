@@ -584,6 +584,8 @@ def run_profile_cell(
     delegate_harness_cmd: "str | None" = None,
     reconcile_harness_cmd: "str | None" = None,
     identity_sink: "list | None" = None,
+    budget: Any = None,
+    sleep_cmd: str = "true",
 ) -> Cell:
     """ONE fixed-profile matrix cell through the unmodified production
     supervisor, per plan decision 2. Ordinary tasks run the `build`
@@ -618,6 +620,8 @@ def run_profile_cell(
         task_set_revision=task_set_revision,
         toolchain_digest=toolchain_digest,
         benchmark_id=benchmark_id,
+        budget=budget,
+        sleep_cmd=sleep_cmd,
     )
     # the SAME clean-context machinery the router arm's trials use:
     # fresh cloned worktree, own state and ledger, pre-existing
@@ -959,6 +963,49 @@ class PublishedEvidenceSet:
     existed: bool
 
 
+class _BudgetedRunner:
+    """A cheap proxy around ``SupervisorRunner`` (or an equivalent) that
+    checks the refresh budget before each invocation and charges the
+    invocation's resolved cost after it (#574). ``None`` budget leaves
+    every existing caller on the unwrapped runner."""
+
+    def __init__(self, inner: Any, budget: Any) -> None:
+        self._inner = inner
+        self._budget = budget
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def for_trial(self, trial: int) -> "_BudgetedRunner":
+        return _BudgetedRunner(self._inner.for_trial(trial), self._budget)
+
+    def _checked(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        self._budget.check()
+        out = getattr(self._inner, name)(*args, **kwargs)
+        if isinstance(out, (list, tuple)):
+            records = out
+        elif isinstance(out, Mapping):
+            records = [out]
+        else:
+            records = []
+        for record in records:
+            self._budget.record_routing_run(record)
+        return out
+
+    def run_task(self, *args: Any, **kwargs: Any) -> Any:
+        return self._checked("run_task", *args, **kwargs)
+
+    def delegate_task(self, *args: Any, **kwargs: Any) -> Any:
+        return self._checked("delegate_task", *args, **kwargs)
+
+    def reconcile_task(self, *args: Any, **kwargs: Any) -> Any:
+        return self._checked("reconcile_task", *args, **kwargs)
+
+    def tick_probe(self, *args: Any, **kwargs: Any) -> Any:
+        self._budget.check()
+        return self._inner.tick_probe(*args, **kwargs)
+
+
 def publish_evidence_set(
     config: Any,
     registry_path: "Path | str",
@@ -980,6 +1027,8 @@ def publish_evidence_set(
     sweep_delegate_harness_cmd: "str | None" = None,
     sweep_reconcile_harness_cmd: "str | None" = None,
     max_tick_pumps: int = 8,
+    budget: Any = None,
+    sleep_cmd: str = "true",
 ) -> PublishedEvidenceSet:
     """Produce and publish ONE complete evidence set from ONE validated
     run context (plan decision 2). See the module docstring for the
@@ -1009,10 +1058,15 @@ def publish_evidence_set(
         task_set_revision=task_set_revision,
         toolchain_digest=toolchain_digest,
         benchmark_id=benchmark_id,
+        budget=budget,
+        sleep_cmd=sleep_cmd,
+    )
+    scenario_runner = (
+        _BudgetedRunner(runner, budget) if budget is not None else runner
     )
     artifact = run_hybrid_scenario(
         config,
-        runner,
+        scenario_runner,
         preferred_profile=preferred_profile,
         tier2_profiles=tier2_profiles,
         ordinary_harness_cmd=ordinary_harness_cmd,
@@ -1064,7 +1118,9 @@ def publish_evidence_set(
         # preset_digest, so changing the scenario still invalidates
         # reuse.
         task_events: list = []
-        return run_profile_cell(
+        if budget is not None:
+            budget.check()
+        cell = run_profile_cell(
             repo_root=repo_root,
             registry_path=registry_path,
             declarations=declarations,
@@ -1085,7 +1141,12 @@ def publish_evidence_set(
             delegate_harness_cmd=sweep_delegate_harness_cmd,
             reconcile_harness_cmd=sweep_reconcile_harness_cmd,
             identity_sink=identity_sink,
+            budget=budget,
+            sleep_cmd=sleep_cmd,
         )
+        if budget is not None:
+            budget.record_cell(cell)
+        return cell
 
     matrix = build_matrix(
         provisional_fp,
@@ -1143,7 +1204,10 @@ def publish_evidence_set(
         config=config,
     )
 
-    # (e) SET-ATOMIC publication
+    # (e) SET-ATOMIC publication — a job that reached its cap on the last
+    # cell/record publishes nothing (the refresh records a partial instead)
+    if budget is not None:
+        budget.check()
     secrets = (
         runner._secret_values()
         if hasattr(runner, "_secret_values")
