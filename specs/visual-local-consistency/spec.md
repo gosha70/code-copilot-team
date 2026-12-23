@@ -51,8 +51,9 @@ Terms used below:
     base;
   - `PHASE_SCOPE`: `redesign` when the phase declares a redesign scope.
 - **FR-2**: With `CHANGED_ROUTES` unset or empty, the harness MUST behave as
-  it does today: no before render, no extra image sent to a critic, and no
-  new field in `critique-feedback.json` or `critique-request.json`.
+  it does today: no before render, no file removed from `<OUT_DIR>/before/`,
+  no extra image sent to a critic, and no new field in
+  `critique-feedback.json` or `critique-request.json`.
 - **FR-3**: A standalone run MUST stop with a failing artifact that names the
   variable and the remedy, before a browser is launched, when
   `CHANGED_ROUTES` names a route that is not in `ROUTES`; when
@@ -69,12 +70,19 @@ Terms used below:
   `<OUT_DIR>/before/<label>.png`, where `<label>` is the label of the after
   screenshot of the same route and breakpoint. A run that fails a gate
   renders nothing from the base.
-- **FR-6**: A changed route the base answers with HTTP status 400 or above
+- **FR-6**: A changed route the base answers with HTTP status 404 or 410
   did not exist at the phase base: the harness MUST mark it `new` and take
-  no before image for it. A base that cannot be reached at all MUST fail the
-  run with an artifact that names `BASE_URL`.
-- **FR-7**: `<OUT_DIR>/before/` MUST be emptied at the start of every run, so
-  a before image from an earlier run is never paired with this run's after.
+  no before image for it. A base that did not answer for the route MUST fail
+  the run with an artifact that names `BASE_URL`: one that cannot be reached
+  at all, one that answers with any other status of 400 or above (the
+  artifact names the status), and one that lands on another address, by
+  origin or path, ignoring a trailing slash and the query (the artifact
+  names the address).
+- **FR-7**: A run with `CHANGED_ROUTES` in effect MUST remove the before
+  images an earlier run left in `<OUT_DIR>/before/` when it starts, so none
+  is ever paired with this run's after. It removes only files under the names
+  the harness gives (`<label>.png`). A run without the item (`CHANGED_ROUTES`
+  unset, or a driver run) MUST leave the directory as it found it.
 - **FR-8**: With `PHASE_SCOPE=redesign` the harness MUST NOT render anything
   from the base and MUST record the item as skipped with the reason.
 
@@ -150,14 +158,18 @@ Terms used below:
   FR-2 (no `before/`, no new field, the request body has no added image);
   each refusal of FR-3; FR-4; a compared route (the before file exists, the
   request to the stub endpoint holds one more image than the same run
-  without `CHANGED_ROUTES`, and the labels are present); a `new` route; an
-  unreachable base; `PHASE_SCOPE=redesign` (no request to the base); a
+  without `CHANGED_ROUTES`, and the labels are present); a `new` route (404 and
+  410); an unreachable base; a base that answers 401, 403, 500 or 503 (exit
+  1, the status named); a base that redirects the route to another path or
+  origin (exit 1, the address named); `PHASE_SCOPE=redesign` (no request to
+  the base); a
   `High` finding (exit 1, `passed` false, the finding in `actionableFixes`);
   a `High` finding with `designChange: true` and a `Medium` finding (exit 0,
   `passed` true, both under `findings`); a malformed findings answer
   (`unjudged`, exit 1); no API key with a compared route (`unjudged`,
   `passed` false); the agent critic's request file (FR-9); a stale
-  `before/` image removed (FR-7).
+  `before/` image removed and every other file there kept, and `before/`
+  untouched by a run without `CHANGED_ROUTES` and by a driver run (FR-7).
 - **AC-2**: The 87 assertions the suite has today pass unchanged.
 - **AC-3**: `scripts/generate.sh` leaves `adapters/` unchanged when run on
   the finished branch.

@@ -69,7 +69,7 @@ export const FAILING_SEVERITIES: readonly Severity[] = ['Blocker', 'High'];
 /** `pending` is written only to critique-request.json, never to the feedback artifact. */
 export type LocalStatus = 'pending' | 'checked' | 'unjudged' | 'skipped' | 'not-applicable';
 
-/** `new`: the base answered the route with a status of 400 or above. */
+/** `new`: the base answered the route with 404 or 410. */
 export type LocalRoute =
   | {
       route: string;
