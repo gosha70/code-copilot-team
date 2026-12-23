@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "feature/572-visual-parity-mode",
+    "base": "feature/573-visual-local-consistency",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 20,
+    "max_phases": 6
+  },
+  "build": {
+    "max_turns": 200,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "set -e; export LC_ALL=en_US.UTF-8; N=/Users/gosha/.nvm/versions/node/v24.11.1/bin; if [ -d \"$N\" ]; then PATH=\"$N:$PATH\"; fi; npx tsx --version >/dev/null 2>&1 || { echo \"tsx is unavailable: tests/test-ui-harness.sh would skip, which is not a pass\" >&2; exit 1; }; adapters_sum() { find adapters -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256; }; bash tests/test-ui-harness.sh; bash tests/test-generate.sh; . tests/test-counts.env; grep -Eq \"test-ui-harness\\.sh[[:space:]]+${TEST_UI_HARNESS_EXPECTED_PASS} visual-harness contract tests\" docs/repo-structure.md || { echo \"docs/repo-structure.md does not give ${TEST_UI_HARNESS_EXPECTED_PASS} for test-ui-harness.sh (tests/test-counts.env)\" >&2; exit 1; }; before=$(adapters_sum); bash scripts/generate.sh >/dev/null; [ \"$before\" = \"$(adapters_sum)\" ] || { echo \"adapters/ was stale: scripts/generate.sh changed it. The regenerated files are now in the tree; keep them.\" >&2; exit 1; }; bash scripts/check-doc-accuracy.sh",
+    "timeout_sec": 2400
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 4,
+    "loop_timeout_sec": 7200,
+    "diff_max_lines": 4000
+  },
+  "caps": {
+    "wall_clock_sec": 28800,
+    "cost_usd": 120
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": [
+      572
+    ],
+    "title": ""
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}
