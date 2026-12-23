@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "chore/620-wiki-studio-0.11.0",
+    "base": "master",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 20,
+    "max_phases": 6
+  },
+  "build": {
+    "max_turns": 200,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "set -euo pipefail; export LC_ALL=en_US.UTF-8 PIP_NO_CACHE_DIR=1 PATH=\"/Users/gosha/.nvm/versions/node/v24.11.1/bin:$PATH\"; H=\"$(mktemp -d)\"; trap 'rm -r \"$H\" 2>/dev/null' EXIT; export HOME=\"$H\"; bash scripts/setup-wiki.sh --require; for t in setup launcher schema ingest; do bash \"tests/test-wiki-$t.sh\"; done; ./scripts/wiki lint; bash adapters/claude-code/setup.sh >/dev/null; bash tests/test-shared-structure.sh; tree_state() { git status --porcelain; git diff; }; before=\"$(tree_state | shasum)\"; bash scripts/generate.sh >/dev/null; [ \"$before\" = \"$(tree_state | shasum)\" ] || { echo 'generated adapter copies are stale: scripts/generate.sh changed the tree'; exit 1; }; bash scripts/validate-features.sh; bash scripts/generate-feature-index.sh --check; bash scripts/generate-readme-inserts.sh --check; bash scripts/generate-capability-docs.sh --check",
+    "timeout_sec": 2400
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 4,
+    "loop_timeout_sec": 7200,
+    "diff_max_lines": 4000
+  },
+  "caps": {
+    "wall_clock_sec": 28800,
+    "cost_usd": 120
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": [
+      620
+    ],
+    "title": ""
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}
