@@ -845,7 +845,7 @@ class TestReadSurfaceContract(LedgerFixture):
         from session_analytics.relational.db import Database
 
         db = Database.connect(self.dsn)
-        cfg = AutoBuildConfig(ledger_root=str(self.root), active_window_seconds=3600)
+        cfg = AutoBuildConfig(ledger_root=str(self.root), active_window_seconds=3600, evidence_max_bytes=4096)
         try:
             detail = ab.run_detail(db, cfg, "a1")
             self.assertIsNotNone(detail)

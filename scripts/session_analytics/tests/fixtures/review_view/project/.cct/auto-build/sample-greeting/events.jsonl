@@ -1,0 +1,19 @@
+{"ts": "2026-12-20T09:00:00Z", "event": "init", "detail": "profile=advisory"}
+{"ts": "2026-12-20T09:00:10Z", "event": "start_phase", "detail": "phase 1: US1: Greet a person by name"}
+{"ts": "2026-12-20T09:12:00Z", "event": "phase_tests", "detail": "phase 1 attempt 1 rc=0 (log: .cct/auto-build/sample-greeting/phase-1/test-1.log)"}
+{"ts": "2026-12-20T09:12:30Z", "event": "phase_commit", "detail": "phase 1: 2a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"}
+{"ts": "2026-12-20T09:12:31Z", "event": "task_check_skipped", "detail": "phase 1: no task row of its group names a file"}
+{"ts": "2026-12-20T09:25:00Z", "event": "review_pass", "detail": "phase 1 after 2 round(s)"}
+{"ts": "2026-12-20T09:26:00Z", "event": "phase_done", "detail": "phase 1"}
+{"ts": "2026-12-20T09:26:05Z", "event": "start_phase", "detail": "phase 2: US2: Greet in two languages"}
+{"ts": "2026-12-20T09:40:00Z", "event": "phase_tests", "detail": "phase 2 attempt 1 rc=0 (log: .cct/auto-build/sample-greeting/phase-2/test-1.log)"}
+{"ts": "2026-12-20T09:40:30Z", "event": "phase_commit", "detail": "phase 2: 4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f"}
+{"ts": "2026-12-20T09:40:31Z", "event": "task_check_noted", "detail": "phase 2 does not build its whole task group; files its task rows name that the phase never changed: README.md"}
+{"ts": "2026-12-20T10:05:00Z", "event": "parked", "detail": "review_breaker: review loop reached its round limit (2) with 1 blocking finding open (phase 2)"}
+{"ts": "2026-12-20T11:30:00Z", "event": "resumed", "detail": "review breaker approved for phase 2 (human bypass)"}
+{"ts": "2026-12-20T11:30:02Z", "event": "review_bypass_accepted", "detail": "phase 2 via esc-1"}
+{"ts": "2026-12-20T11:31:00Z", "event": "phase_done", "detail": "phase 2"}
+{"ts": "2026-12-20T11:31:05Z", "event": "start_phase", "detail": "phase 3: US3: Greet from the command line"}
+{"ts": "2026-12-20T11:45:00Z", "event": "phase_tests", "detail": "phase 3 attempt 1 rc=1 (log: .cct/auto-build/sample-greeting/phase-3/test-1.log)"}
+{"ts": "2026-12-20T11:52:00Z", "event": "phase_tests", "detail": "phase 3 attempt 2 rc=1 (log: .cct/auto-build/sample-greeting/phase-3/test-2.log)"}
+{"ts": "2026-12-20T11:52:05Z", "event": "parked", "detail": "test_failure: tests still failing after 1 fix sessions (phase 3, log: .cct/auto-build/sample-greeting/phase-3/test-2.log)"}
