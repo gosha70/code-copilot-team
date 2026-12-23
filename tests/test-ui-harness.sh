@@ -215,7 +215,11 @@ const page = {
   // Real Playwright WRITES the file; the runner then reads it back to
   // build the critic payload, so a no-op stub would crash the run before
   // the critic paths are reached.
-  screenshot: async ({ path }) => { fs.writeFileSync(path, 'stub-png'); },
+  // #572: STUB_SHOT_PNG names a real PNG to copy, so parity can decode it.
+  screenshot: async ({ path }) => {
+    if (process.env.STUB_SHOT_PNG) fs.copyFileSync(process.env.STUB_SHOT_PNG, path);
+    else fs.writeFileSync(path, 'stub-png');
+  },
   // NO-LANDMARKS is one of the rubric's two HARD fails (LEFT-STRIP and
   // friends are advisory and would not abort the run).
   evaluate: async () => (MODE === 'rubric'
@@ -594,8 +598,6 @@ assert_eq "agent request: the after path is the after shot at the same breakpoin
     "$(jq -r '.screenshots[] | select(.label == "___1440") | .file' "$REQ")" "$(jq -r '.localConsistency.routes[0].after' "$REQ")"
 rm -rf "$D"
 
-kill "$VISION_PID" 2>/dev/null; wait "$VISION_PID" 2>/dev/null
-
 # ── 6. Parity mode (#572) ─────────────────────────────────────
 # 6a. The PNG reader, the writer and the pixel rule, directly on parity.ts.
 # The fixtures were written by encoders that are not the harness's own
@@ -757,6 +759,236 @@ OUT=$(run_parity_fb_unit "try { composeFeedback({...base, parity: parity('pendin
 assert_contains "compose: a pending parity is refused in the feedback artifact" "$OUT" "belongs in the request"
 OUT=$(run_parity_fb_unit "try { composeFeedback({...base, parity: parity('unjudged', [sc('/', 90)])}); } catch (e) { console.log((e as Error).message); }")
 assert_contains "compose: an unjudged parity carrying scores is refused" "$OUT" "cannot carry scores"
+
+# 6c. End to end: the stub browser copies STUB_SHOT_PNG as each screenshot,
+# and the vision stub of section 5b answers. The images below are written
+# with encodePng, which 6a tied to the independent fixtures.
+PX="$TMP/parity-e2e"
+mkdir -p "$PX"
+run_parity_unit "
+const fill = (w: number, h: number, f: (x: number, y: number) => number[]) =>
+  img(w, h, Array.from({ length: w * h }, (_, p) => f(p % w, Math.floor(p / w))));
+const grey = () => [200, 200, 200, 255];
+fs.writeFileSync('$PX/shot.png', encodePng(fill(10, 10, grey)));
+// 25 of 100 pixels black: a pixel score of 75 against shot.png.
+fs.writeFileSync('$PX/ref75.png', encodePng(fill(10, 10, (x, y) => (x < 5 && y < 5 ? [0, 0, 0, 255] : grey()))));
+// Twice as tall: a size mismatch, 100 of 200 pixels in common, 50.
+fs.writeFileSync('$PX/ref-tall.png', encodePng(fill(10, 20, grey)));
+" > /dev/null
+mk_refs() {  # <file-name=source-path>... -> a new reference directory
+    local r="$TMP/refs$RANDOM" pair
+    mkdir -p "$r"
+    for pair in "$@"; do cp "${pair#*=}" "$r/${pair%%=*}"; done
+    echo "$r"
+}
+parity_answer() {  # <parity-json> [<local-consistency-json>] -> a passing answer carrying them
+    if [[ -n "${2:-}" ]]; then
+        printf '{"passed": true, "critiqueSummary": "ok", "actionableFixes": [], "localConsistency": %s, "parity": %s}' "$2" "$1"
+    else
+        printf '{"passed": true, "critiqueSummary": "ok", "actionableFixes": [], "parity": %s}' "$1"
+    fi
+}
+score_answer() {  # <score> [<differences-json>] [<token-conflicts-json>] -> an answer for route /
+    parity_answer "[{\"route\": \"/\", \"structuralScore\": $1, \"differences\": ${2:-[]}, \"tokenConflicts\": ${3:-[]}}]"
+}
+run_parity() {  # <dir> <extra-env...>
+    local d="$1"; shift
+    run_local "$d" STUB_SHOT_PNG="$PX/shot.png" "$@"
+}
+TODAY_KEYS='["actionableFixes","criteria","critiqueSummary","mode","passed","skipped","source"]'
+REF75=$(mk_refs "root@1440.png=$PX/ref75.png")
+
+# FR-2: without REFERENCE_DIR the run is the one made before #572.
+D=$(mk_browser_project clean)
+set_answer "$PASS_ANSWER"
+run_parity "$D"
+assert_eq "parity FR-2: exits 0" "0" "$RC"
+assert_eq "parity FR-2: no parity/ directory" "absent" "$([[ -e "$D/out/parity" ]] && echo present || echo absent)"
+assert_eq "parity FR-2: the artifact has today's keys only" "$TODAY_KEYS" "$(jq -c 'keys' "$ART")"
+assert_eq "parity FR-2: the request carries today's images" "$IMAGES_TODAY" "$(images_sent)"
+assert_eq "parity FR-2: …today's answer budget" "1024" "$(jq '.max_tokens' "$VISION_BODY")"
+assert_eq "parity FR-2: …and no parity instructions" "0" "$(texts_sent | grep -c '=== PARITY' || true)"
+rm -rf "$D"
+
+# FR-4: each refusal stops the run before a browser is launched.
+EMPTY_REFS=$(mk_refs)
+BAD_REFS=$(mk_refs "root@1440.png=$FX/grey16.png")
+for case in "REFERENCE_DIR=$TMP/no-such-dir|REFERENCE_DIR=$TMP/no-such-dir is not an existing directory|unset REFERENCE_DIR" \
+            "REFERENCE_DIR=$REF75 PARITY_THRESHOLD=80.5|PARITY_THRESHOLD=80.5 is not a whole number|whole number from 0 to 100" \
+            "REFERENCE_DIR=$REF75 PARITY_THRESHOLD=101|PARITY_THRESHOLD=101 is not a whole number|whole number from 0 to 100" \
+            "REFERENCE_DIR=$REF75 ROUTES=/a-b,/a_b|ROUTES /a-b and /a_b give the same reference name|separate runs" \
+            "REFERENCE_DIR=$EMPTY_REFS|holds no reference for any route|root@1440.png" \
+            "REFERENCE_DIR=$BAD_REFS|$BAD_REFS/root@1440.png cannot be used: a 16-bit greyscale PNG|8-bit RGB or RGBA PNG without interlacing"; do
+    envs="${case%%|*}"; rest="${case#*|}"; want="${rest%%|*}"; remedy="${rest#*|}"
+    D=$(mk_browser_project clean)
+    # shellcheck disable=SC2086
+    run_parity "$D" $envs
+    assert_eq "parity FR-4 [${envs##*/}]: exits non-zero" "1" "$RC"
+    assert_contains "parity FR-4 [${envs##*/}]: names the variable or the file" "$(jq -r '.critiqueSummary' "$ART")" "$want"
+    assert_contains "parity FR-4 [${envs##*/}]: names the remedy" "$(jq -r '.actionableFixes[0]' "$ART")" "$remedy"
+    assert_eq "parity FR-4 [${envs##*/}]: no browser was launched" "absent" "$([[ -f "$D/launch.log" ]] && echo present || echo absent)"
+    rm -rf "$D"
+done
+
+# FR-5: a PNG that is no configured reference is named in one warning line.
+D=$(mk_browser_project clean)
+R=$(mk_refs "root@1440.png=$PX/ref75.png" "stray.png=$PX/shot.png" "reports@1440.png=$PX/shot.png")
+echo notes > "$R/notes.txt"
+set_answer "$(score_answer 90)"
+run_parity "$D" REFERENCE_DIR="$R"
+WARN=$(grep 'reference of no configured route' "$D/stdout.log")
+assert_eq "parity FR-5: the run goes on (exit 0)" "0" "$RC"
+assert_eq "parity FR-5: one warning line" "1" "$(grep -c 'reference of no configured route' "$D/stdout.log")"
+assert_contains "parity FR-5: …naming each unused PNG" "$WARN" "stray.png"
+assert_contains "parity FR-5: …the reference of an unconfigured route too" "$WARN" "reports@1440.png"
+assert_eq "parity FR-5: …and neither the used reference nor a file that is no PNG" "0" "$(grep -cE 'root@1440|notes.txt' <<< "$WARN" || true)"
+rm -rf "$D"
+
+# FR-6: a driver run ignores both variables, says so once, writes today's artifact.
+D=$(mk_browser_project clean)
+run_harness_at "$D/src/runner.ts" "$D" CRITIC=vision DEV_URL=http://127.0.0.1:8799 STUB_SHOT_PNG="$PX/shot.png" \
+    REFERENCE_DIR="$TMP/no-such-dir" PARITY_THRESHOLD=bogus CCT_VISUAL_REQUEST="$TMP/request.json"
+assert_eq "parity FR-6: the driver run proceeds as today (no API key → exit 0)" "0" "$RC"
+assert_eq "parity FR-6: one warning line of its own" "1" "$(grep -c 'REFERENCE_DIR and PARITY_THRESHOLD are ignored under a driver request' "$D/stdout.log")"
+assert_eq "parity FR-6: #573's line is not printed for them" "0" "$(grep -c 'CHANGED_ROUTES, BASE_URL and PHASE_SCOPE' "$D/stdout.log" || true)"
+assert_eq "parity FR-6: the artifact has today's keys only" "$TODAY_KEYS" "$(jq -c 'keys' "$ART")"
+assert_eq "parity FR-6: no parity/ directory" "absent" "$([[ -e "$D/out/parity" ]] && echo present || echo absent)"
+rm -rf "$D"
+
+# A comparison end to end; a stale parity/ file is removed (FR-10).
+D=$(mk_browser_project clean)
+R=$(mk_refs "root@1440.png=$PX/ref75.png" "root@375.png=$PX/ref-tall.png")
+mkdir -p "$D/out/parity"; echo stale > "$D/out/parity/stale.diff.png"
+set_answer "$(score_answer 90 '["the header is taller"]')"
+run_parity "$D" REFERENCE_DIR="$R"
+assert_eq "parity: exits 0 at a score above the threshold" "0" "$RC"
+assert_eq "parity FR-10: a stale parity/ file is removed" "absent" "$([[ -e "$D/out/parity/stale.diff.png" ]] && echo present || echo absent)"
+assert_eq "parity FR-9: a diff image per comparison" "yes yes" \
+    "$([[ -f "$D/out/parity/___1440.diff.png" ]] && echo yes || echo no) $([[ -f "$D/out/parity/___375.diff.png" ]] && echo yes || echo no)"
+assert_eq "parity FR-9: …and none for a breakpoint without a reference" "absent" "$([[ -e "$D/out/parity/___768.diff.png" ]] && echo present || echo absent)"
+assert_eq "parity FR-9: the diff image covers the compared area" "10x20" \
+    "$(run_parity_unit "const i = decodePng(fs.readFileSync('$D/out/parity/___375.diff.png')); console.log(i.width + 'x' + i.height);")"
+assert_eq "parity FR-17: the item is checked" "checked" "$(jq -r '.parity.status' "$ART")"
+assert_eq "parity FR-17: one comparison per reference" "2" "$(jq '.parity.comparisons | length' "$ART")"
+assert_eq "parity: only the widest comparison of the route is judged" "1440" "$(jq -r '[.parity.comparisons[] | select(.judged) | .width] | map(tostring) | join(",")' "$ART")"
+assert_eq "parity FR-8: the pixel score of the judged comparison" "75" "$(jq -r '.parity.comparisons[] | select(.width == 1440) | .pixelScore' "$ART")"
+assert_eq "parity FR-8: a reference of another size is compared and reported" "50 true 20" \
+    "$(jq -r '.parity.comparisons[] | select(.width == 375) | "\(.pixelScore) \(.sizeMismatch) \(.referenceSize.height)"' "$ART")"
+assert_eq "parity FR-17: the critic's score is recorded" "90" "$(jq -r '.parity.scores[0].structuralScore' "$ART")"
+assert_eq "parity FR-17: …with the threshold and the tolerance" "80 16" "$(jq -r '"\(.parity.threshold) \(.parity.pixelTolerance)"' "$ART")"
+assert_eq "parity: passed is true" "true" "$(jq -r '.passed' "$ART")"
+assert_eq "parity FR-19: a passing route's differences stay out of actionableFixes" "0" "$(jq '.actionableFixes | length' "$ART")"
+assert_eq "parity FR-14: the request holds one more image than without REFERENCE_DIR" "$((IMAGES_TODAY + 1))" "$(images_sent)"
+assert_contains "parity FR-13: the reference is labelled" "$(texts_sent)" "Parity — route / @ 1440px — REFERENCE (the screen to match)"
+assert_contains "parity FR-13: the render is labelled" "$(texts_sent)" "Parity — route / @ 1440px — RENDER (this run)"
+assert_eq "parity FR-13: a comparison that is not judged is not sent" "0" "$(texts_sent | grep -c '@ 375px — REFERENCE' || true)"
+assert_contains "parity FR-15: the prompt gives the pixel score" "$(texts_sent)" "/ @ 1440px: pixel score 75"
+assert_contains "parity FR-15: …as a signal fonts and renderers disturb" "$(texts_sent)" "fonts and renderers disturb"
+assert_contains "parity FR-15: …and says the tokens win" "$(texts_sent)" "the token is right"
+assert_eq "parity: the answer budget with parity" "2048" "$(jq '.max_tokens' "$VISION_BODY")"
+rm -rf "$D"
+
+# FR-18, FR-19: below the threshold fails, and the difference reaches actionableFixes.
+D=$(mk_browser_project clean)
+set_answer "$(score_answer 70 '["the filter bar is missing"]')"
+run_parity "$D" REFERENCE_DIR="$REF75"
+assert_eq "below the threshold: exits 1" "1" "$RC"
+assert_eq "below the threshold: passed is false" "false" "$(jq -r '.passed' "$ART")"
+assert_contains "below the threshold: the difference is in actionableFixes" "$(jq -r '.actionableFixes[]' "$ART")" \
+    "Parity / (structural score 70, threshold 80): the filter bar is missing"
+rm -rf "$D"
+
+# At the threshold with a token conflict: passes, the conflict only under parity.
+D=$(mk_browser_project clean)
+set_answer "$(score_answer 80 '[]' '["the reference accent is #ff0000; DESIGN.md says #0b5cff"]')"
+run_parity "$D" REFERENCE_DIR="$REF75"
+assert_eq "at the threshold: exits 0" "0" "$RC"
+assert_eq "at the threshold: passed is true" "true" "$(jq -r '.passed' "$ART")"
+assert_contains "at the threshold: the token conflict is under parity" "$(jq -r '.parity.scores[0].tokenConflicts[0]' "$ART")" "#ff0000"
+assert_eq "at the threshold: …and not in actionableFixes" "0" "$(jq '[.actionableFixes[] | select(contains("#ff0000"))] | length' "$ART")"
+rm -rf "$D"
+
+# PARITY_THRESHOLD moves the line, both ways.
+D=$(mk_browser_project clean)
+set_answer "$(score_answer 70)"
+run_parity "$D" REFERENCE_DIR="$REF75" PARITY_THRESHOLD=60
+assert_eq "PARITY_THRESHOLD=60: a score of 70 passes" "0 true" "$RC $(jq -r '.passed' "$ART")"
+assert_eq "PARITY_THRESHOLD=60: …and is recorded" "60" "$(jq -r '.parity.threshold' "$ART")"
+rm -rf "$D"
+D=$(mk_browser_project clean)
+set_answer "$(score_answer 90)"
+run_parity "$D" REFERENCE_DIR="$REF75" PARITY_THRESHOLD=95
+assert_eq "PARITY_THRESHOLD=95: a score of 90 fails" "1 false" "$RC $(jq -r '.passed' "$ART")"
+rm -rf "$D"
+
+# FR-16: an answer without parity, or with a score that is no whole number, is unjudged.
+for answer in "$PASS_ANSWER" "$(score_answer '"80"')"; do
+    D=$(mk_browser_project clean)
+    set_answer "$answer"
+    run_parity "$D" REFERENCE_DIR="$REF75"
+    assert_eq "refused parity answer: exits 1" "1" "$RC"
+    assert_eq "refused parity answer: parity is unjudged" "unjudged" "$(jq -r '.parity.status' "$ART")"
+    assert_eq "refused parity answer: passed is false" "false" "$(jq -r '.passed' "$ART")"
+    rm -rf "$D"
+done
+
+# No API key: unjudged, never a pass, and the pixel scores are still there.
+D=$(mk_browser_project clean)
+run_harness_at "$D/src/runner.ts" "$D" CRITIC=vision DEV_URL=http://127.0.0.1:8799 STUB_SHOT_PNG="$PX/shot.png" REFERENCE_DIR="$REF75"
+assert_eq "parity, no API key: exits 0 as today" "0" "$RC"
+assert_eq "parity, no API key: unjudged" "unjudged" "$(jq -r '.parity.status' "$ART")"
+assert_eq "parity, no API key: passed is false" "false" "$(jq -r '.passed' "$ART")"
+assert_eq "parity, no API key: the pixel score is present" "75" "$(jq -r '.parity.comparisons[0].pixelScore' "$ART")"
+assert_eq "parity, no API key: no score" "0" "$(jq '.parity.scores | length' "$ART")"
+rm -rf "$D"
+
+# A screenshot the reader cannot take fails the run by name.
+D=$(mk_browser_project clean)
+run_local "$D" REFERENCE_DIR="$REF75"
+assert_eq "unreadable screenshot: exits 1" "1" "$RC"
+assert_contains "unreadable screenshot: names it" "$(jq -r '.critiqueSummary' "$ART")" "___1440.png cannot be compared with its reference"
+rm -rf "$D"
+
+# FR-12: the agent critic's request file.
+D=$(mk_browser_project clean)
+run_harness_at "$D/src/runner.ts" "$D" CRITIC=agent DEV_URL=http://127.0.0.1:8799 STUB_SHOT_PNG="$PX/shot.png" REFERENCE_DIR="$REF75"
+REQ="$D/out/critique-request.json"
+assert_eq "parity agent request: exits 0" "0" "$RC"
+assert_eq "parity agent request: pending, threshold, tolerance" "pending 80 16" \
+    "$(jq -r '"\(.parity.status) \(.parity.threshold) \(.parity.pixelTolerance)"' "$REQ")"
+assert_eq "parity agent request: the reference path" "$REF75/root@1440.png" "$(jq -r '.parity.comparisons[0].reference' "$REQ")"
+assert_eq "parity agent request: the screenshot path is the screenshot's" \
+    "$(jq -r '.screenshots[] | select(.label == "___1440") | .file' "$REQ")" "$(jq -r '.parity.comparisons[0].screenshot' "$REQ")"
+assert_eq "parity agent request: the diff path is the written diff image" "yes" "$([[ -f "$(jq -r '.parity.comparisons[0].diff' "$REQ")" ]] && echo yes || echo no)"
+assert_eq "parity agent request: score, sizes, judged" "75 false 10x10 10x10 true" \
+    "$(jq -r '.parity.comparisons[0] | "\(.pixelScore) \(.sizeMismatch) \(.referenceSize.width)x\(.referenceSize.height) \(.screenshotSize.width)x\(.screenshotSize.height) \(.judged)"' "$REQ")"
+rm -rf "$D"
+
+# Parity and Local consistency on the same route: the screenshot goes once.
+D=$(mk_browser_project clean)
+set_answer "$(parity_answer '[{"route": "/", "structuralScore": 90, "differences": [], "tokenConflicts": []}]' '[]')"
+run_parity "$D" REFERENCE_DIR="$REF75" CHANGED_ROUTES=/ BASE_URL="$BASE"
+assert_eq "parity + Local consistency: exits 0" "0" "$RC"
+assert_eq "parity + Local consistency: both are checked" "checked checked" "$(jq -r '"\(.localConsistency.status) \(.parity.status)"' "$ART")"
+assert_eq "parity + Local consistency: one image more than the pair alone (the reference)" "$((IMAGES_TODAY + 2))" "$(images_sent)"
+assert_contains "parity + Local consistency: the render label points to the AFTER image" "$(texts_sent)" \
+    "Parity — route / @ 1440px — RENDER: the Local consistency AFTER image of this route above"
+assert_eq "parity + Local consistency: …which is not sent again" "0" "$(texts_sent | grep -c 'RENDER (this run)' || true)"
+rm -rf "$D"
+
+# FR-14: more judged comparisons than the limit — every pair, no other screenshot.
+D=$(mk_browser_project clean)
+SEVEN=(a b c d e f g)
+R=$(mk_refs $(for r in "${SEVEN[@]}"; do printf '%s ' "$r@1440.png=$PX/ref75.png"; done))
+set_answer "$(parity_answer "[$(for r in "${SEVEN[@]}"; do printf '{"route": "/%s", "structuralScore": 90, "differences": [], "tokenConflicts": []},' "$r"; done | sed 's/,$//')]")"
+run_parity "$D" ROUTES=/a,/b,/c,/d,/e,/f,/g REFERENCE_DIR="$R"
+assert_eq "seven judged: exits 0" "0" "$RC"
+assert_eq "seven judged: the request holds the seven pairs only" "14" "$(images_sent)"
+assert_eq "seven judged: each reference is labelled" "7" "$(texts_sent | grep -c -- '— REFERENCE' || true)"
+assert_eq "seven judged: seven scores" "7" "$(jq '.parity.scores | length' "$ART")"
+rm -rf "$D"
+
+kill "$VISION_PID" 2>/dev/null; wait "$VISION_PID" 2>/dev/null
 
 echo ""
 echo "========================================="
