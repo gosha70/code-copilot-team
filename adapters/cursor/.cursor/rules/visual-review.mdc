@@ -67,9 +67,9 @@ frontend-design, shiplightai):
 
 **When it applies.** The phase modified a screen that existed at the *phase
 base* (the commit the phase started from). A route that is new in this phase
-has nothing to be consistent with: the base answers it with status 400 or
-above, and the harness records it `new`. The item is off when
-`CHANGED_ROUTES` is unset or empty.
+has nothing to be consistent with: the base answers it with 404 or 410, and
+the harness records it `new`. The item is off when `CHANGED_ROUTES` is unset
+or empty.
 
 **Finding the changed routes.** Take them from the phase's declared scope (its
 tasks or plan name the screens it touches); else from the files changed since
@@ -114,8 +114,11 @@ git worktree remove --force "$BASE_DIR"
 ```
 
 `CHANGED_ROUTES` set without `BASE_URL` (and no redesign scope) is an error,
-not a skip: the run stops and names the variable. The driver-owned visual gate
-of an auto-build run does not run this item.
+not a skip: the run stops and names the variable. A base that did not answer
+for a changed route is an error too: it cannot be reached, it answers with
+another error status (a 500, or a 401 behind a sign-in), or it redirects the
+route to another address. The driver-owned visual gate of an auto-build run
+does not run this item.
 
 ## The a11y gate (deterministic, fail-fast)
 

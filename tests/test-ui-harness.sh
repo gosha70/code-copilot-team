@@ -199,18 +199,24 @@ mk_browser_project() {  # <goto|axe|rubric> -> dir
     cat > "$d/node_modules/playwright/index.js" << STUBEOF
 import * as fs from 'node:fs';
 const MODE = '$mode';
+let currentUrl = 'about:blank';
 const page = {
   setViewportSize: async () => {},
   // #573: every URL asked for is logged, so a test can prove nothing was
-  // requested from the phase base. STUB_MISSING (csv of URLs) answers 404;
-  // a URL under STUB_DEAD_PREFIX cannot be reached at all.
+  // requested from the phase base. STUB_MISSING (csv of URLs) answers
+  // STUB_STATUS, 404 unless set; a URL under STUB_DEAD_PREFIX cannot be
+  // reached at all; STUB_REDIRECT ('<from> <to>') lands on another URL,
+  // which page.url() then reports, as Playwright's does.
   goto: async (url) => {
     fs.appendFileSync('$d/goto.log', url + '\n');
     if (MODE === 'goto') throw new Error('stub: navigation refused');
     if (process.env.STUB_DEAD_PREFIX && url.startsWith(process.env.STUB_DEAD_PREFIX)) throw new Error('stub: unreachable');
+    const [from, to] = (process.env.STUB_REDIRECT || '').split(' ');
+    currentUrl = from === url ? to : url;
     const missing = (process.env.STUB_MISSING || '').split(',').filter(Boolean);
-    return { status: () => (missing.includes(url) ? 404 : 200) };
+    return { status: () => (missing.includes(url) ? Number(process.env.STUB_STATUS || 404) : 200) };
   },
+  url: () => currentUrl,
   waitForTimeout: async () => {},
   // Real Playwright WRITES the file; the runner then reads it back to
   // build the critic payload, so a no-op stub would crash the run before
@@ -448,6 +454,20 @@ assert_eq "FR-2: …and no label text beside the prompt" "1" "$(jq '[.messages[0
 assert_eq "FR-2: …and no local-consistency instructions" "0" "$(texts_sent | grep -c 'LOCAL CONSISTENCY' || true)"
 rm -rf "$D"
 
+# FR-2, FR-4: a run that does not use the item leaves before/ as it found it,
+# even a file under a name the harness itself would write.
+D=$(mk_browser_project clean)
+mkdir -p "$D/out/before"; echo mine > "$D/out/before/mine.png"; echo mine > "$D/out/before/___1440.png"
+run_local "$D"
+assert_eq "FR-2: before/ is left alone when CHANGED_ROUTES is unset" "___1440.png mine.png" "$(ls "$D/out/before" 2>/dev/null | LC_ALL=C sort | xargs)"
+rm -rf "$D"
+D=$(mk_browser_project clean)
+mkdir -p "$D/out/before"; echo mine > "$D/out/before/mine.png"; echo mine > "$D/out/before/___1440.png"
+run_harness_at "$D/src/runner.ts" "$D" CRITIC=vision DEV_URL=http://127.0.0.1:8799 \
+    CHANGED_ROUTES=/ BASE_URL="$BASE" CCT_VISUAL_REQUEST="$TMP/request.json"
+assert_eq "FR-4: before/ is left alone in a driver run" "___1440.png mine.png" "$(ls "$D/out/before" 2>/dev/null | LC_ALL=C sort | xargs)"
+rm -rf "$D"
+
 D=$(mk_browser_project clean)
 run_harness_at "$D/src/runner.ts" "$D" CRITIC=agent DEV_URL=http://127.0.0.1:8799
 assert_eq "FR-2: the agent request has today's keys only" '["advisoryFlags","designMdPath","screenshots"]' \
@@ -482,12 +502,14 @@ rm -rf "$D"
 
 # A compared route; a stale before/ image from an earlier run is removed (FR-7).
 D=$(mk_browser_project clean)
-mkdir -p "$D/out/before"; echo stale > "$D/out/before/stale.png"
+mkdir -p "$D/out/before"; echo stale > "$D/out/before/_old__1440.png"
+echo mine > "$D/out/before/mine.png"; echo mine > "$D/out/before/notes.md"
 set_answer "$(local_answer '[]')"
 run_local "$D" CHANGED_ROUTES=/ BASE_URL="$BASE"
 assert_eq "compared: exits 0 with no finding" "0" "$RC"
 assert_eq "compared: the before image exists" "yes" "$([[ -f "$D/out/before/___1440.png" ]] && echo yes || echo no)"
-assert_eq "FR-7: a stale before/ image is removed" "absent" "$([[ -e "$D/out/before/stale.png" ]] && echo present || echo absent)"
+assert_eq "FR-7: a stale before/ image is removed" "absent" "$([[ -e "$D/out/before/_old__1440.png" ]] && echo present || echo absent)"
+assert_eq "FR-7: …and only the harness's own files are" "___1440.png mine.png notes.md" "$(ls "$D/out/before" | LC_ALL=C sort | xargs)"
 assert_eq "compared: the base was rendered at the widest breakpoint" "1" "$(grep -c "^$BASE/\$" "$D/goto.log")"
 assert_eq "compared: the request holds one more image than without CHANGED_ROUTES" "$((IMAGES_TODAY + 1))" "$(images_sent)"
 assert_contains "compared: the before image is labelled" "$(texts_sent)" "route / @ 1440px — BEFORE"
@@ -518,6 +540,45 @@ assert_eq "new route: the item is not-applicable" "not-applicable" "$(jq -r '.lo
 assert_eq "new route: the route is recorded new" "new" "$(jq -r '.localConsistency.routes[0].state' "$ART")"
 assert_eq "new route: no before image" "0" "$(find "$D/out" -path '*/before/*' -type f | wc -l | tr -d ' ')"
 assert_eq "new route: the request is today's (no added image)" "6" "$(images_sent)"
+rm -rf "$D"
+
+# 410 says the same as 404.
+D=$(mk_browser_project clean)
+run_local "$D" ROUTES=/,/reports CHANGED_ROUTES=/reports BASE_URL="$BASE" STUB_MISSING="$BASE/reports" STUB_STATUS=410
+assert_eq "new route (410): exits 0" "0" "$RC"
+assert_eq "new route (410): the route is recorded new" "new" "$(jq -r '.localConsistency.routes[0].state' "$ART")"
+rm -rf "$D"
+
+# Any other error status is a base that did not answer: the run fails, it
+# does not call the route new and pass with nothing compared.
+for status in 401 403 500 503; do
+    D=$(mk_browser_project clean)
+    set_answer "$PASS_ANSWER"
+    run_local "$D" CHANGED_ROUTES=/ BASE_URL="$BASE" STUB_MISSING="$BASE/" STUB_STATUS="$status"
+    assert_eq "base answers $status: exits non-zero" "1" "$RC"
+    assert_eq "base answers $status: passed is false" "false" "$(jq -r '.passed' "$ART")"
+    assert_contains "base answers $status: names BASE_URL" "$(jq -r '.critiqueSummary' "$ART")" "BASE_URL=$BASE"
+    assert_contains "base answers $status: names the status" "$(jq -r '.critiqueSummary' "$ART")" "HTTP $status"
+    rm -rf "$D"
+done
+
+# A base that lands on another address was not asked about the route: another
+# path (a sign-in page) or another origin (the app's own configured address).
+for target in "$BASE/login" "http://127.0.0.1:8799/private"; do
+    D=$(mk_browser_project clean)
+    set_answer "$(local_answer '[]')"
+    run_local "$D" ROUTES=/private CHANGED_ROUTES=/private BASE_URL="$BASE" STUB_REDIRECT="$BASE/private $target"
+    assert_eq "redirect to $target: exits non-zero" "1" "$RC"
+    assert_contains "redirect to $target: names BASE_URL" "$(jq -r '.critiqueSummary' "$ART")" "BASE_URL=$BASE"
+    assert_contains "redirect to $target: names where it landed" "$(jq -r '.critiqueSummary' "$ART")" "$target"
+    rm -rf "$D"
+done
+# A trailing slash or a query the base adds is still the route.
+D=$(mk_browser_project clean)
+set_answer "$(local_answer '[]')"
+run_local "$D" ROUTES=/private CHANGED_ROUTES=/private BASE_URL="$BASE" STUB_REDIRECT="$BASE/private $BASE/private/?tab=1"
+assert_eq "redirect to a trailing slash: exits 0" "0" "$RC"
+assert_eq "redirect to a trailing slash: the route is compared" "compared" "$(jq -r '.localConsistency.routes[0].state' "$ART")"
 rm -rf "$D"
 
 # A base that cannot be reached at all fails the run and names BASE_URL.

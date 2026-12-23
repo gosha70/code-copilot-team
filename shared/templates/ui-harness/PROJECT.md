@@ -63,8 +63,10 @@ Local consistency (when the phase changed screens that existed at the phase base
 
 The harness renders each changed route from `BASE_URL` at the widest breakpoint
 into `tmp/ui-review/before/<label>.png`, beside the after screenshot of the same
-label; `before/` is emptied at the start of every run. A route the base answers
-with status 400 or above is recorded `new`. Under the auto-build driver
+label; it first removes the before renders an earlier run left there, and no
+other file. A route the base answers with 404 or 410 is recorded `new`. Any
+other error status, or a redirect to another address, fails the run: the base
+did not answer for that route. Under the auto-build driver
 (`CCT_VISUAL_REQUEST`) the three variables are ignored.
 
 ## Skills & agent

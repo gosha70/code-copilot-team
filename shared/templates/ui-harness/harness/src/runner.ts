@@ -60,8 +60,12 @@ const BEFORE_DIR = path.join(OUT_DIR, 'before');
 // One before image per changed route, at the widest configured breakpoint:
 // the properties compared do not depend on the breakpoint.
 const BEFORE_WIDTH = Math.max(...BREAKPOINTS);
-// A base that answers a route with this status or above did not have it.
-const MISSING_AT_BASE_STATUS = 400;
+// The statuses that say the base did not have the route. Any other error
+// status says nothing about the route, so it fails the run (FR-6).
+const MISSING_AT_BASE_STATUSES: readonly number[] = [404, 410];
+const HTTP_ERROR_STATUS = 400;
+// The names shotLabel gives: the only files the harness writes in BEFORE_DIR.
+const SHOT_FILE = /__\d+\.png$/;
 const CHANGED_ROUTES_ENV = [...new Set(
   (process.env.CHANGED_ROUTES || '').split(',').map((r) => r.trim()).filter(Boolean),
 )];
@@ -77,6 +81,20 @@ const PHASE_SCOPE = VISUAL_REQUEST ? '' : PHASE_SCOPE_ENV;
 
 function shotLabel(route: string, width: number): string {
   return `${route.replace(/\W+/g, '_') || 'root'}__${width}`;
+}
+
+// Origin and path, without the trailing slash and the query a server may add.
+function pageAddress(url: string): string {
+  const { origin, pathname } = new URL(url);
+  return origin + pathname.replace(/\/+$/, '');
+}
+
+// FR-7: remove what an earlier run captured, and nothing else kept there.
+function clearBeforeShots(): void {
+  if (!fs.existsSync(BEFORE_DIR)) return;
+  for (const name of fs.readdirSync(BEFORE_DIR)) {
+    if (SHOT_FILE.test(name)) fs.rmSync(path.join(BEFORE_DIR, name));
+  }
 }
 
 // `full` only once a real browser is driving. Everything before that
@@ -144,31 +162,51 @@ function localConfigError(): { summary: string; fix: string } | null {
 }
 
 // FR-5, FR-6: render each changed route from the phase base at the widest
-// breakpoint. A route the base answers with an error status is new; a base
-// that cannot be reached at all fails the run.
+// breakpoint. A route the base answers with 404 or 410 is new. A base that
+// cannot be reached, answers another error status or lands on another address
+// did not answer for the route, and fails the run.
 async function captureBefore(page: Page, shots: { label: string; file: string }[]): Promise<LocalRoute[]> {
   const routes: LocalRoute[] = [];
   await page.setViewportSize({ width: BEFORE_WIDTH, height: Math.round(BEFORE_WIDTH * VIEWPORT_HEIGHT_RATIO) });
   for (const route of CHANGED_ROUTES) {
     const url = BASE_URL.replace(/\/$/, '') + route;
+    const failBase = (critiqueSummary: string, fix: string): never => fail({
+      passed: false,
+      mode: 'full',
+      source: 'Harness (Local consistency)',
+      critiqueSummary,
+      actionableFixes: [fix],
+    });
     let res: PageResponse | null = null;
     try {
       res = await page.goto(url, { waitUntil: 'networkidle', timeout: NAV_TIMEOUT_MS });
     } catch {
-      fail({
-        passed: false,
-        mode: 'full',
-        source: 'Harness (Local consistency)',
-        critiqueSummary: `Could not load ${url}. Is the app at the phase base running at BASE_URL=${BASE_URL}?`,
-        actionableFixes: ['Start the app at the phase base and pass its address as BASE_URL, then re-run.'],
-      });
+      failBase(
+        `Could not load ${url}. Is the app at the phase base running at BASE_URL=${BASE_URL}?`,
+        'Start the app at the phase base and pass its address as BASE_URL, then re-run.',
+      );
     }
     // A null response is a navigation Playwright reports without one: loaded.
-    if (res && res.status() >= MISSING_AT_BASE_STATUS) {
+    const status = res?.status() ?? 0;
+    if (MISSING_AT_BASE_STATUSES.includes(status)) {
       routes.push({ route, state: 'new' });
       continue;
     }
+    if (status >= HTTP_ERROR_STATUS) {
+      failBase(
+        `The app at the phase base (BASE_URL=${BASE_URL}) answered ${route} with HTTP ${status}, so there is no before render to compare.`,
+        `Make the app at BASE_URL serve ${route} without an error or a sign-in, then re-run.`,
+      );
+    }
     await page.waitForTimeout(SETTLE_MS);
+    // Read after the settle wait: a client-side redirect counts too.
+    const landed = pageAddress(page.url());
+    if (landed !== pageAddress(url)) {
+      failBase(
+        `The app at the phase base (BASE_URL=${BASE_URL}) sent ${route} to ${landed}, so there is no before render of ${route} to compare.`,
+        `Make the app at BASE_URL serve ${route} itself (a sign-in or the app's own configured address can redirect it). If ${route} only redirects, name the route it leads to in ROUTES and CHANGED_ROUTES; if it is new in this phase, leave it out of CHANGED_ROUTES.`,
+      );
+    }
     const label = shotLabel(route, BEFORE_WIDTH);
     const before = path.join(BEFORE_DIR, `${label}.png`);
     fs.mkdirSync(BEFORE_DIR, { recursive: true });
@@ -197,7 +235,7 @@ function localConsistencyFor(routes: LocalRoute[]): LocalConsistency | undefined
   if (!routes.some((r) => r.state === 'compared')) {
     return {
       status: 'not-applicable',
-      reason: 'Every changed route was new at the phase base (BASE_URL answered it with an error status).',
+      reason: 'Every changed route was new at the phase base (BASE_URL answered it with 404 or 410).',
       routes,
       findings: [],
     };
@@ -236,8 +274,7 @@ async function httpSmoke(url: string): Promise<boolean> {
 async function main(): Promise<void> {
   fs.mkdirSync(OUT_DIR, { recursive: true });
   if (fs.existsSync(FEEDBACK)) fs.unlinkSync(FEEDBACK);
-  // FR-7: a before image from an earlier run is never paired with this run's after.
-  fs.rmSync(BEFORE_DIR, { recursive: true, force: true });
+  if (CHANGED_ROUTES.length > 0) clearBeforeShots();
   if (LOCAL_IGNORED) {
     console.warn('⚠️  CHANGED_ROUTES, BASE_URL and PHASE_SCOPE are ignored under a driver request (CCT_VISUAL_REQUEST): the driver-owned visual gate does not run Local consistency.');
   }
