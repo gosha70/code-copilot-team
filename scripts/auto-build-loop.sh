@@ -5001,6 +5001,8 @@ guidance_block() {
     out=$(rg_block "$LEDGER_DIR" "$n" "$mode" 2> "$errf")
     while IFS=$'\t' read -r _ k; do
         [[ -n "$k" ]] || continue
+        # The run report (scripts/lib/run-report.sh) reads the Withheld line
+        # from this detail's "guidance <k> phase <n>:" prefix; keep the two in step.
         journal "guidance_mismatch" "guidance $k phase $n: the ledger copy no longer matches its recorded SHA-256; withheld from the $mode"
         echo "[auto-build] guidance: note $k withheld (its ledger copy changed)" >&2
     done < <(grep '^mismatch	' "$errf")
