@@ -53,6 +53,41 @@ export interface Feedback {
   critiqueSummary: string;
   actionableFixes: string[];
   criteria: CriterionResult[];
+  localConsistency?: LocalConsistency;
+}
+
+// #573: the "Local consistency" rubric item. A standalone run that was told
+// which routes the phase changed (CHANGED_ROUTES) pairs each one's render at
+// the phase base with its render now, and the critic compares the changed
+// regions with the components already on the screen.
+export type Severity = 'Blocker' | 'High' | 'Medium' | 'Nitpick';
+export const SEVERITIES: readonly Severity[] = ['Blocker', 'High', 'Medium', 'Nitpick'];
+/** The severities that fail the run unless the difference is a recorded DESIGN.md change. */
+export const FAILING_SEVERITIES: readonly Severity[] = ['Blocker', 'High'];
+
+/** `pending` is written only to critique-request.json, never to the feedback artifact. */
+export type LocalStatus = 'pending' | 'checked' | 'unjudged' | 'skipped' | 'not-applicable';
+
+export interface LocalRoute {
+  route: string;
+  /** `new`: the base answered the route with a status of 400 or above. */
+  state: 'compared' | 'new';
+  before?: string;
+  after?: string;
+}
+
+export interface LocalFinding {
+  route: string;
+  severity: Severity;
+  finding: string;
+  designChange: boolean;
+}
+
+export interface LocalConsistency {
+  status: LocalStatus;
+  reason: string;
+  routes: LocalRoute[];
+  findings: LocalFinding[];
 }
 
 /**
@@ -128,6 +163,40 @@ export function adoptCriticVerdicts(
 }
 
 /**
+ * Adopt the critic's local-consistency findings (FR-12). The answer must be
+ * a list, and every entry must name a COMPARED route, one of the four
+ * severities, a non-empty finding and a boolean designChange. Anything else
+ * returns null and the caller fails the run: a finding the harness cannot
+ * place is not one it may silently drop.
+ */
+export function adoptLocalFindings(
+  routes: LocalRoute[],
+  answers: unknown,
+): LocalFinding[] | null {
+  if (!Array.isArray(answers)) return null;
+  const compared = new Set(routes.filter((r) => r.state === 'compared').map((r) => r.route));
+  const out: LocalFinding[] = [];
+  for (const a of answers as { route?: unknown; severity?: unknown; finding?: unknown; designChange?: unknown }[]) {
+    if (!a || typeof a !== 'object') return null;
+    if (typeof a.route !== 'string' || !compared.has(a.route)) return null;
+    if (!SEVERITIES.includes(a.severity as Severity)) return null;
+    if (typeof a.finding !== 'string' || a.finding.trim().length === 0) return null;
+    if (typeof a.designChange !== 'boolean') return null;
+    out.push({ route: a.route, severity: a.severity as Severity, finding: a.finding, designChange: a.designChange });
+  }
+  return out;
+}
+
+// FR-14: an unjudged item, or a Blocker/High finding that is not a recorded
+// DESIGN.md change, fails the run.
+function localFails(lc: LocalConsistency): boolean {
+  return (
+    lc.status === 'unjudged' ||
+    lc.findings.some((f) => FAILING_SEVERITIES.includes(f.severity) && !f.designChange)
+  );
+}
+
+/**
  * Compose the artifact. `passed` is derived from the criteria whenever there
  * are any, so no call site can report a pass beside a skipped or unreached
  * criterion; with no request (standalone use) it falls back to the caller's
@@ -141,9 +210,19 @@ export function composeFeedback(input: {
   critiqueSummary: string;
   actionableFixes?: string[];
   criteria?: CriterionResult[];
+  localConsistency?: LocalConsistency;
 }): Feedback {
   const criteria = input.criteria ?? [];
   const skipped = input.skipped ?? [];
+  const lc = input.localConsistency;
+  if (lc && criteria.length > 0) {
+    // A driver run ignores CHANGED_ROUTES (FR-4): its gate reads a closed
+    // list of top-level keys, so the two must never meet in one artifact.
+    throw new Error('localConsistency cannot be reported beside driver criteria');
+  }
+  if (lc && lc.status === 'pending') {
+    throw new Error('localConsistency "pending" belongs in the request, not in the feedback artifact');
+  }
   if (input.mode === 'full' && skipped.length > 0) {
     throw new Error('mode "full" cannot declare skipped checks — say degraded');
   }
@@ -153,16 +232,26 @@ export function composeFeedback(input: {
   if (input.mode === 'full' && criteria.some((c) => c.verdict === 'skip')) {
     throw new Error('a "skip" verdict is only legal when the run is degraded');
   }
-  return {
+  const fixes = [...(input.actionableFixes ?? [])];
+  // FR-15: the coding agent reads actionableFixes; a recorded design change
+  // is reported under localConsistency.findings only.
+  for (const f of lc?.findings ?? []) {
+    if (!f.designChange) fixes.push(`[${f.severity}] Local consistency ${f.route}: ${f.finding}`);
+  }
+  const out: Feedback = {
     passed:
       criteria.length > 0
         ? criteria.every((c) => c.verdict === 'pass')
-        : input.passed,
+        : input.passed && !(lc && localFails(lc)),
     mode: input.mode,
     skipped,
     source: input.source,
     critiqueSummary: input.critiqueSummary,
-    actionableFixes: input.actionableFixes ?? [],
+    actionableFixes: fixes,
     criteria,
   };
+  // Written only when given, so an artifact without the item is the one
+  // written before it existed (FR-2).
+  if (lc) out.localConsistency = lc;
+  return out;
 }
