@@ -243,6 +243,19 @@ assert "a fenced block has a Copy button" "grep -qF '</code></pre><button class=
 assert "a relative link points at the tag on GitHub" "grep -qF 'href=\"https://github.com/gosha70/code-copilot-team/blob/v9.9.0/docs/releasing.md\"' '$PAGE'"
 assert "an issue number links to the issue" "grep -qF 'href=\"https://github.com/gosha70/code-copilot-team/issues/201\"' '$PAGE'"
 assert "an issue number inside code stays text" "grep -qF '<code>code #7</code>' '$PAGE'"
+# One line of text through the library's inline renderer.
+render() {
+  python3 - "$REPO_DIR/scripts/lib" "$1" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import release_map
+print(release_map.inline(sys.argv[2], release_map.Context("https://github.com/o/r", "9.9.0")))
+PY
+}
+assert "a link whose label starts with code is a link holding the code" \
+  "[[ \"\$(render '[\`code\`](docs/a.md)')\" == '<a href=\"https://github.com/o/r/blob/v9.9.0/docs/a.md\" target=\"_blank\" rel=\"noopener\"><code>code</code></a>' ]]"
+assert "a refused link shows its target as written and its label read" \
+  "[[ \"\$(render '[**b** <i>](javascript:x)')\" == '[<b>b</b> &lt;i&gt;](javascript:x)' ]]"
 assert "a feature new in the release is marked" "grep -qF '<span class=\"tag new\">v9.9.0</span>' '$PAGE'"
 
 # ── escaping ────────────────────────────────────────────────
@@ -297,6 +310,15 @@ edit "$D/CHANGELOG.md" "- **A second highlight.** It" "* **A second highlight.**
 run_on "$D" 9.9.0
 assert "a * bullet in a CHANGELOG group is refused, naming the CHANGELOG and its line" \
   "[[ $RC -eq 1 ]] && grep -qE 'CHANGELOG\\.md:[0-9]+: .*only - bullets' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+edit "$D/CHANGELOG.md" "and #101." "and #101.
+
+* A star bullet in the summary."
+run_on "$D" 9.9.0
+assert "a * bullet in the CHANGELOG summary is refused, naming the CHANGELOG and its line" \
+  "[[ $RC -eq 1 ]] && grep -qE 'CHANGELOG\\.md:[0-9]+: .*summary.*only - bullets' <<<\"\$OUT\""
 assert "  and the page is as it was" "page_kept"
 cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
 

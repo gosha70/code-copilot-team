@@ -173,7 +173,8 @@ def inline(text: str, ctx: Context, links: bool = True) -> str:
         elif m.group("ltext") is not None:
             label = inline(m.group("ltext"), ctx, links=False)
             made = ctx.link(label, m.group("target")) if links else label
-            out.append(made if made is not None else esc(m.group(0)))
+            # A refused target is shown as written; its label is still text we read.
+            out.append(made if made is not None else f"[{label}]({esc(m.group('target'))})")
         elif m.group("bold") is not None:
             out.append(f"<b>{inline(m.group('bold'), ctx, links)}</b>")
         else:
@@ -206,7 +207,8 @@ def table_cells(row: str) -> list[str]:
 
 def blocks(lines: list[tuple[int, str]], path: Path) -> list[tuple]:
     """Split numbered lines into blocks: ("p", text), ("ul", [items]),
-    ("code", text), ("table", header, rows)."""
+    ("code", text), ("table", header, rows). Heading lines are removed
+    first, by split_headings; a heading line given here is paragraph text."""
     out: list[tuple] = []
     i = 0
     while i < len(lines):
@@ -409,12 +411,17 @@ def read_changelog(path: Path, version: str) -> dict:
     if not any(line.strip() for _, line in lines):
         raise ReleaseMapError(path, f"the ## [{version}] section is empty", start + 1)
     summary, groups = split_headings(lines, "### ")
+    parts = [(f"in the ## [{version}] summary", summary)] + [(f"under ### {n}", g) for n, _, g in groups]
+    for where, glines in parts:
+        fenced = False
+        for lnum, line in glines:
+            if line.startswith(FENCE):
+                fenced = not fenced
+            elif not fenced and line.startswith(OTHER_BULLETS):
+                raise ReleaseMapError(path, f"a bullet {where} starts with {line[:2].strip()}; "
+                                      "the reader knows only - bullets", lnum)
     out = {"summary": summary, "counts": [], "highlights": None, "upgrade": None}
     for name, num, glines in groups:
-        for lnum, line in glines:
-            if line.startswith(OTHER_BULLETS):
-                raise ReleaseMapError(path, f"a bullet under ### {name} starts with {line[:2].strip()}; "
-                                      "the reader knows only - bullets", lnum)
         key = name.lower()
         if key == HIGHLIGHTS:
             _, items = bullets(path, name, glines)
