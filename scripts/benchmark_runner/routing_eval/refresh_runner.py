@@ -10,8 +10,10 @@ provider/model identity (``execution_identity``) and the harness identity
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
+import time
 import os
 import platform
 import subprocess
@@ -23,7 +25,7 @@ from session_analytics.home import cct_home_path
 
 from .evidence_set import _profile_declarations, publish_evidence_set
 from .routing_quality import _rc_records
-from .supervisor_runner import USE_REAL_BACKEND
+from .supervisor_runner import USE_REAL_BACKEND, LiveHarness
 
 
 def _canonical_sha256(doc: Any) -> str:
@@ -55,21 +57,200 @@ def derive_evaluation_params(registry_path: Path) -> Mapping[str, Any]:
         pid for pid, d in declarations.items()
         if d.get("capability_tier") == "tier2"
     )
+    tier2_builders = tuple(
+        pid for pid in sorted(tier2)
+        if "bounded-build" in (declarations[pid].get("roles") or ())
+    )
+    preferred_decl = declarations[preferred]
+    preferred_provider = preferred_decl.get("provider")
+    preferred_model = preferred_decl.get("model")
+    independent_builders: list[str] = []
+    non_independent_builders: list[str] = []
+    for pid in tier2_builders:
+        decl = declarations[pid]
+        provider = decl.get("provider")
+        model = decl.get("model")
+        if (
+            provider and model and preferred_provider and preferred_model
+            and provider != preferred_provider and model != preferred_model
+        ):
+            independent_builders.append(pid)
+        else:
+            non_independent_builders.append(pid)
     profiles = {
         pid: {
             "backend": d.get("backend"),
             "provider": d.get("provider"),
             "model": d.get("model"),
             "capability_tier": d.get("capability_tier"),
+            "roles": tuple(d.get("roles") or ()),
         }
         for pid, d in sorted(declarations.items())
     }
     return {
         "preferred_profile": preferred,
+        "preferred_roles": tuple(preferred_decl.get("roles") or ()),
+        "preferred_provider": preferred_provider,
+        "preferred_model": preferred_model,
         "tier2_profiles": tier2,
+        "tier2_builders": tier2_builders,
+        "independent_builders": tuple(independent_builders),
+        "non_independent_builders": tuple(non_independent_builders),
         "reconciler_id": preferred,
         "profiles": profiles,
     }
+
+
+def arc_feasibility_errors(
+    scenario: Any, params: Mapping[str, Any]
+) -> list[str]:
+    """Preflight the ordered arc (scenario.py::verify_arc) against the
+    preset and the registry BEFORE a live refresh spends anything.
+
+    A live evaluation publishes only a complete arc; a preset or registry
+    that can never satisfy it would spend the whole router arm and
+    publish nothing on every cadence. Refuse up front with the reason."""
+    tasks = list(scenario.task_filter or [])
+    delegates = set(scenario.delegate_tasks or ())
+    tier1_only = set(scenario.tier1_only_tasks or ())
+    errors: list[str] = []
+
+    if not tier1_only:
+        errors.append(
+            "the preset declares no tier1_only_tasks — the arc's "
+            "tier1-only refusal leg has no negative control"
+        )
+
+    quota_events = [
+        e for e in scenario.event_stream
+        if e.outcome == "quota_exhausted"
+        and 0 <= e.at_task_index < len(tasks)
+        and tasks[e.at_task_index] not in delegates
+    ]
+    quota_indices = sorted({e.at_task_index for e in quota_events})
+    if quota_events:
+        now = time.time()
+        for event in quota_events:
+            reset = event.reset_at
+            past = False
+            if isinstance(reset, str) and reset:
+                try:
+                    dt = datetime.datetime.strptime(
+                        reset, "%Y-%m-%dT%H:%M:%SZ"
+                    ).replace(tzinfo=datetime.timezone.utc)
+                    past = dt.timestamp() <= now
+                except ValueError:
+                    past = False
+            if not past:
+                errors.append(
+                    "the quota_exhausted event's reset_at must be a past "
+                    "ISO-8601 instant (YYYY-MM-DDTHH:MM:SSZ) — the recovery "
+                    "probe has to be due at the delegate boundary for the "
+                    "arc's recovery selection to happen inside the run"
+                )
+                break
+    if not quota_indices:
+        errors.append(
+            "the preset declares no quota_exhausted event on an ordinary "
+            "task — a live evaluation needs the deterministic failover "
+            "trigger (#109 section 12)"
+        )
+    else:
+        first_fail = quota_indices[0]
+        if first_fail == 0:
+            errors.append(
+                "the preset's quota_exhausted event is on the first task "
+                "(index 0) — the failover would share the initial preferred "
+                "selection's record, so the ordered arc cannot be proven; "
+                "declare it on a later ordinary task"
+            )
+        if not any(i < first_fail and t not in delegates
+                   for i, t in enumerate(tasks)):
+            errors.append(
+                "the preset has no ordinary task before the quota_exhausted "
+                "task — the initial preferred leg cannot precede the failover"
+            )
+
+    delegate_indices = [i for i, t in enumerate(tasks) if t in delegates]
+    if not delegate_indices:
+        errors.append(
+            "the preset declares no delegate_tasks — the Tier-2 provisional "
+            "and reconciliation legs cannot be proven"
+        )
+    else:
+        if quota_indices and not any(
+            j > quota_indices[0] for j in delegate_indices
+        ):
+            errors.append(
+                "the preset's delegate task does not follow the "
+                "quota_exhausted task — the provisional leg must come after "
+                "the failover"
+            )
+        last_delegate = max(delegate_indices)
+        if not any(i > last_delegate and t not in delegates
+                   for i, t in enumerate(tasks)):
+            errors.append(
+                "the preset has no ordinary task after its delegate task — "
+                "the recovery selection leg needs an ordinary record after "
+                "the provisional work"
+            )
+
+    preferred_roles = set(params.get("preferred_roles") or ())
+    preferred_decl = (params.get("profiles") or {}).get(
+        params.get("preferred_profile")
+    ) or {}
+    if preferred_decl.get("capability_tier") != "tier1":
+        errors.append(
+            "the registry preferred profile is not tier1 — ordinary tasks "
+            "admit only tier1 profiles, so no initial preferred record can "
+            "be produced"
+        )
+    if "build" not in preferred_roles:
+        errors.append(
+            "the registry preferred profile lacks role 'build' — ordinary "
+            "tasks cannot select it"
+        )
+    other_tier1_builders = [
+        pid for pid, decl in (params.get("profiles") or {}).items()
+        if pid != params.get("preferred_profile")
+        and decl.get("capability_tier") == "tier1"
+        and "build" in (decl.get("roles") or ())
+    ]
+    if not other_tier1_builders:
+        errors.append(
+            "the registry declares no second tier1 profile with role 'build' "
+            "— the failover leg has no profile to select"
+        )
+    if delegates:
+        if "reconcile" not in preferred_roles:
+            errors.append(
+                "the registry preferred profile lacks role 'reconcile' — it "
+                "is the arc's Tier-1 reconciler"
+            )
+        if not params.get("tier2_builders"):
+            errors.append(
+                "the registry declares no tier2 profile with role "
+                "'bounded-build' — the delegated task cannot run"
+            )
+        elif not params.get("independent_builders"):
+            errors.append(
+                "no tier2 bounded-build profile is independent of the "
+                "preferred profile — reconciliation needs both provider and "
+                "model to differ and be declared"
+            )
+        if params.get("non_independent_builders"):
+            errors.append(
+                "tier2 bounded-build profile(s) "
+                f"{sorted(params['non_independent_builders'])} cannot be "
+                "reconciled independently by the preferred profile (provider "
+                "and model must both differ and be declared)"
+            )
+    if tier1_only and not params.get("tier2_profiles"):
+        errors.append(
+            "the registry declares no tier2 profile — the tier1-only "
+            "refusal leg needs a rejected Tier-2 candidate"
+        )
+    return errors
 
 
 def _adapter_revision(adapter: Any) -> Optional[str]:
@@ -221,7 +402,10 @@ def publish_routing_set(
     sleep_cmd: str = "sleep",
 ):
     """Call the existing production entrypoint with the live harness for
-    the ordinary/sweep roles. Delegate/reconcile pass no override: the
+    the ordinary/sweep roles. The command is wrapped in ``LiveHarness`` so
+    the supervisor composes the preset's declared failure events (replayed
+    deterministically) with real backend attempts past the stream, instead
+    of bypassing event injection. Delegate/reconcile pass no override: the
     supervisor's own real packet branch executes the backend."""
     return publish_evidence_set(
         scenario, registry_path, output_root,
@@ -234,10 +418,16 @@ def publish_routing_set(
         toolchain_digest=toolchain_digest,
         workdir=workdir,
         reconciler_id=reconciler_id,
-        ordinary_harness_cmd=ordinary_harness_cmd,
+        ordinary_harness_cmd=(
+            LiveHarness(ordinary_harness_cmd)
+            if ordinary_harness_cmd is not None else None
+        ),
         delegate_harness_cmd=None,
         reconcile_harness_cmd=None,
-        sweep_harness_cmd=sweep_harness_cmd,
+        sweep_harness_cmd=(
+            LiveHarness(sweep_harness_cmd)
+            if sweep_harness_cmd is not None else None
+        ),
         sweep_delegate_harness_cmd=None,
         sweep_reconcile_harness_cmd=None,
         budget=budget,
@@ -247,6 +437,7 @@ def publish_routing_set(
 
 __all__ = [
     "USE_REAL_BACKEND",
+    "arc_feasibility_errors",
     "derive_evaluation_params",
     "derive_task_set_revision",
     "harness_identity",

@@ -127,26 +127,47 @@ class _Base(unittest.TestCase):
         )
         self.registry = self.base / "routing.toml"
         self.registry.write_text(_REGISTRY, encoding="utf-8")
+        from benchmark_runner.tests.test_routing_eval_supervisor import (
+            _register_fixture_adapter,
+        )
+
+        (self.base / "plugin").mkdir()
+        self.bench_id = _register_fixture_adapter(self.base / "plugin")
+        self.addCleanup(os.environ.pop, "CCT_EXTRA_ADAPTER_MODULE", None)
+        self.addCleanup(os.environ.pop, "CCT_EXTRA_ADAPTER_PATH", None)
         self.preset = self.base / "scenario.json"
-        self.preset.write_text(json.dumps({
-            "benchmark": "stub",
+        self.preset.write_text(
+            json.dumps(self._preset_doc()), encoding="utf-8"
+        )
+        patcher = mock.patch.dict(
+            os.environ, {"CCT_HOME": str(self.base / "cct-home")}, clear=False
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _preset_doc(self, **over):
+        doc = {
+            "benchmark": self.bench_id,
             "scenario": "hybrid-routing",
             "cost_basis": "measured",
             "trials": 1,
             "trial_seeds": [1701],
-            "task": ["hello-world"],
+            "task": ["t0", "t1", "bounded-fix", "t4"],
+            "tier1_only_tasks": ["t0"],
+            "delegate_tasks": ["bounded-fix"],
+            "event_stream": [
+                {"at_task_index": 1, "outcome": "quota_exhausted",
+                 "reset_at": "2000-01-01T00:00:00Z"},
+            ],
             "arms": [
                 {"kind": "always_best"},
                 {"kind": "always_cheapest"},
                 {"kind": "oracle"},
                 {"kind": "cct_router", "registry": str(self.registry)},
             ],
-        }), encoding="utf-8")
-        patcher = mock.patch.dict(
-            os.environ, {"CCT_HOME": str(self.base / "cct-home")}, clear=False
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        }
+        doc.update(over)
+        return doc
 
     def _config(self, jobs, *, path=None):
         path = path or (self.base / "refresh.json")
@@ -370,6 +391,75 @@ class TestValidation(_Base):
         self.assertEqual(rc, 2)
         self.assertIn("task", err.getvalue())
         self.assertFalse((self.base / "state.json").exists())
+
+
+    def test_arc_preflight_refuses_before_spending(self) -> None:
+        def validate_doc(doc, *, analytics=None, registry_text=_REGISTRY):
+            self.registry.write_text(registry_text, encoding="utf-8")
+            self.preset.write_text(json.dumps(doc), encoding="utf-8")
+            cfg = self._config([self._routing_job()])
+            return validate_config(cfg, analytics or self.analytics,
+                                   repo_root=_REPO)
+
+        base_doc = self._preset_doc()
+        validate_doc(base_doc)  # the fixture itself is feasible
+        cases = [
+            (self._preset_doc(event_stream=[
+                {"at_task_index": 0, "outcome": "quota_exhausted",
+                 "reset_at": "2000-01-01T00:00:00Z"}]),
+             "first task"),
+            (self._preset_doc(event_stream=[]), "quota_exhausted"),
+            (self._preset_doc(event_stream=[
+                {"at_task_index": 1, "outcome": "quota_exhausted",
+                 "reset_at": "2999-01-01T00:00:00Z"}]),
+             "reset_at must be a past"),
+            (self._preset_doc(tier1_only_tasks=[]), "tier1_only_tasks"),
+            (self._preset_doc(delegate_tasks=[]), "delegate_tasks"),
+            (self._preset_doc(task=["t0", "bounded-fix", "t1", "t4"],
+                              delegate_tasks=["bounded-fix"],
+                              event_stream=[
+                                  {"at_task_index": 2,
+                                   "outcome": "quota_exhausted",
+                                   "reset_at": "2000-01-01T00:00:00Z"}]),
+             "delegate task does not follow"),
+            (self._preset_doc(task=["t0", "t1", "bounded-fix"],
+                              delegate_tasks=["bounded-fix"]),
+             "no ordinary task after"),
+        ]
+        for doc, needle in cases:
+            with self.subTest(needle=needle):
+                with self.assertRaisesRegex(RefreshConfigError, needle):
+                    validate_doc(doc)
+        # registry preflight: no second tier1 builder, preferred without
+        # reconcile, and a tier2 builder not independent of preferred
+        start = _REGISTRY.index('[[profiles]]\nid = "fallback"')
+        end = _REGISTRY.index('[[profiles]]\nid = "t2loc"')
+        no_fallback = _REGISTRY[:start] + _REGISTRY[end:]
+        with self.assertRaisesRegex(RefreshConfigError, "second tier1"):
+            validate_doc(base_doc, registry_text=no_fallback)
+        with self.assertRaisesRegex(RefreshConfigError, "reconcile"):
+            validate_doc(base_doc, registry_text=_REGISTRY.replace(
+                'roles = ["build", "reconcile"]', 'roles = ["build"]'
+            ))
+        with self.assertRaisesRegex(RefreshConfigError, "independent"):
+            validate_doc(base_doc, registry_text=_REGISTRY.replace(
+                'provider = "local-ollama"', 'provider = "anthropic-subscription"'
+            ))
+        with self.assertRaisesRegex(RefreshConfigError, "tier2 profile"):
+            validate_doc(base_doc, registry_text=_REGISTRY.replace(
+                'capability_tier = "tier2"', 'capability_tier = "tier1"'
+            ).replace('"bounded-build"', '"build"'))
+
+    def test_shipped_hybrid_preset_passes_arc_preflight(self) -> None:
+        from benchmark_runner.routing_eval.refresh_runner import (
+            arc_feasibility_errors,
+            derive_evaluation_params,
+        )
+        from benchmark_runner.routing_eval.scenario_config import load_scenario_config
+
+        scenario = load_scenario_config(_REPO / "benchmarks" / "presets" / "hybrid-routing.json")
+        params = derive_evaluation_params(self.registry)
+        self.assertEqual(arc_feasibility_errors(scenario, params), [])
 
 
 # ── state, cadence, estimates, lock ───────────────────────────────────
@@ -676,9 +766,140 @@ class TestRoutingJob(_Base):
         job, outcome, _ = executor.run(now=1000.0)[0]
         self.assertEqual(outcome.status, STATUS_FAILED)
         self.assertIn("boom", outcome.reason)
+        # a failed routing run leaves a hidden partial marked run_failed
+        self.assertIsNotNone(outcome.partial_path)
+        partial = Path(outcome.partial_path)
+        self.assertTrue(partial.name.startswith(refresh.PARTIAL_DIR_PREFIX))
+        doc = json.loads((partial / C.PARTIAL_MARKER_FILENAME).read_text(encoding="utf-8"))
+        self.assertTrue(doc["partial"])
+        self.assertEqual(doc["reason"], refresh.REASON_RUN_FAILED)
         rec = record_for(state, job.name)
         self.assertEqual(rec["last_status"], STATUS_FAILED)
         self.assertEqual(rec["consecutive_failures"], 1)
+        self.assertEqual(rec["last_outcome"]["kind"], "partial")
+        self.assertEqual(rec["last_outcome"]["reason"], refresh.REASON_RUN_FAILED)
+        self.assertIn("boom", rec["last_outcome"]["error"])
+
+    def test_failed_routing_reason_is_scrubbed(self) -> None:
+        cfg = self._config([self._routing_job()])
+        state = refresh.empty_state()
+        secret = "super-secret-hybrid-probe-value"
+
+        def publish(job, v, budget, wd):
+            raise RuntimeError(f"supervisor stderr: auth {secret} rejected")
+
+        executor = self._executor(cfg, state, publish=publish)
+        with mock.patch.dict(os.environ, {"HYBRID_KEY": secret}):
+            job, outcome, _ = executor.run(now=1000.0)[0]
+        self.assertEqual(outcome.status, STATUS_FAILED)
+        self.assertNotIn(secret, outcome.reason)
+        self.assertIn("REDACTED", outcome.reason)
+        state_text = (self.base / "state.json").read_text(encoding="utf-8")
+        self.assertNotIn(secret, state_text)
+        partial_text = (Path(outcome.partial_path) / C.PARTIAL_MARKER_FILENAME).read_text(encoding="utf-8")
+        self.assertNotIn(secret, partial_text)
+
+    def test_wall_deadline_failure_is_capped_wall_partial(self) -> None:
+        cfg = self._config([self._routing_job(
+            caps={"cost_usd": 5.0, "wall_clock_sec": 60})])
+        state = refresh.empty_state()
+        clock = [0.0]
+
+        def publish(job, v, budget, wd):
+            clock[0] = 61.0
+            raise RuntimeError("child exceeded the refresh wall budget")
+
+        executor = self._executor(cfg, state, publish=publish,
+                                  mono=lambda: clock[0])
+        job, outcome, _ = executor.run(now=1000.0)[0]
+        self.assertEqual(outcome.status, STATUS_CAPPED)
+        self.assertEqual(outcome.reason, STATUS_CAPPED and REASON_WALL_CLOCK_CAP)
+        self.assertIsNotNone(outcome.partial_path)
+        doc = json.loads((Path(outcome.partial_path) / C.PARTIAL_MARKER_FILENAME).read_text(encoding="utf-8"))
+        self.assertEqual(doc["reason"], REASON_WALL_CLOCK_CAP)
+
+    def test_interrupted_state_is_normalized_to_failure_with_backoff(self) -> None:
+        cfg = self._config([self._routing_job()])
+        job = cfg.jobs[0]
+        validated = validate_config(cfg, self.analytics, repo_root=_REPO)
+        state_path = self.base / "state.json"
+        interrupted_at = 1000.0
+        save_state(state_path, {"schema_version": 1, "jobs": {job.name: {
+            "last_attempt_at": refresh.iso_from_epoch(interrupted_at),
+            "last_status": refresh.STATUS_IN_PROGRESS,
+            "consecutive_failures": 0,
+        }}})
+        state = load_state(state_path)
+        # dry-run treats the leftover in_progress as an interrupted failure
+        plan = plan_jobs(cfg, state, interrupted_at + 100.0)[0]
+        self.assertFalse(plan.due)
+        expected_next = refresh.iso_from_epoch(
+            interrupted_at + job.cadence_sec + refresh.FAILURE_BACKOFF_BASE_SEC
+        )
+        self.assertEqual(plan.next_due_at, expected_next)
+        self.assertEqual(load_state(state_path)["jobs"][job.name]["last_status"],
+                         refresh.STATUS_IN_PROGRESS)  # dry-run wrote nothing
+
+        seen = {}
+
+        def publish(job_, v, budget, wd):
+            mid = load_state(state_path)["jobs"][job_.name]
+            seen["mid"] = mid
+            return _Published("set-interrupted")
+
+        executor = _RoutingExecutor(
+            cfg, self.analytics, validated, state,
+            repo_root=_REPO, state_path=state_path,
+            now=lambda: interrupted_at + 100.0, monotonic=lambda: 0.0,
+            publish=publish,
+        )
+        results = executor.run()
+        self.assertEqual(results[0][1], None)  # not due: backoff saved
+        rec = record_for(load_state(state_path), job.name)
+        self.assertEqual(rec["last_status"], STATUS_FAILED)
+        self.assertEqual(rec["last_reason"], refresh.REASON_INTERRUPTED)
+        self.assertEqual(rec["consecutive_failures"], 1)
+        self.assertEqual(rec["next_due_at"], expected_next)
+
+        # once the backoff has elapsed the job runs, with the attempt
+        # recorded in_progress BEFORE publish starts and ok afterwards
+        run_at = interrupted_at + job.cadence_sec + refresh.FAILURE_BACKOFF_BASE_SEC
+        executor2 = _RoutingExecutor(
+            cfg, self.analytics, validated, load_state(state_path),
+            repo_root=_REPO, state_path=state_path,
+            now=lambda: run_at, monotonic=lambda: 0.0,
+            publish=publish,
+        )
+        results2 = executor2.run()
+        self.assertEqual(results2[0][1].status, STATUS_OK)
+        self.assertEqual(seen["mid"]["last_status"], refresh.STATUS_IN_PROGRESS)
+        self.assertEqual(seen["mid"]["last_attempt_at"], refresh.iso_from_epoch(run_at))
+        final = record_for(load_state(state_path), job.name)
+        self.assertEqual(final["last_status"], STATUS_OK)
+        self.assertEqual(final["consecutive_failures"], 0)
+
+    def test_each_job_uses_its_own_start_time_for_cadence(self) -> None:
+        cfg = self._config([self._routing_job(name="first"),
+                            self._routing_job(name="second")])
+        state = refresh.empty_state()
+        validated = validate_config(cfg, self.analytics, repo_root=_REPO)
+        ticks = iter([1000.0, 2500.0])
+        executor = _RoutingExecutor(
+            cfg, self.analytics, validated, state,
+            repo_root=_REPO, state_path=self.base / "state.json",
+            now=lambda: next(ticks), monotonic=lambda: 0.0,
+            publish=lambda job, v, budget, wd: _Published("set-" + job.name),
+        )
+        results = executor.run()
+        self.assertEqual([o.status for _, o, _ in results], [STATUS_OK, STATUS_OK])
+        self.assertEqual(
+            refresh.parse_iso(record_for(state, "first")["next_due_at"]),
+            1000.0 + 3600,
+        )
+        self.assertEqual(
+            refresh.parse_iso(record_for(state, "second")["next_due_at"]),
+            2500.0 + 3600,
+        )
 
 
 class _BenchmarkExecutor(RefreshExecutor):
@@ -751,6 +972,47 @@ class TestBenchmarkJob(_Base):
             db.close()
         self.assertEqual([r[0] for r in rows], ["pass"])
 
+    def test_in_progress_marker_written_at_start_and_removed_on_success(self) -> None:
+        cfg = self._config([self._benchmark_job()])
+        state = refresh.empty_state()
+        correlated = []
+        seen = {}
+
+        def fake_run(benchmark, backend, model, *, runs, runs_root, task_filter,
+                     attempt_timeout_seconds, attempt_guard):
+            run_dir = Path(runs_root) / "run-success"
+            run_dir.mkdir(parents=True)
+            attempt_guard.run_started(run_dir)
+            marker = run_dir / C.PARTIAL_MARKER_FILENAME
+            doc = json.loads(marker.read_text(encoding="utf-8"))
+            seen["start_reason"] = doc["reason"]
+            seen["start_partial"] = doc["partial"]
+            attempt = run_dir / "hello-world" / "attempt-01-run-001"
+            attempt.mkdir(parents=True)
+            (attempt / C.RUN_RECORD_FILENAME).write_text(
+                json.dumps({"benchmark_id": "stub", "task_id": "hello-world"}),
+                encoding="utf-8",
+            )
+            (attempt / C.SCORE_FILENAME).write_text(
+                json.dumps({"result": "pass", "benchmark_id": "stub",
+                            "task_id": "hello-world"}),
+                encoding="utf-8",
+            )
+            return run_dir
+
+        executor = self._executor(
+            cfg, state, run_benchmark_fn=fake_run,
+            correlate_fn=lambda db, root: correlated.append(root),
+        )
+        job, outcome, _ = executor.run(now=1000.0)[0]
+        self.assertEqual(outcome.status, STATUS_OK, outcome.reason)
+        self.assertEqual(seen["start_reason"], refresh.REASON_IN_PROGRESS)
+        self.assertTrue(seen["start_partial"])
+        self.assertFalse(
+            (Path(outcome.run_dir) / C.PARTIAL_MARKER_FILENAME).exists()
+        )
+        self.assertEqual(correlated, [self.runs_root.resolve()])
+
     def test_cost_cap_marks_run_partial_and_correlate_skips_it(self) -> None:
         cfg = self._config([self._benchmark_job(
             caps={"cost_usd": 1.0, "wall_clock_sec": 300})])
@@ -762,6 +1024,11 @@ class TestBenchmarkJob(_Base):
             run_dir = Path(runs_root) / "20261222T000000Z-stub-stub-001"
             run_dir.mkdir(parents=True)
             attempt_guard.run_started(run_dir)
+            marker = run_dir / C.PARTIAL_MARKER_FILENAME
+            self.assertEqual(
+                json.loads(marker.read_text(encoding="utf-8"))["reason"],
+                refresh.REASON_IN_PROGRESS,
+            )
             for i, cost in enumerate((0.6, 0.6)):
                 attempt_guard.before_attempt()
                 attempt_dir = run_dir / "hello-world" / f"attempt-{i:02d}-run-001"
@@ -872,6 +1139,71 @@ class TestBenchmarkJob(_Base):
         self.assertEqual(len(rows), 1)
         self.assertIn("normal-run", rows[0][0])
 
+    def test_failed_run_is_marked_partial_and_never_ingested(self) -> None:
+        cfg = self._config([self._benchmark_job()])
+        state = refresh.empty_state()
+        correlated = []
+
+        def fake_run(benchmark, backend, model, *, runs, runs_root, task_filter,
+                     attempt_timeout_seconds, attempt_guard):
+            run_dir = Path(runs_root) / "run-failed"
+            run_dir.mkdir(parents=True)
+            attempt_guard.run_started(run_dir)
+            attempt = run_dir / "hello-world" / "attempt-01-run-001"
+            attempt.mkdir(parents=True)
+            (attempt / C.RUN_RECORD_FILENAME).write_text(
+                json.dumps({"benchmark_id": "stub", "task_id": "hello-world"}),
+                encoding="utf-8",
+            )
+            (attempt / C.SCORE_FILENAME).write_text(
+                json.dumps({"result": "pass", "benchmark_id": "stub",
+                            "task_id": "hello-world"}),
+                encoding="utf-8",
+            )
+            raise RuntimeError("backend crashed after writing an attempt")
+
+        executor = self._executor(
+            cfg, state, run_benchmark_fn=fake_run,
+            correlate_fn=lambda db, root: correlated.append(root),
+        )
+        job, outcome, _ = executor.run(now=1000.0)[0]
+        self.assertEqual(outcome.status, STATUS_FAILED)
+        self.assertIn("backend crashed", outcome.reason)
+        self.assertEqual(correlated, [])  # the failed job never correlates
+        marker = Path(outcome.run_dir) / C.PARTIAL_MARKER_FILENAME
+        self.assertIsNotNone(outcome.partial_path)
+        self.assertEqual(Path(outcome.partial_path), marker)
+        doc = json.loads(marker.read_text(encoding="utf-8"))
+        self.assertTrue(doc["partial"])
+        self.assertEqual(doc["reason"], refresh.REASON_RUN_FAILED)
+        rec = record_for(state, job.name)
+        self.assertEqual(rec["last_status"], STATUS_FAILED)
+        self.assertEqual(rec["last_outcome"]["kind"], "partial")
+        self.assertEqual(rec["last_outcome"]["reason"],
+                         refresh.REASON_RUN_FAILED)
+        # a later correlate skips the failed run's records
+        from session_analytics import correlate as cor
+
+        self.assertEqual(list(cor.iter_run_records(self.runs_root)), [])
+
+    def test_failure_before_run_started_marks_nothing(self) -> None:
+        cfg = self._config([self._benchmark_job()])
+        state = refresh.empty_state()
+        correlated = []
+
+        def fake_run(*args, **kwargs):
+            raise RuntimeError("adapter exploded before a run dir")
+
+        executor = self._executor(
+            cfg, state, run_benchmark_fn=fake_run,
+            correlate_fn=lambda db, root: correlated.append(root),
+        )
+        _, outcome, _ = executor.run(now=1000.0)[0]
+        self.assertEqual(outcome.status, STATUS_FAILED)
+        self.assertIsNone(outcome.partial_path)
+        self.assertIsNone(outcome.run_dir)
+        self.assertEqual(correlated, [])
+
     def test_attempt_cost_resolution(self) -> None:
         attempt = self.base / "attempt"
         attempt.mkdir()
@@ -966,6 +1298,25 @@ class TestCli(_Base):
         self.assertIn("caps $2.00/300s", text)
         self.assertEqual(load_state(state_path), state)
 
+    def test_dry_run_job_filter(self) -> None:
+        cfg_path = self.base / "refresh.json"
+        cfg_path.write_text(json.dumps({
+            "schema_version": 1,
+            "jobs": [self._benchmark_job(),
+                     self._benchmark_job(name="second", tasks=["hello-world"])],
+        }), encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        rc = run_cli(["--dry-run", "--job", "second"], out=out, err=err,
+                     repo_root=_REPO, config_path=cfg_path,
+                     state_path=self.base / "state.json",
+                     lock_path=self.base / "lock",
+                     analytics_cfg=self.analytics, now=lambda: 1000.0)
+        self.assertEqual(rc, 0, err.getvalue())
+        text = out.getvalue()
+        self.assertIn("second", text)
+        self.assertNotIn("aider-smoke", text)
+        self.assertIn("1 job(s)", text)
+
     def test_force_job_and_exit_codes(self) -> None:
         cfg = self._config([self._benchmark_job(), self._benchmark_job(name="b")])
         cfg.path.write_text(json.dumps({
@@ -1021,6 +1372,29 @@ class TestCli(_Base):
                          lock_path=lock, analytics_cfg=self.analytics,
                          executor_factory=factory)
         self.assertEqual(rc, 1)
+
+    def test_lock_is_taken_before_state_is_read(self) -> None:
+        cfg = self._config([self._benchmark_job()])
+        cfg.path.write_text(json.dumps({
+            "schema_version": 1, "jobs": [self._benchmark_job()],
+        }), encoding="utf-8")
+        state_path = self.base / "state.json"
+        state_path.write_text("not json", encoding="utf-8")
+        lock = self.base / "busy2.lock"
+        with refresh_lock(lock):
+            rc = run_cli([], out=io.StringIO(), err=io.StringIO(),
+                         repo_root=_REPO, config_path=cfg.path,
+                         state_path=state_path, lock_path=lock,
+                         analytics_cfg=self.analytics)
+        # busy lock wins: the corrupt state is never read by a second
+        # invocation while the first holds the lock
+        self.assertEqual(rc, 1)
+        # without the lock the corrupt state is a state/config error (2)
+        rc2 = run_cli(["--dry-run"], out=io.StringIO(), err=io.StringIO(),
+                      repo_root=_REPO, config_path=cfg.path,
+                      state_path=state_path, lock_path=lock,
+                      analytics_cfg=self.analytics)
+        self.assertEqual(rc2, 2)
 
     def test_failed_job_exit_1(self) -> None:
         cfg = self._config([self._benchmark_job()])

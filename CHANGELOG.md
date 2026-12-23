@@ -34,7 +34,11 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   runs folder and is correlated into the store. Every job requires
   `caps.cost_usd` and `caps.wall_clock_sec`; a run that hits a cap records
   a marked partial (a hidden `.partial-*` entry, or a `partial.json` marker
-  `correlate` skips) and never a verdict. `cct refresh --dry-run` prints
+  written at run start and kept on failure that `correlate` skips; a failed
+  run is marked too and never ingested) and never a verdict; an interrupted
+  attempt becomes a failed state record with backoff; child processes are
+  killed at the wall deadline and backend stderr never reaches the cost
+  transcript. `cct refresh --dry-run` prints
   the plan and history-based estimates. Off by default, no daemon, and
   read-only toward live routing (#574).
 - **Share a Studio view as one HTML file.** `session-analytics export

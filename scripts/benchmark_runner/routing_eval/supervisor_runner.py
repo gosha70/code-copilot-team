@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +61,24 @@ class RunnerError(RuntimeError):
 #: replay; live provider runs must be asked for by name, never fallen
 #: into.
 USE_REAL_BACKEND = "__real_backend__"
+
+
+@dataclass(frozen=True)
+class LiveHarness:
+    """The refresh's live backend child (#574). Unlike a plain command
+    string — which the supervisor passes through and therefore bypasses
+    the preset's injected provider events — a LiveHarness composes the
+    declared FAILURE events (replayed deterministically) with the real
+    child past the stream. Declared ``success`` events are not replayed
+    against a live run: they mark no injected failure, so the real
+    backend runs the task."""
+
+    cmd: str
+
+
+#: Slack added to the remaining-wall wait before the process group is
+#: killed, so a child finishing at the deadline can report normally.
+WALL_KILL_GRACE_SEC = 2.0
 
 #: The producer's closed reason formats -> the schema's closed states.
 _STATE_PATTERNS = (
@@ -131,6 +150,47 @@ class SupervisorRunner:
     def _check_budget(self) -> None:
         if self.budget is not None:
             self.budget.check()
+
+    def _bounded_run(
+        self, argv: list[str], *, env: "Mapping[str, str] | None" = None,
+        cwd: "Path | None" = None,
+    ) -> subprocess.CompletedProcess:
+        """Run a child bounded by the refresh budget's remaining wall
+        time. A hung child (and every descendant in its process group) is
+        killed at the deadline, so it can never hold the refresh lock
+        forever."""
+        timeout: Optional[float] = None
+        if self.budget is not None:
+            timeout = (
+                max(1.0, float(self.budget.remaining_wall_sec()))
+                + WALL_KILL_GRACE_SEC
+            )
+        if timeout is None:
+            return subprocess.run(
+                argv, env=env, capture_output=True, text=True, cwd=cwd,
+            )
+        proc = subprocess.Popen(
+            argv, env=env, cwd=cwd, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            try:
+                out, err = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                out, err = proc.communicate()
+            raise RunnerError(
+                f"child exceeded the refresh wall budget after "
+                f"{timeout:.0f}s — process group killed"
+            ) from None
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
     def _budget_wall_args(self, args: Sequence[str]) -> list[str]:
         out = list(args)
@@ -225,6 +285,12 @@ class SupervisorRunner:
         else:
             task_spec, exec_wt = None, self.worktree
 
+        live_mode = isinstance(harness_cmd, LiveHarness)
+        if live_mode:
+            # A declared success event injects no provider failure: the
+            # real backend runs the task and the record stamps only the
+            # events the attempt actually saw.
+            events = [e for e in events if e.outcome != "success"]
         harness_cmd = self._ordinary_harness(feature, list(events), harness_cmd)
         transcripts_before = self._transcripts(feature, exec_wt)
 
@@ -235,24 +301,48 @@ class SupervisorRunner:
             CCT_SUPERVISOR_DIR=str(self.ledger_root),
             CCT_SUPERVISOR_SLEEP=self.sleep_cmd,
         )
+        if isinstance(harness_cmd, LiveHarness):
+            harness_cmd = harness_cmd.cmd
         if harness_cmd is not None:
             env["CCT_SUPERVISOR_HARNESS_CMD"] = harness_cmd
-        proc = subprocess.run(
-            ["bash", str(self.repo_root / "scripts" / "cooldown-supervisor.sh"),
-             feature, "--routing", "--worktree", str(exec_wt),
-             *self._budget_wall_args(self.supervisor_args)],
-            env=env, capture_output=True, text=True, cwd=self.repo_root,
-        )
+        if self.budget is not None:
+            env["CCT_REFRESH_WALL_REMAINING_SEC"] = str(
+                self.budget.child_wall_seconds()
+            )
+        try:
+            proc = self._bounded_run(
+                ["bash", str(self.repo_root / "scripts" / "cooldown-supervisor.sh"),
+                 feature, "--routing", "--worktree", str(exec_wt),
+                 *self._budget_wall_args(self.supervisor_args)],
+                env=env, cwd=self.repo_root,
+            )
+        except RunnerError:
+            self._charge_new_transcripts(
+                feature, exec_wt, transcripts_before, strict=False
+            )
+            raise
         if proc.returncode != 0:
+            self._charge_new_transcripts(
+                feature, exec_wt, transcripts_before, strict=True
+            )
             raise RunnerError(
                 f"supervisor exited {proc.returncode} for {feature} — a failed "
                 f"invocation publishes no evidence "
                 f"(stderr tail: {proc.stderr[-400:]!r})"
             )
+        replay_attempts = 0
+        if live_mode:
+            # Replay-served attempts are synthetic injected failures, not
+            # real provider sessions: they carry no measured cost and must
+            # not make the record's spend unavailable.
+            replay_dir = self.ledger_root / "replays" / feature
+            if replay_dir.is_dir():
+                replay_attempts = len(list(replay_dir.glob("claim-*")))
         record = dict(
             self.harvest(task, trial, seed, events, feature,
                          exec_worktree=exec_wt,
-                         transcripts_before=transcripts_before)
+                         transcripts_before=transcripts_before,
+                         replay_attempts=replay_attempts)
         )
         if task_spec is not None:
             record["verifiers"] = list(record["verifiers"]) + [
@@ -466,6 +556,13 @@ class SupervisorRunner:
         - default: the deterministic T2 replay.
         """
         replay_dir = self.ledger_root / "replays" / feature
+        if isinstance(harness_cmd, LiveHarness):
+            failures = [e for e in events if e.outcome != "success"]
+            if not failures:
+                return harness_cmd.cmd
+            return materialize_replay(
+                failures, replay_dir, passthrough_cmd=harness_cmd.cmd
+            )
         if harness_cmd == USE_REAL_BACKEND:
             if not events:
                 return None
@@ -488,6 +585,32 @@ class SupervisorRunner:
 
     # ── harvest: durable outputs -> one routing-run record ────────────
 
+    def _charge_new_transcripts(
+        self, feature: str, exec_worktree: "Path | None",
+        transcripts_before: "set | None", *, strict: bool,
+    ) -> None:
+        """A failed invocation may still have spawned real backend sessions
+        whose transcripts carry measured spend. Charge that cost before the
+        failure is raised — never a zero debit. ``strict`` raises
+        ``spend_unaccountable`` when no measured cost can be resolved (a
+        failed invocation's spend cannot be assumed zero); a wall-clock kill
+        keeps its wall reason when no cost is available."""
+        if self.budget is None:
+            return
+        replay_dir = self.ledger_root / "replays" / feature
+        replay_attempts = (
+            len(list(replay_dir.glob("claim-*")))
+            if replay_dir.is_dir() else 0
+        )
+        cost, _ = self._measured_cost_from(
+            feature, exec_worktree, transcripts_before,
+            replay_attempts=replay_attempts,
+        )
+        if cost.get("provenance") == "measured":
+            self.budget.charge(cost.get("value"), "measured")
+        elif strict:
+            self.budget.charge(None, "unavailable")
+
     def _transcripts(self, feature: str,
                      exec_worktree: "Path | None" = None) -> set:
         """The durable per-attempt child transcripts the supervisor
@@ -509,6 +632,7 @@ class SupervisorRunner:
         events_offset: int = 0,
         exec_worktree: "Path | None" = None,
         transcripts_before: "set | None" = None,
+        replay_attempts: int = 0,
     ) -> Mapping[str, Any]:
         rt_dir = self._rt_dir(feature, exec_worktree)
         events_file = self.ledger_root / feature / "events.jsonl"
@@ -517,7 +641,8 @@ class SupervisorRunner:
         tier2, reconciliation = self._tier2_from(self.ledger_root / feature)
         scope_violations = self._scope_violations_from(events_file, events_offset)
         cost, cost_insufficiency = self._measured_cost_from(
-            feature, exec_worktree, transcripts_before
+            feature, exec_worktree, transcripts_before,
+            replay_attempts=replay_attempts,
         )
 
         return {
@@ -567,11 +692,17 @@ class SupervisorRunner:
             ),
         }
 
+    @staticmethod
+    def _attempt_order(path: Path) -> tuple:
+        m = re.search(r"transcript-(\d+)\.log$", path.name)
+        return (int(m.group(1)) if m else 10**9, path.name)
+
     def _measured_cost_from(
         self,
         feature: str,
         exec_worktree: "Path | None",
         transcripts_before: "set | None",
+        replay_attempts: int = 0,
     ):
         """Row 12's measured value, from THE DURABLE per-attempt
         transcripts (transcript-N.log — the supervisor copies every
@@ -584,8 +715,29 @@ class SupervisorRunner:
         sum."""
         new = sorted(
             self._transcripts(feature, exec_worktree)
-            - (transcripts_before or set())
+            - (transcripts_before or set()),
+            key=self._attempt_order,
         )
+        if replay_attempts:
+            if len(new) < replay_attempts:
+                return (
+                    {"value": None, "provenance": "unavailable",
+                     "estimator": None, "inputs": None},
+                    {"cost": {"reason": (
+                        "replay claim count exceeds the invocation's durable "
+                        "transcripts — spend cannot be attributed"
+                    )}},
+                )
+            # Replay-served attempts are synthetic injected failures (no
+            # real provider call, no measured cost); the real backend
+            # sessions are the transcripts past them.
+            new = new[replay_attempts:]
+            if not new:
+                return (
+                    {"value": 0.0, "provenance": "measured",
+                     "estimator": None, "inputs": None},
+                    {},
+                )
         values = []
         for path in new:
             try:
@@ -740,10 +892,19 @@ class SupervisorRunner:
             exec_wt = self.worktree
             delegate_key = task
         transcripts_before = self._transcripts(feature, exec_wt)
-        proc = self._invoke(feature, delegate_harness_cmd,
-                            ["--profile", "unattended", "--delegate", delegate_key],
-                            exec_worktree=exec_wt)
+        try:
+            proc = self._invoke(feature, delegate_harness_cmd,
+                                ["--profile", "unattended", "--delegate", delegate_key],
+                                exec_worktree=exec_wt)
+        except RunnerError:
+            self._charge_new_transcripts(
+                feature, exec_wt, transcripts_before, strict=False
+            )
+            raise
         if proc.returncode != 0:
+            self._charge_new_transcripts(
+                feature, exec_wt, transcripts_before, strict=True
+            )
             raise RunnerError(
                 f"delegate supervisor exited {proc.returncode} for {feature} "
                 f"(stdout tail: {proc.stdout[-600:]!r}; "
@@ -823,10 +984,19 @@ class SupervisorRunner:
         before = self._provisional_entry(ledger_dir, reconcile_key)
         offset = len(events_file.read_text(encoding="utf-8").splitlines()) if events_file.exists() else 0
         transcripts_before = self._transcripts(feature, exec_wt)
-        proc = self._invoke(feature, reconcile_harness_cmd,
-                            ["--profile", "unattended", "--reconcile", reconcile_key],
-                            exec_worktree=exec_wt)
+        try:
+            proc = self._invoke(feature, reconcile_harness_cmd,
+                                ["--profile", "unattended", "--reconcile", reconcile_key],
+                                exec_worktree=exec_wt)
+        except RunnerError:
+            self._charge_new_transcripts(
+                feature, exec_wt, transcripts_before, strict=False
+            )
+            raise
         if proc.returncode != 0:
+            self._charge_new_transcripts(
+                feature, exec_wt, transcripts_before, strict=True
+            )
             raise RunnerError(
                 f"reconcile supervisor exited {proc.returncode} for {feature} "
                 f"(stdout tail: {proc.stdout[-600:]!r}; "
@@ -906,10 +1076,10 @@ class SupervisorRunner:
             CCT_ROUTING_PROBE_CMD=probe_cmd,
             CCT_ROUTING_PROBE_LEDGER=str(self.ledger_root / "probe-ledger.json"),
         )
-        proc = subprocess.run(
+        proc = self._bounded_run(
             ["bash", str(self.repo_root / "scripts" / "routing-cli.sh"),
              "tick", "--due", "--once"],
-            env=env, capture_output=True, text=True, cwd=self.repo_root,
+            env=env, cwd=self.repo_root,
         )
         return proc.stdout + proc.stderr
 
@@ -922,16 +1092,22 @@ class SupervisorRunner:
             CCT_SUPERVISOR_DIR=str(self.ledger_root),
             CCT_SUPERVISOR_SLEEP=self.sleep_cmd,
         )
+        if isinstance(harness_cmd, LiveHarness):
+            harness_cmd = harness_cmd.cmd
         if harness_cmd is not None:
             # None means the REAL backend: the supervisor launches the
             # profile's actual CLI instead of a replay/mock child.
             env["CCT_SUPERVISOR_HARNESS_CMD"] = harness_cmd
+        if self.budget is not None:
+            env["CCT_REFRESH_WALL_REMAINING_SEC"] = str(
+                self.budget.child_wall_seconds()
+            )
         target = exec_worktree if exec_worktree is not None else self.worktree
-        return subprocess.run(
+        return self._bounded_run(
             ["bash", str(self.repo_root / "scripts" / "cooldown-supervisor.sh"),
              feature, "--routing", "--worktree", str(target),
              *self._budget_wall_args(extra)],
-            env=env, capture_output=True, text=True, cwd=self.repo_root,
+            env=env, cwd=self.repo_root,
         )
 
     def _provisional_entry(self, ledger_dir: Path, task: str) -> Mapping[str, Any]:

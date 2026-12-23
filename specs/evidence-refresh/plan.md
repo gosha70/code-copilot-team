@@ -165,6 +165,10 @@ whole invocation (exit 2) before anything is written or spent.
 }
 ```
 
+- The attempt is recorded `in_progress` before the job runs; a leftover
+  `in_progress` record on the next invocation becomes a `failed`
+  (`interrupted`) record with the normal backoff. State is read only while
+  holding the single-flight lock.
 - Due when never attempted or `now >= next_due_at`.
 - Success: `next_due_at = attempt_at + cadence_sec`, failures reset.
 - Failure or cap: `next_due_at = attempt_at + cadence_sec + backoff`,
@@ -191,17 +195,29 @@ invocation: charge its cost; unavailable cost stops with
 
 On any stop the job writes a partial marked `partial: true` with the
 reason (`cost_cap` | `wall_clock_cap` | `spend_unaccountable`), caps,
-spend + provenance, elapsed, and the artifacts completed so far:
+spend + provenance, elapsed, and the artifacts completed so far. A run
+that fails also writes a partial marked `run_failed` (both kinds; the
+benchmark run dir is marked so correlate never ingests it). Both:
 
+- A failed invocation's measured transcript cost is charged before its
+  failure is raised (strict: unavailable spend raises
+  `spend_unaccountable`); a wall-clock kill keeps the wall reason when no
+  cost is available. Exception text stored in state is scrubbed of
+  credential values, secret patterns and the home prefix.
 - **routing-eval**: a hidden directory
   `<evidence_root>/.partial-<job>-<UTC stamp>/` holding `partial.json`
   plus completed records/cells written by the refresh runner. Evidence
   discovery already ignores dot-prefixed entries, so no loader, gate, or
   Studio payload can see it; it is never renamed into a set.
 - **benchmark**: `partial.json` at the run directory root inside
-  `benchmark_runs_root`; `correlate.iter_run_records` skips any run
-  record whose ancestors (up to the runs root) carry this marker, so
-  neither refresh nor a later Link click ingests it.
+  `benchmark_runs_root`, written `in_progress` the moment the run directory
+  is created and removed only after the run completes and passes its final
+  budget check; a cap or any failure rewrites it with its real reason.
+  `correlate.iter_run_records` skips any run record whose ancestors (up to
+  the runs root) carry this marker, so neither refresh nor a later Link
+  click ingests it — not even a correlate that runs while the job is in
+  flight, or after a crash. A run whose correlate failed after completing
+  is left unmarked so a later correlate can ingest it.
 
 A partial is recorded in the state as the job's `last_outcome`
 (`{"kind": "partial", ...}`) and is never a verdict.
@@ -216,12 +232,21 @@ A partial is recorded in the state as the job's `last_outcome`
    `capability_tier: tier2`), `reconciler_id = preferred_profile`.
 3. Prepare a temporary workdir and a fresh git baseline worktree;
    derive `task_set_revision` and `toolchain_digest`.
+3b. Preflight the ordered arc against the preset and registry before any
+   spend: a `quota_exhausted` failover event on a later ordinary task
+   (not task 0, where failover would share the initial record), a delegate
+   task after it with a following ordinary task, a tier1-only control, a
+   second tier1 build profile, and a tier2 bounded-build builder
+   independent of the preferred reconciler. Refuse up front, naming why.
 4. Run `publish_evidence_set(..., budget=..., output_root=evidence_root,
-   ordinary_harness_cmd=live, delegate_harness_cmd=None,
-   reconcile_harness_cmd=None, sweep_harness_cmd=live, ...)` with the
-   live harness for ordinary/sweep cells (delegate/reconcile use the
-   supervisor's own real packet branch — the refresh passes no override,
-   matching the supervisor's production path).
+   ordinary_harness_cmd=LiveHarness(live), delegate_harness_cmd=None,
+   reconcile_harness_cmd=None, sweep_harness_cmd=LiveHarness(live), ...)`:
+   the LiveHarness wrapper makes the supervisor replays the preset's
+   declared failure outcomes deterministically and exec the real backend
+   past the stream; declared `success` events are not replayed (the real
+   backend runs) and are not stamped as injected. Delegate/reconcile use
+   the supervisor's own real packet branch — the refresh passes no
+   override, matching the supervisor's production path.
    The completed set lands in `<evidence_root>/<set_id>/` through the
    existing atomic publisher; identical content is an idempotent no-op.
 5. On success run `session_analytics.routing_calibration.run_evaluation`
@@ -324,6 +349,12 @@ cct refresh [--dry-run] [--force] [--job <name>]
   checked between invocations and remaining wall bounds each invocation;
   overshoot is bounded by one invocation, recorded honestly in the
   partial. Unaccountable spend stops rather than continuing uncapped.
+- **A hung backend holds the lock.** Every supervisor/tick child and the
+  live harness's backend process group is bounded by the remaining wall
+  budget plus a small grace (`WALL_KILL_GRACE_SEC`) and killed at the
+  deadline; the command fails as a wall-clock partial, the lock releases,
+  and later scheduled runs proceed. Backend stderr is captured separately
+  and never enters the supervisor's classified/priced transcript.
 - **The live harness diverges from production backends.** It mirrors the
   supervisor's packet-branch invocations and is tested against fake
   binaries for each backend; the transcript format stays the supervisor's

@@ -374,12 +374,20 @@ cct refresh --job routing-hybrid
 
 What a run does:
 
-- **routing-eval** validates the preset and registry, derives the preferred
-  and tier-2 profiles and reconciler from the registry, runs the scenario
-  through the real supervisor and backends, and publishes a new evidence
-  set under the job's evidence root (the existing set-atomic publisher,
-  write-time redaction and manifest validation; provider/model in the
-  manifest's `execution_identity`, harness identity in `toolchain_digest`).
+- **routing-eval** validates the preset and registry against the ordered
+  arc before spending anything (initial preferred, a `quota_exhausted`
+  failover on a later ordinary task, a delegate task after it with an
+  ordinary task after that, a tier1-only control, and a tier-2 builder
+  whose provider and model differ from the preferred reconciler), derives
+  the profiles from the registry, runs the scenario through the real
+  supervisor and backends, and publishes a new evidence set under the
+  job's evidence root (the existing set-atomic publisher, write-time
+  redaction and manifest validation; provider/model in the manifest's
+  `execution_identity`, harness identity in `toolchain_digest`). Declared
+  provider *failure* events are injected deterministically at their task
+  boundary and the real backend executes the attempts past the stream; a
+  declared `success` event injects no transcript (the real backend runs
+  that task).
   It then re-runs the held-out calibration evaluation so the persisted
   report binds the new corpus and the Calibration panel stops rendering it
   stale. Earlier sets are kept: the new set joins the corpus as history,
@@ -388,20 +396,28 @@ What a run does:
   correlates the runs root into the store (the same path as
   `session-analytics correlate`), so the Benchmark tab shows the attempts.
 
-Caps stop a job: wall clock is a deadline from job start (it bounds every
-child invocation), and cost is cumulative spend checked before the next
-invocation. Spend is a measured transcript `total_cost_usd`, else an
+Caps stop a job: wall clock is a deadline from job start (every child
+invocation is bounded by the remaining wall time and its process group is
+killed at the deadline, so a hung backend cannot hold the lock forever),
+and cost is cumulative spend checked before the next invocation. Spend is a measured transcript `total_cost_usd`, else an
 estimate from token usage and the operator price table, else unavailable —
 and unavailable spend stops the job rather than continuing uncapped. A job
 that hits a cap writes a **partial result marked partial**: a dot-prefixed
 `.partial-<job>-<stamp>/` directory under the evidence root (invisible to
 evidence discovery, never a valid set or gate input) or a `partial.json`
 marker in the benchmark run directory (`correlate` skips every run record
-beneath it). A partial is never a verdict. Failed or capped jobs wait
+beneath it). A failed run (of either kind) also leaves a partial marked
+`run_failed` — its paid work is kept for inspection and a failed benchmark
+run is never ingested. A partial is never a verdict. Failed or capped jobs wait
 `cadence_sec` plus a bounded exponential backoff before the next attempt;
 routing evaluations honour the supervisor's provider cooldowns, and a
-concurrent invocation refuses instead of queueing. State lives in
-`~/.cct/refresh-state.json` and the lock in `~/.cct/refresh.lock`.
+concurrent invocation refuses instead of queueing. Each attempt is recorded `in_progress` in
+`~/.cct/refresh-state.json` before the job runs; an interrupted or crashed
+attempt becomes a `failed` (`interrupted`) record with the normal backoff on
+the next invocation. A benchmark run directory carries an `in_progress`
+partial marker from creation until it completes outside every cap, so a
+concurrent or later correlate never ingests it. The lock is
+`~/.cct/refresh.lock`.
 
 CCT runs no scheduler. Wire the one-shot command to whatever your machine
 already runs:

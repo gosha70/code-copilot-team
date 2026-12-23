@@ -22,7 +22,7 @@
   ],
   "event_stream": [
     {
-      "at_task_index": 0,
+      "at_task_index": 1,
       "outcome": "quota_exhausted",
       "reset_at": "2000-01-01T00:00:00Z"
     },

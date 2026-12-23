@@ -28,10 +28,17 @@ Refresh produces evidence only and never touches live routing.
   has elapsed run; the command exits. CCT runs no daemon. A concurrent
   invocation refuses and nothing queues.
 - **US4 — routing refresh.** A routing-evaluation job runs the scenario
-  through the real production routing supervisor and backends and
-  publishes a new valid evidence set under its configured evidence root,
-  carrying provenance (harness version, registry digest, provider, model,
-  task set revision). It then re-runs the held-out calibration evaluation
+  through the real production routing supervisor and backends — the
+  preset's declared provider failure events are injected deterministically
+  while healthy attempts run the real backend; a declared `success` event
+  injects no transcript — and publishes a new valid evidence set under its
+  configured evidence root, carrying provenance (harness version, registry
+  digest, provider, model, task set revision). Before spending anything the
+  preset and registry are checked against the ordered arc the evidence-set
+  publisher requires (an initial preferred record before a
+  `quota_exhausted` failover trigger on a later ordinary task, a delegate
+  task after it, an ordinary task after the delegate, a tier1-only control,
+  and a reconciler independent of the tier-2 builder). It then re-runs the held-out calibration evaluation
   so the persisted report binds the new corpus and the Calibration panel
   stops rendering it stale. Earlier sets are kept; the new set joins the
   corpus as history.
@@ -90,14 +97,20 @@ Refresh produces evidence only and never touches live routing.
   touches state or evidence.
 - **FR-3 — Cadence, state, estimates.** `~/.cct/refresh-state.json` is
   written atomically and records per job: last attempt time, status
-  (`ok` | `capped` | `failed`), reason, elapsed seconds, spend and its
-  provenance, the resulting evidence set id or run directory or partial
-  label, and the consecutive-failure count. A job is due when it has
-  never run or `now >= next_due_at`. Success sets `next_due_at` to attempt
-  time plus `cadence_sec`; failure or a cap sets it to attempt time plus
-  `cadence_sec` plus a bounded exponential failure backoff. Dry-run
-  estimates come only from recorded history; without history the estimate
-  is explicitly unknown, never fabricated.
+  (`in_progress` | `ok` | `capped` | `failed`), reason (credential values,
+  secret patterns and home prefixes scrubbed), elapsed seconds, spend and
+  its provenance, the resulting evidence set id or run directory or
+  partial label, and the consecutive-failure count. An attempt is
+  recorded `in_progress` before the job runs; a leftover `in_progress`
+  record is a failure interrupted by signal or crash, normalized to
+  `failed` with reason `interrupted` and the normal backoff on the next
+  invocation, so a job killed on every tick cannot spend on every tick.
+  A job is due when it has never run or `now >= next_due_at`. Success sets
+  `next_due_at` to attempt time plus `cadence_sec`; failure or a cap sets
+  it to attempt time plus `cadence_sec` plus a bounded exponential failure
+  backoff. Dry-run estimates come only from recorded history; without
+  history the estimate is explicitly unknown, never fabricated. State is
+  read only while holding the single-flight lock for a real run.
 - **FR-4 — Routing-evaluation refresh.** A `routing-eval` job: loads and
   validates the scenario preset with the existing scenario-config
   validator; validates the registry with the production validator; derives
@@ -121,9 +134,12 @@ Refresh produces evidence only and never touches live routing.
   into the configured `benchmark_runs_root` with the named backend,
   model, runs and optional attempt timeout; then correlates that runs
   root into the store through the same path as `session-analytics
-  correlate`, so the Benchmark tab sees the attempts. A failed or capped
-  run is marked partial and is never ingested; correlate skips
-  partial-marked runs.
+  correlate`, so the Benchmark tab sees the attempts. The run directory
+  is marked partial (`in_progress`) the moment it is created and the
+  marker is removed only after the run completes and passes its final
+  budget check; a cap or any failure rewrites the marker with its real
+  reason, and correlate skips every partial-marked tree. A failed or
+  capped run is never ingested.
 - **FR-6 — Caps enforced, partial marked.** Every job runs under its own
   caps from its start: wall clock is a deadline; cost is cumulative
   spend over its completed invocations. Remaining wall time bounds each
@@ -133,10 +149,15 @@ Refresh produces evidence only and never touches live routing.
   records a partial marked `partial: true` with the reason
   (`cost_cap`, `wall_clock_cap`, or `spend_unaccountable`), the caps, the
   spend and time reached, provenance, and the completed artifacts. A
-  partial routing result lives where evidence discovery cannot see it
-  (a hidden partial entry) and is never a valid set, gate input, or
-  served payload; a partial benchmark run carries the partial marker and
-  correlate skips it. No partial is ever presented as a verdict.
+  failed run also records a partial marked `run_failed` (its paid work is
+  retained, and a failed benchmark run is never ingested). A failed
+  invocation's measured transcript cost is charged before its failure is
+  raised (or the failure is `spend_unaccountable`), never debited as
+  zero. A partial
+  routing result lives where evidence discovery cannot see it (a hidden
+  partial entry) and is never a valid set, gate input, or served payload;
+  a partial benchmark run carries the partial marker and correlate skips
+  it. No partial is ever presented as a verdict.
 - **FR-7 — Spend accounting and provenance.** An invocation's spend is
   resolved by the router-eval cost rule: a measured `total_cost_usd` from
   the backend transcript, else an estimate from token usage and the
@@ -153,7 +174,13 @@ Refresh produces evidence only and never touches live routing.
   daemon, scheduler or installer — one one-shot command plus docs.
   Provider cooldowns and backoff owned by the routing supervisor are
   honoured: a live routing evaluation does not zero-sleep past a cooldown
-  or reset routing state. Failed or capped jobs wait cadence plus backoff.
+  or reset routing state. Every child invocation (supervisor, tick, and
+  the live harness's backend CLI) is bounded by the job's remaining wall
+  time plus a small grace and its process group is killed at the deadline,
+  so a hung backend can never hold the refresh lock forever. The live
+  harness captures the backend's stderr separately and never forwards it
+  into the transcript the supervisor classifies and prices. Failed or capped
+  jobs wait cadence plus backoff.
   Refresh reads the routing registry and never writes the registry,
   routing state, profiles, or any key the router reads; it promotes no
   policy.

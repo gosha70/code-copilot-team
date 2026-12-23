@@ -57,10 +57,14 @@ _CAP_KEYS = frozenset({CAP_COST_KEY, CAP_WALL_KEY})
 STATUS_OK = "ok"
 STATUS_CAPPED = "capped"
 STATUS_FAILED = "failed"
+STATUS_IN_PROGRESS = "in_progress"
 
 REASON_COST_CAP = "cost_cap"
 REASON_WALL_CLOCK_CAP = "wall_clock_cap"
 REASON_SPEND_UNAVAILABLE = "spend_unaccountable"
+REASON_RUN_FAILED = "run_failed"
+REASON_IN_PROGRESS = "in_progress"
+REASON_INTERRUPTED = "interrupted"
 
 PARTIAL_MARKER_FILENAME = C.PARTIAL_MARKER_FILENAME
 PARTIAL_DIR_PREFIX = ".partial-"
@@ -398,6 +402,7 @@ def _validate_routing_eval(
     from benchmark_runner.registry import get_adapter
     from benchmark_runner.routing_eval.evidence_set import EvidenceSetError
     from benchmark_runner.routing_eval.refresh_runner import (
+        arc_feasibility_errors,
         derive_evaluation_params,
         derive_task_set_revision,
         harness_identity,
@@ -458,6 +463,12 @@ def _validate_routing_eval(
         params = derive_evaluation_params(registry_path)
     except (ControlSetIncomplete, EvidenceSetError, ValueError) as exc:
         raise RefreshConfigError(f"{where}: routing registry: {exc}") from None
+    arc_errors = arc_feasibility_errors(scenario, params)
+    if arc_errors:
+        raise RefreshConfigError(
+            f"{where}: preset/registry cannot prove the routing arc before "
+            f"spending anything: " + "; ".join(arc_errors)
+        )
 
     evidence_root = _resolved(spec.evidence_root)
     configured_roots = tuple(
@@ -657,9 +668,46 @@ def record_for(state: Mapping[str, Any], name: str) -> Optional[Mapping[str, Any
     return rec if isinstance(rec, Mapping) else None
 
 
+def _scrub_reason(text: str, secret_values: Sequence[str] = ()) -> str:
+    """Strip credential values, secret patterns and the home prefix from an
+    exception message before it is stored in state or printed."""
+    from benchmark_runner.routing_eval.redaction import scrub_text
+
+    return scrub_text(text, secret_values=secret_values)
+
+
+def _int_or_zero(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _interrupted_record(
+    job: RefreshJob, record: Mapping[str, Any]
+) -> dict[str, Any]:
+    """A leftover ``in_progress`` record is a job that was interrupted or
+    crashed before it could record its outcome: treat it as a failure with
+    the normal backoff, so killing the command every tick cannot spend on
+    every tick."""
+    attempt = parse_iso(record.get("last_attempt_at"))
+    if attempt is None:
+        attempt = 0.0
+    failures = _int_or_zero(record.get("consecutive_failures")) + 1
+    return {
+        **dict(record),
+        "last_status": STATUS_FAILED,
+        "last_reason": REASON_INTERRUPTED,
+        "consecutive_failures": failures,
+        "next_due_at": iso_from_epoch(
+            next_due_after(job, attempt, STATUS_FAILED, failures)
+        ),
+        "last_outcome": {"kind": "failed", "reason": REASON_INTERRUPTED},
+    }
+
+
 def job_is_due(job: RefreshJob, record: Optional[Mapping[str, Any]], now: float) -> bool:
     if not record:
         return True
+    if record.get("last_status") == STATUS_IN_PROGRESS:
+        record = _interrupted_record(job, record)
     next_due = parse_iso(record.get("next_due_at"))
     if next_due is None:
         last = parse_iso(record.get("last_attempt_at"))
@@ -693,6 +741,8 @@ def plan_jobs(
     plans: list[JobPlan] = []
     for job in config.jobs:
         record = record_for(state, job.name)
+        if record and record.get("last_status") == STATUS_IN_PROGRESS:
+            record = _interrupted_record(job, record)
         due = job_is_due(job, record, now)
         next_due = None
         if not due and record:
@@ -1016,14 +1066,30 @@ class BenchmarkAttemptGuard:
         budget: JobBudget,
         model: str,
         analytics_cfg: Any,
+        *,
+        job: "RefreshJob | None" = None,
+        provenance_fn: "Callable[[Path], Mapping[str, Any]] | None" = None,
     ) -> None:
         self.budget = budget
         self.model = model
         self.analytics_cfg = analytics_cfg
+        self.job = job
+        self._provenance_fn = provenance_fn
         self.run_dir: Optional[Path] = None
 
     def run_started(self, run_dir: Path) -> None:
         self.run_dir = Path(run_dir)
+        if self.job is not None:
+            # mark the run in progress at once: a crash or a correlate that
+            # runs while this job is in flight must never ingest it
+            provenance = (
+                self._provenance_fn(self.run_dir)
+                if self._provenance_fn is not None else {}
+            )
+            write_benchmark_partial(
+                self.run_dir, job=self.job, reason=REASON_IN_PROGRESS,
+                budget=self.budget, provenance=provenance,
+            )
 
     def before_attempt(self) -> None:
         self.budget.check()
@@ -1056,6 +1122,7 @@ class JobOutcome:
     evaluation_error: Optional[str] = None
     run_dir: Optional[str] = None
     partial_path: Optional[str] = None
+    partial_reason: Optional[str] = None
     provenance: Mapping[str, Any] = field(default_factory=dict)
 
 
@@ -1232,11 +1299,26 @@ class RefreshExecutor:
                     job, validated, budget, provenance,
                     BudgetExceeded(REASON_WALL_CLOCK_CAP, str(exc)), outcome,
                 )
+            from benchmark_runner.routing_eval.redaction import (
+                secret_values_from_registry,
+            )
+
+            secrets = secret_values_from_registry(validated.registry_path)
+            partial_dir = write_routing_partial(
+                validated.evidence_root,
+                job=job, reason=REASON_RUN_FAILED, budget=budget,
+                provenance=provenance, now=self._now(),
+                secret_values=secrets,
+            )
             outcome.status = STATUS_FAILED
-            outcome.reason = f"{type(exc).__name__}: {exc}"
+            outcome.reason = _scrub_reason(
+                f"{type(exc).__name__}: {exc}", secrets
+            )
             outcome.spend_usd = budget.spent_usd
             outcome.spend_provenance = budget.spend_provenance
             outcome.elapsed_sec = budget.elapsed_sec
+            outcome.partial_path = str(partial_dir)
+            outcome.partial_reason = REASON_RUN_FAILED
             return outcome
         outcome.evidence_set_id = published.set_id
         outcome.evidence_existed = bool(published.existed)
@@ -1245,8 +1327,15 @@ class RefreshExecutor:
             outcome.evaluation_ok = True
             outcome.reason = None
         except Exception as exc:  # noqa: BLE001 — the set stays; the job reports it
+            from benchmark_runner.routing_eval.redaction import (
+                secret_values_from_registry,
+            )
+
             outcome.evaluation_ok = False
-            outcome.evaluation_error = f"{type(exc).__name__}: {exc}"
+            outcome.evaluation_error = _scrub_reason(
+                f"{type(exc).__name__}: {exc}",
+                secret_values_from_registry(validated.registry_path),
+            )
             outcome.status = STATUS_FAILED
             outcome.reason = f"calibration evaluation failed: {outcome.evaluation_error}"
             outcome.spend_usd = budget.spent_usd
@@ -1285,6 +1374,7 @@ class RefreshExecutor:
         outcome.spend_provenance = budget.spend_provenance
         outcome.elapsed_sec = budget.elapsed_sec
         outcome.partial_path = str(partial_dir)
+        outcome.partial_reason = exc.reason
         outcome.provenance = provenance
         return outcome
 
@@ -1295,7 +1385,13 @@ class RefreshExecutor:
         spec = job.benchmark
         assert spec is not None
         outcome = JobOutcome(name=job.name, kind=job.kind, status=STATUS_OK)
-        guard = BenchmarkAttemptGuard(budget, spec.model, self.analytics_cfg)
+        guard = BenchmarkAttemptGuard(
+            budget, spec.model, self.analytics_cfg,
+            job=job,
+            provenance_fn=lambda rd: self._benchmark_provenance(
+                job, validated, rd
+            ),
+        )
         try:
             run_dir = self._run_benchmark(
                 spec.benchmark, spec.backend, spec.model,
@@ -1306,6 +1402,11 @@ class RefreshExecutor:
             )
             # a run that reached its cap on the last attempt is capped, not ok
             budget.check()
+            # only a completed run outside every cap loses the in-progress
+            # partial marker; correlate may now ingest it
+            marker = Path(run_dir) / PARTIAL_MARKER_FILENAME
+            if marker.exists():
+                marker.unlink()
         except BudgetExceeded as exc:
             run_dir = guard.run_dir
             provenance = self._benchmark_provenance(job, validated, run_dir)
@@ -1322,30 +1423,39 @@ class RefreshExecutor:
             outcome.elapsed_sec = budget.elapsed_sec
             outcome.run_dir = str(run_dir) if run_dir is not None else None
             outcome.partial_path = str(partial_marker) if partial_marker else None
+            outcome.partial_reason = exc.reason
             outcome.provenance = provenance
             return outcome
         except Exception as exc:  # noqa: BLE001 — a job failure, never a crash
             run_dir = guard.run_dir
             provenance = self._benchmark_provenance(job, validated, run_dir)
-            if budget.elapsed_sec >= job.caps.wall_clock_sec:
-                partial_marker = None
-                if run_dir is not None:
-                    partial_marker = write_benchmark_partial(
-                        run_dir, job=job, reason=REASON_WALL_CLOCK_CAP,
-                        budget=budget, provenance=provenance,
-                    )
+            wall_hit = budget.elapsed_sec >= job.caps.wall_clock_sec
+            # FR-5: a failed or capped run is marked partial and never
+            # ingested — including a run that raised after creating its
+            # directory (a later correlate skips partial-marked trees).
+            partial_marker = None
+            if run_dir is not None:
+                reason = (REASON_WALL_CLOCK_CAP if wall_hit
+                          else REASON_RUN_FAILED)
+                partial_marker = write_benchmark_partial(
+                    run_dir, job=job, reason=reason,
+                    budget=budget, provenance=provenance,
+                )
+            if wall_hit and run_dir is not None:
                 outcome.status = STATUS_CAPPED
                 outcome.reason = REASON_WALL_CLOCK_CAP
-                outcome.partial_path = (
-                    str(partial_marker) if partial_marker else None
-                )
+                outcome.partial_reason = REASON_WALL_CLOCK_CAP
             else:
                 outcome.status = STATUS_FAILED
-                outcome.reason = f"{type(exc).__name__}: {exc}"
+                outcome.reason = _scrub_reason(f"{type(exc).__name__}: {exc}")
+                outcome.partial_reason = (
+                    REASON_RUN_FAILED if partial_marker is not None else None
+                )
             outcome.spend_usd = budget.spent_usd
             outcome.spend_provenance = budget.spend_provenance
             outcome.elapsed_sec = budget.elapsed_sec
             outcome.run_dir = str(run_dir) if run_dir is not None else None
+            outcome.partial_path = str(partial_marker) if partial_marker else None
             outcome.provenance = provenance
             return outcome
         outcome.run_dir = str(run_dir)
@@ -1361,7 +1471,9 @@ class RefreshExecutor:
                     close()
         except Exception as exc:  # noqa: BLE001
             outcome.status = STATUS_FAILED
-            outcome.reason = f"correlate failed: {type(exc).__name__}: {exc}"
+            outcome.reason = _scrub_reason(
+                f"correlate failed: {type(exc).__name__}: {exc}"
+            )
         outcome.spend_usd = budget.spent_usd
         outcome.spend_provenance = budget.spend_provenance
         outcome.elapsed_sec = budget.elapsed_sec
@@ -1369,10 +1481,36 @@ class RefreshExecutor:
 
     # ── top-level run ─────────────────────────────────────────────────
 
+    def _mark_in_progress(self, job: RefreshJob, started: float) -> None:
+        prev = record_for(self.state, job.name) or {}
+        jobs = self.state.setdefault("jobs", {})
+        jobs[job.name] = {
+            **dict(prev),
+            "last_attempt_at": iso_from_epoch(started),
+            "last_status": STATUS_IN_PROGRESS,
+            "last_reason": None,
+        }
+        save_state(self.state_path, self.state)
+
+    def _reconcile_interrupted(self) -> None:
+        jobs = self.state.setdefault("jobs", {})
+        changed = False
+        for job in self.config.jobs:
+            rec = jobs.get(job.name)
+            if isinstance(rec, Mapping) and rec.get("last_status") == STATUS_IN_PROGRESS:
+                jobs[job.name] = _interrupted_record(job, rec)
+                changed = True
+        if changed:
+            save_state(self.state_path, self.state)
+
     def run_job(self, job: RefreshJob, *, started_at: Optional[float] = None) -> JobOutcome:
         started = float(started_at if started_at is not None else self._now())
         validated = self.validated[job.name]
         budget = JobBudget.start(job.caps, self._monotonic)
+        # the attempt is durable BEFORE anything runs: a crash or signal
+        # leaves an in_progress record the next invocation turns into a
+        # failure with backoff, never a silently due job
+        self._mark_in_progress(job, started)
         workdir = Path(tempfile.mkdtemp(prefix=f"cct-refresh-{job.name}."))
         try:
             if job.kind == KIND_ROUTING_EVAL:
@@ -1411,9 +1549,11 @@ class RefreshExecutor:
         elif outcome.partial_path:
             last_outcome = {
                 "kind": "partial",
-                "reason": outcome.reason,
+                "reason": outcome.partial_reason or outcome.reason,
                 "path": outcome.partial_path,
             }
+            if outcome.status == STATUS_FAILED:
+                last_outcome["error"] = outcome.reason
         elif outcome.run_dir:
             last_outcome = {"kind": "failed_run", "run_dir": outcome.run_dir}
         else:
@@ -1442,16 +1582,19 @@ class RefreshExecutor:
     ) -> list[tuple[RefreshJob, Optional[JobOutcome], bool]]:
         """Run every due job in config order (or all with ``force``).
         Returns (job, outcome or None when skipped, due) in config order."""
-        clock_now = float(now if now is not None else self._now())
+        self._reconcile_interrupted()
         results: list[tuple[RefreshJob, Optional[JobOutcome], bool]] = []
         for job in self.config.jobs:
             if only_job is not None and job.name != only_job:
                 continue
-            due = job_is_due(job, record_for(self.state, job.name), clock_now)
+            # each job's attempt time is its own start, not the start of
+            # the whole multi-job refresh
+            current = float(now if now is not None else self._now())
+            due = job_is_due(job, record_for(self.state, job.name), current)
             if not due and not force:
                 results.append((job, None, False))
                 continue
-            outcome = self.run_job(job, started_at=clock_now)
+            outcome = self.run_job(job, started_at=current)
             results.append((job, outcome, True))
         return results
 
@@ -1524,7 +1667,12 @@ def format_outcome(job: RefreshJob, outcome: Optional[JobOutcome], due: bool) ->
             f"  {job.name}: capped ({outcome.reason}) — partial {label}, {detail}"
         )
     reason = outcome.reason or "failed"
-    return f"  {job.name}: failed — {reason}, {detail}"
+    partial = ""
+    if outcome.partial_path:
+        p = Path(outcome.partial_path)
+        label = p.name if p.is_dir() else p.parent.name
+        partial = f" — partial {label}"
+    return f"  {job.name}: failed — {reason}, {detail}{partial}"
 
 
 def run_cli(
@@ -1574,7 +1722,6 @@ def run_cli(
 
             analytics_cfg = load_config()
         validated = validate_config(config, analytics_cfg, repo_root=root)
-        state = load_state(st_path)
     except Exception as exc:  # noqa: BLE001 — config/state conditions, exit 2
         from .config import ConfigError
 
@@ -1592,22 +1739,37 @@ def run_cli(
         return 0
 
     if args.dry_run:
-        for line in format_plan(plan_jobs(config, state, now())):
+        try:
+            state = load_state(st_path)
+        except RefreshStateError as exc:
+            print(f"cct refresh: {exc}", file=err)
+            return 2
+        plans = plan_jobs(config, state, now())
+        if args.job is not None:
+            plans = [p for p in plans if p.job.name == args.job]
+        for line in format_plan(plans):
             print(line, file=out)
         return 0
 
     try:
         with refresh_lock(lk_path):
+            # state is read only once the lock is held: a concurrent
+            # invocation that read just before this one finished must
+            # never act on the stale copy
+            state = load_state(st_path)
             executor = executor_factory(
                 config, analytics_cfg, validated, state,
                 repo_root=root, state_path=st_path, now=now, monotonic=monotonic,
             )
             results = executor.run(
-                force=args.force, only_job=args.job, now=now(),
+                force=args.force, only_job=args.job,
             )
     except RefreshBusyError as exc:
         print(f"cct refresh: {exc}", file=err)
         return 1
+    except RefreshStateError as exc:
+        print(f"cct refresh: {exc}", file=err)
+        return 2
     except RefreshError as exc:
         print(f"cct refresh: {exc}", file=err)
         return 1

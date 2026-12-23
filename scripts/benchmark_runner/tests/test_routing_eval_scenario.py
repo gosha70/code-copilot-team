@@ -581,6 +581,12 @@ class TestHybridPreset(unittest.TestCase):
         # is in the past, and no event lands on the delegated task.
         quota = [e for e in cfg.event_stream if e.outcome == "quota_exhausted"]
         self.assertEqual(quota[0].reset_at, "2000-01-01T00:00:00Z")
+        # the failover trigger must land on a later task than the initial
+        # preferred record, or the ordered arc cannot be proven
+        self.assertEqual(quota[0].at_task_index, 1)
+        self.assertIn("success",
+                      [e.outcome for e in cfg.event_stream
+                       if e.at_task_index == quota[0].at_task_index])
         delegated_index = cfg.task_filter.index("python/book-store")
         self.assertFalse(
             [e for e in cfg.event_stream if e.at_task_index == delegated_index]

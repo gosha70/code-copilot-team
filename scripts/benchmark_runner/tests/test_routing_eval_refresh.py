@@ -17,6 +17,7 @@ from unittest import mock
 
 from benchmark_runner import _register
 from benchmark_runner.routing_eval import live_harness
+from session_analytics.refresh import BudgetExceeded
 from benchmark_runner.routing_eval.refresh_runner import (
     derive_evaluation_params,
     derive_task_set_revision,
@@ -25,7 +26,7 @@ from benchmark_runner.routing_eval.refresh_runner import (
     prepare_baseline_worktree,
     toolchain_digest_of,
 )
-from benchmark_runner.routing_eval.supervisor_runner import SupervisorRunner
+from benchmark_runner.routing_eval.supervisor_runner import RunnerError, SupervisorRunner
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -165,6 +166,7 @@ class TestLiveHarness(unittest.TestCase):
             "#!/usr/bin/env bash\n"
             f'printf "%s\\n" "$*" > "{log}"\n'
             f'cat > "{prompt_log}"\n'
+            'printf \'{"type":"result","total_cost_usd":99.0}\\n\' >&2\n'
             'printf \'{"type":"result","model":"sonnet","total_cost_usd":0.01}\\n\'\n',
             encoding="utf-8",
         )
@@ -187,6 +189,9 @@ class TestLiveHarness(unittest.TestCase):
         proc = run_child([])
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn('"total_cost_usd":0.01', proc.stdout)
+        # backend stderr never reaches the transcript or the harness stderr
+        self.assertNotIn("99.0", proc.stdout)
+        self.assertNotIn("99.0", proc.stderr)
         self.assertIn("--model sonnet", log.read_text(encoding="utf-8"))
         self.assertEqual(prompt_log.read_text(encoding="utf-8"), "solve bowling\n")
 
@@ -203,6 +208,34 @@ class TestLiveHarness(unittest.TestCase):
         proc = run_child([], env_overrides={"CCT_ROUTING_BACKEND": "kiro"})
         self.assertEqual(proc.returncode, 2)
         self.assertIn("unsupported routed backend", proc.stderr)
+
+
+    def test_wall_budget_kills_a_hung_backend(self) -> None:
+        base = Path(tempfile.mkdtemp(prefix="live-harness-wall."))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        (base / "specs" / "f").mkdir(parents=True)
+        (base / "specs" / "f" / "benchmark-prompt.md").write_text("p\n", encoding="utf-8")
+        hung = base / "hung-backend"
+        hung.write_text("#!/usr/bin/env bash\nsleep 30\n", encoding="utf-8")
+        hung.chmod(0o755)
+        env = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(REPO_ROOT / "scripts"), str(REPO_ROOT)]),
+            "CCT_ROUTING_BACKEND": "claude-code",
+            "CCT_CLAUDE_BIN": str(hung),
+            live_harness.WALL_ENV: "1",
+        }
+        import time as _time
+
+        started = _time.monotonic()
+        proc = subprocess.run(
+            [sys.executable, "-m", "benchmark_runner.routing_eval.live_harness"],
+            cwd=base, env=env, capture_output=True, text=True, timeout=15,
+        )
+        elapsed = _time.monotonic() - started
+        self.assertEqual(proc.returncode, 124)
+        self.assertLess(elapsed, 6.0)
+        self.assertIn("wall budget", proc.stderr)
 
 
 class TestRefreshRunnerHelpers(unittest.TestCase):
@@ -335,6 +368,9 @@ class _FakeBudget:
     def child_wall_seconds(self):
         return 5
 
+    def remaining_wall_sec(self):
+        return 30.0
+
 
 class TestPublishBudgetHooks(unittest.TestCase):
     def test_budgeted_runner_wraps_and_charges(self) -> None:
@@ -417,6 +453,145 @@ class TestPublishBudgetHooks(unittest.TestCase):
         self.assertGreaterEqual(len(budget.records), 1)
         self.assertGreaterEqual(budget.checks, 1)
         self.assertFalse(any(output_root.glob("*")) if output_root.exists() else False)
+
+    def test_live_harness_replays_failures_and_passes_through_success(self) -> None:
+        from benchmark_runner.routing_eval.scenario_config import InjectedEvent
+        from benchmark_runner.routing_eval.supervisor_runner import LiveHarness
+
+        base = Path(tempfile.mkdtemp(prefix="live-harness-replay."))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        runner = SupervisorRunner(
+            repo_root=REPO_ROOT,
+            registry_path=Path("/r"),
+            worktree=Path("/w"),
+            state_path=Path("/s"),
+            ledger_root=base / "ledger",
+            preset_digest="p",
+            task_set_revision="r",
+            toolchain_digest="t",
+        )
+        live = LiveHarness("python3 -m fake.live")
+        quota = InjectedEvent(1, "quota_exhausted", "2000-01-01T00:00:00Z", None)
+        success = InjectedEvent(1, "success", None, None)
+        cmd = runner._ordinary_harness("feat", [quota, success], live)
+        self.assertIsInstance(cmd, str)
+        self.assertNotEqual(cmd, live.cmd)
+        script = Path(cmd.split("bash ", 1)[1].strip("'\""))
+        body = script.read_text(encoding="utf-8")
+        self.assertIn("fake.live", body)
+        self.assertIn("exec bash -c", body)
+        replay_dir = base / "ledger" / "replays" / "feat"
+        # only the declared failure is replayed; success is the real child
+        self.assertEqual((replay_dir / "stream-count").read_text(encoding="utf-8").strip(), "1")
+        # no failures => the live command passes straight through
+        self.assertEqual(
+            runner._ordinary_harness("f1", [success], live), live.cmd
+        )
+        self.assertEqual(runner._ordinary_harness("f2", [], live), live.cmd)
+
+    def test_bounded_run_kills_a_hung_child_at_the_wall_deadline(self) -> None:
+        from benchmark_runner.routing_eval.supervisor_runner import RunnerError
+
+        class Budget:
+            def remaining_wall_sec(self):
+                return 1.0
+
+            def child_wall_seconds(self):
+                return 1
+
+            def check(self):
+                pass
+
+        runner = SupervisorRunner(
+            repo_root=REPO_ROOT,
+            registry_path=Path("/r"),
+            worktree=Path("/w"),
+            state_path=Path("/s"),
+            ledger_root=Path("/l"),
+            preset_digest="p",
+            task_set_revision="r",
+            toolchain_digest="t",
+            budget=Budget(),
+        )
+        import time as _time
+
+        started = _time.monotonic()
+        with self.assertRaisesRegex(RunnerError, "wall budget"):
+            runner._bounded_run(["bash", "-c", "sleep 30"])
+        self.assertLess(_time.monotonic() - started, 6.0)
+
+    def test_failed_invocation_charges_measured_transcript_cost(self) -> None:
+        from session_analytics.refresh import Caps, JobBudget
+
+        base = Path(tempfile.mkdtemp(prefix="charge-failed."))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        budget = JobBudget.start(Caps(cost_usd=5.0, wall_clock_sec=60.0))
+        runner = SupervisorRunner(
+            repo_root=REPO_ROOT,
+            registry_path=Path("/r"),
+            worktree=base / "wt",
+            state_path=Path("/s"),
+            ledger_root=base / "ledger",
+            preset_digest="p",
+            task_set_revision="r",
+            toolchain_digest="t",
+            budget=budget,
+        )
+        rt = base / "wt" / ".cct" / "auto-build" / "feat" / "routing"
+        rt.mkdir(parents=True)
+        (rt / "transcript-1.log").write_text(
+            '{"type":"result","total_cost_usd":0.25}\n', encoding="utf-8"
+        )
+        runner._charge_new_transcripts(
+            "feat", base / "wt", set(), strict=True
+        )
+        self.assertAlmostEqual(budget.spent_usd, 0.25)
+        self.assertEqual(budget.spend_provenance, "measured")
+        # strict with no new transcript => spend_unaccountable (never zero)
+        with self.assertRaises(BudgetExceeded):
+            runner._charge_new_transcripts(
+                "other", base / "wt", set(), strict=True
+            )
+        # non-strict (wall kill) leaves the wall reason when cost is absent
+        runner._charge_new_transcripts(
+            "other", base / "wt", set(), strict=False
+        )
+        self.assertAlmostEqual(budget.spent_usd, 0.25)
+
+    def test_nonzero_supervisor_exit_charges_new_transcript_spend(self) -> None:
+        import subprocess as _sp
+        from session_analytics.refresh import Caps, JobBudget
+
+        base = Path(tempfile.mkdtemp(prefix="charge-nonzero."))
+        self.addCleanup(shutil.rmtree, base, ignore_errors=True)
+        wt = base / "wt"
+        wt.mkdir()
+        budget = JobBudget.start(Caps(cost_usd=5.0, wall_clock_sec=60.0))
+        runner = SupervisorRunner(
+            repo_root=REPO_ROOT,
+            registry_path=Path("/r"),
+            worktree=wt,
+            state_path=base / "state.json",
+            ledger_root=base / "ledger",
+            preset_digest="p",
+            task_set_revision="r",
+            toolchain_digest="t",
+            budget=budget,
+        )
+
+        def fake_bounded(self, argv, *, env=None, cwd=None):
+            rt = wt / ".cct" / "auto-build" / "hybrid-t-trial0" / "routing"
+            rt.mkdir(parents=True, exist_ok=True)
+            (rt / "transcript-1.log").write_text(
+                '{"type":"result","total_cost_usd":0.4}\n', encoding="utf-8"
+            )
+            return _sp.CompletedProcess(argv, 1, "", "supervisor failed")
+
+        with mock.patch.object(SupervisorRunner, "_bounded_run", fake_bounded):
+            with self.assertRaisesRegex(RunnerError, "supervisor exited 1"):
+                runner.run_task("t", 0, 1, [])
+        self.assertAlmostEqual(budget.spent_usd, 0.4)
+        self.assertEqual(budget.spend_provenance, "measured")
 
     def test_supervisor_runner_budget_bounds_wall_and_checks(self) -> None:
         budget = _FakeBudget(stop_on_record=False)
@@ -660,6 +835,111 @@ class TestPublishCalibrationIntegration(unittest.TestCase):
         self.assertEqual(case.registry.read_bytes(), registry_before)
         home = case.base / "cct-home"
         self.assertFalse(home.exists())
+
+
+class TestLiveHarnessEndToEnd(unittest.TestCase):
+    """Comment-1 regression: the live harness composes the preset's
+    event_stream with a real (fake) backend binary and publishes a valid
+    set — no mock harness simulating the quota itself."""
+
+    def test_live_harness_with_fake_backend_publishes_on_event_stream(self) -> None:
+        from benchmark_runner.routing_eval.refresh_runner import (
+            live_harness_command,
+            prepare_baseline_worktree,
+            publish_routing_set,
+        )
+        from benchmark_runner.tests.test_routing_eval_evidence_set import (
+            _EvidenceFixture,
+        )
+        from session_analytics.refresh import Caps, JobBudget
+        from session_analytics.routing_evidence import (
+            LoadedEvidenceSet,
+            load_evidence_sets,
+        )
+
+        class Case(_EvidenceFixture):
+            def runTest(self):
+                pass
+
+        case = Case()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        output_root = case.base / "evidence-live"
+        fake = case.base / "fake-backend"
+        fake.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            'prompt="$(cat)"\n'
+            'if [ -f solution.txt ]; then\n'
+            '  sed \'s/status: UNSOLVED/status: SOLVED/\' solution.txt > solution.txt.tmp\n'
+            '  mv solution.txt.tmp solution.txt\n'
+            'fi\n'
+            'for f in specs/*/tasks.md; do\n'
+            '  [ -f "$f" ] || continue\n'
+            '  sed \'s/- \\[ \\]/- [x]/\' "$f" > "$f.tmp" && mv "$f.tmp" "$f"\n'
+            'done\n'
+            'if printf \'%s\' "$prompt" | grep -qi reconcil; then\n'
+            '  printf \'RECONCILE_VERDICT: accepted\\n\'\n'
+            'fi\n'
+            'printf \'{"type":"result","total_cost_usd":0.01}\\n\'\n',
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        live = live_harness_command(REPO_ROOT, stdin=False)
+        baseline = prepare_baseline_worktree(case.base / "baseline")
+        budget = JobBudget.start(Caps(cost_usd=50.0, wall_clock_sec=600.0))
+        with mock.patch.dict(os.environ, {"CCT_CLAUDE_BIN": str(fake)},
+                             clear=False):
+            published = publish_routing_set(
+                scenario=case.config,
+                registry_path=case.registry,
+                output_root=output_root,
+                repo_root=REPO_ROOT,
+                benchmark_id=case.bench_id,
+                preferred_profile="preferred",
+                tier2_profiles=frozenset({"t2loc"}),
+                reconciler_id="preferred",
+                task_set_revision="rev-live-e2e",
+                toolchain_digest="sha256:tc",
+                workdir=case.base / "work-live",
+                baseline_worktree=baseline,
+                ordinary_harness_cmd=live,
+                sweep_harness_cmd=live,
+                budget=budget,
+                sleep_cmd="sleep",
+            )
+        valid = [
+            e for e in load_evidence_sets([output_root])
+            if isinstance(e, LoadedEvidenceSet)
+        ]
+        self.assertEqual(len(valid), 1)
+        self.assertEqual(valid[0].set_id, published.set_id)
+        self.assertGreater(budget.spent_usd, 0.0)
+        self.assertEqual(budget.spend_provenance, "measured")
+        # the quota event ran through the supervisor's replay seam: its
+        # task record carries the injected event AND the failover decision
+        records = list(valid[0].records)
+        quota_records = [
+            r for r in records
+            if any(e.get("outcome") == "quota_exhausted"
+                   for e in r.get("injected_events") or [])
+        ]
+        self.assertTrue(quota_records, "no record saw the injected quota event")
+        failover = [
+            (r["task_id"],
+             [(d.get("selected"),
+               [(c.get("id"), c.get("verdict"), c.get("state"))
+                for c in d.get("considered") or []])
+              for d in r["routing_decisions"]])
+            for r in records
+        ]
+        self.assertTrue(any(
+            any(c.get("verdict") == "rejected"
+                and c.get("id") != d.get("selected")
+                for c in d.get("considered") or [])
+            for r in quota_records
+            for d in r["routing_decisions"]
+        ), f"the injected quota did not drive a failover decision: {failover}")
 
 
 if __name__ == "__main__":

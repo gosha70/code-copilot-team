@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -35,6 +36,11 @@ _CODEX_CODE_DEFAULT_BIN = "codex-code"
 _PI_BIN_ENV = "CCT_PI_BIN"
 _PI_DEFAULT_BIN = "pi-code"
 _PROMPT_GLOB = "specs/*/benchmark-prompt.md"
+#: Set by the refresh's SupervisorRunner to the job's remaining wall time;
+#: a hung backend CLI is killed at this deadline (exit 124), never holding
+#: the refresh lock.
+WALL_ENV = "CCT_REFRESH_WALL_REMAINING_SEC"
+_TIMEOUT_EXIT_CODE = 124
 
 
 class LiveHarnessError(RuntimeError):
@@ -128,6 +134,59 @@ def resolve_prompt(*, stdin: bool, cwd: Optional[Path] = None) -> str:
     return matches[0].read_text(encoding="utf-8")
 
 
+def _wall_timeout(env: Mapping[str, str]) -> Optional[float]:
+    raw = (env.get(WALL_ENV) or "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    if value <= 0 or value != value or value == float("inf"):
+        return None
+    return value
+
+
+def _run_backend(
+    argv: Sequence[str],
+    prompt: str,
+    timeout: Optional[float],
+) -> int:
+    if timeout is None:
+        # Backend stderr is captured/discarded, never forwarded: the
+        # supervisor's ordinary branch merges the child's stderr into the
+        # transcript it classifies, and a backend that echoes the prompt
+        # or emits a result-shaped line on stderr must not choose a
+        # failure class or supply measured cost (#199).
+        proc = subprocess.run(
+            list(argv), input=prompt, text=True, stderr=subprocess.DEVNULL,
+        )
+        return proc.returncode
+    proc = subprocess.Popen(
+        list(argv), stdin=subprocess.PIPE, text=True,
+        stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    try:
+        proc.communicate(input=prompt, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+        print(
+            f"live_harness: backend exceeded the refresh wall budget after "
+            f"{timeout:.0f}s — process group killed",
+            file=sys.stderr,
+        )
+        return _TIMEOUT_EXIT_CODE
+    return proc.returncode
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="routing_eval.live_harness",
@@ -159,11 +218,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         return 127
     try:
-        proc = subprocess.run(backend_argv, input=prompt, text=True)
+        return _run_backend(backend_argv, prompt, _wall_timeout(env))
     except OSError as exc:
         print(f"live_harness: could not launch {backend_argv[0]}: {exc}", file=sys.stderr)
         return 127
-    return proc.returncode
 
 
 if __name__ == "__main__":  # pragma: no cover

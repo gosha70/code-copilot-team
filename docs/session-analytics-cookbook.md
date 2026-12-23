@@ -593,8 +593,9 @@ banner clears. `cct refresh --dry-run` prints the plan and history-based
 estimates without running anything.
 
 Caps are required (`caps.cost_usd`, `caps.wall_clock_sec`). A run that hits
-a cap is marked partial — for a benchmark run, a `partial.json` marker that
-the Link step skips — and is never presented as a verdict. See
+a cap or fails is marked partial — for a benchmark run, a `partial.json`
+marker written at start and kept on failure that the Link step skips — and
+is never presented as a verdict. See
 [LLM Routing](llm-routing.md#refreshing-the-evidence-cct-refresh-574) for
 the config, the cap/partial rule and cron/launchd/systemd/CI examples.
 
