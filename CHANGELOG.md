@@ -47,7 +47,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   "…"` leaves a note in the run's inbox (`.cct/auto-build/<id>/inbox/`). The
   driver reads it only when the next phase's build session is about to start,
   keeps a copy and its SHA-256 in the ledger, and gives it to that phase's
-  build, fix and review sessions as advice. A note cannot change the spec, the
+  build, fix and review sessions as advice. The driver cannot verify who wrote
+  a note, since a session can write to the inbox too: one that arrived while
+  the run was going is taken in and marked so. A note cannot change the spec, the
   tasks, the checks or the caps: no gate reads it, a cut line in a note is not
   a cut, and a session asked for such a change is told to decline and say so.
   The driver refuses what is not a note (a symlink, an empty, oversized or

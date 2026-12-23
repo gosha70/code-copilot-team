@@ -65,11 +65,33 @@ case "$(rg_inbox_kind "$LEDGER_DIR")" in
     *) refuse "$INBOX_REL is not a directory (a symlink or a file); the driver does not read it" ;;
 esac
 
-if [[ "$(jq -r '.guidance.enabled' "$LEDGER_DIR/state.json" 2>/dev/null || true)" == "false" ]]; then
+READS=$(jq -r '.guidance.enabled' "$LEDGER_DIR/state.json" 2>/dev/null || true)
+if [[ "$READS" == "false" ]]; then
     echo "cct run note: warning: this run does not read the inbox (its state.json records guidance.enabled: false)." >&2
     echo "The note is written, and waits for a run that reads the inbox." >&2
 fi
 
 NOTE=$(rg_write_note "$LEDGER_DIR" "$TEXT") || refuse "could not write the note into $INBOX_REL/"
 echo "$NOTE"
-echo "The driver reads it when the next phase's build session starts."
+[[ "$READS" != "false" ]] || exit 0
+
+# When it is read, as far as the ledger says. A driver that was killed leaves
+# its last status behind, so nothing here claims that a run is going.
+STATUS=""; PHASE=""
+if [[ -f "$LEDGER_DIR/state.json" ]]; then
+    IFS=$'\t' read -r STATUS PHASE < <(jq -r '"\(.status // "unknown")\t\(.current_phase // 0)"' "$LEDGER_DIR/state.json" 2>/dev/null) || true
+fi
+LAST_PHASE=$(tail -1 "$LEDGER_DIR/phases.tsv" 2>/dev/null | cut -f1 || true)
+if [[ ! -f "$LEDGER_DIR/state.json" ]]; then
+    echo "No run is recorded for $FEATURE_ID. A run reads it when the next phase's build session starts: its first."
+elif [[ "$STATUS" == "done" ]]; then
+    echo "The recorded run is done, so nothing reads it unless a new run uses this ledger directory."
+elif [[ -n "$LAST_PHASE" && "$PHASE" == "$LAST_PHASE" ]]; then
+    echo "The run's last phase ($PHASE) has started, so it is read only if --resume restarts that phase's build session."
+else
+    case "$STATUS" in
+        parked|milestone-paused|terminated_policy)
+            echo "The run is stopped ($STATUS). After --resume, the driver reads it when a phase's build session next starts." ;;
+        *) echo "The driver reads it when the next phase's build session starts." ;;
+    esac
+fi

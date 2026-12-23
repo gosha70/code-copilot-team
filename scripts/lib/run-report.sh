@@ -160,7 +160,8 @@ rr_render() {
        | [$events | split("\n")[] | select(. != "") | (fromjson? // null) | objects] as $ev
        | [ ($g.notes // [] | sort_by(.id)[]
              | "Note \(.id), phase \(.phase // "?"): sha256 `\(.sha256 // "not recorded")`, \(.bytes // "?") bytes"
-               + (if $mode == "full" then ", `\(.file // "?" | flat)` from inbox file `\(.name // "?" | flat)`" else "" end)),
+               + (if $mode == "full" then ", `\(.file // "?" | flat)` from inbox file `\(.name // "?" | flat)`" else "" end)
+               + (if .during_run == false then "" else ", arrived while the run was going, so a session may have written it" end)),
            ($g.rejected // [] | sort_by(.id)[]
              | "Refused \(.id), phase \(.phase // "?"): \(.reason // "no reason recorded" | flat)"
                + (if $mode == "full" then " (inbox entry `\(.name // "?" | flat)`, moved to `guidance/rejected/\(.id)`)" else "" end)),

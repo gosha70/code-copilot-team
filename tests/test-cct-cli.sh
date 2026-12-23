@@ -126,7 +126,8 @@ assert "run note writes a note and exits 0" "[[ '$NOTE_RC' == '0' && -f '$NOTE_F
 assert "...into the run's inbox, as <UTC timestamp>-<pid>.md" \
   "[[ '$NOTE_FILE' =~ ^$NOTE_IB/[0-9]{8}T[0-9]{6}Z-[0-9]+\\.md\$ ]]"
 assert "...holding the text" "[[ \"\$(cat '$NOTE_FILE')\" == 'use the existing RetryPolicy' ]]"
-assert "...and says when it is read" "grep -q 'when the next phase' <<<\"\$NOTE_OUT\""
+assert "...and says when it is read, and that no run is recorded" "grep -q 'No run is recorded for demo' <<<\"\$NOTE_OUT\""
+assert "...naming the point" "grep -q 'when the next phase' <<<\"\$NOTE_OUT\""
 assert "...leaving no temporary file" "[[ \$(ls -A '$NOTE_IB' | wc -l | tr -d ' ') == 1 ]]"
 NOTE_RC=0; ( cd "$NOTE_P/sub" && env -u CCT_PROJECT_DIR bash "$CCT" run note shaped "a pitch's note" >/dev/null ) || NOTE_RC=$?
 assert "run note finds the project from the current directory, and a pitch's id" \
@@ -158,9 +159,23 @@ assert "run note refuses an inbox git does not ignore" "[[ '$NOTE_RC' == '1' ]] 
 assert "...and writes nothing" "[[ \$(note_count) == '$NOTE_BEFORE' ]]"
 mv "$NOTE_P/gitignore.off" "$NOTE_P/.gitignore"
 printf '{"guidance": {"enabled": false}}\n' > "$NOTE_P/.cct/auto-build/demo/state.json"
-NOTE_RC=0; NOTE_ERR=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note demo "read later" 2>&1 >/dev/null) || NOTE_RC=$?
+NOTE_RC=0; NOTE_ERR=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note demo "read later" 2>&1 >"$NOTE_P/warn.out") || NOTE_RC=$?
+NOTE_WARN_OUT=$(cat "$NOTE_P/warn.out")
 assert "run note warns for a run that does not read the inbox" "grep -q 'does not read the inbox' <<<\"\$NOTE_ERR\""
+assert "...without saying that the driver will read it" "! grep -q 'reads it' <<<\"\$NOTE_WARN_OUT\""
 assert "...and still writes the note" "[[ '$NOTE_RC' == '0' && \$(ls '$NOTE_IB' | wc -l | tr -d ' ') == 2 ]]"
+mkdir -p "$NOTE_P/.cct/auto-build/shaped"
+printf '1\tone\t0\n2\ttwo\t0\n' > "$NOTE_P/.cct/auto-build/shaped/phases.tsv"
+while IFS='|' read -r state want; do
+  printf '%s\n' "$state" > "$NOTE_P/.cct/auto-build/shaped/state.json"
+  NOTE_OUT=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note shaped "when is it read" 2>&1)
+  assert "run note says when it is read: $want" "grep -qF \"$want\" <<<\"\$NOTE_OUT\""
+done <<'CASES'
+{"status": "building", "current_phase": 1}|The driver reads it when the next phase's build session starts.
+{"status": "building", "current_phase": 2}|The run's last phase (2) has started
+{"status": "parked", "current_phase": 1}|The run is stopped (parked). After --resume
+{"status": "done", "current_phase": 2}|The recorded run is done
+CASES
 NOTE_ELSE=$(mktemp -d)
 mkdir -p "$NOTE_P/.cct/auto-build/linked"; mkdir -p "$NOTE_P/specs/linked"; ln -s "$NOTE_ELSE" "$NOTE_P/.cct/auto-build/linked/inbox"
 NOTE_RC=0; CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note linked "through a link" >/dev/null 2>&1 || NOTE_RC=$?

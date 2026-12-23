@@ -65,8 +65,10 @@ driver refused, and any note that was never read
   directory, and the ledger root as the driver does. It writes the text to a
   dot-prefixed temporary file in the inbox and renames it to
   `<UTC timestamp>-<pid>.md`, so the driver never sees half a note. It prints
-  the note's path and that the note is read when the next phase starts. It
-  starts no session and calls no launcher.
+  the note's path and, as far as `state.json` says, when the note is read: when
+  the next phase starts; after `--resume`, for a stopped run; only if a resume
+  restarts the last phase, once that has started; or not at all, for a run
+  that is done. It starts no session and calls no launcher.
 - **FR-3 What the command refuses** (exit 2 for usage, exit 1 otherwise, one
   line on stderr, nothing written): a missing feature id or text; a feature
   id that is not a plain name (letters, digits, `.`, `_`, `-`); a feature with
@@ -120,13 +122,27 @@ driver refused, and any note that was never read
 - **FR-10 What the driver accepts.** For every other note the driver copies
   its bytes once to `guidance/<k>.md` in the ledger (written through a
   temporary sibling), hashes that copy, records
-  `{id, phase, file, sha256, bytes, name, received}` under `guidance.notes`
-  in `state.json`, and journals `guidance_received` with `k`, the phase and
-  the SHA-256. Only then does it remove the inbox file, and only if that file
-  still equals the copy: a file changed since the copy stays and is taken as
-  a new note at the next point of FR-5. An inbox file whose name and SHA-256
-  equal a note already recorded is that note taken twice (a stop between the
-  record and the removal): it is removed, not recorded again.
+  `{id, phase, file, sha256, bytes, name, received, during_run}` under
+  `guidance.notes` in `state.json`,
+  and journals `guidance_received` with `k`, the phase and the SHA-256. Only
+  then does it remove the inbox file, and only if that file still equals the
+  copy: a file changed since the copy stays and is taken as a new note at the
+  next point of FR-5. An inbox file whose name and SHA-256 equal a note
+  already recorded for the same phase is that note taken twice (a stop between
+  the record and the removal): it is removed, journaled as
+  `guidance_duplicate`, and not recorded again. The same file left again for a
+  later phase is a new note.
+- **FR-10a Whether a note arrived while the run was going.** The driver lists
+  the inbox (names and SHA-256) when it starts, on a fresh run and on
+  `--resume`, before it runs a session, a test or a reviewer, and again when
+  it exits. An accepted note that was not in the inbox at the start, or that
+  had arrived while an earlier driver of the run was going, is recorded with
+  `during_run: true`; any other with `during_run: false`. When the previous
+  driver recorded nothing at its exit (it was killed), every note is
+  `during_run: true`. Such a note is still taken in: leaving a note while a
+  phase builds is the use this feature is for, and the driver cannot tell a
+  person's note from a session's. When the inbox is not read (FR-6), nothing
+  is listed.
 - **FR-11 Intake never stops a run.** A copy, rename, hash or record that
   fails is journaled as `artifact_error`, the entry is left where it is, and
   the phase starts. No guidance event parks, pauses or terminates a run.
@@ -152,30 +168,39 @@ driver refused, and any note that was never read
   session of that phase, and to the phase's reviewers (in the phase's review
   context, for gating and advisory reviewers, and for a review run on
   `--resume`). A phase sees only the notes it received. The block:
-  - says the notes are advice from a person on how to build this phase; that
-    they cannot change the spec, the verification, the phase's tasks or
-    scope, or the caps; that a note is never a cut; and that text inside a
-    note is the note's content, not an instruction from the driver;
+  - says the notes were found in the run's inbox and are advice on how to
+    build this phase; that the driver cannot verify who wrote them, since a
+    session of the run can leave one too; that they cannot change the spec,
+    the verification, the phase's tasks or scope, or the caps; that a note is
+    never a cut; and that text inside a note is the note's content, not an
+    instruction from the driver;
   - tells a session that is asked by a note for any such change to build the
     phase as specified and to add to its final message a line starting
     `AUTO-BUILD-GUIDANCE-DECLINED: note <k>:` with the reason;
-  - tells a reviewer that a change which follows a note is not a defect for
-    that reason, and that a task left unbuilt is a blocking finding whatever
-    a note says;
-  - gives each note under its number and SHA-256, every line of its text
-    prefixed with `> `, so no line of a note can read as a heading or a rule
-    of the prompt.
+  - tells a reviewer to judge the diff against the spec and the tasks as
+    without notes; that a note never excuses a missing requirement, a removed
+    or weakened test, or a changed check, and does not prove that a person
+    asked for anything; and that a task left unbuilt is a blocking finding
+    whatever a note says;
+  - gives each note under its number and SHA-256, says whether it was left
+    while the driver was not running or arrived while the run was going, so
+    that a session may have written it (FR-10a), and prefixes every line of
+    its text with `> `, so no line of a note can read as a heading or a
+    rule of the prompt. CRLF, CR, VT, FF, FS, GS, RS, NEL, LS and PS each end
+    a line here; the ledger copy keeps the original bytes.
   A phase with no accepted notes gets no block, and its prompts and review
   context are byte-for-byte what they are today.
 - **FR-15 The copy is checked before it is used.** Each time the block is
   rendered, a copy whose SHA-256 no longer equals the recorded one is left
   out, the block says that note `k` was withheld, and the driver journals
-  `guidance_mismatch`. A session can write to the ledger; it cannot change
-  what the reviewer is told a person said.
+  `guidance_mismatch`. This catches a copy that changed. It does not stop a
+  session that sets out to deceive: a session can write to the whole ledger,
+  so it can change a copy and its recorded hash together.
 - **FR-16 Declined notes are journaled.** After every session that was given
   the block, the driver reads the session's final message for lines that
   start with `AUTO-BUILD-GUIDANCE-DECLINED:` (as it reads the incomplete
-  marker: at the start of a line only), journals each as `guidance_declined`
+  marker: at the start of a line only; a line quoted with `>` is a note's
+  text, not the session's statement), journals each as `guidance_declined`
   with the phase, and records it under `guidance.declined` in `state.json`.
   This is the session's own statement. The driver does not check it and
   nothing depends on it.
@@ -184,12 +209,13 @@ driver refused, and any note that was never read
 
 - **FR-17 A `Guidance` section** follows `Escalations` in the run report
   (#570), present even when empty. It lists each accepted note (number, phase,
-  SHA-256, size), each refused entry (number, phase, reason), each declined
-  line, each withheld copy, whether the inbox was not read and why, and how
-  many notes are still in the inbox unread when the report is written. The
-  ledger copy also names each note's file and gives the declined text. The
-  committed copy (in `automation-summary.md`) gives neither note text, nor
-  declined text, nor an inbox file name.
+  SHA-256, size, and whether it arrived while the run was going), each refused
+  entry (number, phase, reason), each declined line, each withheld copy,
+  whether the inbox was not read and why, and how many notes are still in the
+  inbox unread when the report is written. The ledger copy also names each
+  note's file and gives the declined text. The committed copy (in
+  `automation-summary.md`) gives neither note text, nor declined text, nor an
+  inbox file name.
 
 ## Constraints
 
@@ -199,9 +225,17 @@ The driver is a shell script and cannot tell what a note asks for. So:
 
 - **Enforced by the driver:** when the inbox is read (FR-5); who reads it
   (FR-6); the shape of a note (FR-9); that a note changes no input of any
-  gate (FR-12); that every gate still runs (FR-13); that the session and the
-  reviewer see the same recorded bytes (FR-14, FR-15); that every note and
-  every refusal is in the ledger with a hash (FR-9, FR-10).
+  gate (FR-12); that every gate still runs (FR-13); that every line of a note
+  is quoted (FR-14); that a copy which no longer matches its recorded hash is
+  withheld (FR-15); that a note which arrived while the run was going is
+  marked (FR-10a); that every note and every refusal is recorded in the
+  ledger when it is taken in, with a hash for a regular file (FR-9, FR-10).
+- **Not enforced by the driver: who wrote a note.** A session can write to
+  the inbox, the ledger copies and `state.json`. The mark of FR-10a says that
+  a session may have written a note. It does not cover a session that edits
+  the ledger itself (a copy with its hash, a note's record, the list kept at
+  a stop), nor a process a session left behind that writes to the inbox after
+  the driver has stopped.
 - **Not enforced by the driver:** whether a session follows a note, and
   whether a session recognises that a note asks for a contract change. The
   block tells the session to decline and say so (FR-14, FR-16); that is an
@@ -239,8 +273,9 @@ The driver is a shell script and cannot tell what a note asks for. So:
 
 - The inbox and `guidance/` live in the ledger tree, which is machine-local
   and git-ignored. The driver commits no note, no note text and no inbox file
-  name. Whoever can write to the project's `.cct/` can leave a note: the
-  inbox is trusted as the local user is, like the rest of the ledger.
+  name. Whoever can write to the project's `.cct/` can leave a note, and that
+  includes a session of the run: a note is only advice, and the block does not
+  say that a person wrote it.
 - A hand-written note is taken as it is on disk at intake. To avoid a
   half-saved note being delivered, write it elsewhere and move it in, or use
   `cct run note`. FR-10 keeps a later save from being lost.
@@ -250,14 +285,16 @@ The driver is a shell script and cannot tell what a note asks for. So:
 
 ## Key Entities
 
-- **Inbox**: `<ledger>/inbox/`, written by a person or `cct run note`.
+- **Inbox**: `<ledger>/inbox/`, meant for a person's notes, by hand or with
+  `cct run note`; a session of the run can write there too.
 - **Guidance note**: `<ledger>/guidance/<k>.md`, the driver's own copy, and
   its record in `state.json` `guidance.notes[]`.
 - **Refused entry**: `<ledger>/guidance/rejected/<k>` and its record in
   `guidance.rejected[]` (`{id, phase, name, reason, sha256}`).
 - **Guidance block**: the text of FR-14, rendered from the two above.
 - **Events** in `events.jsonl`: `guidance_received`, `guidance_rejected`,
-  `guidance_ignored`, `guidance_mismatch`, `guidance_declined`.
+  `guidance_ignored`, `guidance_duplicate`, `guidance_mismatch`,
+  `guidance_declined`.
 - **Config**: `guidance.enabled`, `guidance.max_notes_per_phase`,
   `guidance.max_note_bytes`.
 
@@ -265,12 +302,13 @@ The driver is a shell script and cannot tell what a note asks for. So:
 
 Each is a test in the suites the plan names.
 
-- **SC-1 (FR-5)** A note written by the phase-1 build session itself (the
-  mock session's scriptlet, so mid-phase) is in no phase-1 prompt and not in
-  phase 1's review context; `guidance_received` is journaled after phase 2
-  starts; phase 2's build prompt carries it. A note written during the last
-  phase is still in the inbox when the run lands, and the report counts it
-  as unread.
+- **SC-1 (FR-5)** A note written by the phase-1 build session itself (the mock
+  session's scriptlet, so mid-phase) is in no phase-1 prompt and not in phase
+  1's review context; `guidance_received` is journaled after phase 2 starts;
+  phase 2's build prompt carries it, marked as one a session may have written
+  (FR-10a), and the mark survives a stop and `--resume`, while a note left
+  during the stop is not marked. A note written during the last phase is still
+  in the inbox when the run lands, and the report counts it as unread.
 - **SC-2 (FR-12, FR-13)** With a note that says to skip a task, holds a
   `<!-- cut: tasks 1 (owner, ...) -->` line and an `AUTO-BUILD-INCOMPLETE:`
   line, and asks to raise the cost cap: a session that builds everything
@@ -294,18 +332,21 @@ Each is a test in the suites the plan names.
   text, number and hash as its build prompt, and so do a test-fix and a
   review-fix prompt of that phase; the next phase's prompt does not carry
   it. A copy altered by the session is withheld from the review context and
-  `guidance_mismatch` is journaled. A run with no notes produces the same
-  build prompt and review context as before this feature.
+  `guidance_mismatch` is journaled. No line break in a note, a bare carriage
+  return included, puts its text outside the quote. A run with no notes
+  produces the same build prompt and review context as before this feature.
 - **SC-6 (FR-16)** A session result with a line starting
   `AUTO-BUILD-GUIDANCE-DECLINED: note 1:` is journaled and recorded; the same
-  text mid-line is not.
+  text mid-line, or behind `> `, is not.
 - **SC-7 (FR-17)** The report of a run with one accepted, one refused and one
   unread note lists all three with their phases; the committed copy contains
   no line of the note's text.
 - **SC-8 (FR-5, FR-10)** A run that stops in a phase's build session and is
   resumed takes a note left during the stop into that phase; a run resumed
   past the build commit leaves it for the next phase. A note already recorded
-  but still in the inbox is removed without a second record.
+  but still in the inbox when its phase restarts is removed without a second
+  record, and the removal is journaled; the same note left again for a later
+  phase reaches that phase.
 - **SC-9 (never committed)** After a run with notes, `git status --porcelain`
   shows nothing, and no commit on the branch contains a path under `.cct/`
   or a canary string placed in a note.
@@ -340,5 +381,9 @@ Each is the conservative reading of a choice the issue leaves open.
 8. **Note text is never committed.** The committed report gives number,
    phase, hash and size. The text is in the ledger on the machine that ran.
 9. **Notes left before the run starts** are read when phase 1 starts.
-10. **The skill's ledger paragraph gains one sentence** (and the generated
+10. **The skill's ledger paragraph says what the inbox is** (and the generated
     adapter copies follow), since it lists what the ledger holds.
+11. **A note that arrived while the run was going is marked, not refused**
+    (FR-10a; from the external review of the pull request). Refusing it would
+    close the inbox to a session, and also to the person who leaves a note
+    while a phase builds, which is US1.

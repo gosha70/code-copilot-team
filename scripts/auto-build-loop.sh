@@ -85,11 +85,8 @@ if [[ -f "$SCRIPT_DIR/lib/run-report.sh" ]]; then
     # shellcheck source=lib/run-report.sh
     source "$SCRIPT_DIR/lib/run-report.sh"
 fi
-# The guidance inbox (#575).
-if [[ -f "$SCRIPT_DIR/lib/run-guidance.sh" ]]; then
-    # shellcheck source=lib/run-guidance.sh
-    source "$SCRIPT_DIR/lib/run-guidance.sh"
-fi
+# shellcheck source=lib/run-guidance.sh
+source "$SCRIPT_DIR/lib/run-guidance.sh"   # the guidance inbox (#575)
 # Project being built: defaults to the repo this toolkit is installed in;
 # CCT_PROJECT_DIR points the driver at another project (tests, kick-starts).
 PROJECT_DIR="${CCT_PROJECT_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
@@ -4896,16 +4893,55 @@ record_session_commits() {  # <HEAD before the session>: the commits a session m
 }
 
 # ── Guidance inbox (#575) ────────────────────────────────────
-# A person leaves notes in <ledger>/inbox/. They are taken in at one point
-# only: immediately before a phase's build prompt is composed. The phase's
+# Notes wait in <ledger>/inbox/. They are taken in at one point only:
+# immediately before a phase's build prompt is composed. The phase's
 # sessions and reviewers get them as advice; no gate reads them.
+#
+# A session can write to the inbox too, and so can the tests and reviewers
+# the driver runs. The driver cannot tell who wrote a note, only whether it
+# was there while no driver ran: GUIDANCE_BEFORE is the inbox as this driver
+# found it, less what had arrived while an earlier one was running. A note
+# not in it is recorded with during_run: true and marked in the block. It
+# is held in memory, where a session cannot change it.
 
 GUIDANCE_GIVEN=""
+GUIDANCE_BEFORE=""
+
+# guidance_watch_start: before anything of the run executes. On a resume, a
+# stop that recorded nothing (a killed driver) leaves every note marked.
+guidance_watch_start() {
+    [[ "$DRY_RUN" != "true" && "$GUIDANCE_ENABLED" == "true" ]] || return 0
+    local arrived='[]'
+    if [[ "$RESUME" == "true" ]]; then
+        arrived=$(jq -c '.guidance.arrived_during_run // "unknown"' "$STATE" 2>/dev/null) || arrived='"unknown"'
+    fi
+    GUIDANCE_BEFORE=$(rg_listing "$LEDGER_DIR" | jq -c --argjson a "$arrived" \
+        'if ($a | type) == "array" then . - $a else [] end' 2>/dev/null) || GUIDANCE_BEFORE=""
+    [[ -n "$GUIDANCE_BEFORE" ]] || GUIDANCE_BEFORE='[]'
+}
+
+# guidance_watch_open: while the driver runs, the ledger says that what has
+# arrived is unknown, so a killed driver cannot leave a stale answer.
+guidance_watch_open() {
+    [[ -n "$GUIDANCE_BEFORE" ]] || return 0
+    state_set '.guidance = ((.guidance // {}) + {arrived_during_run: null})' \
+        || journal "artifact_error" "could not mark the inbox as watched in state.json"
+}
+
+# guidance_watch_stop: at every exit, the notes still in the inbox that
+# arrived while this driver ran. Only into this attempt's own ledger.
+guidance_watch_stop() {
+    [[ -n "$GUIDANCE_BEFORE" && -f "${STATE:-}" ]] && ledger_is_ours || return 0
+    local arrived
+    arrived=$(rg_listing "$LEDGER_DIR" | jq -c --argjson b "$GUIDANCE_BEFORE" '. - $b' 2>/dev/null) || return 0
+    [[ -n "$arrived" && "$arrived" != "$(jq -c '.guidance.arrived_during_run' "$STATE" 2>/dev/null)" ]] || return 0
+    state_set '.guidance = ((.guidance // {}) + {arrived_during_run: $a})' --argjson a "$arrived" \
+        || journal "artifact_error" "could not record which inbox notes arrived while the run was going"
+}
 
 # guidance_intake <n>: FR-5 to FR-11. Never stops the run.
 guidance_intake() {
     local n="$1" kind names count
-    command -v rg_pending >/dev/null 2>&1 || return 0
     kind=$(rg_inbox_kind "$LEDGER_DIR")
     case "$kind" in
         missing) return 0 ;;
@@ -4921,7 +4957,7 @@ guidance_intake() {
         echo "[auto-build] guidance: $count note(s) in the inbox not read ($GUIDANCE_OFF_WHY)" >&2
         return 0
     fi
-    local inbox gdir rdir k accepted name p reason sha copy tmp bytes
+    local inbox gdir rdir k accepted name p reason sha copy tmp bytes dup during
     inbox=$(rg_inbox "$LEDGER_DIR")
     gdir="$LEDGER_DIR/$RG_NOTES_DIR"; rdir="$LEDGER_DIR/$RG_REJECTED_DIR"
     if ! mkdir -p "$rdir"; then
@@ -4939,10 +4975,16 @@ guidance_intake() {
         sha=""
         if [[ -z "$reason" ]]; then
             sha=$(rg_sha256 "$p") || { journal "artifact_error" "phase $n: could not hash inbox entry $name; left in the inbox"; continue; }
-            # A note recorded but not removed (a stop between the two).
-            if jq -e --arg nm "$name" --arg s "$sha" \
-                'any((.guidance.notes // [])[]; .name == $nm and .sha256 == $s)' "$STATE" >/dev/null 2>&1; then
-                rm -f "$p" || journal "artifact_error" "phase $n: could not remove inbox entry $name, already recorded"
+            # A note recorded for this phase but not removed (a stop between
+            # the two). The same note left for a later phase is a new note.
+            dup=$(jq -r --argjson n "$n" --arg nm "$name" --arg s "$sha" \
+                'first((.guidance.notes // [])[] | select(.phase == $n and .name == $nm and .sha256 == $s) | .id) // empty' "$STATE" 2>/dev/null)
+            if [[ -n "$dup" ]]; then
+                if rm -f "$p"; then
+                    journal "guidance_duplicate" "guidance $dup phase $n: inbox entry $name is this note, already recorded; removed from the inbox"
+                else
+                    journal "artifact_error" "phase $n: could not remove inbox entry $name, already recorded"
+                fi
                 continue
             fi
             [[ "$accepted" -ge "$GUIDANCE_MAX_NOTES" ]] && reason="past max_notes_per_phase ($GUIDANCE_MAX_NOTES)"
@@ -4972,14 +5014,16 @@ guidance_intake() {
         fi
         sha=$(rg_sha256 "$copy") || { rm -f "$copy" 2>/dev/null || true; journal "artifact_error" "phase $n: could not hash $copy; $name left in the inbox"; continue; }
         bytes=$(wc -c < "$copy" | tr -d ' ')
-        if ! state_set '.guidance.notes = ((.guidance.notes // []) + [{id: ($k | tonumber), phase: ($n | tonumber), file: $f, sha256: $s, bytes: ($b | tonumber), name: $nm, received: $t}])' \
+        during=$(jq -n --argjson b "$GUIDANCE_BEFORE" --arg nm "$name" --arg s "$sha" '$b | index({name: $nm, sha256: $s}) == null' 2>/dev/null)
+        [[ "$during" == "false" ]] || during=true
+        if ! state_set '.guidance.notes = ((.guidance.notes // []) + [{id: ($k | tonumber), phase: ($n | tonumber), file: $f, sha256: $s, bytes: ($b | tonumber), name: $nm, received: $t, during_run: $d}])' \
             --arg k "$k" --arg n "$n" --arg f "$RG_NOTES_DIR/$k$RG_NOTE_SUFFIX" --arg s "$sha" \
-            --arg b "$bytes" --arg nm "$name" --arg t "$(now_iso)"; then
+            --arg b "$bytes" --arg nm "$name" --arg t "$(now_iso)" --argjson d "$during"; then
             rm -f "$copy" 2>/dev/null || true
             journal "artifact_error" "phase $n: inbox note $name copied but not recorded; left in the inbox"
             continue
         fi
-        journal "guidance_received" "guidance $k phase $n: sha256 $sha"
+        journal "guidance_received" "guidance $k phase $n: sha256 $sha$( [[ "$during" == "true" ]] && echo "; arrived while the run was going, so a session may have written it")"
         echo "[auto-build] guidance: note $k received for phase $n" >&2
         accepted=$((accepted + 1)); k=$((k + 1))
         # Only an inbox file that still equals the copy is removed; one
@@ -4996,7 +5040,7 @@ guidance_intake() {
 # so run_session reads the session's declined lines (FR-16).
 guidance_block() {
     local n="$1" mode="$2" errf out k
-    command -v rg_block >/dev/null 2>&1 && [[ -f "${STATE:-}" ]] || return 0
+    [[ -f "${STATE:-}" ]] || return 0
     errf=$(mktemp) || return 0
     out=$(rg_block "$LEDGER_DIR" "$n" "$mode" 2> "$errf")
     while IFS=$'\t' read -r _ k; do
@@ -5021,18 +5065,19 @@ session_final_text() {
     fi
 }
 
-# guidance_declined <n> <result-file>: FR-16, the session's own statement.
+# guidance_declined <n> <result-file>: FR-16, the session's own statement. A
+# line behind "> " is a quoted note, not a statement.
 guidance_declined() {
     local n="$1" f="$2" line
     [[ -s "$f" ]] || return 0
     while IFS= read -r line; do
         [[ -n "$line" ]] || continue
-        line=$(sed -E "s/^[[:space:]>*_\`-]*//" <<< "$line" | cut -c1-500)
+        line=$(sed -E "s/^[[:space:]*_\`-]*//" <<< "$line" | cut -c1-500)
         state_set '.guidance.declined = ((.guidance.declined // []) + [{phase: ($n | tonumber), line: $l, result: $r, at: $t}])' \
             --arg n "$n" --arg l "$line" --arg r "${f##*/}" --arg t "$(now_iso)" \
             || journal "artifact_error" "phase $n: a declined guidance line could not be recorded"
         journal "guidance_declined" "phase $n: $line"
-    done < <(session_final_text "$f" | grep -E "^[[:space:]>*_\`-]*${RG_DECLINED_MARKER}" || true)
+    done < <(session_final_text "$f" | grep -E "^[[:space:]*_\`-]*${RG_DECLINED_MARKER}" || true)
 }
 
 compose_build_prompt() {
@@ -6612,6 +6657,7 @@ exit_cleanup() {
     # Ordinary refusal (exit 1) while the rollback is armed: undo the
     # pre-preflight ledger so a corrected rerun is not blocked by it.
     [[ $rc -eq 1 ]] && rollback_fresh_ledger
+    guidance_watch_stop
     # Never strand the lock: an exit while holding it (init_ledger's own
     # "ledger already exists" refusal reaches here still holding it) would
     # otherwise wedge every later run behind a stale lock.
@@ -6630,6 +6676,7 @@ trap 'vg_signal_cleanup; signal_session_cleanup; exit 129' HUP
 
 load_config
 true  # load_config done — all config values derived from the frozen snapshot
+guidance_watch_start
 
 PHASES=$(enumerate_phases) || exit 1
 PHASE_COUNT=$(printf '%s\n' "$PHASES" | grep -c .)
@@ -7786,6 +7833,7 @@ fi
 #    satisfied, ledger exists with admission evidence. Clock reset
 #    happens ONCE here, using the per-path CLOCK_ORIGIN. ──
 if [[ "$RESUME" == "true" ]]; then
+    guidance_watch_open
     reconcile_prior_open_heads
     reconcile_open_session_head
     RESUME_STATUS=$(state_get '.status')
@@ -7889,6 +7937,7 @@ reconcile_prior_open_heads
 # #575 FR-6: whether this run reads the guidance inbox, at every start and resume.
 state_set '.guidance = ((.guidance // {}) + {enabled: ($e == "true")})' --arg e "$GUIDANCE_ENABLED" \
     || journal "artifact_error" "could not record guidance.enabled in state.json"
+guidance_watch_open
 
 MAX=$((MAX_PHASES))
 DONE_COUNT=0
