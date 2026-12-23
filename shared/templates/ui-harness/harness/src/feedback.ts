@@ -54,6 +54,7 @@ export interface Feedback {
   actionableFixes: string[];
   criteria: CriterionResult[];
   localConsistency?: LocalConsistency;
+  parity?: Parity;
 }
 
 // #573: the "Local consistency" rubric item. A standalone run that was told
@@ -93,6 +94,49 @@ export interface LocalConsistency {
   reason: string;
   routes: LocalRoute[];
   findings: LocalFinding[];
+}
+
+// #572: parity mode. A standalone run given REFERENCE_DIR compares each
+// screenshot that has a reference with it, pixel by pixel (a signal), and
+// the critic scores the structure of one comparison per route (the gate).
+
+/** `pending` is written only to critique-request.json, never to the feedback artifact. */
+export type ParityStatus = 'pending' | 'checked' | 'unjudged';
+
+export interface ParityComparison {
+  route: string;
+  width: number;
+  /** Absolute path of the reference image. */
+  reference: string;
+  /** Absolute path of the screenshot, as screenshots[].file. */
+  screenshot: string;
+  /** Absolute path of the diff image under OUT_DIR/parity/. */
+  diff: string;
+  /** 0 to 100, two decimals. A signal, never a gate (FR-11). */
+  pixelScore: number;
+  referenceSize: { width: number; height: number };
+  screenshotSize: { width: number; height: number };
+  sizeMismatch: boolean;
+  /** The comparison the critic scores for this route: its widest with a reference. */
+  judged: boolean;
+}
+
+export interface ParityScore {
+  route: string;
+  /** Whole number, 0 to 100. */
+  structuralScore: number;
+  differences: string[];
+  tokenConflicts: string[];
+}
+
+export interface Parity {
+  status: ParityStatus;
+  /** Human-readable explanation of `status`; empty for `pending`. */
+  reason: string;
+  threshold: number;
+  pixelTolerance: number;
+  comparisons: ParityComparison[];
+  scores: ParityScore[];
 }
 
 /**
@@ -192,6 +236,53 @@ export function adoptLocalFindings(
   return out;
 }
 
+const MAX_STRUCTURAL_SCORE = 100;
+
+function isTextList(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((t) => typeof t === 'string' && t.trim().length > 0);
+}
+
+/**
+ * Adopt the critic's parity scores (FR-16). The answer must be a list with
+ * exactly one entry for each route that has a judged comparison, each with a
+ * whole-number structuralScore from 0 to 100 and two lists of non-empty
+ * strings. Anything else returns null and the caller fails the run, parity
+ * unjudged. Scores come back in the order of the judged comparisons.
+ */
+export function adoptParityScores(
+  comparisons: ParityComparison[],
+  answers: unknown,
+): ParityScore[] | null {
+  if (!Array.isArray(answers)) return null;
+  const judged = [...new Set(comparisons.filter((c) => c.judged).map((c) => c.route))];
+  if (answers.length !== judged.length) return null;
+  const byRoute = new Map<string, ParityScore>();
+  for (const a of answers as {
+    route?: unknown; structuralScore?: unknown; differences?: unknown; tokenConflicts?: unknown;
+  }[]) {
+    if (!a || typeof a !== 'object') return null;
+    if (typeof a.route !== 'string' || !judged.includes(a.route) || byRoute.has(a.route)) return null;
+    const score = a.structuralScore;
+    if (typeof score !== 'number' || !Number.isInteger(score) || score < 0 || score > MAX_STRUCTURAL_SCORE) {
+      return null;
+    }
+    if (!isTextList(a.differences) || !isTextList(a.tokenConflicts)) return null;
+    byRoute.set(a.route, {
+      route: a.route,
+      structuralScore: score,
+      differences: [...a.differences],
+      tokenConflicts: [...a.tokenConflicts],
+    });
+  }
+  return judged.map((r) => byRoute.get(r)!);
+}
+
+// FR-18: an unjudged item, or a route whose structural score is below the
+// threshold, fails the run. A token conflict does not.
+function parityFails(p: Parity): boolean {
+  return p.status === 'unjudged' || p.scores.some((s) => s.structuralScore < p.threshold);
+}
+
 // FR-14: an unjudged item, or a Blocker/High finding that is not a recorded
 // DESIGN.md change, fails the run.
 function localFails(lc: LocalConsistency): boolean {
@@ -216,10 +307,12 @@ export function composeFeedback(input: {
   actionableFixes?: string[];
   criteria?: CriterionResult[];
   localConsistency?: LocalConsistency;
+  parity?: Parity;
 }): Feedback {
   const criteria = input.criteria ?? [];
   const skipped = input.skipped ?? [];
   const lc = input.localConsistency;
+  const parity = input.parity;
   if (lc && criteria.length > 0) {
     // A driver run ignores CHANGED_ROUTES (FR-4): its gate reads a closed
     // list of top-level keys, so the two must never meet in one artifact.
@@ -233,6 +326,18 @@ export function composeFeedback(input: {
     // not-applicable or unjudged item carrying one would fail the run
     // for a check that never ran.
     throw new Error(`localConsistency "${lc.status}" cannot carry findings; only "checked" does`);
+  }
+  if (parity && criteria.length > 0) {
+    // FR-20: a driver run ignores REFERENCE_DIR; its gate reads a closed
+    // list of top-level keys.
+    throw new Error('parity cannot be reported beside driver criteria');
+  }
+  if (parity && parity.status === 'pending') {
+    throw new Error('parity "pending" belongs in the request, not in the feedback artifact');
+  }
+  if (parity && parity.status !== 'checked' && parity.scores.length > 0) {
+    // Only a critic's accepted answer produces scores (FR-17).
+    throw new Error(`parity "${parity.status}" cannot carry scores; only "checked" does`);
   }
   if (input.mode === 'full' && skipped.length > 0) {
     throw new Error('mode "full" cannot declare skipped checks — say degraded');
@@ -249,11 +354,23 @@ export function composeFeedback(input: {
   for (const f of lc?.findings ?? []) {
     if (!f.designChange) fixes.push(`[${f.severity}] Local consistency ${f.route}: ${f.finding}`);
   }
+  // FR-19: the differences of a route below the threshold are for the coding
+  // agent; token conflicts and the differences of a passing route are
+  // reported under parity only.
+  for (const sc of parity?.scores ?? []) {
+    if (sc.structuralScore >= parity!.threshold) continue;
+    if (sc.differences.length === 0) {
+      fixes.push(`Parity ${sc.route}: structural score ${sc.structuralScore} is below the threshold ${parity!.threshold}.`);
+    }
+    for (const d of sc.differences) {
+      fixes.push(`Parity ${sc.route} (structural score ${sc.structuralScore}, threshold ${parity!.threshold}): ${d}`);
+    }
+  }
   const out: Feedback = {
     passed:
       criteria.length > 0
         ? criteria.every((c) => c.verdict === 'pass')
-        : input.passed && !(lc && localFails(lc)),
+        : input.passed && !(lc && localFails(lc)) && !(parity && parityFails(parity)),
     mode: input.mode,
     skipped,
     source: input.source,
@@ -264,5 +381,6 @@ export function composeFeedback(input: {
   // Written only when given, so an artifact without the item is the one
   // written before it existed (FR-2).
   if (lc) out.localConsistency = lc;
+  if (parity) out.parity = parity;
   return out;
 }

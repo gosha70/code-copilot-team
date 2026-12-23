@@ -1,0 +1,270 @@
+// Parity mode (#572): the deterministic pixel comparison between a
+// screenshot and the project's reference image of the same route and
+// breakpoint. Pure functions, no browser, tested directly.
+//
+// PNG is read and written with Node's zlib only: the harness takes no new
+// package (the suite installs nothing). The reader accepts what Playwright,
+// browsers and design tools export (8-bit RGB and RGBA, not interlaced) and
+// refuses anything else by name, with the remedy. It never guesses.
+
+import * as zlib from 'node:zlib';
+
+/** 4 bytes per pixel (R, G, B, A), row by row from the top-left. */
+export interface Rgba {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+/** The message says what was found and the remedy; the caller adds the file name. */
+export class PngError extends Error {}
+
+const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const REMEDY = 'save it as an 8-bit RGB or RGBA PNG without interlacing';
+const COLOUR_RGB = 2;
+const COLOUR_RGBA = 6;
+const BIT_DEPTH = 8;
+const BYTES_PER_PIXEL: Record<number, number> = {
+  [COLOUR_RGB]: 3,
+  [COLOUR_RGBA]: 4,
+};
+const COLOUR_NAMES: Record<number, string> = {
+  0: 'greyscale',
+  2: 'RGB',
+  3: 'palette',
+  4: 'greyscale with alpha',
+  6: 'RGBA',
+};
+const IHDR_LENGTH = 13;
+const CHUNK_OVERHEAD = 12; // length, type, CRC
+const MAX_CHANNEL = 255;
+const OPAQUE = 255;
+
+function refuse(found: string): never {
+  throw new PngError(`${found}; ${REMEDY}`);
+}
+
+function paeth(a: number, b: number, c: number): number {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
+/** FR-7. 8-bit RGB (colour type 2) or RGBA (6), not interlaced. RGB gets alpha 255. */
+export function decodePng(bytes: Uint8Array): Rgba {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (buf.length < SIGNATURE.length || !buf.subarray(0, SIGNATURE.length).equals(SIGNATURE)) {
+    refuse('not a PNG file (no PNG signature)');
+  }
+  let pos = SIGNATURE.length;
+  let header: { width: number; height: number; colour: number } | null = null;
+  const idat: Buffer[] = [];
+  let ended = false;
+  while (pos < buf.length) {
+    if (pos + CHUNK_OVERHEAD > buf.length) refuse('a PNG cut short (a chunk header is incomplete)');
+    const length = buf.readUInt32BE(pos);
+    const type = buf.toString('latin1', pos + 4, pos + 8);
+    const start = pos + 8;
+    const end = start + length;
+    if (end + 4 > buf.length) refuse(`a PNG cut short (the ${type} chunk is incomplete)`);
+    if (!header && type !== 'IHDR') refuse(`a PNG whose first chunk is ${type}, not IHDR`);
+    if (type === 'IHDR') {
+      if (length !== IHDR_LENGTH) refuse(`a PNG with an IHDR of ${length} bytes`);
+      const width = buf.readUInt32BE(start);
+      const height = buf.readUInt32BE(start + 4);
+      const depth = buf[start + 8];
+      const colour = buf[start + 9];
+      const interlace = buf[start + 12];
+      if (width === 0 || height === 0) refuse(`a PNG of ${width}x${height} pixels`);
+      if (colour !== COLOUR_RGB && colour !== COLOUR_RGBA) {
+        refuse(`a ${depth}-bit ${COLOUR_NAMES[colour] ?? `colour type ${colour}`} PNG`);
+      }
+      if (depth !== BIT_DEPTH) refuse(`a ${depth}-bit ${COLOUR_NAMES[colour]} PNG`);
+      if (interlace !== 0) refuse('an interlaced PNG');
+      header = { width, height, colour };
+    } else if (type === 'IDAT') {
+      idat.push(buf.subarray(start, end));
+    } else if (type === 'IEND') {
+      ended = true;
+      break;
+    }
+    pos = end + 4;
+  }
+  if (!header) refuse('a PNG with no IHDR chunk');
+  if (!ended) refuse('a PNG cut short (no IEND chunk)');
+  if (idat.length === 0) refuse('a PNG with no image data (no IDAT chunk)');
+
+  let raw: Buffer;
+  try {
+    raw = zlib.inflateSync(Buffer.concat(idat));
+  } catch (e) {
+    refuse(`a PNG whose image data cannot be decompressed (${(e as Error).message})`);
+  }
+  const { width, height, colour } = header;
+  const bpp = BYTES_PER_PIXEL[colour];
+  const stride = width * bpp;
+  if (raw.length !== height * (1 + stride)) {
+    refuse(
+      `a PNG whose image data is ${raw.length} bytes, not the ${height * (1 + stride)} its header needs`,
+    );
+  }
+
+  const rows = new Uint8Array(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (1 + stride)];
+    const src = y * (1 + stride) + 1;
+    const dst = y * stride;
+    for (let i = 0; i < stride; i++) {
+      const x = raw[src + i];
+      const a = i >= bpp ? rows[dst + i - bpp] : 0;
+      const b = y > 0 ? rows[dst - stride + i] : 0;
+      const c = i >= bpp && y > 0 ? rows[dst - stride + i - bpp] : 0;
+      let v: number;
+      switch (filter) {
+        case 0:
+          v = x;
+          break;
+        case 1:
+          v = x + a;
+          break;
+        case 2:
+          v = x + b;
+          break;
+        case 3:
+          v = x + ((a + b) >> 1);
+          break;
+        case 4:
+          v = x + paeth(a, b, c);
+          break;
+        default:
+          refuse(`a PNG with an unknown scanline filter ${filter} on row ${y}`);
+      }
+      rows[dst + i] = v & MAX_CHANNEL;
+    }
+  }
+
+  if (colour === COLOUR_RGBA) return { width, height, data: rows };
+  const data = new Uint8Array(width * height * 4);
+  for (let p = 0; p < width * height; p++) {
+    data[p * 4] = rows[p * 3];
+    data[p * 4 + 1] = rows[p * 3 + 1];
+    data[p * 4 + 2] = rows[p * 3 + 2];
+    data[p * 4 + 3] = OPAQUE;
+  }
+  return { width, height, data };
+}
+
+// Table-driven CRC-32 (the PNG polynomial), so the harness does not depend
+// on a Node version that has zlib.crc32.
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(bytes: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function chunk(type: string, body: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(body.length, 0);
+  head.write(type, 4, 'latin1');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), body])), 0);
+  return Buffer.concat([head, body, crc]);
+}
+
+/** 8-bit RGBA, filter 0 on every row, one IDAT. */
+export function encodePng(img: Rgba): Buffer {
+  const stride = img.width * 4;
+  const ihdr = Buffer.alloc(IHDR_LENGTH);
+  ihdr.writeUInt32BE(img.width, 0);
+  ihdr.writeUInt32BE(img.height, 4);
+  ihdr[8] = BIT_DEPTH;
+  ihdr[9] = COLOUR_RGBA;
+  // compression 0, filter method 0, interlace 0: already zero.
+  const raw = Buffer.alloc(img.height * (1 + stride));
+  for (let y = 0; y < img.height; y++) {
+    raw[y * (1 + stride)] = 0;
+    Buffer.from(img.data.buffer, img.data.byteOffset + y * stride, stride).copy(raw, y * (1 + stride) + 1);
+  }
+  return Buffer.concat([
+    SIGNATURE,
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** FR-8: per-channel difference at or below which two pixels match. */
+export const PIXEL_TOLERANCE = 16;
+
+const MISMATCH = [255, 0, 255, 255]; // #ff00ff
+const LIGHTEN_SHIFT = 2; // a matching pixel moves 3/4 of the way to white
+const LIGHTEN_FACTOR = 3;
+const SCORE_SCALE = 10000; // percent with two decimals
+
+/** FR-8, FR-9. pixelScore is 0 to 100 with two decimals. */
+export function diffPixels(
+  shot: Rgba,
+  ref: Rgba,
+  tolerance: number,
+): { pixelScore: number; sizeMismatch: boolean; diff: Rgba } {
+  const width = Math.max(shot.width, ref.width);
+  const height = Math.max(shot.height, ref.height);
+  const data = new Uint8Array(width * height * 4);
+  let matching = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const out = (y * width + x) * 4;
+      const inShot = x < shot.width && y < shot.height;
+      const inRef = x < ref.width && y < ref.height;
+      let match = false;
+      if (inShot && inRef) {
+        const s = (y * shot.width + x) * 4;
+        const r = (y * ref.width + x) * 4;
+        match = true;
+        for (let ch = 0; ch < 4; ch++) {
+          if (Math.abs(shot.data[s + ch] - ref.data[r + ch]) > tolerance) {
+            match = false;
+            break;
+          }
+        }
+      }
+      if (match) {
+        matching++;
+        // The screenshot's pixel, lightened. Never a reference pixel (FR-9).
+        const s = (y * shot.width + x) * 4;
+        for (let ch = 0; ch < 3; ch++) {
+          const c = shot.data[s + ch];
+          data[out + ch] = c + (((MAX_CHANNEL - c) * LIGHTEN_FACTOR) >> LIGHTEN_SHIFT);
+        }
+        data[out + 3] = OPAQUE;
+      } else {
+        data.set(MISMATCH, out);
+      }
+    }
+  }
+  return {
+    pixelScore: Math.round((SCORE_SCALE * matching) / (width * height)) / 100,
+    sizeMismatch: shot.width !== ref.width || shot.height !== ref.height,
+    diff: { width, height, data },
+  };
+}
+
+/** FR-3: 'reports@1440.png'. */
+export function referenceName(route: string, width: number): string {
+  const name = route.replace(/^\/+|\/+$/g, '').replace(/\W+/g, '_') || 'root';
+  return `${name}@${width}.png`;
+}

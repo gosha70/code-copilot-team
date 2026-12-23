@@ -596,6 +596,166 @@ rm -rf "$D"
 
 kill "$VISION_PID" 2>/dev/null; wait "$VISION_PID" 2>/dev/null
 
+# ── 6. Parity mode (#572) ─────────────────────────────────────
+# 6a. The PNG reader, the writer and the pixel rule, directly on parity.ts.
+# The fixtures were written by encoders that are not the harness's own
+# (Pillow, and a hand-built one with all five scanline filters and two IDAT
+# chunks); each pixel is checked against the formula that produced it.
+FX="$TMP/parity-fixtures"
+mkdir -p "$FX"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAOklEQVR4nGNkYGBoUGAVqFdgFWBQYBVoRGezsCsI1LOzCjCwswo0srNiskEKcEqC2CAFOCVB7MFgBQCrBh3sNS/A3QAAAABJRU5ErkJggg==' | base64 -d > "$FX/rgba8.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAWklEQVR4nG3LMQqDQBCG0VdME8TWPhCwsbfOYmth7TlyDr2GR8hxcpMgCMuq8PgZ+Bh48GJi5cfAl6BWuQra/WrOgvcRnoVgzqHLgk8RetK+wVKEdAi2m4/RH2M1C6A29pePAAAAAElFTkSuQmCC' | base64 -d > "$FX/rgb8.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAYAAAAFCAYAAABmWJ3mAAAAFElEQVR4nGNgYGD4r8HO8DqAj+F6hSjD4fjdvcEAAABMSURBVAUyDOtPKDPMZmQ2AkkIvkHHTEAJBmYjQSBWAmJjIHYB4lAGZrYUhgYxWaVvYrLaQGwMxDZA7PKNBayDHaiDHaiDHaiD3QWMAVcyGfPvel3lAAAAAElFTkSuQmCC' | base64 -d > "$FX/allfilters.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACEAAAAAAHTY67AAAAC0lEQVR4nGNggAEAAAoAAX+AdF4AAAAASUVORK5CYII=' | base64 -d > "$FX/grey16.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAEAgMAAADUn3btAAAADFBMVEX/AAAA/wAAAP/////7AGD2AAAAEElEQVR4nGOQZgpkcmUSBQADVgDNicrGRAAAAABJRU5ErkJggg==' | base64 -d > "$FX/palette.png"
+
+run_parity_unit() {  # <ts-body> -> stdout
+    cat > "$TMP/parity-unit.ts" << TSEOF
+import * as fs from 'node:fs';
+import { decodePng, encodePng, diffPixels, referenceName, PIXEL_TOLERANCE, PngError, type Rgba } from '$SRC/parity.ts';
+const read = (n: string) => decodePng(fs.readFileSync('$FX/' + n));
+// Pixels of the image that do not equal the formula, counted per channel.
+const off = (img: Rgba, f: (x: number, y: number) => number[]) => {
+  let bad = 0;
+  for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+    const want = f(x, y);
+    for (let c = 0; c < 4; c++) if (img.data[(y * img.width + x) * 4 + c] !== want[c]) bad++;
+  }
+  return bad;
+};
+const refusal = (bytes: Uint8Array) => {
+  try { decodePng(bytes); return 'accepted'; }
+  catch (e) { return (e instanceof PngError ? 'PngError' : 'other') + '|' + (e as Error).message; }
+};
+const img = (w: number, h: number, px: number[][]): Rgba => ({ width: w, height: h, data: Uint8Array.from(px.flat()) });
+const px = (d: Rgba, x: number, y: number) => Array.from(d.data.slice((y * d.width + x) * 4, (y * d.width + x) * 4 + 4)).join(',');
+const lighten = (c: number) => c + (((255 - c) * 3) >> 2);
+$1
+TSEOF
+    ( cd "$TMP" && npx tsx "$TMP/parity-unit.ts" 2>&1 )
+}
+
+OUT=$(run_parity_unit "const i = read('rgba8.png'); console.log(i.width + 'x' + i.height, off(i, (x, y) => [(x*32+y*7)%256, (y*32+x*5)%256, ((x+y)*16)%256, (x+y)%3 ? 255 : 128]));")
+assert_eq "png: an 8-bit RGBA image (Sub, Paeth) decodes to every pixel of its formula" "8x8 0" "$OUT"
+OUT=$(run_parity_unit "const i = read('rgb8.png'); console.log(i.width + 'x' + i.height, off(i, (x, y) => [(x*x*9)%256, (x*y*11)%256, (y*y*13)%256, 255]));")
+assert_eq "png: an 8-bit RGB image (None, Paeth) decodes with alpha 255" "8x8 0" "$OUT"
+OUT=$(run_parity_unit "const i = read('allfilters.png'); console.log(i.width + 'x' + i.height, off(i, (x, y) => [(x*40+y*3)%256, (y*50+x*7)%256, (x*y*17)%256, 255-x*20]));")
+assert_eq "png: all five filters and two IDAT chunks decode" "6x5 0" "$OUT"
+
+OUT=$(run_parity_unit "console.log(refusal(fs.readFileSync('$FX/grey16.png')));")
+assert_contains "png: a 16-bit greyscale image is a PngError" "$OUT" "PngError|"
+assert_contains "png: …naming what was found" "$OUT" "16-bit greyscale"
+assert_contains "png: …and the remedy" "$OUT" "save it as an 8-bit RGB or RGBA PNG without interlacing"
+OUT=$(run_parity_unit "console.log(refusal(fs.readFileSync('$FX/palette.png')));")
+assert_contains "png: a palette image is a PngError" "$OUT" "PngError|"
+assert_contains "png: …naming what was found" "$OUT" "palette"
+OUT=$(run_parity_unit "console.log(refusal(Buffer.from('this is not an image')));")
+assert_contains "png: a text file is a PngError" "$OUT" "PngError|"
+assert_contains "png: …naming what was found" "$OUT" "not a PNG"
+OUT=$(run_parity_unit "console.log(refusal(fs.readFileSync('$FX/rgba8.png').subarray(0, 40)));")
+assert_contains "png: a PNG cut short is a PngError" "$OUT" "PngError|"
+assert_contains "png: …naming what was found" "$OUT" "cut short"
+# Byte 28 is the interlace method of IHDR (8 signature + 8 chunk head + 12).
+OUT=$(run_parity_unit "const b = Buffer.from(fs.readFileSync('$FX/rgba8.png')); b[28] = 1; console.log(refusal(b));")
+assert_contains "png: an interlaced PNG is a PngError" "$OUT" "PngError|"
+assert_contains "png: …naming what was found" "$OUT" "interlaced"
+
+OUT=$(run_parity_unit "const a = read('allfilters.png'); const b = decodePng(encodePng(a)); console.log(b.width + 'x' + b.height, Buffer.from(a.data).equals(Buffer.from(b.data)));")
+assert_eq "png: encodePng then decodePng returns the same pixels" "6x5 true" "$OUT"
+
+OUT=$(run_parity_unit "console.log(PIXEL_TOLERANCE);")
+assert_eq "diff: the pixel tolerance is 16 of 255" "16" "$OUT"
+OUT=$(run_parity_unit "const a = read('rgba8.png'); const r = diffPixels(a, read('rgba8.png'), PIXEL_TOLERANCE); let m = 0; for (let p = 0; p < 64; p++) if (px(r.diff, p % 8, p >> 3) === '255,0,255,255') m++; console.log(r.pixelScore, r.sizeMismatch, m);")
+assert_eq "diff: identical images score 100 with no magenta pixel" "100 false 0" "$OUT"
+SHOT="[[10,20,30,255],[40,50,60,255],[70,80,90,255],[100,110,120,255]]"
+OUT=$(run_parity_unit "const r = diffPixels(img(2, 2, $SHOT), img(2, 2, [[26,4,46,255],[56,34,76,255],[86,64,106,255],[116,94,136,239]]), PIXEL_TOLERANCE); console.log(r.pixelScore);")
+assert_eq "diff: a difference of exactly the tolerance still matches" "100" "$OUT"
+OUT=$(run_parity_unit "const r = diffPixels(img(2, 2, $SHOT), img(2, 2, [[26,4,46,255],[40,50,60,255],[70,80,90,255],[100,110,137,255]]), PIXEL_TOLERANCE); console.log(r.pixelScore, px(r.diff, 1, 1), px(r.diff, 0, 0), px(r.diff, 1, 0));")
+assert_eq "diff: one pixel of a 2x2 one over the tolerance scores 75" "75" "$(cut -d' ' -f1 <<< "$OUT")"
+assert_eq "diff: …that pixel is magenta" "255,0,255,255" "$(cut -d' ' -f2 <<< "$OUT")"
+# Pixel (0,0) differs from the reference within the tolerance, so a diff
+# built from the reference would show a different colour here (FR-9).
+assert_eq "diff: …a matching pixel is the SCREENSHOT's pixel lightened" "$(run_parity_unit "console.log([10,20,30].map(lighten).join(',') + ',255');")" "$(cut -d' ' -f3 <<< "$OUT")"
+assert_eq "diff: …every matching pixel is" "$(run_parity_unit "console.log([40,50,60].map(lighten).join(',') + ',255');")" "$(cut -d' ' -f4 <<< "$OUT")"
+OUT=$(run_parity_unit "const r = diffPixels(img(2, 2, $SHOT), img(2, 3, [...$SHOT, [0,0,0,255], [0,0,0,255]]), PIXEL_TOLERANCE); console.log(r.pixelScore, r.sizeMismatch, r.diff.width + 'x' + r.diff.height, px(r.diff, 0, 2));")
+assert_eq "diff: 2x2 against 2x3 scores 66.67 and reports the size mismatch" "66.67 true" "$(cut -d' ' -f1,2 <<< "$OUT")"
+assert_eq "diff: …the diff covers the compared area (2x3)" "2x3" "$(cut -d' ' -f3 <<< "$OUT")"
+assert_eq "diff: …a pixel only one image has does not match" "255,0,255,255" "$(cut -d' ' -f4 <<< "$OUT")"
+OUT=$(run_parity_unit "const r = diffPixels(img(2, 2, $SHOT), img(2, 2, $SHOT), 0); console.log(decodePng(encodePng(r.diff)).width);")
+assert_eq "diff: the diff image is a PNG the reader takes back" "2" "$OUT"
+
+OUT=$(run_parity_unit "console.log(['/', '/reports', '/admin/users/', '/a-b.c//d'].map((r) => referenceName(r, 1440)).join(' '));")
+assert_eq "names: / /reports /admin/users/ /a-b.c//d" "root@1440.png reports@1440.png admin_users@1440.png a_b_c_d@1440.png" "$OUT"
+
+# 6b. The artifact rules, directly on feedback.ts.
+run_parity_fb_unit() {  # <ts-body> -> stdout
+    cat > "$TMP/parity-fb-unit.ts" << TSEOF
+import { adoptParityScores, composeFeedback } from '$SRC/feedback.ts';
+const cmp = (route: string, width: number, judged: boolean) => ({
+  route, width, reference: 'r.png', screenshot: 's.png', diff: 'd.png', pixelScore: 90,
+  referenceSize: { width, height: 900 }, screenshotSize: { width, height: 900 }, sizeMismatch: false, judged,
+});
+const comparisons = [cmp('/', 1440, true), cmp('/', 375, false), cmp('/reports', 1440, true), cmp('/old', 375, false)];
+const sc = (route: string, structuralScore: any, differences: any = [], tokenConflicts: any = []) => ({ route, structuralScore, differences, tokenConflicts });
+const good = [sc('/reports', 90, ['d'], ['t']), sc('/', 80)];
+const parity = (status: any, scores: any[] = [], threshold = 80) =>
+  ({ status, reason: 'r', threshold, pixelTolerance: 16, comparisons, scores });
+const base = { passed: true, mode: 'full' as const, source: 's', critiqueSummary: 'c' };
+const lc = (status: any, findings: any[] = []) => ({ status, reason: 'r', routes: [{ route: '/', state: 'compared' as const, before: 'b', after: 'a' }], findings });
+$1
+TSEOF
+    ( cd "$TMP" && npx tsx "$TMP/parity-fb-unit.ts" 2>&1 )
+}
+
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(adoptParityScores(comparisons, [{...good[0], extra: 'x'}, good[1]])));")
+assert_eq "parity scores: a well-formed answer is adopted" "2" "$(jq 'length' <<< "$OUT")"
+assert_eq "parity scores: …in the order of the judged comparisons" "/,/reports" "$(jq -r 'map(.route) | join(",")' <<< "$OUT")"
+assert_eq "parity scores: …keeping only the four fields" '["differences","route","structuralScore","tokenConflicts"]' "$(jq -c '.[1] | keys' <<< "$OUT")"
+for bad in "'not-a-list'" \
+           "[good[0]]" \
+           "[good[0], good[0]]" \
+           "[good[0], sc('/nope', 80)]" \
+           "[good[0], good[1], sc('/old', 80)]" \
+           "[good[0], sc('/', 80.5)]" \
+           "[good[0], sc('/', 101)]" \
+           "[good[0], sc('/', -1)]" \
+           "[good[0], sc('/', '80')]" \
+           "[good[0], sc('/', 80, 'one difference')]" \
+           "[good[0], sc('/', 80, [], [''])]"; do
+    OUT=$(run_parity_fb_unit "console.log(JSON.stringify(adoptParityScores(comparisons, $bad)));")
+    assert_eq "parity scores: an answer that cannot be placed is refused: $bad" "null" "$OUT"
+done
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(adoptParityScores(comparisons, [sc('/old', 80), sc('/', 80)])));")
+assert_eq "parity scores: a route whose comparisons are not judged is refused" "null" "$OUT"
+
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(composeFeedback(base)));")
+assert_eq "compose: no parity given → no key written" "false" "$(jq 'has("parity")' <<< "$OUT")"
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(composeFeedback({...base, parity: parity('checked', [sc('/', 80, ['x'], ['accent is #0b5cff, the reference uses #ff0000'])])})));")
+assert_eq "compose: a score at the threshold passes" "true" "$(jq -r '.passed' <<< "$OUT")"
+assert_eq "compose: …its differences and token conflicts stay out of actionableFixes" "0" "$(jq '.actionableFixes | length' <<< "$OUT")"
+assert_eq "compose: …and are reported under parity" "1" "$(jq '.parity.scores[0].tokenConflicts | length' <<< "$OUT")"
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(composeFeedback({...base, parity: parity('checked', [sc('/', 79, ['the sidebar is missing', 'the table has no header'], ['t'])])})));")
+assert_eq "compose: one below the threshold fails the run" "false" "$(jq -r '.passed' <<< "$OUT")"
+assert_eq "compose: …each difference is in actionableFixes with the route, score and threshold" \
+    "Parity / (structural score 79, threshold 80): the sidebar is missing|Parity / (structural score 79, threshold 80): the table has no header" \
+    "$(jq -r '.actionableFixes | join("|")' <<< "$OUT")"
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(composeFeedback({...base, parity: parity('checked', [sc('/', 40)])})));")
+assert_eq "compose: below the threshold with no difference listed gets one entry" \
+    "Parity /: structural score 40 is below the threshold 80." "$(jq -r '.actionableFixes | join("|")' <<< "$OUT")"
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(composeFeedback({...base, parity: parity('checked', [sc('/', 60)], 50)})));")
+assert_eq "compose: the threshold given moves the line" "true" "$(jq -r '.passed' <<< "$OUT")"
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(composeFeedback({...base, parity: parity('unjudged')})));")
+assert_eq "compose: an unjudged parity fails the run" "false" "$(jq -r '.passed' <<< "$OUT")"
+OUT=$(run_parity_fb_unit "console.log(JSON.stringify(composeFeedback({...base, localConsistency: lc('unjudged'), parity: parity('checked', [sc('/', 95)])})));")
+assert_eq "compose: Local consistency failing with parity passing is false" "false" "$(jq -r '.passed' <<< "$OUT")"
+assert_eq "compose: …and both keys are written" "true true" "$(jq -r '[has("localConsistency"), has("parity")] | map(tostring) | join(" ")' <<< "$OUT")"
+OUT=$(run_parity_fb_unit "try { composeFeedback({...base, parity: parity('checked'), criteria: [{fr:'FR-1', statement_sha:'s', criterion:'c', verdict:'pass', evidence:'e'}]}); } catch (e) { console.log((e as Error).message); }")
+assert_contains "compose: parity beside driver criteria is refused" "$OUT" "parity cannot be reported beside driver criteria"
+OUT=$(run_parity_fb_unit "try { composeFeedback({...base, parity: parity('pending')}); } catch (e) { console.log((e as Error).message); }")
+assert_contains "compose: a pending parity is refused in the feedback artifact" "$OUT" "belongs in the request"
+OUT=$(run_parity_fb_unit "try { composeFeedback({...base, parity: parity('unjudged', [sc('/', 90)])}); } catch (e) { console.log((e as Error).message); }")
+assert_contains "compose: an unjudged parity carrying scores is refused" "$OUT" "cannot carry scores"
+
 echo ""
 echo "========================================="
 echo "  ui-harness tests: $PASS passed, $FAIL failed"
