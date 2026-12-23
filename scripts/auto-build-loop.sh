@@ -4970,11 +4970,12 @@ guidance_intake() {
             journal "artifact_error" "phase $n: could not copy inbox note $name into the ledger; left in the inbox"
             continue
         fi
-        sha=$(rg_sha256 "$copy") || { journal "artifact_error" "phase $n: could not hash $copy; $name left in the inbox"; continue; }
+        sha=$(rg_sha256 "$copy") || { rm -f "$copy" 2>/dev/null || true; journal "artifact_error" "phase $n: could not hash $copy; $name left in the inbox"; continue; }
         bytes=$(wc -c < "$copy" | tr -d ' ')
         if ! state_set '.guidance.notes = ((.guidance.notes // []) + [{id: ($k | tonumber), phase: ($n | tonumber), file: $f, sha256: $s, bytes: ($b | tonumber), name: $nm, received: $t}])' \
             --arg k "$k" --arg n "$n" --arg f "$RG_NOTES_DIR/$k$RG_NOTE_SUFFIX" --arg s "$sha" \
             --arg b "$bytes" --arg nm "$name" --arg t "$(now_iso)"; then
+            rm -f "$copy" 2>/dev/null || true
             journal "artifact_error" "phase $n: inbox note $name copied but not recorded; left in the inbox"
             continue
         fi
