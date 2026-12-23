@@ -1,0 +1,40 @@
+# A fixture for tests/test-release-map.sh: three features on three tools, in
+# the shape of shared/features/catalog.yaml.
+schema_version: 1
+kind: features
+features:
+  - id: alpha
+    title: Alpha & "omega"
+    problem: >-
+      The first feature, with `code`, an ampersand & a
+      <script>alert("catalog")</script> that must arrive as text.
+    maturity: stable
+    since: v1.0.0
+    adapters:
+      claude-code: enforced
+      pi: advisory
+      codex: unsupported
+    guide: docs/releasing.md
+
+  - id: beta
+    title: Beta, new in this release
+    problem: >-
+      A feature the release adds.
+    maturity: beta
+    since: v9.9.0
+    adapters:
+      claude-code: advisory
+      pi: enforced
+      codex: enforced
+    guide: shared/skills/phase-workflow/SKILL.md
+
+  - id: gamma
+    title: Gamma, with no guide
+    problem: >-
+      A feature that works with any tool.
+    maturity: experimental
+    since: v9.8.0
+    adapters:
+      claude-code: neutral
+      pi: neutral
+      codex: advisory

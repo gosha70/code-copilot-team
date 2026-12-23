@@ -1,0 +1,327 @@
+#!/usr/bin/env bash
+
+# test-release-map.sh — the release map generator and its drift check (#576).
+#
+# Run from the repo root:
+#   bash tests/test-release-map.sh
+#
+# The fixture release 9.9.0 in tests/fixtures/release-map/ carries its
+# expected page. After a change to the template or the library, regenerate it
+# and review the page diff:
+#   F=tests/fixtures/release-map
+#   CCT_RELEASE_MAP_NOTES_DIR=$F/notes CCT_RELEASE_MAP_CHANGELOG=$F/CHANGELOG.md \
+#   CCT_RELEASE_MAP_CATALOG=$F/catalog.yaml CCT_RELEASE_MAP_OUT_DIR=$F \
+#     scripts/generate-release-map.sh 9.9.0
+#
+# No network, and no writes outside its temporary directory: every write runs
+# on a copy of the fixture, and the hand-built pages are compared with git at
+# the end.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+GEN="$REPO_DIR/scripts/generate-release-map.sh"
+FIX="$REPO_DIR/tests/fixtures/release-map"
+PAGE_NAME="cct-9.9.0-release-map.html"
+HAND_BUILT=(docs/visual/cct-2.1.0-release-map.html docs/visual/cct-2.2.0-release-map.html)
+PASS=0
+FAIL=0
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+assert() {
+  local name="$1" condition="$2"
+  if eval "$condition"; then
+    echo "  PASS: $name"; PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $name"; FAIL=$((FAIL + 1))
+  fi
+}
+
+# A copy of the fixture release in its own directory.
+fresh() {
+  local d; d="$(mktemp -d "$TMP/fixture.XXXXXX")"
+  cp -R "$FIX"/. "$d"/
+  echo "$d"
+}
+
+# The generator with all four inputs and outputs pointed at a directory laid
+# out as the fixture is. Sets RC and OUT.
+run_on() {
+  local d="$1"; shift
+  RC=0
+  OUT="$(CCT_RELEASE_MAP_NOTES_DIR="$d/notes" CCT_RELEASE_MAP_CHANGELOG="$d/CHANGELOG.md" \
+    CCT_RELEASE_MAP_CATALOG="$d/catalog.yaml" CCT_RELEASE_MAP_OUT_DIR="$d" \
+    bash "$GEN" "$@" 2>&1)" || RC=$?
+}
+
+# Replace the first occurrence of a string in a file; fail loudly when it is not there.
+edit() {
+  python3 - "$@" <<'PY'
+import sys
+path, old, new = sys.argv[1:4]
+text = open(path, encoding="utf-8").read()
+if old not in text:
+    sys.exit(f"edit: {old!r} not in {path}")
+open(path, "w", encoding="utf-8").write(text.replace(old, new, 1))
+PY
+}
+
+no_temp_left() { ! compgen -G "$1/.cct-*" >/dev/null; }
+
+echo "=== Release map generator ==="
+
+# ── the fixture ─────────────────────────────────────────────
+echo "--- the fixture"
+assert "generator is executable" "[[ -x '$GEN' ]]"
+run_on "$FIX" --check
+assert "the fixture page is current" "[[ $RC -eq 0 ]]"
+assert "--check says how many pages it compared" "grep -qF 'compared 1 page, 0 frozen' <<<\"\$OUT\""
+
+D="$(fresh)"
+cat >>"$D/catalog.yaml" <<'YAML'
+
+  - id: delta
+    title: Delta, added after the page
+    problem: >-
+      A feature the page does not show yet.
+    maturity: beta
+    since: v9.9.0
+    adapters:
+      claude-code: enforced
+      pi: advisory
+      codex: advisory
+YAML
+run_on "$D" --check
+assert "an added catalog feature fails --check" "[[ $RC -eq 1 ]]"
+assert "  and the message names the page and the command" \
+  "grep -qF '[STALE]' <<<\"\$OUT\" && grep -qF '$PAGE_NAME' <<<\"\$OUT\" && grep -qF 'generate-release-map.sh 9.9.0' <<<\"\$OUT\""
+CATALOG_CHANGED="$D"
+
+D="$(fresh)"
+edit "$D/CHANGELOG.md" "**A second highlight.**" "**A changed highlight.**"
+run_on "$D" --check
+assert "a changed highlight fails --check, naming the page" "[[ $RC -eq 1 ]] && grep -qF '$PAGE_NAME' <<<\"\$OUT\""
+
+D="$(fresh)"
+edit "$D/notes/9.9.0.md" "It starts Claude Code in a cmux workspace." "It starts Claude Code somewhere else."
+run_on "$D" --check
+assert "a changed notes box fails --check, naming the page" "[[ $RC -eq 1 ]] && grep -qF '$PAGE_NAME' <<<\"\$OUT\""
+
+D="$(fresh)"
+edit "$D/$PAGE_NAME" "<h2>Release status</h2>" "<h2>Release status, edited by hand</h2>"
+run_on "$D" --check
+assert "a hand-edited page fails --check, naming the page" "[[ $RC -eq 1 ]] && grep -qF '$PAGE_NAME' <<<\"\$OUT\""
+
+D="$(fresh)"
+rm "$D/$PAGE_NAME"
+run_on "$D" --check
+assert "a missing page fails --check, naming the page" \
+  "[[ $RC -eq 1 ]] && grep -qF '[MISSING]' <<<\"\$OUT\" && grep -qF '$PAGE_NAME' <<<\"\$OUT\""
+
+D="$(fresh)"
+run_on "$D" 9.9.0
+assert "writing the fixture again gives the committed page" "[[ $RC -eq 0 ]] && cmp -s '$D/$PAGE_NAME' '$FIX/$PAGE_NAME'"
+assert "  and leaves no temporary file" "no_temp_left '$D'"
+
+# ── a frozen release ────────────────────────────────────────
+echo "--- a frozen release"
+D="$CATALOG_CHANGED"
+edit "$D/notes/9.9.0.md" "frozen: false" "frozen: true"
+run_on "$D" --check
+assert "a frozen page passes --check with the catalog changed" "[[ $RC -eq 0 ]]"
+assert "  and --check counts it as frozen, comparing no page" "grep -qF 'compared no page, 1 frozen' <<<\"\$OUT\""
+cp "$D/$PAGE_NAME" "$TMP/frozen.bak"
+run_on "$D" 9.9.0
+assert "writing a frozen page is refused, naming the flag" "[[ $RC -eq 1 ]] && grep -qF 'frozen: true' <<<\"\$OUT\""
+assert "  and the page is as it was" "cmp -s '$D/$PAGE_NAME' '$TMP/frozen.bak' && no_temp_left '$D'"
+rm "$D/$PAGE_NAME"
+run_on "$D" --check
+assert "a frozen release with no page fails --check, naming it" "[[ $RC -eq 1 ]] && grep -qF '$PAGE_NAME' <<<\"\$OUT\""
+
+# ── real data ───────────────────────────────────────────────
+echo "--- real data: 2.2.0 from the repository's CHANGELOG and catalog"
+R="$(mktemp -d "$TMP/real.XXXXXX")"
+mkdir -p "$R/notes" "$R/out"
+sed 's/^version: 9\.9\.0$/version: 2.2.0/' "$FIX/notes/9.9.0.md" >"$R/notes/2.2.0.md"
+RC=0
+OUT="$(CCT_RELEASE_MAP_NOTES_DIR="$R/notes" CCT_RELEASE_MAP_CHANGELOG="$REPO_DIR/CHANGELOG.md" \
+  CCT_RELEASE_MAP_CATALOG="$REPO_DIR/shared/features/catalog.yaml" CCT_RELEASE_MAP_OUT_DIR="$R/out" \
+  bash "$GEN" 2.2.0 2>&1)" || RC=$?
+REAL="$R/out/cct-2.2.0-release-map.html"
+assert "a page for 2.2.0 is generated from the real sources" "[[ $RC -eq 0 && -f '$REAL' ]]"
+HAND="$REPO_DIR/docs/visual/cct-2.2.0-release-map.html"
+for count in "13 Added" "4 Security" "12 Changed" "12 Fixed"; do
+  assert "it counts $count, as the hand-built page does" \
+    "grep -qF '<span class=\"pill\">$count</span>' '$REAL' && grep -qF '<span class=\"pill\">$count</span>' '$HAND'"
+done
+assert "it has 10 highlight boxes and 12 upgrade steps, as the hand-built page says" \
+  "[[ \$(grep -c 'class=\"box highlight\"' '$REAL') -eq 10 && \$(grep -c '<div class=\"box step\">' '$REAL') -eq 12 ]] && grep -qF '10 highlights and 12 upgrade notes' '$HAND'"
+FEATURES="$("$REPO_DIR/scripts/cct" features --json | python3 -c 'import json, sys; print(len(json.load(sys.stdin)))')"
+assert "it has one matrix row per feature of the real catalog ($FEATURES)" \
+  "[[ \$(grep -c '<tr tabindex=\"0\" data-select=\"tools-feature-' '$REAL') -eq $FEATURES ]]"
+
+# ── the page ────────────────────────────────────────────────
+echo "--- the page"
+PAGE="$FIX/$PAGE_NAME"
+for p in "$PAGE" "$REAL"; do
+  n="$(basename "$p")"
+  assert "$n: no stylesheet link, script source, @import or url()" \
+    "! grep -qiE '<link|<script[^>]*src=|@import|url\\(' '$p'"
+  assert "$n: no absolute path of this machine" "! grep -qF '$REPO_DIR' '$p' && ! grep -qF '$TMP' '$p'"
+  RC=0
+  STRUCT="$(python3 - "$p" <<'PY' 2>&1
+import re
+import sys
+from html.parser import HTMLParser
+
+WATCH = {"section", "table", "ul", "button"}
+
+
+class Walk(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.errors, self.ids, self.selects, self.tabs = [], [], [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if "id" in a:
+            self.ids.append(a["id"])
+        if "data-select" in a:
+            self.selects.append(a["data-select"])
+        if "data-tab" in a:
+            self.tabs.append(a["data-tab"])
+        if tag in WATCH:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in WATCH:
+            if not self.stack or self.stack[-1] != tag:
+                self.errors.append(f"</{tag}> closes {self.stack[-1] if self.stack else 'nothing'}")
+            else:
+                self.stack.pop()
+
+
+w = Walk()
+w.feed(open(sys.argv[1], encoding="utf-8").read())
+w.close()
+if w.stack:
+    w.errors.append(f"unclosed: {w.stack}")
+dupes = sorted({i for i in w.ids if w.ids.count(i) > 1})
+if dupes:
+    w.errors.append(f"duplicate ids: {dupes}")
+ids = set(w.ids)
+for s in w.selects:
+    if f"detail-{s}" not in ids:
+        w.errors.append(f"box {s} names no detail")
+for t in w.tabs:
+    if f"view-{t}" not in ids:
+        w.errors.append(f"tab {t} has no view")
+if not w.tabs:
+    w.errors.append("no tabs")
+print("\n".join(w.errors))
+sys.exit(1 if w.errors else 0)
+PY
+)" || RC=$?
+  assert "$n: every section, table, list and button is closed; ids unique; every box and tab has its part" "[[ $RC -eq 0 ]]"
+  [[ $RC -eq 0 ]] || echo "$STRUCT" | sed 's/^/    /'
+done
+A="$(fresh)"; B="$(fresh)"
+rm "$A/$PAGE_NAME" "$B/$PAGE_NAME"
+run_on "$A" 9.9.0; run_on "$B" 9.9.0
+assert "two runs in two places give the same bytes" "cmp -s '$A/$PAGE_NAME' '$B/$PAGE_NAME'"
+assert "the page holds every tab of the notes, in order" \
+  "[[ \"\$(grep -o 'data-tab=\"[a-z-]*\"' '$PAGE' | tr '\n' ' ')\" == 'data-tab=\"status\" data-tab=\"whats-new\" data-tab=\"parts\" data-tab=\"first-session\" data-tab=\"upgrade\" data-tab=\"commands\" data-tab=\"tools\" data-tab=\"next\" ' ]]"
+assert "a fenced block has a Copy button" "grep -qF '</code></pre><button class=\"copy\" type=\"button\">Copy</button>' '$PAGE'"
+assert "a relative link points at the tag on GitHub" "grep -qF 'href=\"https://github.com/gosha70/code-copilot-team/blob/v9.9.0/docs/releasing.md\"' '$PAGE'"
+assert "an issue number links to the issue" "grep -qF 'href=\"https://github.com/gosha70/code-copilot-team/issues/201\"' '$PAGE'"
+assert "an issue number inside code stays text" "grep -qF '<code>code #7</code>' '$PAGE'"
+assert "a feature new in the release is marked" "grep -qF '<span class=\"tag new\">v9.9.0</span>' '$PAGE'"
+
+# ── escaping ────────────────────────────────────────────────
+echo "--- escaping"
+for src in notes changelog catalog; do
+  assert "text with <script>, & and \" from the $src arrives escaped" \
+    "grep -qF '&lt;script&gt;alert(&quot;$src&quot;)&lt;/script&gt;' '$PAGE'"
+done
+assert "an & from each source is escaped" \
+  "grep -qF 'ships &amp; sails' '$PAGE' && grep -qF 'an ampersand &amp; a &quot;quote&quot;' '$PAGE' && grep -qF 'Alpha &amp; &quot;omega&quot;' '$PAGE'"
+assert "the page has no <script> beyond the template's one" "[[ \$(grep -oi '<script' '$PAGE' | wc -l | tr -d ' ') -eq 1 ]]"
+assert "no source text reaches the page unescaped" "! grep -qF 'alert(\"' '$PAGE'"
+
+# ── refusals ────────────────────────────────────────────────
+echo "--- refusals"
+D="$(fresh)"; cp "$D/$PAGE_NAME" "$TMP/page.bak"
+page_kept() { cmp -s "$D/$PAGE_NAME" "$TMP/page.bak" && no_temp_left "$D"; }
+
+cp "$D/notes/9.9.0.md" "$TMP/notes.bak"
+printf '\n## Extras\n\nNot a section.\n' >>"$D/notes/9.9.0.md"
+run_on "$D" 9.9.0
+assert "an unknown ## section is refused (exit 1), naming the notes file" \
+  "[[ $RC -eq 1 ]] && grep -qF 'notes/9.9.0.md' <<<\"\$OUT\" && grep -qF '## Extras' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+run_on "$D" --check
+assert "  and --check stops on it too" "[[ $RC -eq 1 ]] && grep -qF '## Extras' <<<\"\$OUT\""
+cp "$TMP/notes.bak" "$D/notes/9.9.0.md"
+
+edit "$D/notes/9.9.0.md" "version: 9.9.0" "version: 9.9.1"
+run_on "$D" 9.9.0
+assert "a version that is not the file's name is refused, naming the file" \
+  "[[ $RC -eq 1 ]] && grep -qF 'notes/9.9.0.md' <<<\"\$OUT\" && grep -qF 'file' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/notes.bak" "$D/notes/9.9.0.md"
+
+sed 's/^version: 9\.9\.0$/version: 9.9.1/' "$TMP/notes.bak" >"$D/notes/9.9.1.md"
+run_on "$D" 9.9.1
+assert "a release with no CHANGELOG section is refused, naming the CHANGELOG" \
+  "[[ $RC -eq 1 ]] && grep -qF 'CHANGELOG.md' <<<\"\$OUT\" && grep -qF '## [9.9.1]' <<<\"\$OUT\""
+assert "  and leaves no page" "[[ ! -e '$D/cct-9.9.1-release-map.html' ]] && no_temp_left '$D'"
+rm "$D/notes/9.9.1.md"
+
+cp "$D/CHANGELOG.md" "$TMP/changelog.bak"
+edit "$D/CHANGELOG.md" "- **A second highlight.** It" "- A second highlight. It"
+run_on "$D" 9.9.0
+assert "a highlight without a bold lead is refused, naming the CHANGELOG and its line" \
+  "[[ $RC -eq 1 ]] && grep -qE 'CHANGELOG\\.md:[0-9]+: .*bold lead' <<<\"\$OUT\""
+assert "  and the page is as it was" "page_kept"
+cp "$TMP/changelog.bak" "$D/CHANGELOG.md"
+
+run_on "$D" 9.8.0
+assert "a version with no notes file is never written" \
+  "[[ $RC -eq 1 ]] && grep -qF 'notes/9.8.0.md' <<<\"\$OUT\" && [[ ! -e '$D/cct-9.8.0-release-map.html' ]]"
+
+for var in CCT_RELEASE_MAP_NOTES_DIR CCT_RELEASE_MAP_CHANGELOG CCT_RELEASE_MAP_CATALOG; do
+  for mode in 9.9.0 --check; do
+    RC=0
+    OUT="$(env "$var=$FIX/x" bash "$GEN" "$mode" 2>&1)" || RC=$?
+    assert "$var without CCT_RELEASE_MAP_OUT_DIR is refused for $mode (exit 2), naming both" \
+      "[[ $RC -eq 2 ]] && grep -qF '$var' <<<\"\$OUT\" && grep -qF 'CCT_RELEASE_MAP_OUT_DIR' <<<\"\$OUT\""
+  done
+done
+assert "  and no page reached docs/visual" "[[ ! -e '$REPO_DIR/docs/visual/$PAGE_NAME' ]] && no_temp_left '$REPO_DIR/docs/visual'"
+
+for args in "" "9.9" "9.9.0x" "--write" "9.9.0 9.9.1" "--check extra"; do
+  RC=0
+  # shellcheck disable=SC2086  # the words are the arguments
+  bash "$GEN" $args >/dev/null 2>&1 || RC=$?
+  assert "usage error for '${args}' (exit 2)" "[[ $RC -eq 2 ]]"
+done
+
+# ── the repository and the hand-built pages ─────────────────
+echo "--- the repository"
+RC=0
+OUT="$(bash "$GEN" --check 2>&1)" || RC=$?
+assert "--check on the repository passes" "[[ $RC -eq 0 ]] && grep -qF 'release maps: compared' <<<\"\$OUT\""
+RC=0
+bash "$GEN" 2.2.0 >/dev/null 2>&1 || RC=$?
+assert "the hand-built 2.2.0 page, with no notes file, is not written" "[[ $RC -eq 1 ]]"
+assert "the hand-built pages are what git has" \
+  "git -C '$REPO_DIR' diff --quiet HEAD -- ${HAND_BUILT[*]} && [[ -z \"\$(git -C '$REPO_DIR' status --porcelain -- docs/visual)\" ]]"
+
+echo ""
+echo "========================================="
+printf "  Results: %d passed, %d failed\n" "$PASS" "$FAIL"
+echo "========================================="
+[[ $FAIL -gt 0 ]] && exit 1
+exit 0
