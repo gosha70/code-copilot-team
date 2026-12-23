@@ -18,6 +18,11 @@ If the user is asking you to remember something for *this session only*, use ses
 
 1. **Read the curator persona.** Open and follow `knowledge/wiki/schema/WIKI_MAINTAINER.md` in full. Do not skip this even if you have run this command before — the schema can change.
 
+   Three things in that file are different here:
+   - **Who writes the page.** Where that file and this command differ, this command applies: you edit the page, `knowledge/wiki/index.md` and `knowledge/wiki/log.md` directly, and the person reviews the diff. Drafting outside the wiki, `propose` and `promote` in that file's loop are for changes that go through a wiki-studio proposal, which this command does not create.
+   - **Who approves.** A person approves wiki pages here; do not run `wiki-studio approve`.
+   - **Command names.** In a CCT checkout, `wiki-studio <verb>` in the schema files means `./scripts/wiki <verb>`.
+
 2. **Apply the four-question gate** from `knowledge/wiki/schema/ingest-rules.md`. If the lesson does not qualify, tell the user *why* it does not qualify and stop. Do not promote a borderline lesson "to be safe".
 
 3. **Walk the canonical loop** from `knowledge/wiki/workflows/promote-lesson-to-wiki.md` end-to-end:

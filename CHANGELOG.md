@@ -204,6 +204,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `knowledge/wiki/schema/` were replaced by the package's 0.11.0 text, so
   every proposal the engine writes from now on records the new
   fingerprint (`knowledge/wiki/schema/POLICY.md` has the reconciliation).
+  `WIKI_MAINTAINER.md` now describes a propose, promote and approve loop.
+  `/promote-lesson` still edits the wiki directly and leaves the diff for
+  you to review, and it now says that a person approves wiki pages: an agent
+  does not run `wiki-studio approve`.
   `./scripts/wiki propose` lists up to five similar existing pages for each
   new page, as `similar:` lines on stderr. The list is advisory: no exit code
   changes. `WIKI_STUDIO_SIMILAR_PAGES=off` turns it off, and any value other

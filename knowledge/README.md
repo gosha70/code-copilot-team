@@ -519,7 +519,7 @@ When you want the rules behind the rules:
 
 | File | What it defines |
 |---|---|
-| `wiki/schema/WIKI_MAINTAINER.md` | The curator persona and the canonical 10-step promotion loop. **Read this in full before any wiki edit.** |
+| `wiki/schema/WIKI_MAINTAINER.md` | The curator persona and wiki-studio's curator loop (propose, promote, lint, approve). **Read this in full before any wiki edit.** For a manual promotion the ten steps of §5b apply where the two differ, and a person approves pages; see `wiki/schema/POLICY.md`. |
 | `wiki/schema/ingest-rules.md` | The four-question gate. Decision table mapping content kinds to "wiki / not wiki / where instead." |
 | `wiki/schema/page-types.md` | Universal frontmatter format. One template per page type, with required H2 sections. Slug rules. Linter rule summary. |
 | `wiki/schema/citation-rules.md` | Three valid source kinds. Forbidden citations. What to do when a source disappears. |

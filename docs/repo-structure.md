@@ -68,7 +68,7 @@ code-copilot-team/
 ├── tests/
 │   ├── test-hooks.sh                    198 hook tests
 │   ├── test-generate.sh                 341 generation + adapter tests
-│   ├── test-shared-structure.sh         937 structure + content tests
+│   ├── test-shared-structure.sh         943 structure + content tests
 │   ├── test-sync.sh                     163 sync + init metadata tests
 │   ├── test-litellm-proxy-deps.sh       13 benchmark proxy pin tests (+11 with --online)
 │   ├── test-coverage-parse.sh           46 coverage parser + safety tests

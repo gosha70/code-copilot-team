@@ -16,6 +16,19 @@ fingerprint of the three overrides must equal
 `tests/fixtures/wiki-schema/fingerprint.txt`. Any line that is not in the
 recorded delta fails the test.
 
+`WIKI_MAINTAINER.md` is the package's text, unedited. Where it differs from
+these rules, these rules apply in this repository:
+
+- **Approval.** A person approves wiki pages here; do not run `wiki-studio approve`.
+  This holds with or without a manifest. The wiki has none today, so
+  `approve` exits 4, but the rule does not depend on that.
+- **Who writes a page.** A lesson promoted by hand or with `/promote-lesson`
+  follows `knowledge/wiki/workflows/promote-lesson-to-wiki.md`: the curator
+  edits the page, `index.md` and `log.md` directly, runs the linter, and a
+  person reviews the diff. The draft, propose and promote steps of
+  `WIKI_MAINTAINER.md` are for changes that go through a wiki-studio
+  proposal.
+
 ## Reconciliation on 2026-12-22, against wiki-studio 0.11.0
 
 The pin moved from 0.9.0 to 0.11.0 (issue #620). The project copy before
@@ -55,6 +68,9 @@ and where every hunk went:
   `lint-rules.md`, reapplied over the 0.11.0 text. Each replaces a
   mention of `lint-wiki.sh` with `wiki lint`; none touches a
   fingerprinted document.
+- **A reference that is not in this repository.** `lint-rules.md` names
+  `docs/knowledge-contract.md`. That file is in the wiki-studio repository:
+  [`docs/knowledge-contract.md` at v0.11.0](https://github.com/gosha70/wiki-studio/blob/v0.11.0/docs/knowledge-contract.md).
 
 ## Reconciliation on 2026-11-10, against wiki-studio 0.9.0
 
