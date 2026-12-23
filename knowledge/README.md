@@ -101,7 +101,7 @@ knowledge/
 ```
 
 The structural linter, ingest, promotion, query and the audit ledger are
-the `wiki-studio` package (exactly 0.9.0, installed into the checkout's
+the `wiki-studio` package (exactly 0.11.0, installed into the checkout's
 `.venv` by `scripts/setup-wiki.sh`), run through `./scripts/wiki`.
 
 ---
@@ -262,7 +262,7 @@ source, then writes a **proposal** to `doc_internal/proposals/`.
 
 Default invocation auto-detects an installed copilot CLI in the
 order `claude → codex → cursor` and uses it as the synthesis
-backend. Precedence, as wiki-studio 0.9.0 resolves it: `--backend
+backend. Precedence, as wiki-studio 0.11.0 resolves it: `--backend
 <name>`, else the `WIKI_STUDIO_BACKEND` environment variable, else the
 deprecated `WIKI_INGEST_BACKEND` (still honoured, with a warning on
 stderr — rename it), else auto-detect. The launcher passes your
@@ -352,7 +352,7 @@ locked wheel and runs it on every PR touching the launcher, the lock,
 the schema, or the wiki tests, on Python 3.11, 3.12 and 3.13.
 
 **Prerequisite.** The engine is the `wiki-studio` package, exactly
-version 0.9.0, pinned by hash in `scripts/wiki-requirements.txt`.
+version 0.11.0, pinned by hash in `scripts/wiki-requirements.txt`.
 `bash scripts/setup-wiki.sh` (run by `scripts/setup.sh` for every
 adapter installed from a checkout) installs it into the repository
 `.venv` with a Python 3.11–3.13 interpreter; CCT's other features keep
@@ -363,9 +363,9 @@ correct install is present (a warning, unless `--wiki` was given).
 remedy, when it is missing or another version; `cct doctor` reports the
 same under **Wiki**. Both check the package's version stamp, as the spec
 asks; the bytes are proven at setup time, so a hand-run `pip install`
-of something else stamped 0.9.0 passes them until the next setup. Without a CCT checkout (the Claude
+of something else stamped 0.11.0 passes them until the next setup. Without a CCT checkout (the Claude
 Code plugin alone, or copied adapter files) nothing installs it for
-you: install `wiki-studio==0.9.0` yourself and check
+you: install `wiki-studio==0.11.0` yourself and check
 `wiki-studio --version` before relying on it. How the pin is moved:
 [`knowledge/wiki-studio-dependency.md`](wiki-studio-dependency.md).
 

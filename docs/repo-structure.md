@@ -39,7 +39,7 @@ code-copilot-team/
 │   ├── session-analytics                Session Analytics launcher (CLI, Studio, MCP); code in session_analytics/
 │   ├── bench                            Terse benchmark comparison driver (wraps benchmark)
 │   ├── benchmark                        Benchmark harness CLI (run, compare, judge, calibrate, report)
-│   ├── wiki                             Wiki launcher: runs the .venv's wiki-studio 0.9.0 (ingest, promote, query, lint, audit-flush)
+│   ├── wiki                             Wiki launcher: runs the .venv's wiki-studio 0.11.0 (ingest, promote, query, lint, audit-flush)
 │   ├── wiki-ingest                      Alias: wiki ingest --legacy-single-source
 │   ├── validate-spec.sh                 SDD spec validator (CI + local)
 │   ├── pre-pr-check.sh                  Pre-PR close-keyword audit gate
@@ -62,7 +62,7 @@ code-copilot-team/
 │   ├── lib/cct-endpoint.sh              The endpoint origin sanitizer and base-URL rule, shared by routing and the LLM catalog (#479)
 │   ├── setup-reviewer.sh                Copilot independent-reviewer installer (Codex first)
 │   ├── setup-wiki.sh                    Managed wiki-studio install into .venv from the hashed lock (#384)
-│   ├── wiki-requirements.txt            wiki-studio==0.9.0 hash lock + provenance (#384)
+│   ├── wiki-requirements.txt            wiki-studio==0.11.0 hash lock + provenance (#384)
 │   ├── lib/wiki_env.sh                  One resolver for the wiki venv, interpreter range and state (#384)
 │   └── setup.sh                         Unified install entry point
 ├── tests/
