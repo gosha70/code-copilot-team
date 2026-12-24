@@ -24,10 +24,22 @@
 // a fence line, a change of block-quote depth, a heading or its underline, a
 // thematic break, a list item or a table row, nor an unescaped pipe inside
 // such a row. An indented code block is not recognised.
-import { mkdir, readFile, writeFile, rm, copyFile, readdir } from "node:fs/promises";
+//
+// With --check the same step runs, and fails on the same errors, but deletes
+// and writes nothing, so runs in one checkout cannot disturb each other or a
+// site preview. scripts/check-doc-accuracy.sh runs it that way.
+import * as fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, basename, extname } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const CHECK = process.argv.includes("--check");
+const { readFile, readdir } = fs;
+const skip = async () => {};
+const { rm, mkdir, writeFile, copyFile } = CHECK
+  // A file the step copies is still read, so that a missing one fails here too.
+  ? { rm: skip, mkdir: skip, writeFile: skip, copyFile: (from) => readFile(from) }
+  : fs;
 
 const SITE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(SITE, "..");
@@ -76,12 +88,18 @@ function plainText(text) {
     .trim();
 }
 
-function titleFrom(rel, body) {
+/** The match of the page's own H1, or undefined: the first "# " line outside
+ *  code. Inside code such a line is a shell comment, say, and stays. */
+function findH1(text) {
+  const ranges = codeRanges(text);
+  return [...text.matchAll(/^#\s+.*$/gm)].find((m) => !inCode(ranges, m.index));
+}
+
+function titleFrom(rel, h1) {
   // The home page is the site, not a document called "README".
   if (rel === "README.md") return "Code Copilot Team";
   if (registry.titles?.[rel]) return plainText(registry.titles[rel]);
-  const h1 = body.split("\n").find((l) => l.startsWith("# "));
-  return h1 ? plainText(h1.slice(2)) : basename(rel, ".md");
+  return h1 ? plainText(h1[0].slice(1)) : basename(rel, ".md");
 }
 
 /** Expand a registry glob. Only "<dir>/*.<ext>" is supported — an unknown
@@ -161,7 +179,10 @@ function rewrite(target, fromRel) {
     return slug === "index" ? `${BASE}/${anchor}` : `${BASE}/${slug}/${anchor}`;
   }
   if (rel.startsWith(registry.image_dir + "/")) return `${BASE}/images/${basename(rel)}${anchor}`;
-  if (!existsSync(abs)) {
+  // The step deletes OUT first; --check does not, so a page left there by an
+  // earlier run must not count as a file of the repository.
+  const leftover = CHECK && !relative(OUT, abs).startsWith("..");
+  if (leftover || !existsSync(abs)) {
     console.error(`[ERROR] ${fromRel} links to ${rel}, which does not exist`);
     unresolved += 1;
     return target;
@@ -299,6 +320,8 @@ function codeRanges(text) {
   return ranges;
 }
 
+const inCode = (ranges, at) => ranges.some(([a, b]) => at >= a && at < b);
+
 /** text.replace(pattern, fn), leaving alone a match whose captured group
  *  starts inside code. The pattern carries the "dg" flags. */
 function replaceOutsideCode(text, pattern, fn) {
@@ -306,8 +329,7 @@ function replaceOutsideCode(text, pattern, fn) {
   let out = "";
   let last = 0;
   for (const m of text.matchAll(pattern)) {
-    const at = m.indices[1][0];
-    if (ranges.some(([a, b]) => at >= a && at < b)) continue;
+    if (inCode(ranges, m.indices[1][0])) continue;
     out += text.slice(last, m.index) + fn(m[0], m[1]);
     last = m.index + m[0].length;
   }
@@ -316,13 +338,13 @@ function replaceOutsideCode(text, pattern, fn) {
 
 for (const [rel, meta] of staged) {
   const body = await readFile(join(REPO, rel), "utf8");
-  const title = titleFrom(rel, body);
-  let content = body
-    // Starlight renders the title itself; strip the page's own H1, in either
-    // markdown or the HTML form the README uses for its logo block, or every
-    // page shows its name twice.
-    .replace(/^<h1>[\s\S]*?<\/h1>/, "")
-    .replace(/^#\s+.*$/m, "");
+  // Starlight renders the title itself; strip the page's own H1, in either
+  // markdown or the HTML form the README uses for its logo block, or every
+  // page shows its name twice.
+  let content = body.replace(/^<h1>[\s\S]*?<\/h1>/, "");
+  const h1 = findH1(content);
+  const title = titleFrom(rel, h1);
+  if (h1) content = content.slice(0, h1.index) + content.slice(h1.index + h1[0].length);
   // Code ranges are offsets into the text each rewrite runs on, so the second
   // rewrite finds them again after the first has changed lengths.
   content = replaceOutsideCode(content, /\]\(([^)\s]+)\)/dg, (m, t) => `](${rewrite(t, rel)})`);
@@ -383,4 +405,4 @@ if (unresolved) {
   console.error(`[ERROR] ${unresolved} unresolved link(s) — refusing to build a site with dead links`);
   process.exit(1);
 }
-console.log(`[OK] staged ${staged.size} documents in ${sections.length} sections`);
+console.log(`[OK] ${CHECK ? "checked" : "staged"} ${staged.size} documents in ${sections.length} sections`);
