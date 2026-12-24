@@ -32,7 +32,7 @@ echo "=== cct CLI ==="
 
 assert "cct is executable" "[[ -x '$CCT' ]]"
 HELP=$(bash "$CCT" help)
-for c in start init templates sync build permissions playwright features list routing doctor config home help; do
+for c in start init templates sync build run permissions playwright features list routing doctor config home help; do
   assert "help documents: $c" "grep -qE '^  $c ' <<<\"\$HELP\""
 done
 # Capture, then grep: these commands exit nonzero by design, and under
@@ -110,6 +110,83 @@ assert "init without an installed launcher exits 2" "[[ '$PASS_RC' == '2' ]]"
 assert "init without a launcher names itself and the install command" \
   "grep -q 'cct init: the claude-code launcher is not installed' <<<\"\$NOINIT_OUT\" && grep -q 'setup.sh --claude-code' <<<\"\$NOINIT_OUT\""
 rm -r "$START_BIN" "$START_HOME" "$EMPTY_HOME"; rm "$START_LOG"
+
+# ── run note: a note for a running build's next phase (#575) ──
+# The driver side (the note reaches the next phase) is in
+# tests/test-auto-build-loop.sh; here, what the command writes and refuses.
+NOTE_P=$(mktemp -d)
+git -C "$NOTE_P" init -q
+mkdir -p "$NOTE_P/specs/demo" "$NOTE_P/specs/pitches/shaped" "$NOTE_P/sub"
+printf '.cct/\n' > "$NOTE_P/.gitignore"
+NOTE_IB="$NOTE_P/.cct/auto-build/demo/inbox"
+note_count() { find "$NOTE_P/.cct" -type f 2>/dev/null | grep -c . | tr -d ' '; }
+NOTE_RC=0; NOTE_OUT=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note demo "use the existing RetryPolicy" 2>&1) || NOTE_RC=$?
+NOTE_FILE=$(head -1 <<<"$NOTE_OUT")
+assert "run note writes a note and exits 0" "[[ '$NOTE_RC' == '0' && -f '$NOTE_FILE' ]]"
+assert "...into the run's inbox, as <UTC timestamp>-<pid>.md" \
+  "[[ '$NOTE_FILE' =~ ^$NOTE_IB/[0-9]{8}T[0-9]{6}Z-[0-9]+\\.md\$ ]]"
+assert "...holding the text" "[[ \"\$(cat '$NOTE_FILE')\" == 'use the existing RetryPolicy' ]]"
+assert "...and says when it is read, and that no run is recorded" "grep -q 'No run is recorded for demo' <<<\"\$NOTE_OUT\""
+assert "...naming the point" "grep -q 'when the next phase' <<<\"\$NOTE_OUT\""
+assert "...leaving no temporary file" "[[ \$(ls -A '$NOTE_IB' | wc -l | tr -d ' ') == 1 ]]"
+NOTE_RC=0; ( cd "$NOTE_P/sub" && env -u CCT_PROJECT_DIR bash "$CCT" run note shaped "a pitch's note" >/dev/null ) || NOTE_RC=$?
+assert "run note finds the project from the current directory, and a pitch's id" \
+  "[[ '$NOTE_RC' == '0' && \$(ls '$NOTE_P/.cct/auto-build/shaped/inbox' | wc -l | tr -d ' ') == 1 ]]"
+NOTE_RC=0; CCT_PROJECT_DIR="$NOTE_P" CCT_AUTOBUILD_DIR=.cct/elsewhere bash "$CCT" run note demo "moved root" >/dev/null || NOTE_RC=$?
+assert "run note follows CCT_AUTOBUILD_DIR" "[[ '$NOTE_RC' == '0' && -d '$NOTE_P/.cct/elsewhere/demo/inbox' ]]"
+NOTE_BEFORE=$(note_count)
+while IFS='|' read -r want why args; do
+  # shellcheck disable=SC2086  # the fixture's words are split on purpose
+  eval "set -- $args"
+  NOTE_RC=0; NOTE_ERR=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note "$@" 2>&1 >/dev/null) || NOTE_RC=$?
+  assert "run note refuses $why (exit $want, one line)" \
+    "[[ '$NOTE_RC' == '$want' && -n \"\$NOTE_ERR\" && \$(wc -l <<<\"\$NOTE_ERR\" | tr -d ' ') == 1 ]]"
+done <<'CASES'
+2|a missing feature id|
+2|a missing text|demo
+2|a note not quoted as one argument|demo two words
+2|an empty feature id|"" "text"
+1|a feature id that is not a plain name|"../demo" "text"
+1|a feature id of dots|".." "text"
+1|a feature with no specs directory|nope "text"
+1|empty text|demo ""
+1|whitespace-only text|demo "  	 "
+CASES
+assert "...and writes nothing for any of them" "[[ \$(note_count) == '$NOTE_BEFORE' ]]"
+mv "$NOTE_P/.gitignore" "$NOTE_P/gitignore.off"
+NOTE_RC=0; NOTE_ERR=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note demo "not ignored" 2>&1 >/dev/null) || NOTE_RC=$?
+assert "run note refuses an inbox git does not ignore" "[[ '$NOTE_RC' == '1' ]] && grep -q 'does not ignore' <<<\"\$NOTE_ERR\""
+assert "...and writes nothing" "[[ \$(note_count) == '$NOTE_BEFORE' ]]"
+mv "$NOTE_P/gitignore.off" "$NOTE_P/.gitignore"
+printf '{"guidance": {"enabled": false}}\n' > "$NOTE_P/.cct/auto-build/demo/state.json"
+NOTE_RC=0; NOTE_ERR=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note demo "read later" 2>&1 >"$NOTE_P/warn.out") || NOTE_RC=$?
+NOTE_WARN_OUT=$(cat "$NOTE_P/warn.out")
+assert "run note warns for a run that does not read the inbox" "grep -q 'does not read the inbox' <<<\"\$NOTE_ERR\""
+assert "...without saying that the driver will read it" "! grep -q 'reads it' <<<\"\$NOTE_WARN_OUT\""
+assert "...and still writes the note" "[[ '$NOTE_RC' == '0' && \$(ls '$NOTE_IB' | wc -l | tr -d ' ') == 2 ]]"
+mkdir -p "$NOTE_P/.cct/auto-build/shaped"
+printf '1\tone\t0\n2\ttwo\t0\n' > "$NOTE_P/.cct/auto-build/shaped/phases.tsv"
+while IFS='|' read -r state want; do
+  printf '%s\n' "$state" > "$NOTE_P/.cct/auto-build/shaped/state.json"
+  NOTE_OUT=$(CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note shaped "when is it read" 2>&1)
+  assert "run note says when it is read: $want" "grep -qF \"$want\" <<<\"\$NOTE_OUT\""
+done <<'CASES'
+{"status": "building", "current_phase": 1}|The driver reads it when the next phase's build session starts.
+{"status": "building", "current_phase": 2}|The run's last phase (2) has started
+{"status": "parked", "current_phase": 1}|The run is stopped (parked). After --resume
+{"status": "done", "current_phase": 2}|The recorded run is done
+CASES
+NOTE_ELSE=$(mktemp -d)
+mkdir -p "$NOTE_P/.cct/auto-build/linked"; mkdir -p "$NOTE_P/specs/linked"; ln -s "$NOTE_ELSE" "$NOTE_P/.cct/auto-build/linked/inbox"
+NOTE_RC=0; CCT_PROJECT_DIR="$NOTE_P" bash "$CCT" run note linked "through a link" >/dev/null 2>&1 || NOTE_RC=$?
+assert "run note refuses an inbox the driver would not follow (a symlink)" \
+  "[[ '$NOTE_RC' == '1' && \$(ls -A '$NOTE_ELSE' | wc -l | tr -d ' ') == 0 ]]"
+NOTE_RC=0; bash "$CCT" run >/dev/null 2>&1 || NOTE_RC=$?
+assert "run without a subcommand exits 2" "[[ '$NOTE_RC' == '2' ]]"
+NOTE_RC=0; bash "$CCT" run refresh >/dev/null 2>&1 || NOTE_RC=$?
+assert "run refuses any subcommand but note" "[[ '$NOTE_RC' == '2' ]]"
+assert "an unknown command suggests run" "grep -q ', run, ' <<<\"\$UNKNOWN_OUT\""
+rm -rf "$NOTE_P" "$NOTE_ELSE"
 
 # ── doctor reports the CCT home and what is left in the old one (#411, #594) ──
 home_rows() {  # home_rows <json> → "check=status" per Home row

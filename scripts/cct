@@ -9,6 +9,7 @@
 #   cct templates          the templates init accepts, then the add-ons
 #   cct sync [path]        update a project from its template
 #   cct build <id> [...]   build an approved feature unattended
+#   cct run note <id> "…"  leave a note for that build's next phase
 #   cct permissions <tier> set a project's permission tier
 #   cct playwright [path]  install the Playwright CLI skills into a project
 #   cct features [...]     what the harness offers: maturity, adapters, guides
@@ -50,7 +51,11 @@ COMMANDS
                     cct sync ~/projects/my-rag-app             apply
   build           Build an approved feature unattended (auto-build):
                     cct build <feature-id> [driver args]
-  permissions     Set a project's permission tier:
+  run             Talk to a running build. A note is advice for the next
+                  phase's build session, its fix sessions and its reviewer;
+                  it cannot change the spec, the tasks, the checks or the caps.
+                    cct run note <feature-id> "use the existing RetryPolicy"
+  permissions    Set a project's permission tier:
                     cct permissions balanced ./my-app
   playwright      Install the Playwright CLI skills into a project:
                     cct playwright ./my-app
@@ -261,6 +266,14 @@ case "$cmd" in
   llm)
     exec bash "$SCRIPT_DIR/llm-cli.sh" "$@"
     ;;
+  run)
+    case "${1:-}" in
+      note) shift; exec bash "$SCRIPT_DIR/auto-build-note.sh" "$@" ;;
+      *) echo "cct run: unknown subcommand '${1:-}' (one: note)" >&2
+         echo 'usage: cct run note <feature-id> "<text>"' >&2
+         exit 2 ;;
+    esac
+    ;;
   harness)
     case "${1:-}" in
       start|exec) harness_entry "$@" ;;
@@ -268,5 +281,5 @@ case "$cmd" in
     exec bash "$SCRIPT_DIR/llm-cli.sh" harness "$@"
     ;;
   help|-h|--help) usage ;;
-  *) echo "cct: unknown command '$cmd'" >&2; echo "Did you mean: features, list, routing, doctor, config, home, llm, harness, start, init, templates, sync, build, permissions, playwright, help?" >&2; usage >&2; exit 2 ;;
+  *) echo "cct: unknown command '$cmd'" >&2; echo "Did you mean: features, list, routing, doctor, config, home, llm, harness, run, start, init, templates, sync, build, permissions, playwright, help?" >&2; usage >&2; exit 2 ;;
 esac

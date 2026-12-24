@@ -711,6 +711,28 @@ assert "schema: the tier2 block carries only delegation_enabled" \
 assert "schema: allowed_profiles is a unique non-empty id array" \
     jq -e '.properties.routing.properties.allowed_profiles | .minItems == 1 and .uniqueItems == true and .items.minLength == 1' "$SCHEMA"
 
+# ── guidance (#575 SC-11): the inbox opt-in and its two bounds ──
+parity "guidance under schema_version 1" '{"schema_version":1,"guidance":{"enabled":false,"max_notes_per_phase":1,"max_note_bytes":65536}}' ok
+parity "guidance under schema_version 2" '{"schema_version":2,"profile":"unattended","caps":{"cost_usd":1,"wall_clock_sec":1},"guidance":{"enabled":true,"max_notes_per_phase":100,"max_note_bytes":1}}' ok
+parity "an empty guidance block" '{"guidance":{}}' ok
+parity "guidance must be an object" '{"guidance":true}' reject "guidance must be an object (got boolean)"
+parity "guidance is closed" '{"guidance":{"enabled":true,"inbox":"x"}}' reject "unknown key 'guidance.inbox'"
+parity "guidance.enabled is a boolean" '{"guidance":{"enabled":"true"}}' reject "guidance.enabled must be a boolean"
+parity "max_notes_per_phase at least 1" '{"guidance":{"max_notes_per_phase":0}}' reject "guidance.max_notes_per_phase must be an integer from 1 to 100"
+parity "max_notes_per_phase at most 100" '{"guidance":{"max_notes_per_phase":101}}' reject "guidance.max_notes_per_phase must be an integer from 1 to 100"
+parity "max_notes_per_phase is an integer" '{"guidance":{"max_notes_per_phase":2.5}}' reject "guidance.max_notes_per_phase must be an integer from 1 to 100"
+parity "max_note_bytes at least 1" '{"guidance":{"max_note_bytes":0}}' reject "guidance.max_note_bytes must be an integer from 1 to 65536"
+parity "max_note_bytes at most 65536" '{"guidance":{"max_note_bytes":65537}}' reject "guidance.max_note_bytes must be an integer from 1 to 65536"
+parity "max_note_bytes is a number" '{"guidance":{"max_note_bytes":"8192"}}' reject "guidance.max_note_bytes must be an integer from 1 to 65536"
+assert "schema: guidance is closed, with its three keys" \
+    jq -e '.properties.guidance | .additionalProperties == false and (.properties | keys | sort == ["enabled","max_note_bytes","max_notes_per_phase"])' "$SCHEMA"
+assert "schema: the guidance bounds match the gate" \
+    jq -e '.properties.guidance.properties | .enabled.type == "boolean"
+        and .max_notes_per_phase.type == "integer" and .max_notes_per_phase.minimum == 1 and .max_notes_per_phase.maximum == 100
+        and .max_note_bytes.type == "integer" and .max_note_bytes.minimum == 1 and .max_note_bytes.maximum == 65536' "$SCHEMA"
+assert "the shipped template does not opt an unattended run in (no guidance block)" \
+    jq -e 'has("guidance") | not' "$REPO_DIR/shared/templates/sdd/automation-template.json"
+
 echo ""
 echo "========================================="
 echo "  automation-config tests: $PASS passed, $FAIL failed"

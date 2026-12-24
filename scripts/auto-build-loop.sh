@@ -85,6 +85,8 @@ if [[ -f "$SCRIPT_DIR/lib/run-report.sh" ]]; then
     # shellcheck source=lib/run-report.sh
     source "$SCRIPT_DIR/lib/run-report.sh"
 fi
+# shellcheck source=lib/run-guidance.sh
+source "$SCRIPT_DIR/lib/run-guidance.sh"   # the guidance inbox (#575)
 # Project being built: defaults to the repo this toolkit is installed in;
 # CCT_PROJECT_DIR points the driver at another project (tests, kick-starts).
 PROJECT_DIR="${CCT_PROJECT_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
@@ -1056,6 +1058,21 @@ load_config() {
     MERGE_REQUIRE_PROTECTION=$(cfg '.merge.require_branch_protection' 'true')
     MERGE_METHOD=$(cfg '.merge.method' 'squash')
     [[ "$CAN_MERGE" == "true" ]] && validate_merge_method
+    # #575 FR-6/FR-7: the guidance inbox. Attended profiles read it unless
+    # guidance.enabled is false; unattended only when it is true. NOT
+    # cfg() for enabled: its `// empty` fallback swallows an explicit false.
+    local _g_enabled
+    _g_enabled=$(jq -r '.guidance.enabled | if . == null then "" else tostring end' "$CONFIG_SNAPSHOT" 2>/dev/null || true)
+    GUIDANCE_MAX_NOTES=$(cfg '.guidance.max_notes_per_phase' "$RG_DEFAULT_MAX_NOTES")
+    GUIDANCE_MAX_BYTES=$(cfg '.guidance.max_note_bytes' "$RG_DEFAULT_MAX_BYTES")
+    GUIDANCE_ENABLED=true; GUIDANCE_OFF_WHY=""
+    if [[ "$PROFILE" == "unattended" && "$_g_enabled" != "true" ]]; then
+        GUIDANCE_ENABLED=false
+        GUIDANCE_OFF_WHY="profile unattended reads the inbox only with guidance.enabled: true in automation.json"
+    elif [[ "$_g_enabled" == "false" ]]; then
+        GUIDANCE_ENABLED=false
+        GUIDANCE_OFF_WHY="guidance.enabled is false in automation.json"
+    fi
     if [[ -z "$TEST_CMD" ]]; then
         echo "Error: config test.command is required (the driver must be able to verify builds)." >&2
         exit 1
@@ -4733,6 +4750,7 @@ run_session() {
         codex) run_codex_session "$@" ;;
         *)     run_claude_session "$@" ;;
     esac
+    [[ -z "$GUIDANCE_GIVEN" ]] || guidance_declined "$GUIDANCE_GIVEN" "${2:-}"
     local _rs_head0="$RS_OPEN_HEAD"
     RS_OPEN_HEAD=""
     if record_session_commits "$_rs_head0"; then
@@ -4874,10 +4892,200 @@ record_session_commits() {  # <HEAD before the session>: the commits a session m
     journal "session_commits" "a session committed $(printf '%s\n' "$commits" | wc -l | tr -d ' ') commit(s) itself ($(printf '%s' "$commits" | head -c 12)...); recorded as the session's"
 }
 
+# ── Guidance inbox (#575) ────────────────────────────────────
+# Notes wait in <ledger>/inbox/. They are taken in at one point only:
+# immediately before a phase's build prompt is composed. The phase's
+# sessions and reviewers get them as advice; no gate reads them.
+#
+# A session can write to the inbox too, and so can the tests and reviewers
+# the driver runs. The driver cannot tell who wrote a note, only whether it
+# was there while no driver ran: GUIDANCE_BEFORE is the inbox as this driver
+# found it, less what had arrived while an earlier one was running. A note
+# not in it is recorded with during_run: true and marked in the block. It
+# is held in memory, where a session cannot change it.
+
+GUIDANCE_GIVEN=""
+GUIDANCE_BEFORE=""
+
+# guidance_watch_start: before anything of the run executes. On a resume, a
+# stop that recorded nothing (a killed driver) leaves every note marked.
+guidance_watch_start() {
+    [[ "$DRY_RUN" != "true" && "$GUIDANCE_ENABLED" == "true" ]] || return 0
+    local arrived='[]'
+    if [[ "$RESUME" == "true" ]]; then
+        arrived=$(jq -c '.guidance.arrived_during_run // "unknown"' "$STATE" 2>/dev/null) || arrived='"unknown"'
+    fi
+    GUIDANCE_BEFORE=$(rg_listing "$LEDGER_DIR" | jq -c --argjson a "$arrived" \
+        'if ($a | type) == "array" then . - $a else [] end' 2>/dev/null) || GUIDANCE_BEFORE=""
+    [[ -n "$GUIDANCE_BEFORE" ]] || GUIDANCE_BEFORE='[]'
+}
+
+# guidance_watch_open: while the driver runs, the ledger says that what has
+# arrived is unknown, so a killed driver cannot leave a stale answer.
+guidance_watch_open() {
+    [[ -n "$GUIDANCE_BEFORE" ]] || return 0
+    state_set '.guidance = ((.guidance // {}) + {arrived_during_run: null})' \
+        || journal "artifact_error" "could not mark the inbox as watched in state.json"
+}
+
+# guidance_watch_stop: at every exit, the notes still in the inbox that
+# arrived while this driver ran. Only into this attempt's own ledger.
+guidance_watch_stop() {
+    [[ -n "$GUIDANCE_BEFORE" && -f "${STATE:-}" ]] && ledger_is_ours || return 0
+    local arrived
+    arrived=$(rg_listing "$LEDGER_DIR" | jq -c --argjson b "$GUIDANCE_BEFORE" '. - $b' 2>/dev/null) || return 0
+    [[ -n "$arrived" && "$arrived" != "$(jq -c '.guidance.arrived_during_run' "$STATE" 2>/dev/null)" ]] || return 0
+    state_set '.guidance = ((.guidance // {}) + {arrived_during_run: $a})' --argjson a "$arrived" \
+        || journal "artifact_error" "could not record which inbox notes arrived while the run was going"
+}
+
+# guidance_intake <n>: FR-5 to FR-11. Never stops the run.
+guidance_intake() {
+    local n="$1" kind names count
+    kind=$(rg_inbox_kind "$LEDGER_DIR")
+    case "$kind" in
+        missing) return 0 ;;
+        directory) ;;
+        *) journal "guidance_ignored" "phase $n: the inbox is $( [[ "$kind" == symlink ]] && echo "a symlink" || echo "not a directory"); not followed and not read"
+           return 0 ;;
+    esac
+    names=$(rg_pending "$LEDGER_DIR")
+    [[ -n "$names" ]] || return 0
+    if [[ "$GUIDANCE_ENABLED" != "true" ]]; then
+        count=$(printf '%s\n' "$names" | wc -l | tr -d ' ')
+        journal "guidance_ignored" "phase $n: $count note(s) in the inbox not read: $GUIDANCE_OFF_WHY"
+        echo "[auto-build] guidance: $count note(s) in the inbox not read ($GUIDANCE_OFF_WHY)" >&2
+        return 0
+    fi
+    local inbox gdir rdir k accepted name p reason sha copy tmp bytes dup during
+    inbox=$(rg_inbox "$LEDGER_DIR")
+    gdir="$LEDGER_DIR/$RG_NOTES_DIR"; rdir="$LEDGER_DIR/$RG_REJECTED_DIR"
+    if ! mkdir -p "$rdir"; then
+        journal "artifact_error" "phase $n: could not create $rdir; the inbox is left as it is"
+        return 0
+    fi
+    k=$(state_get '[(.guidance.notes // [])[].id, (.guidance.rejected // [])[].id] | (max // 0) + 1')
+    accepted=$(jq --argjson n "$n" '[(.guidance.notes // [])[] | select(.phase == $n)] | length' "$STATE" 2>/dev/null)
+    [[ "$k" =~ ^[0-9]+$ ]] || k=1
+    [[ "$accepted" =~ ^[0-9]+$ ]] || accepted=0
+    while IFS= read -r name; do
+        [[ -n "$name" ]] || continue
+        p="$inbox/$name"
+        reason=$(rg_refusal "$p" "$GUIDANCE_MAX_BYTES")
+        sha=""
+        if [[ -z "$reason" ]]; then
+            sha=$(rg_sha256 "$p") || { journal "artifact_error" "phase $n: could not hash inbox entry $name; left in the inbox"; continue; }
+            # A note recorded for this phase but not removed (a stop between
+            # the two). The same note left for a later phase is a new note.
+            dup=$(jq -r --argjson n "$n" --arg nm "$name" --arg s "$sha" \
+                'first((.guidance.notes // [])[] | select(.phase == $n and .name == $nm and .sha256 == $s) | .id) // empty' "$STATE" 2>/dev/null)
+            if [[ -n "$dup" ]]; then
+                if rm -f "$p"; then
+                    journal "guidance_duplicate" "guidance $dup phase $n: inbox entry $name is this note, already recorded; removed from the inbox"
+                else
+                    journal "artifact_error" "phase $n: could not remove inbox entry $name, already recorded"
+                fi
+                continue
+            fi
+            [[ "$accepted" -ge "$GUIDANCE_MAX_NOTES" ]] && reason="past max_notes_per_phase ($GUIDANCE_MAX_NOTES)"
+        elif [[ -f "$p" && ! -L "$p" ]]; then
+            sha=$(rg_sha256 "$p" 2>/dev/null || true)
+        fi
+        if [[ -n "$reason" ]]; then
+            if ! mv "$p" "$rdir/$k"; then
+                journal "artifact_error" "phase $n: could not move refused inbox entry $name; left in the inbox"
+                continue
+            fi
+            if ! state_set '.guidance.rejected = ((.guidance.rejected // []) + [{id: ($k | tonumber), phase: ($n | tonumber), name: $nm, reason: $r, sha256: (if $s == "" then null else $s end)}])' \
+                --arg k "$k" --arg n "$n" --arg nm "$name" --arg r "$reason" --arg s "$sha"; then
+                journal "artifact_error" "phase $n: refused inbox entry $name moved to $rdir/$k but not recorded"
+                continue
+            fi
+            journal "guidance_rejected" "guidance $k phase $n: $name refused: $reason${sha:+ (sha256 $sha)}"
+            echo "[auto-build] guidance: refused inbox entry $name ($reason)" >&2
+            k=$((k + 1))
+            continue
+        fi
+        copy="$gdir/$k$RG_NOTE_SUFFIX"; tmp="$gdir/.$k$RG_NOTE_SUFFIX.tmp"
+        if ! { cp "$p" "$tmp" && mv "$tmp" "$copy"; }; then
+            rm -f "$tmp" 2>/dev/null
+            journal "artifact_error" "phase $n: could not copy inbox note $name into the ledger; left in the inbox"
+            continue
+        fi
+        sha=$(rg_sha256 "$copy") || { rm -f "$copy" 2>/dev/null || true; journal "artifact_error" "phase $n: could not hash $copy; $name left in the inbox"; continue; }
+        bytes=$(wc -c < "$copy" | tr -d ' ')
+        during=$(jq -n --argjson b "$GUIDANCE_BEFORE" --arg nm "$name" --arg s "$sha" '$b | index({name: $nm, sha256: $s}) == null' 2>/dev/null)
+        [[ "$during" == "false" ]] || during=true
+        if ! state_set '.guidance.notes = ((.guidance.notes // []) + [{id: ($k | tonumber), phase: ($n | tonumber), file: $f, sha256: $s, bytes: ($b | tonumber), name: $nm, received: $t, during_run: $d}])' \
+            --arg k "$k" --arg n "$n" --arg f "$RG_NOTES_DIR/$k$RG_NOTE_SUFFIX" --arg s "$sha" \
+            --arg b "$bytes" --arg nm "$name" --arg t "$(now_iso)" --argjson d "$during"; then
+            rm -f "$copy" 2>/dev/null || true
+            journal "artifact_error" "phase $n: inbox note $name copied but not recorded; left in the inbox"
+            continue
+        fi
+        journal "guidance_received" "guidance $k phase $n: sha256 $sha$( [[ "$during" == "true" ]] && echo "; arrived while the run was going, so a session may have written it")"
+        echo "[auto-build] guidance: note $k received for phase $n" >&2
+        accepted=$((accepted + 1)); k=$((k + 1))
+        # Only an inbox file that still equals the copy is removed; one
+        # changed since is taken as a new note at the next intake.
+        if [[ -f "$p" && ! -L "$p" ]] && cmp -s "$p" "$copy"; then
+            rm -f "$p" || journal "artifact_error" "phase $n: could not remove inbox note $name after recording it"
+        fi
+    done <<< "$names"
+    return 0
+}
+
+# guidance_block <n> session|review: the phase's block (FR-14), or nothing.
+# A caller that gives a session the block sets GUIDANCE_GIVEN to the phase,
+# so run_session reads the session's declined lines (FR-16).
+guidance_block() {
+    local n="$1" mode="$2" errf out k
+    [[ -f "${STATE:-}" ]] || return 0
+    errf=$(mktemp) || return 0
+    out=$(rg_block "$LEDGER_DIR" "$n" "$mode" 2> "$errf")
+    while IFS=$'\t' read -r _ k; do
+        [[ -n "$k" ]] || continue
+        # The run report (scripts/lib/run-report.sh) reads the Withheld line
+        # from this detail's "guidance <k> phase <n>:" prefix; keep the two in step.
+        journal "guidance_mismatch" "guidance $k phase $n: the ledger copy no longer matches its recorded SHA-256; withheld from the $mode"
+        echo "[auto-build] guidance: note $k withheld (its ledger copy changed)" >&2
+    done < <(grep '^mismatch	' "$errf")
+    rm -f "$errf"
+    [[ -n "$out" ]] || return 0
+    printf '%s\n' "$out"
+}
+
+# session_final_text <result-file>: the session's final message.
+session_final_text() {
+    if [[ "$BACKEND" == "codex" ]]; then
+        jq -r -s '[.[] | select(.type? == "item.completed") | .item
+                   | select(.type? == "agent_message") | .text // empty] | last // empty' "$1" 2>/dev/null || true
+    else
+        session_result_obj "$1" | jq -r '.result? | strings' 2>/dev/null || true
+    fi
+}
+
+# guidance_declined <n> <result-file>: FR-16, the session's own statement. A
+# line behind "> " is a quoted note, not a statement.
+guidance_declined() {
+    local n="$1" f="$2" line
+    [[ -s "$f" ]] || return 0
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        line=$(sed -E "s/^[[:space:]*_\`-]*//" <<< "$line" | cut -c1-500)
+        state_set '.guidance.declined = ((.guidance.declined // []) + [{phase: ($n | tonumber), line: $l, result: $r, at: $t}])' \
+            --arg n "$n" --arg l "$line" --arg r "${f##*/}" --arg t "$(now_iso)" \
+            || journal "artifact_error" "phase $n: a declined guidance line could not be recorded"
+        journal "guidance_declined" "phase $n: $line"
+    done < <(session_final_text "$f" | grep -E "^[[:space:]*_\`-]*${RG_DECLINED_MARKER}" || true)
+}
+
 compose_build_prompt() {
     # compose_build_prompt <phase-num> <phase-title> <out-file>
-    local n="$1" title="$2" out="$3" cuts
+    local n="$1" title="$2" out="$3" cuts gblock
     cuts=$(phase_cut_tasks "$n" | paste -sd, - | sed 's/,/, /g')
+    gblock=$(guidance_block "$n" session)
+    GUIDANCE_GIVEN=""; [[ -z "$gblock" ]] || GUIDANCE_GIVEN="$n"
     {
         echo "# Auto-build phase $n: $title"
         echo
@@ -4903,6 +5111,10 @@ compose_build_prompt() {
         echo "## This phase's tasks (from specs/$FEATURE_ID/tasks.md)"
         phase_group_text "$n" < "$SPEC_DIR/tasks.md"
         echo
+        if [[ -n "$gblock" ]]; then
+            printf '%s\n' "$gblock"
+            echo
+        fi
         if [[ -f "$SPEC_DIR/spec.md" ]]; then
             echo "## Spec (requirements + constraints)"
             cat "$SPEC_DIR/spec.md"
@@ -5225,12 +5437,7 @@ session_incomplete_note() {  # <result-file>... -> the session's first $PHASE_IN
     local f text line
     for f in "$@"; do
         [[ -s "$f" ]] || continue
-        if [[ "$BACKEND" == "codex" ]]; then
-            text=$(jq -r -s '[.[] | select(.type? == "item.completed") | .item
-                             | select(.type? == "agent_message") | .text // empty] | last // empty' "$f" 2>/dev/null || true)
-        else
-            text=$(session_result_obj "$f" | jq -r '.result? | strings' 2>/dev/null || true)
-        fi
+        text=$(session_final_text "$f")
         line=$(grep -m1 -E "^[[:space:]>*_\`-]*${PHASE_INCOMPLETE_MARKER}" <<< "$text" || true)
         if [[ -n "$line" ]]; then
             printf '%s' "$(sed -E "s/^[[:space:]>*_\`-]*//" <<< "$line" | cut -c1-500)"
@@ -5316,13 +5523,19 @@ phase_task_line() {  # <n> -> the summary line for phase n's task check
     esac
 }
 
-write_review_context() {  # <n> -> path of the phase's review context (nothing when there is no task group)
-    local n="$1" base group cuts f
+write_review_context() {  # <n> -> path of the phase's review context (nothing when there is no task group and no guidance)
+    local n="$1" base group cuts f gblock
     base=$(state_get ".phases[\"$n\"].phase_base_ref // empty" 2>/dev/null)
     group=$(tasks_md_at "${base:-HEAD}" | phase_group_text "$n")
-    [[ -n "$group" ]] || return 0
+    gblock=$(guidance_block "$n" review)
+    [[ -n "$group" || -n "$gblock" ]] || return 0
     f="$LEDGER_DIR/phase-$n/review-context.md"
     mkdir -p "$LEDGER_DIR/phase-$n"
+    if [[ -z "$group" ]]; then
+        printf '%s\n' "$gblock" > "$f" || return 0
+        printf '%s' "$f"
+        return 0
+    fi
     cuts=$(phase_accepted_cuts "$n")
     {
         echo "The phase's task group, as $SPEC_REL/tasks.md had it when the phase started:"
@@ -5357,6 +5570,10 @@ write_review_context() {  # <n> -> path of the phase's review context (nothing w
             said=$(state_get ".phases[\"$n\"].task_gaps.session_note // empty")
             echo
             echo "The driver's task check stopped this phase; the owner resumed it.${said:+ The build session had said: $said}"
+        fi
+        if [[ -n "$gblock" ]]; then
+            echo
+            printf '%s\n' "$gblock"
         fi
     } > "$f" || return 0
     printf '%s' "$f"
@@ -5702,8 +5919,11 @@ review_state_is_ours() {
 }
 
 compose_fix_prompt() {
-    # compose_fix_prompt <findings-file> <round> <out-file> [advisory-findings-file]
-    local findings="$1" round="$2" out="$3" advisory="${4:-}"
+    # compose_fix_prompt <findings-file> <round> <out-file> [advisory-findings-file] [phase]
+    local findings="$1" round="$2" out="$3" advisory="${4:-}" phase="${5:-}" gblock=""
+    GUIDANCE_GIVEN=""
+    [[ -z "$phase" ]] || gblock=$(guidance_block "$phase" session)
+    [[ -z "$gblock" ]] || GUIDANCE_GIVEN="$phase"
     # Fail closed: an unparseable findings artifact must refuse the fix session,
     # never fall back to the raw file — that would resend the very transcript
     # this strip exists to keep off the prompt.
@@ -5736,6 +5956,10 @@ compose_fix_prompt() {
             echo "Address these where reasonable — they DO NOT block PASS. Each is tagged"
             echo "with its reviewer and specialization."
             cat "$advisory"
+        fi
+        if [[ -n "$gblock" ]]; then
+            echo
+            printf '%s\n' "$gblock"
         fi
     } > "$out"
 }
@@ -6055,7 +6279,7 @@ run_review_loop() {
                 # them into the fix prompt. Advisory reviewers never block.
                 local advf="$phase_dir/advisory-findings-$round.json"
                 run_advisory_pass "$n" "$base_ref" "$round" "$phase_dir" "$advf"
-                compose_fix_prompt "$findings" "$round" "$fixp" "$advf" \
+                compose_fix_prompt "$findings" "$round" "$fixp" "$advf" "$n" \
                     || dispose "build_session_error" "findings artifact is not valid JSON, refusing to compose a fix prompt from it (phase $n round $round, file: $findings)" "null"
                 run_session "$fixp" "$fixr"
                 [[ "$SESSION_SUBTYPE" == "success" ]] || dispose "build_session_error" "fix session subtype=$SESSION_SUBTYPE (phase $n round $round)" "null"
@@ -6252,6 +6476,7 @@ run_phase() {
         # a phase the owner already resolved).
         rm -f "$phase_dir/build-result-1.json" "$phase_dir/build-result-2.json"
         hill_phase_start "$n"
+        guidance_intake "$n"
         compose_build_prompt "$n" "$title" "$prompt"
         run_session "$prompt" "$result"
         if [[ "$SESSION_SUBTYPE" == "error_max_turns" ]]; then
@@ -6282,7 +6507,9 @@ run_phase() {
                     "$(jq -n --arg log "$tlog" --arg fixes "$((attempt - 1))" \
                         '{last_log: $log, fix_sessions: ($fixes | tonumber)}')"
             fi
-            local fixp="$phase_dir/fix-prompt-tests-$attempt.md"
+            local fixp="$phase_dir/fix-prompt-tests-$attempt.md" gblock
+            gblock=$(guidance_block "$n" session)
+            GUIDANCE_GIVEN=""; [[ -z "$gblock" ]] || GUIDANCE_GIVEN="$n"
             {
                 echo "# Auto-build fix session: make the test command pass (phase $n)"
                 echo
@@ -6296,6 +6523,10 @@ run_phase() {
                 echo '```'
                 tail -100 "$tlog"
                 echo '```'
+                if [[ -n "$gblock" ]]; then
+                    echo
+                    printf '%s\n' "$gblock"
+                fi
             } > "$fixp"
             state_set '.phases[$p].fix_sessions += 1' --arg p "$n"
             run_session "$fixp" "$phase_dir/fix-result-tests-$attempt.json"
@@ -6426,6 +6657,7 @@ exit_cleanup() {
     # Ordinary refusal (exit 1) while the rollback is armed: undo the
     # pre-preflight ledger so a corrected rerun is not blocked by it.
     [[ $rc -eq 1 ]] && rollback_fresh_ledger
+    guidance_watch_stop
     # Never strand the lock: an exit while holding it (init_ledger's own
     # "ledger already exists" refusal reaches here still holding it) would
     # otherwise wedge every later run behind a stale lock.
@@ -6444,6 +6676,7 @@ trap 'vg_signal_cleanup; signal_session_cleanup; exit 129' HUP
 
 load_config
 true  # load_config done — all config values derived from the frozen snapshot
+guidance_watch_start
 
 PHASES=$(enumerate_phases) || exit 1
 PHASE_COUNT=$(printf '%s\n' "$PHASES" | grep -c .)
@@ -7600,6 +7833,7 @@ fi
 #    satisfied, ledger exists with admission evidence. Clock reset
 #    happens ONCE here, using the per-path CLOCK_ORIGIN. ──
 if [[ "$RESUME" == "true" ]]; then
+    guidance_watch_open
     reconcile_prior_open_heads
     reconcile_open_session_head
     RESUME_STATUS=$(state_get '.status')
@@ -7700,6 +7934,10 @@ fi
 import_preflight_result "$PREFLIGHT_RESULT_FILE"
 flush_pending_events
 reconcile_prior_open_heads
+# #575 FR-6: whether this run reads the guidance inbox, at every start and resume.
+state_set '.guidance = ((.guidance // {}) + {enabled: ($e == "true")})' --arg e "$GUIDANCE_ENABLED" \
+    || journal "artifact_error" "could not record guidance.enabled in state.json"
+guidance_watch_open
 
 MAX=$((MAX_PHASES))
 DONE_COUNT=0
