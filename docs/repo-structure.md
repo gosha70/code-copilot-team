@@ -45,11 +45,13 @@ code-copilot-team/
 │   ├── pre-pr-check.sh                  Pre-PR close-keyword audit gate
 │   ├── peer-review-runner.sh            Peer review execution engine
 │   ├── auto-build-loop.sh               Autonomous build driver (advisory|pr|merge; unattended policy core)
+│   ├── auto-build-note.sh               `cct run note`: one note into a running build's guidance inbox (#575)
 │   ├── providers-health.sh              Peer provider availability diagnostics
 │   ├── cct-home.sh                      `cct home [show|migrate]`: the one mover between the legacy home and ~/.cct (#411)
 │   ├── lib/cct-home.sh                  The CCT home resolver, ${CCT_HOME:-~/.cct}, and what is unmigrated in the old home (#411, #594)
 │   ├── llm-cli.sh                       `cct llm list|show|validate|compatibility|sessions|test` and `cct harness explain`: the LLM catalog's views and its probe, `--json` (#479, #400)
 │   ├── lib/run-report.sh                The report of an auto-build run, rendered from its ledger (#570)
+│   ├── lib/run-guidance.sh              The guidance inbox of an auto-build run: listing, refusals, the advice block (#575)
 │   ├── lib/llm-catalog.sh               The LLM catalog ${CCT_HOME:-~/.cct}/llms.toml: parse, validate, resolve a `--llm` target (#479)
 │   ├── lib/llm-adapters/claude-code.sh  What a catalog binding sets and removes in a Claude Code launch (#479)
 │   ├── lib/llm-resolve.sh               The one resolver for a `--llm` target: the LaunchPlan and its three digests (#400)
@@ -73,12 +75,12 @@ code-copilot-team/
 │   ├── test-litellm-proxy-deps.sh       13 benchmark proxy pin tests (+11 with --online)
 │   ├── test-coverage-parse.sh           46 coverage parser + safety tests
 │   ├── test-verification-spec.sh      151 verification-spec tests
-│   ├── test-automation-config.sh      206 automation-config tests
+│   ├── test-automation-config.sh      221 automation-config tests
 │   ├── test-verification-preset.sh      43 preset resolution tests
 │   ├── test-peer-review.sh             99 peer-review runner tests
 │   ├── test-review-loop.sh           239 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
-│   ├── test-auto-build-loop.sh        1797 auto-build driver tests
+│   ├── test-auto-build-loop.sh        1955 auto-build driver tests
 │   ├── test-ui-harness.sh              460 visual-harness contract tests
 │   ├── test-routing-config.sh         379 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
 │   ├── test-routing-failover.sh       260 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)

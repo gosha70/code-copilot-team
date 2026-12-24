@@ -417,6 +417,12 @@ REVIEW_GIT_TIMEOUT_SEC = 10
 FEATURE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
 GIT_COMMIT_ID_PATTERN = r"^[0-9a-f]{7,40}$"
 EVIDENCE_NAME_PATTERN = r"^[A-Za-z0-9._-]+$"
+#: A state.json phase key reaches a path only when it is ASCII digits,
+#: applied with re.fullmatch (\d and int() also take other digits).
+PHASE_KEY_PATTERN = r"[0-9]+"
+#: The state.json schema versions the review view knows (FR-10).
+STATE_SCHEMA_VERSION_KEY = "schema_version"
+STATE_SCHEMA_VERSIONS_KNOWN = (1,)
 #: An evidence id is <area>--<relative path with / written as -->.
 EVIDENCE_ID_SEPARATOR = "--"
 EVIDENCE_AREA_SPEC = "spec"

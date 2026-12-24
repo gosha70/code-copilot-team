@@ -16,6 +16,12 @@
 RR_MARK_START="<!-- run-report:start -->"
 RR_MARK_END="<!-- run-report:end -->"
 
+# The guidance inbox's names (#575), for the Guidance section.
+if ! declare -F rg_pending >/dev/null && [[ -f "$(dirname "${BASH_SOURCE[0]}")/run-guidance.sh" ]]; then
+    # shellcheck source=run-guidance.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/run-guidance.sh"
+fi
+
 # rr_docs <file>… — the parsed files as one array; an unreadable one is null.
 rr_docs() {
     local f
@@ -39,8 +45,11 @@ rr_render() {
                    [[ -e "$f" ]] && basename "$f"
                done)
     records=$(for f in "$spec"/collaboration/*.md; do [[ -e "$f" ]] && basename "$f"; done)
+    local unread=0
+    declare -F rg_pending >/dev/null && unread=$(rg_pending "$ledger" | grep -c . || true)
     jq -rn --arg mode "$mode" --arg as "$as" --arg name "$name" \
-        --arg evidence "$evidence" --arg records "$records" \
+        --arg evidence "$evidence" --arg records "$records" --arg unread "$unread" \
+        --rawfile events <(cat "$ledger/events.jsonl" 2>/dev/null || true) \
         --slurpfile state "$ledger/state.json" \
         --slurpfile escs <(rr_docs "$ledger"/escalations/esc-*.json) \
         --slurpfile terms <(rr_docs "$ledger"/termination-*.json) \
@@ -142,6 +151,32 @@ rr_render() {
             + (if .resolved != true then ". Open."
                else ". Resolved" + (if .resolved_by == "person" then " by a person" elif .resolved_by == "driver" then " by the driver on --resume" else ", by whom is not recorded" end)
                  + (if .resolution == null then "." else ": \(.resolution | flat)." end) end) end] | list),
+      "",
+      "### Guidance",
+      "",
+      # #575 FR-17: the committed copy gives no note text, no declined text
+      # and no inbox file name.
+      (($s.guidance // {}) as $g
+       | [$events | split("\n")[] | select(. != "") | (fromjson? // null) | objects] as $ev
+       | [ ($g.notes // [] | sort_by(.id)[]
+             | "Note \(.id), phase \(.phase // "?"): sha256 `\(.sha256 // "not recorded")`, \(.bytes // "?") bytes"
+               + (if $mode == "full" then ", `\(.file // "?" | flat)` from inbox file `\(.name // "?" | flat)`" else "" end)
+               + (if .during_run == false then "" else ", arrived while the run was going, so a session may have written it" end)),
+           ($g.rejected // [] | sort_by(.id)[]
+             | "Refused \(.id), phase \(.phase // "?"): \(.reason // "no reason recorded" | flat)"
+               + (if $mode == "full" then " (inbox entry `\(.name // "?" | flat)`, moved to `guidance/rejected/\(.id)`)" else "" end)),
+           ($g.declined // [] | .[]
+             | "Declined, phase \(.phase // "?"): "
+               + (if $mode == "full" then (.line // "" | flat)
+                  else ((.line // "") | [match("note ([0-9]+)").captures[0].string] | first
+                        | if . == null then "a note" else "note \(.)" end) + where_detail end)),
+           ([$ev[] | select(.event == "guidance_mismatch") | (.detail // "")
+             | [match("^guidance ([0-9]+) phase ([0-9]+):").captures[].string | tonumber] | select(length == 2)] | unique[]
+             | "Withheld, phase \(.[1]): note \(.[0]); its ledger copy no longer matched the SHA-256 recorded when it was received"),
+           ($ev[] | select(.event == "guidance_ignored") | "Not read, \(.detail // "" | flat)"),
+           (if $g.enabled == false then "This run does not read the inbox (state.json records guidance.enabled: false)" else empty end),
+           "Notes still in the inbox, unread: \($unread)"
+         ] | list),
       "",
       "### For a person to do",
       "",

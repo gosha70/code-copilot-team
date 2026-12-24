@@ -289,19 +289,22 @@ def prose(parts: list[tuple], ctx: Context) -> str:
     return f'<div class="prose">\n{render_blocks(parts, ctx)}\n</div>' if parts else ""
 
 
-def split_headings(lines: list[tuple[int, str]], marker: str) -> tuple[list, list]:
+def split_headings(lines: list[tuple[int, str]], marker: str, path: Path) -> tuple[list, list]:
     """Lines before the first `marker` heading, and [(name, line no, lines)]
-    for each heading. A heading inside a fenced block is text."""
+    for each heading. A heading inside a fenced block is text, so lines that
+    end inside a block are an error: the headings after its fence were read as text."""
     before: list[tuple[int, str]] = []
     groups: list[tuple[str, int, list]] = []
-    fenced = False
+    opened: int | None = None
     for num, line in lines:
         if line.startswith(FENCE):
-            fenced = not fenced
-        if not fenced and line.startswith(marker):
+            opened = num if opened is None else None
+        if opened is None and line.startswith(marker):
             groups.append((line[len(marker):].strip(), num, []))
             continue
         (groups[-1][2] if groups else before).append((num, line))
+    if opened is not None:
+        raise ReleaseMapError(path, "a fenced block is not closed", opened)
     return before, groups
 
 
@@ -348,7 +351,7 @@ def read_notes(path: Path) -> dict:
         raise ReleaseMapError(path, "frozen is true or false")
 
     body = [(i + 1, raw[i]) for i in range(end + 1, len(raw))]
-    before, groups = split_headings(body, "## ")
+    before, groups = split_headings(body, "## ", path)
     for num, line in before:
         if line.strip():
             raise ReleaseMapError(path, "text before the first ## section", num)
@@ -359,7 +362,7 @@ def read_notes(path: Path) -> dict:
             raise ReleaseMapError(path, f"## {name} is not a section; the sections are {allowed}", num)
         if name in sections:
             raise ReleaseMapError(path, f"## {name} is given twice", num)
-        intro, box_groups = split_headings(lines, "### ")
+        intro, box_groups = split_headings(lines, "### ", path)
         boxes = []
         for title, bnum, blines in box_groups:
             if not title:
@@ -417,7 +420,7 @@ def read_changelog(path: Path, version: str) -> dict:
         lines.append((i + 1, raw[i]))
     if not any(line.strip() for _, line in lines):
         raise ReleaseMapError(path, f"the ## [{version}] section is empty", start + 1)
-    summary, groups = split_headings(lines, "### ")
+    summary, groups = split_headings(lines, "### ", path)
     parts = [(f"in the ## [{version}] summary", summary)] + [(f"under ### {n}", g) for n, _, g in groups]
     for where, glines in parts:
         fenced = False
@@ -431,9 +434,13 @@ def read_changelog(path: Path, version: str) -> dict:
     for name, num, glines in groups:
         key = name.lower()
         if key == HIGHLIGHTS:
+            if out["highlights"] is not None:
+                raise ReleaseMapError(path, f"### {name} is given twice", num)
             _, items = bullets(path, name, glines)
             out["highlights"] = [(*bold_lead(path, name, n, t), t) for n, t in items]
         elif key.endswith(UPGRADE_SUFFIX):
+            if out["upgrade"] is not None:
+                raise ReleaseMapError(path, f"### {name} is given twice: the section already has upgrade notes", num)
             intro, items = bullets(path, name, glines)
             out["upgrade"] = {"intro": intro, "steps": [bold_lead(path, name, n, t) for n, t in items]}
         else:

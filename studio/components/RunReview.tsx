@@ -584,6 +584,16 @@ export default function RunReviewView({
         )}
       </div>
 
+      {review.notices.map((notice, i) => (
+        <p
+          key={i}
+          className="bg-white rounded-lg border border-slate-200 p-4 text-sm text-amber-900 break-words"
+          data-review="notice"
+        >
+          {notice}
+        </p>
+      ))}
+
       <Section id="where" title="Where the run is">
         <dl className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1 text-sm">
           {headerRows(review).map((row) => (

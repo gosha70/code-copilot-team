@@ -197,6 +197,11 @@ transitions), `config.snapshot.json`, `phase-N/` artifacts (prompts, raw
 result JSON, test logs, archived review), `escalations/esc-<n>.json`,
 `run-report.md` (one page per run, rewritten at every stop: outcome, cost per
 phase, escalations, what is left for a person).
+`inbox/` takes notes (`cct run note <feature-id> "…"`), read only
+when a phase's build session is about to start and copied to `guidance/<k>.md`
+with its hash: advice to that phase's sessions and reviewers, never a change
+to the spec, the tasks, the gates or the caps. A session can write there too, so
+a note that arrived while the run was going is marked as one it may have written.
 Durable human-facing output goes to `specs/<feature-id>/automation-summary.md`
 and `specs/<feature-id>/collaboration/` (committed). The summary carries the
 run report once the run lands, or terminates for a reason `--resume` refuses.

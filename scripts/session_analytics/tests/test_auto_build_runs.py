@@ -514,7 +514,8 @@ class TestAttemptHistory(_Ledgers):
 
     def test_hist_fr3_a_phase_key_that_is_not_a_number_is_not_phase_0(self) -> None:
         """It lists after every numbered phase — the same order the phase
-        list uses — and its line says "phase ?", not "phase None"."""
+        list uses. It reads no file (a key reaches a path only when it is
+        ASCII digits), so its findings give no fallback line."""
         key = "99999-111111111"
         _write_ledger(
             self.root, C.AUTO_BUILD_LIVE_DIR, "odd-phase-key",
@@ -536,10 +537,9 @@ class TestAttemptHistory(_Ledgers):
         run = {r["key"]: r for r in AB.scan_runs(
             self.root, now=NOW, active_window_seconds=WINDOW).runs}[key]
         self.assertEqual([(f["phase"], f["to"]) for f in run["fallbacks"]],
-                         [(1, "deepseek"), (None, "gemini")])
+                         [(1, "deepseek")])
         self.assertEqual([p["n"] for p in run["phases"]["items"]], [1, None])
-        self.assertIn("fallback in phase ? round 1: codex produced no review; "
-                      "gemini gated the round", "\n".join(AB.render_run(run)))
+        self.assertNotIn("gemini", "\n".join(AB.render_run(run)))
 
     def test_hist_fr4_render_run_says_probe_terminations_and_fallbacks(self) -> None:
         run = self._resumed()
