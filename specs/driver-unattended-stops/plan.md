@@ -126,9 +126,10 @@ neither the build's test-fix files nor another round's.
 ### What a review stop reports (FR-16 to FR-18)
 
 One function reads the live review state: for each
-`findings-round-<n>.json`, the ids of its `blocking` findings; for each id,
-its repeat key from `state.json`; a finding is new when no earlier round's
-findings share its repeat key. It prints the `review_rounds` JSON, or `null`
+`findings-round-<n>.json`, its `blocking` findings; for each, the file,
+category and location its repeat key is made of, read from that file because
+`state.json` keeps only the last key of a finding's wording; a finding is new
+when no earlier round's findings share its repeat key. It prints the `review_rounds` JSON, or `null`
 when anything it needs is missing or unreadable. The two `review_breaker`
 stops raised inside the review loop (fix sessions exhausted, and a breaker
 the runner tripped) add its output to their history and a short clause to

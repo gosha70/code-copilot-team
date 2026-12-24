@@ -584,8 +584,9 @@ always.
 
 - With nothing pending (a stop at preflight, or a record already committed)
   nothing is committed and the resume goes on as before.
-- A resume on any other branch, or a git failure in that commit, refuses the
-  resume and leaves the stop unresolved.
+- A resume on any other branch, a git failure in that commit, or a ledger that
+  names anything but a review record of that phase in `collaboration/` (or one
+  behind a symbolic link) refuses the resume and leaves the stop unresolved.
 - Any other uncommitted path is left alone, and the resume refuses on the
   unclean tree as before.
 
@@ -620,9 +621,9 @@ names the phase, the round and the last log, and the history has
 loop, the driver's own (fix sessions exhausted) or one the review runner
 tripped, says for each round that has a findings file in `.cct/review/` how
 many blocking findings it had, how many were new and how many repeated. A
-finding is repeated when an earlier round had a finding with the same repeat
-key in `.cct/review/state.json`: the same file, category and location, the
-identity the runner's stale-finding breaker already keeps. A reworded finding
+finding is repeated when an earlier round's findings file had a finding with
+the same repeat key: the same file, category and location, the identity the
+runner's stale-finding breaker already uses. A reworded finding
 about the same place is therefore repeated, and a finding about another place
 in the same file is new. The counts are in the stop's history as
 `review_rounds`, a list of `{round, blocking, new, repeated}`, and in a clause

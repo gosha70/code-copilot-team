@@ -12106,6 +12106,51 @@ for S629_CASE in clean untracked; do
     fi
     rm -rf "$P"
 done
+
+echo "--- the resume commits only a review record of the stopped phase, whatever the ledger names (FR-7, FR-10)"
+for S629_CASE in absolute rerun outside other dotdot phase link linkdir; do
+    P=$(setup_project); single_phase "$P"; s629_origin "$P"
+    MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+    printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$P/specs/demo-feat/origin-alignment-2026-07-14-1200.md"
+    git -C "$P" add specs/demo-feat/origin-alignment-2026-07-14-1200.md && git -C "$P" commit -q -m "owner: a fresh alignment record"
+    S629_L="$P/.cct/auto-build/demo-feat/state.json"
+    S629_COL=specs/demo-feat/collaboration
+    S629_REC="$S629_COL/build-review-phase-1.md"
+    S629_OWN=specs/demo-feat/owner-notes.md
+    case "$S629_CASE" in
+        absolute) S629_NAMED="$(cd "$P" && pwd)/$S629_REC" ;;
+        rerun) S629_REC="$S629_COL/build-review-phase-1-rerun-1.md"; S629_NAMED="$S629_REC"
+               mv "$P/$S629_COL/build-review-phase-1.md" "$P/$S629_REC" ;;
+        outside) S629_NAMED=/etc/hosts ;;
+        other) S629_NAMED="$S629_OWN" ;;
+        dotdot) S629_NAMED="$S629_COL/../owner-notes.md" ;;
+        phase) S629_OWN="$S629_COL/build-review-phase-10.md"; S629_NAMED="$S629_OWN" ;;
+        link) S629_OWN="$S629_COL/build-review-phase-1-rerun-1.md"; S629_NAMED="$S629_OWN" ;;
+        linkdir) S629_OWN="$S629_COL"; S629_NAMED="$S629_REC" ;;
+    esac
+    case "$S629_CASE" in
+        absolute|rerun) ;;
+        link) ln -s "$P/project-test.sh" "$P/$S629_OWN" ;;
+        linkdir) mv "$P/$S629_COL" "$P/specs/demo-feat/elsewhere" && ln -s elsewhere "$P/$S629_COL" ;;
+        *) echo "owner notes" > "$P/$S629_OWN" ;;
+    esac
+    jq --arg r "$S629_NAMED" '.phases["1"].review_record = $r' "$S629_L" > "$S629_L.tmp" && mv "$S629_L.tmp" "$S629_L"
+    S629_HEAD=$(git -C "$P" rev-parse HEAD)
+    run_driver "$P" --resume
+    if [[ "$S629_CASE" == "absolute" || "$S629_CASE" == "rerun" ]]; then
+        assert_exit "#629 FR-7 ($S629_CASE): the resume lands" 0 "$RC"
+        assert_contains "#629 FR-7 ($S629_CASE): ...the record is in a commit" "$(git -C "$P" log -1 --format=%s -- "$S629_REC")" "review record"
+        assert_eq "#629 FR-7 ($S629_CASE): ...and the ledger names it relative to the project" "$S629_REC" "$(jq -r '.phases["1"].review_record' "$S629_L")"
+    else
+        assert_exit "#629 FR-10 ($S629_CASE): a ledger that names another file refuses the resume" 1 "$RC"
+        assert_contains "#629 FR-10 ($S629_CASE): ...naming the path" "$OUTPUT" "the ledger names '$S629_NAMED' as phase 1's review record"
+        assert_eq "#629 FR-10 ($S629_CASE): ...nothing is committed" "$S629_HEAD" "$(git -C "$P" rev-parse HEAD)"
+        assert_eq "#629 FR-10 ($S629_CASE): ...the owner's file is still untracked" "?? $S629_OWN" "$(git -C "$P" status --porcelain -- "$S629_OWN")"
+        assert_eq "#629 FR-10 ($S629_CASE): ...and the stop stays unresolved" "false" \
+            "$(jq -c '.resolved' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+    fi
+    rm -rf "$P"
+done
 rm -f "$S629_SCRIPT"
 
 echo "--- a test failure after a review fix gets one test-fix session (SC-9, SC-10)"
@@ -12220,6 +12265,40 @@ SCRIPTLET
     rm -rf "$P"; rm -f "$S629_SCRIPT"
 done
 
+# The same words at another place are a new finding, and other words at an
+# earlier place a repeated one (FR-16), though the runner's state.json keeps
+# only the last place of a finding's words. The runner's own parser and key
+# make the files here; round 3 gives round 1's place in other case and spacing.
+S629_REV=$(mktemp); S629_CNT=$(mktemp -u)
+cat > "$S629_REV" << EOF
+n=\$(( \$(cat "$S629_CNT" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$S629_CNT"
+case \$n in
+    1) f='Near  the Top|Missing check' ;;
+    2) f='in the loop|Missing check' ;;
+    *) f='near the top|No check here' ;;
+esac
+printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|%s|Add check\n\n### Verdict\nFAIL\n' "\$f"
+EOF
+S629_PROFILE=$(mktemp)
+cat > "$S629_PROFILE" << EOF
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "bash $S629_REV"
+timeout_sec = 10
+healthcheck = "true"
+EOF
+P=$(setup_project); single_phase "$P"
+REVIEW_PROFILE="$S629_PROFILE" run_driver "$P"
+S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+assert_eq "#629 FR-16: the same words at another place are new, other words at the first place repeated" \
+    '[{"round":1,"blocking":1,"new":1,"repeated":0},{"round":2,"blocking":1,"new":1,"repeated":0},{"round":3,"blocking":1,"new":0,"repeated":1}]' \
+    "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
+assert_eq "#629 FR-16: ...which is how the runner's own keys tell the two places apart" "2" \
+    "$(jq '[.findings[].repeat_key] + [.repeats | keys[]] | unique | length' "$P/.cct/review/state.json" 2>/dev/null)"
+rm -rf "$P"; rm -f "$S629_REV" "$S629_CNT" "$S629_PROFILE"
+
 # A findings file that is not exactly one JSON object gives null; the rounds
 # after it are never renumbered (FR-18).
 S629_FN=$(mktemp)
@@ -12227,9 +12306,9 @@ sed -n '/^review_rounds_json() {/,/^}/p' "$DRIVER" > "$S629_FN"
 s629_rounds() {  # <round 2's findings file, as text> -> review_rounds of three rounds
     local d; d=$(mktemp -d); mkdir -p "$d/.cct/review"
     echo '{"current_round":3,"findings":{"a":{"repeat_key":"k1"},"c":{"repeat_key":"k3"}}}' > "$d/.cct/review/state.json"
-    echo '{"findings":[{"id":"a","severity":"blocking"}]}' > "$d/.cct/review/findings-round-1.json"
+    echo '{"findings":[{"id":"a","severity":"blocking","file":"a.sh"}]}' > "$d/.cct/review/findings-round-1.json"
     printf '%s' "$1" > "$d/.cct/review/findings-round-2.json"
-    echo '{"findings":[{"id":"c","severity":"blocking"}]}' > "$d/.cct/review/findings-round-3.json"
+    echo '{"findings":[{"id":"c","severity":"blocking","file":"c.sh"}]}' > "$d/.cct/review/findings-round-3.json"
     ( PROJECT_DIR="$d"; source "$S629_FN"; review_rounds_json )
     rm -rf "$d"
 }
@@ -12240,6 +12319,8 @@ assert_eq "#629 FR-18: an empty findings file gives null" "null" "$(s629_rounds 
 assert_eq "#629 FR-18: a whitespace-only findings file gives null" "null" "$(s629_rounds $'\n \n')"
 assert_eq "#629 FR-18: a findings file with two JSON documents gives null" "null" "$(s629_rounds '{"findings":[]}{"findings":[]}')"
 assert_eq "#629 FR-18: a findings file that is not an object gives null" "null" "$(s629_rounds '[]')"
+assert_eq "#629 FR-18: a finding with no repeat key in the state gives null" "null" \
+    "$(s629_rounds '{"findings":[{"id":"zz","severity":"note","file":"z.sh"}]}')"
 rm -f "$S629_FN"
 
 echo "========================================="

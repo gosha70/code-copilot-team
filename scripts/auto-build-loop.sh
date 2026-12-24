@@ -6152,12 +6152,14 @@ verify_pass_gate() {
 
 # review_rounds_json: for each round of the live review loop, its blocking
 # findings, how many are new and how many repeated (issue #629). A finding is
-# repeated when an earlier round had a finding with the same repeat key
-# (file, category and location: the identity the runner's stale-finding
-# breaker keeps in state.json). Prints a JSON list, or null when the state, a
-# round's findings file or a finding's repeat key is missing or unreadable, or
-# a findings file is not exactly one JSON object: an empty file would vanish
-# from the rounds read below and renumber the ones after it.
+# repeated when an earlier round had a finding with the same file, category
+# and location: the runner's repeat key (compute_repeat_key), compared here
+# from the findings files, because state.json keeps one key per finding id
+# (its wording) and a later round's place overwrites an earlier one's. Prints
+# a JSON list, or null when the state, a round's findings file or a finding's
+# repeat key is missing or unreadable, or a findings file is not exactly one
+# JSON object: an empty file would vanish from the rounds read below and
+# renumber the ones after it.
 # Read only: it never decides a stop.
 review_rounds_json() {
     local rd="$PROJECT_DIR/.cct/review" max f k out files=()
@@ -6176,14 +6178,15 @@ review_rounds_json() {
     done
     [[ ${#files[@]} -gt 0 ]] || { echo '[]'; return 0; }
     out=$(jq -c -n --slurpfile st "$rd/state.json" '
+        def place: [.file // "", .category // "", (.line_hint // "" | ascii_downcase | gsub(" +"; " "))];
         ($st[0].findings // {}) as $acc
         | [inputs] as $files
         | if ($files | all(((.findings // []) | type) == "array")) | not then null
           else (reduce range(0; $files | length) as $i ({seen: [], out: [], bad: false};
                 . as $s
                 | ($files[$i].findings // []) as $fs
-                | ($fs | map($acc[(.id // "" | tostring)].repeat_key? // null)) as $ks
-                | if ($ks | any(. == null)) then .bad = true
+                | ($fs | map(place)) as $ks
+                | if ($fs | any(($acc[(.id // "" | tostring)].repeat_key? // null) == null)) then .bad = true
                   else ([range(0; $fs | length) | select($fs[.].severity == "blocking") | $ks[.]]) as $bk
                   | .out += [{round: ($i + 1), blocking: ($bk | length),
                               new: ([$bk[] | . as $k | select(any($s.seen[]; . == $k) | not)] | length),
@@ -7083,11 +7086,20 @@ resume_terminated() {
 # commits the file the ledger names and collaboration/build-review.md, and
 # nothing else, on the run's own branch only. Nothing pending commits
 # nothing; another branch or a git failure refuses the resume with the stop
-# unresolved.
+# unresolved. So does a ledger that names anything but a review record of
+# this phase in collaboration/, or one reached through a symbolic link: the
+# commit must never take a file of the owner's. The driver writes the path
+# relative to the project; an absolute one inside it is put in that form.
 commit_parked_review_record() {
-    local n="$1" rec cur rc=0
-    rec=$(state_get ".phases[\"$n\"].review_record // empty")
-    [[ -n "$rec" ]] || return 0
+    local n="$1" named rec cur rc=0 collab="$SPEC_REL/collaboration"
+    named=$(state_get ".phases[\"$n\"].review_record // empty")
+    [[ -n "$named" ]] || return 0
+    rec="${named#"$PROJECT_DIR"/}"
+    if [[ "${rec%/*}" != "$collab" || -L "$PROJECT_DIR/$collab" || -L "$PROJECT_DIR/$rec" ]] \
+        || [[ "${rec##*/}" != "build-review-phase-$n.md" && "${rec##*/}" != "build-review-phase-$n-rerun-"*.md ]]; then
+        refuse_resume "the ledger names '$named' as phase $n's review record, which is not a review record of that phase in $collab/ (or is a symbolic link), so nothing was committed — the origin_gate stop stays unresolved; correct .phases[\"$n\"].review_record in $STATE, then --resume"
+    fi
+    [[ "$rec" == "$named" ]] || state_set '.phases[$p].review_record = $r' --arg p "$n" --arg r "$rec"
     cur=$(git -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
     [[ "$cur" == "$BRANCH_NAME" ]] || refuse_resume "not on the run's branch $BRANCH_NAME (HEAD: ${cur:-unknown}), so phase $n's review record $rec cannot be committed — the origin_gate stop stays unresolved; check out $BRANCH_NAME, then --resume"
     driver_commit "docs($FEATURE_ID): phase $n review record [auto-build]" \
