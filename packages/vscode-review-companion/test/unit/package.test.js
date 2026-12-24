@@ -292,6 +292,15 @@ test("messages: one per reason, the closed list, and none says approve, pass or 
     String(messageFor("file_missing", detail)),
     /specs\/f\/spec\.md/,
   );
+  assert.match(
+    String(messageFor("nothing_to_place", { offered: [] })),
+    /carries no command/,
+  );
+  const notOffered = String(
+    messageFor("nothing_to_place", { offered: ["/review-decide approve"] }),
+  );
+  assert.match(notOffered, /not one the record offers/);
+  assert.doesNotMatch(notOffered, WORDS_THE_EXTENSION_NEVER_USES);
   const placed = placedMessage(C.TERMINAL_NAME, "/review-decide retry");
   assert.match(placed, /not run/);
   assert.match(placed, /CCT review/);

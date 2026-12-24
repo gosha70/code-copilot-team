@@ -246,10 +246,12 @@ async function openEvidence(arg) {
       item: i,
     }));
     if (others.length > 0) {
-      picks.push({
-        label: "Not in the workspace",
-        kind: vscode.QuickPickItemKind.Separator,
-      });
+      if (openable.length > 0) {
+        picks.push({
+          label: "Not in the workspace",
+          kind: vscode.QuickPickItemKind.Separator,
+        });
+      }
       for (const i of others) {
         picks.push({
           label: i.label,
@@ -265,7 +267,7 @@ async function openEvidence(arg) {
       placeHolder: "Open an evidence file of the run",
       ignoreFocusOut: true,
     });
-    if (!chosen) {
+    if (!chosen || !chosen.item) {
       return fail(C.REASONS.CANCELLED);
     }
     item = chosen.item;

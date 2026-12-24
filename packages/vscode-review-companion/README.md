@@ -76,7 +76,7 @@ commands: with the API down, Open Spec still works and the other four stop.
 | `studio_unreachable` | the page did not answer | the URL tried |
 | `file_missing` | the file to open is not there | its project-relative path |
 | `path_refused` | a name or path was refused | that it was refused, not the refused text |
-| `nothing_to_place` | the record carries no command to put in a terminal | that the record carries no command |
+| `nothing_to_place` | the record carries no command to put in a terminal, or the command asked for is not one it offers | that the record carries no command, or that the command asked for is not offered and how many are |
 
 ## Build and install
 
