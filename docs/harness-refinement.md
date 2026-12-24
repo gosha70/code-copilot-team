@@ -130,7 +130,8 @@ those two.
 from the environment, a file, the cases or either commit. It is shared by
 both sides: the base invocation is given the whole budget, and the
 candidate invocation is given the budget minus what the base reported
-spending. No invocation is given more than the budget you passed, none is
+spending, rounded down to the micro-dollar so the two never add up to more
+than the budget. No invocation is given more than the budget you passed, none is
 repeated, and a run starts at most two.
 
 It is a launch budget, not a limit on spend. `claude plugin eval` checks it

@@ -634,7 +634,7 @@ on_exit() {
     write_record
     RECORD_WRITTEN=1
     echo "$PROG: $STOP_REASON; record: $RUN_DIR/record.json" >&2
-    [[ "$rc" -eq 0 ]] && rc="$EXIT_INCOMPLETE"
+    if [[ "$rc" -eq 0 ]]; then rc="$EXIT_INCOMPLETE"; fi
   fi
   [[ -n "$WORK" && -d "$WORK" ]] && rm -rf "$WORK"
   exit "$rc"

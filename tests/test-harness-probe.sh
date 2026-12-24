@@ -383,6 +383,16 @@ probe "$REPO" run --candidate good "${RUNARGS[@]}" --max-cost-usd 2.5 --run-id b
 assert_eq "with 2.5, the base is given 2.5" "2.5" "$(budget_of 1)"
 assert_eq "...and the candidate the budget minus the base costUsd" "1.31" "$(budget_of 2)"
 assert_eq "...as the record says" "2.5 1.31" "$(rec budget-split '[.invocations[].budget_usd] | map(tostring) | join(" ")')"
+standin_reset
+set_result base 1.1900004 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+set_result candidate 1.25 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --max-cost-usd 2.5 --run-id budget-submicro
+assert_eq "a base cost of 1.1900004 leaves the candidate 1.309999, never more than what is left" "1.309999" "$(budget_of 2)"
+standin_reset
+set_result base 0 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+set_result candidate 1.25 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --max-cost-usd 2.5 --run-id budget-zero
+assert_eq "a base cost of 0 leaves the candidate the whole budget" "2.5" "$(budget_of 2)"
 
 base_stop() {
   # base_stop <label> <status> — the base stops the run; the candidate never starts.
