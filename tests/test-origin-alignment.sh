@@ -569,7 +569,8 @@ spec_mode: lightweight
 status: draft
 origin: { type: internal, reason: \"Refactor.\" }"
 inc_valid "$DIR" s2
-expect_exit "inc-exempt-inline-norecord" 4 "increment: exempt base (inline) with an increment, no record → exit 4"
+expect_exit_msg "inc-exempt-inline-norecord" 4 "plan.md is exempt (type: internal), but its increments are not (s2): they need a record." \
+  "increment: exempt base (inline) with an increment, no record → exit 4"
 DIR="$FIXTURE_ROOT/inc-exempt-block-norecord"
 write_plan "$DIR" "feature_id: inc-exempt-block-norecord
 spec_mode: lightweight
@@ -578,7 +579,18 @@ origin:
   type: internal
   reason: \"Refactor.\""
 inc_valid "$DIR" s2
-expect_exit "inc-exempt-block-norecord" 4 "increment: exempt base (block) with an increment, no record → exit 4"
+expect_exit_msg "inc-exempt-block-norecord" 4 "plan.md is exempt (type: internal), but its increments are not (s2): they need a record." \
+  "increment: exempt base (block) with an increment, no record → exit 4"
+# A base that is not exempt gets no such line.
+DIR="$FIXTURE_ROOT/inc-norecord"
+inc_base "$DIR"; inc_valid "$DIR" s2
+expect_exit_msg "inc-norecord" 4 "no origin-alignment-*.md record found" \
+  "increment: base with an issue and an increment, no record → exit 4"
+if [[ "$INC_ERR" != *"exempt"* ]]; then
+  pass "increment: base with an issue, no record → the message does not mention an exemption"
+else
+  fail "increment: base with an issue, no record → the message does not mention an exemption (got: $INC_ERR)"
+fi
 
 # 14. Exempt base, valid increment, a fresh aligned-high record: the verdict
 #     decides, not the exemption.

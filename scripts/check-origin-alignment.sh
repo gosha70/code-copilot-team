@@ -216,8 +216,13 @@ for f in "$SPEC_DIR"/s[0-9]*-plan.md "$SPEC_DIR"/s[0-9]*-spec.md; do
   INCREMENTS="${INCREMENTS:+$INCREMENTS }$prefix"
 done
 
-# Set when the base origin is the internal exemption and increments exist:
-# the base files are then not dated against the record, the increments are.
+# 1 when the base origin is the internal exemption AND increments exist. The
+# script then does not exit at the exemption but runs on to the end:
+#   - skipped for the base: the identifier check and the staleness checks of
+#     plan.md and spec.md;
+#   - still applied: each increment's origin check, the record lookup (exit 4
+#     without one), the staleness checks of the increment files, and the
+#     record's verdict, which decides the exit code.
 BASE_EXEMPT=0
 
 # ── Validate origin block ────────────────────────────────────
@@ -237,7 +242,7 @@ if [[ -z "$ORIGIN_BODY" ]]; then
         echo "  ✓ $FEATURE_ID: origin: { type: internal } — gate passes by exemption"
         exit 0
       fi
-      BASE_EXEMPT=1
+      BASE_EXEMPT=1   # no exit: the increments and the record decide below
       ;;
     *"type: unrecoverable"*|*"type:unrecoverable"*)
       echo "  ✗ $FEATURE_ID: origin: { type: unrecoverable } — origin not recoverable" >&2
@@ -261,7 +266,7 @@ if [[ "$ORIGIN_TYPE" == "internal" ]]; then
     echo "  ✓ $FEATURE_ID: origin: { type: internal, reason: \"$REASON\" } — gate passes by exemption"
     exit 0
   fi
-  BASE_EXEMPT=1
+  BASE_EXEMPT=1   # no exit: the increments and the record decide below
 fi
 if [[ "$ORIGIN_TYPE" == "unrecoverable" ]]; then
   NOTE="$(fm_sub_field "$PLAN" "origin" "note")"
@@ -269,7 +274,8 @@ if [[ "$ORIGIN_TYPE" == "unrecoverable" ]]; then
   exit 5
 fi
 
-# Must have at least one identifier: issue | urls | transcripts.
+# Must have at least one identifier: issue | urls | transcripts. An exempt
+# base (BASE_EXEMPT) needs none.
 ORIGIN_ISSUE="$(fm_sub_field "$PLAN" "origin" "issue")"
 HAS_URLS=0
 HAS_TRANSCRIPTS=0
@@ -318,6 +324,9 @@ done
 
 if [[ -z "$LATEST_RECORD" ]]; then
   echo "  ✗ $FEATURE_ID: no origin-alignment-*.md record found in $SPEC_DIR" >&2
+  if [[ "$BASE_EXEMPT" -eq 1 ]]; then
+    echo "    plan.md is exempt (type: internal), but its increments are not ($INCREMENTS): they need a record." >&2
+  fi
   echo "    Run /origin-check $FEATURE_ID to produce a fresh record." >&2
   exit 4
 fi

@@ -271,6 +271,49 @@ echo "- [NEEDS CLARIFICATION: in the plan only]" >> "$R/c12/s2-plan.md"
 run_id "$R" c12
 expect_rc 0 "12: a marker in s2-plan.md only → exit 0"
 
+# ── 13. Only the plan's first --- block is its frontmatter ───
+# Keys between two later --- lines are body text, not frontmatter.
+C13_BODY='
+---
+
+origin:
+  issue: https://example.invalid/issues/1
+spec_mode: full
+feature_id: from-the-body
+status: draft
+
+---'
+base "$R/c13-origin"; increment "$R/c13-origin" s2
+write_plan_file "$R/c13-origin/s2-plan.md" "spec_mode: full
+feature_id: c13-origin
+status: draft"
+printf '%s\n' "$C13_BODY" >> "$R/c13-origin/s2-plan.md"
+run_id "$R" c13-origin
+expect_rc 1 "13: origin: only between two rules of the body → exit 1"
+expect_line "[FAIL] c13-origin/s2: origin: missing from s2-plan.md" "13: origin: only in the body → reported as missing"
+
+base "$R/c13-fields"; increment "$R/c13-fields" s2
+write_plan_file "$R/c13-fields/s2-plan.md" "origin:
+  issue: https://example.invalid/issues/1"
+printf '%s\n' "$C13_BODY" >> "$R/c13-fields/s2-plan.md"
+run_id "$R" c13-fields
+expect_rc 1 "13: spec_mode, feature_id and status only in the body → exit 1"
+expect_line "[FAIL] c13-fields/s2: spec_mode '' in s2-plan.md" "13: spec_mode only in the body → reported as missing"
+
+# An indented --- inside a block scalar does not end the frontmatter.
+base "$R/c13-scalar"; increment "$R/c13-scalar" s2
+write_plan_file "$R/c13-scalar/s2-plan.md" "spec_mode: full
+feature_id: c13-scalar
+status: draft
+note: |
+  above
+  ---
+  below
+origin:
+  issue: https://example.invalid/issues/1"
+run_id "$R" c13-scalar
+expect_rc 0 "13: --- inside a block scalar above origin: → exit 0"
+
 # ── Summary ──────────────────────────────────────────────────
 echo ""
 echo "========================================="

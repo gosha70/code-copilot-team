@@ -50,15 +50,28 @@ trap admission_wt_cleanup EXIT INT TERM
 # Expects --- delimited frontmatter at the top of the file.
 extract_frontmatter_field() {
   local file="$1" field="$2"
+  sed -n '/^---$/,/^---$/p' "$file" | frontmatter_value "$field"
+}
+
+# The value of a field in the frontmatter lines on standard input.
+frontmatter_value() {
+  local field="$1"
   # `|| true` after grep so a missing field returns empty without
   # tripping `set -e + pipefail` in callers.
-  sed -n '/^---$/,/^---$/p' "$file" \
-    | { grep "^${field}:" || true; } \
+  { grep "^${field}:" || true; } \
     | head -1 \
     | sed "s/^${field}:[[:space:]]*//" \
     | sed 's/^"\(.*\)"$/\1/' \
     | sed "s/^'\(.*\)'$/\1/" \
     | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+# Print the frontmatter body: the lines between the first two --- lines, as
+# check-origin-alignment.sh reads it. The sed range the base checks use opens
+# again at every later pair of --- lines, so there a key in the plan's body
+# counts too; increments do not inherit that.
+extract_frontmatter() {
+  awk '/^---[[:space:]]*$/ { if (++n == 2) exit; next } n == 1 { print }' "$1"
 }
 
 pass() {
@@ -106,12 +119,15 @@ increment_prefixes() {
 validate_increments() {
   local spec_dir="$1" prefix
   for prefix in $(increment_prefixes "$spec_dir"); do
-    validate_increment "$spec_dir" "$prefix"
+    # `|| true` keeps `set -e` out of the whole call, so no command in it,
+    # pass and fail included, can end the loop. The verdict is the counters.
+    validate_increment "$spec_dir" "$prefix" || true
   done
 }
 
 # One increment, by the rules in order; the first that fails is reported.
-# Always returns 0 so `set -e` never ends the script on an invalid increment.
+# The result is the [PASS] or [FAIL] line, not the return status, which the
+# caller ignores.
 validate_increment() {
   local spec_dir="$1" p="$2" id
   id="$(basename "$spec_dir")"
@@ -122,17 +138,17 @@ validate_increment() {
     return 0
   fi
 
-  local has_origin
-  has_origin="$(sed -n '/^---$/,/^---$/p' "$plan" | grep -cE '^origin:' || true)"
-  if [[ "${has_origin:-0}" -eq 0 ]]; then
+  local fm
+  fm="$(extract_frontmatter "$plan")"
+  if ! grep -q '^origin:' <<< "$fm"; then
     fail "$label: origin: missing from $p-plan.md frontmatter (see shared/skills/origin-confirmation/SKILL.md)"
     return 0
   fi
 
   local spec_mode feature_id status
-  spec_mode="$(extract_frontmatter_field "$plan" "spec_mode")"
-  feature_id="$(extract_frontmatter_field "$plan" "feature_id")"
-  status="$(extract_frontmatter_field "$plan" "status")"
+  spec_mode="$(frontmatter_value "spec_mode" <<< "$fm")"
+  feature_id="$(frontmatter_value "feature_id" <<< "$fm")"
+  status="$(frontmatter_value "status" <<< "$fm")"
 
   if [[ "$spec_mode" != "full" && "$spec_mode" != "lightweight" ]]; then
     fail "$label: spec_mode '${spec_mode}' in $p-plan.md is not valid for an increment (must be full or lightweight)"
