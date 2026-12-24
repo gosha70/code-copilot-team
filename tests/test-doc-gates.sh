@@ -224,6 +224,47 @@ After the quote [i](../../../docs/install.md#sc3-after-unclosed)
 ```
 another fence
 ```
+
+  ~~~
+  a fence closed by a line indented less than its first
+~~~
+
+After it [j](../../../docs/install.md#sc3-closed-outside)
+
+~~~
+another fence
+~~~
+
+  ~~~
+a fence whose body is indented less too
+~~~
+
+After it [k](../../../docs/install.md#sc3-body-outside)
+
+~~~
+another fence
+~~~
+
+````
+a fence that holds a deeper run
+    ````
+````
+
+After it [n](../../../docs/install.md#sc3-deeper-run)
+
+````
+another fence
+````
+
+A title with a stray ` backtick
+---
+Under it [l](../../../docs/install.md#sc3-setext) and a later ` backtick.
+
+- an item with a fence that the next unindented line ends
+
+  ```
+Outside the item [m](../../../docs/install.md#sc3-left-list)
+```
 EOF
 OUT=$(bash "$GATE" --counts-only 2>&1) || true
 assert "dead links inside code leave the site content step ok" \
@@ -239,7 +280,8 @@ assert "  the <img> in a span is staged as written" \
 assert "  the whole guide is staged as written, past its frontmatter" \
   "diff <(sed 1d '$REPO_DIR/adapters/pi/docs/zz-code-examples.md' | sed '/./,\$!d') <(awk 'f >= 2; /^---\$/ { f++ }' '$EXAMPLES') >/dev/null"
 REAL="$STAGED/pi/zz-real-links.md"
-for anchor in beside code-text after-stray list row cell paragraph escaped after-fence after-unclosed; do
+for anchor in beside code-text after-stray list row cell paragraph escaped after-fence after-unclosed \
+    closed-outside body-outside deeper-run setext left-list; do
   assert "the real link sc3-$anchor is rewritten" \
     "grep -qF 'install/#sc3-$anchor)' '$REAL' && ! grep -qF 'docs/install.md#sc3-$anchor' '$REAL'"
 done

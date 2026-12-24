@@ -54,22 +54,26 @@ and the last line says so too; in CI the same situation is an error
     three or more tildes. After a backtick run, the rest of the line has no
     backtick.
   - Closes on the first later line that holds only a run of the same
-    character, at least as long.
+    character, at least as long. Outside a list item that line is indented
+    by at most three spaces.
   - Ends unclosed, and is then not a fence, when before a closing line there
-    is a line with fewer block-quote markers than the opening line, a
-    non-blank line indented less than the opening run, or the end of the
-    document. An opening line indented by nothing has only the first and
-    last of these.
+    is a line with fewer block-quote markers than the opening line, the end
+    of the document or, in a list item, a non-blank line indented less than
+    the opening run. A closing line may itself be indented less.
+  - Counts as in a list item from the item's first line until an unindented
+    line starts a new block, and also when its opening line starts with four
+    spaces or a tab.
 - **FR-3** A code span:
   - Opens with a run of N backticks and closes with the next run of exactly
     N in the same block. A run with no such partner is ordinary text, and
     the search goes on after it.
   - Outside a span, a backtick after an odd number of backslashes does not
     open one. Inside a span a backslash means nothing.
-  - May cross a line break, but not a blank line, a fenced block, a change
-    of block-quote depth, or the start of a heading, list item or table row
-    (a line starting with a pipe). In such a table row it does not cross an
-    unescaped pipe.
+  - May cross a line break, but not a blank line, a fenced block, the
+    opening line of an unclosed fence, a change of block-quote depth, a
+    heading's underline, a thematic break, or the start of a heading, list
+    item or table row (a line starting with a pipe). In such a table row it
+    does not cross an unescaped pipe.
 - **FR-4** Everything outside code is treated as today: a real link beside a
   span, a link whose text is a code span, images, anchors, the exit code and
   the wording of the error for a dead link. Removal of the page's own H1 is
@@ -128,7 +132,12 @@ and the last line says so too; in CI the same situation is an error
 - An unclosed fence is not skipped, though Markdown would show the rest of
   the page as code: a wrong skip would hide dead links silently.
 - HTML blocks and comments, and table rows that do not start with a pipe, get
-  no special treatment when code spans are found.
+  no special treatment when code is found. A stray backtick in one, or a
+  fence line inside an HTML comment, can pair with a later one and hide a
+  real link between the two.
+- Lists are followed by their markers and indentation, not parsed. A fence
+  indented by a tab, or several fences left unclosed, can still be paired
+  otherwise than Markdown does, and hide a real link.
 - Reference-style links, links with a title, and `<a href>` are not rewritten
   or checked today, and still are not.
 - The gate's step does not build the site. Page fragments and links between
@@ -160,8 +169,12 @@ SC-1 to SC-7 are assertions in `tests/test-doc-gates.sh`.
   the same line; with a code span as its text; after an unmatched backtick; in
   the list item, table row and paragraph after one with an unmatched backtick,
   where a later backtick could pair with it; between two escaped backticks;
-  after a closed fence; and after an unclosed fence inside a block quote,
-  with another fence later in the document.
+  after a closed fence; after an unclosed fence inside a block quote, with
+  another fence later in the document; after a fence whose closing line, or
+  whose closing line and body, are indented less than its opening line; after
+  a fence that holds a run indented by four spaces; under a heading's
+  underline that follows an unmatched backtick; and on the unindented line
+  that ends a list item's fence, with a closing line after it.
 - **SC-4** With a `node` that reports version 14 first on `PATH`, and with
   one that cannot run, and `CI` unset: the output has the `SKIPPED` line, the
   last line starts with `check-doc-accuracy: clean` and names the skip, and

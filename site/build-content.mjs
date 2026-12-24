@@ -17,12 +17,13 @@
 // (#629). A fence opens on a run of three or more backticks or tildes (after
 // any block-quote markers, indentation and list markers) and closes on a line
 // holding only a run of the same character, at least as long. One that leaves
-// its block quote or its indentation before closing, or reaches the end of
-// the document, is not a fence: a wrong skip would hide a dead link, so doubt
-// goes to "not code". A code span pairs runs of exactly the same number of
-// backticks within one block. It does not cross a blank line, a fence, a
-// change of block-quote depth, a heading, a list item or a table row, nor an
-// unescaped pipe inside such a row. An indented code block is not recognised.
+// its block quote or, in a list, its indentation before closing, or reaches
+// the end of the document, is not a fence: a wrong skip would hide a dead
+// link, so doubt goes to "not code". A code span pairs runs of exactly the
+// same number of backticks within one block. It does not cross a blank line,
+// a fence line, a change of block-quote depth, a heading or its underline, a
+// thematic break, a list item or a table row, nor an unescaped pipe inside
+// such a row. An indented code block is not recognised.
 import { mkdir, readFile, writeFile, rm, copyFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, basename, extname } from "node:path";
@@ -171,6 +172,7 @@ function rewrite(target, fromRel) {
 const QUOTE_MARKER = /^[ \t]*>[ \t]?/;
 const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
 const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const RULE = /^ {0,3}(?:=+|-+|\*{3,}|_{3,})[ \t]*$/; // a heading's underline or a thematic break
 const TABLE_ROW = /^[ \t]*\|/;
 const FENCE_RUN = /^(`{3,}|~{3,})/;
 
@@ -208,60 +210,29 @@ function fenceOpening(line) {
 }
 
 /** The index of the line that closes the fence opened on lines[at], or -1
- *  when the fence ends unclosed. */
-function fenceClose(lines, at, open) {
+ *  when the fence ends unclosed. A nested fence ends where the indentation of
+ *  its list item does. Any other may hold lines indented less than itself, and
+ *  a run indented by four or more is content, not its closing line. */
+function fenceClose(lines, at, open, nested) {
   // open.char is "`" or "~" (FENCE_RUN), neither special in a RegExp, so the
   // run is the opener's own character and needs no escape.
-  const closing = new RegExp(`^[ \\t]*${open.char}{${open.len},}\\s*$`);
+  const closing = new RegExp(`^${nested ? "[ \\t]*" : " {0,3}"}${open.char}{${open.len},}\\s*$`);
   for (let i = at + 1; i < lines.length; i++) {
     const q = quotePrefix(lines[i], open.depth);
     if (q.depth < open.depth) return -1;
     const rest = lines[i].slice(q.pos);
-    const blank = rest.trim() === "";
-    if (!blank && /^[ \t]*/.exec(rest)[0].length < open.indent) return -1;
     if (closing.test(rest)) return i;
+    if (nested && rest.trim() !== "" && /^[ \t]*/.exec(rest)[0].length < open.indent) return -1;
   }
   return -1;
 }
 
 /** Push the code spans of text[start, end) onto ranges. */
 function codeSpans(text, start, end, ranges) {
-  let i = start;
-  while (i < end) {
-    if (text[i] === "\\") {
-      let j = i;
-      while (j < end && text[j] === "\\") j++;
-      if (j < end && text[j] === "`" && (j - i) % 2 === 1) j++; // an escaped backtick
-      i = j;
-      continue;
-    }
-    if (text[i] !== "`") {
-      i++;
-      continue;
-    }
-    let j = i;
-    while (j < end && text[j] === "`") j++;
-    const n = j - i;
-    let close = -1;
-    for (let k = j; k < end; ) {
-      if (text[k] !== "`") {
-        k++;
-        continue;
-      }
-      let m = k;
-      while (m < end && text[m] === "`") m++;
-      if (m - k === n) {
-        close = k;
-        break;
-      }
-      k = m;
-    }
-    if (close < 0) {
-      i = j; // no partner: ordinary text, and the search goes on after it
-    } else {
-      ranges.push([i, close + n]);
-      i = close + n;
-    }
+  // An escaped backslash or backtick, a span, or a run with no partner.
+  const token = /\\[\\`]|(`+)(?!`)[\s\S]*?[^`]\1(?!`)|`+/g;
+  for (const m of text.slice(start, end).matchAll(token)) {
+    if (m[1]) ranges.push([start + m.index, start + m.index + m[0].length]);
   }
 }
 
@@ -273,6 +244,7 @@ function codeRanges(text) {
   const ranges = [];
   let block = null; // [start, end) of the lines a code span may cross
   let blockDepth = 0;
+  let inList = false; // until an unindented line starts a new block
   const flush = () => {
     if (block) codeSpans(text, block[0], block[1], ranges);
     block = null;
@@ -281,21 +253,28 @@ function codeRanges(text) {
     const line = lines[i];
     const start = offsets[i];
     const end = start + line.length;
+    const q = quotePrefix(line);
+    const rest = line.slice(q.pos);
+    if (LIST_MARKER.test(rest)) inList = true;
+    else if (!block && /^\S/.test(rest)) inList = false;
     const open = fenceOpening(line);
-    const close = open ? fenceClose(lines, i, open) : -1;
+    const nested = inList || /^(?: {4}| *\t)/.test(rest);
+    const close = open ? fenceClose(lines, i, open, nested) : -1;
     if (close >= 0) {
       flush();
       ranges.push([start, offsets[close] + lines[close].length]);
       i = close;
       continue;
     }
-    const q = quotePrefix(line);
-    const rest = line.slice(q.pos);
+    if (open) {
+      flush(); // an unclosed fence: its run must not pair as a code span
+      continue;
+    }
     if (rest.trim() === "") {
       flush();
       continue;
     }
-    const heading = HEADING.test(rest);
+    const alone = HEADING.test(rest) || RULE.test(rest);
     if (TABLE_ROW.test(rest)) {
       flush();
       // Each cell is its own block: a span does not cross an unescaped pipe.
@@ -310,11 +289,11 @@ function codeRanges(text) {
       codeSpans(text, cell, end, ranges);
       continue;
     }
-    if (block && (q.depth !== blockDepth || heading || LIST_MARKER.test(rest))) flush();
+    if (block && (q.depth !== blockDepth || alone || LIST_MARKER.test(rest))) flush();
     if (block) block[1] = end;
     else block = [start, end];
     blockDepth = q.depth;
-    if (heading) flush(); // a heading is one line
+    if (alone) flush(); // it is one line
   }
   flush();
   return ranges;

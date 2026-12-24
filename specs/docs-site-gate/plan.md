@@ -107,8 +107,10 @@ branch's, runs both and compares what they wrote.
 ## Risks
 
 - **A skip that is too greedy hides a dead link.** SC-3 covers the shapes
-  where a stray backtick or an unclosed fence could swallow a real link, and
-  the site build in CI still checks the built pages.
+  where a stray backtick or an unclosed fence could swallow a real link.
+  Nothing later catches one: the site build in CI checks only links that
+  start with the site's base path, and a skipped link stays relative. The
+  shapes still open are in the spec's known limits.
 - **The comparison of SC-8 needs documents without link syntax in code**,
   since the old step fails on it. The tasks file tells sessions to describe a
   link in words.

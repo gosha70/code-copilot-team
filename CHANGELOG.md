@@ -181,8 +181,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   shown as an example inside a code span as a real link, and failed the site
   build on its target; nothing before the pull request ran that step. It now
   stages a link target or an `<img>` source inside a code span or a fenced
-  block exactly as written, and everything outside code as before (the
-  staged site is byte for byte the same for every published document).
+  block exactly as written, and links outside code as before (the staged
+  site is byte for byte the same for every published document). A few rare
+  shapes, such as a fence line inside an HTML comment, can still be taken for
+  code; the spec lists them as known limits.
   `scripts/check-doc-accuracy.sh` runs the step in every mode,
   `--counts-only` included: an `ok:` line with the number of staged
   documents, or the step's output and a `DRIFT:` line. It needs node 16 or
