@@ -12102,7 +12102,7 @@ SCRIPTLET
         S629_FIX=$(git -C "$P" log --format=%H --grep 'address review round 1' main-dev..feature/demo-feat | head -1)
         assert_eq "#629 SC-9: ...the fix commit holds both sessions' changes" "fix2.txt fix3.txt" \
             "$(git -C "$P" show --name-only --format= "$S629_FIX" -- fix2.txt fix3.txt | sort | paste -sd' ' -)"
-        assert_eq "#629 SC-9: ...review_fix_tests is journaled twice" "2" "$(grep -c . <<< "$S629_TESTS" | tr -d ' ')"
+        assert_eq "#629 SC-9: ...review_fix_tests is journaled twice" "2" "$(s629_events "$P" | jq -s '[.[] | select(.event == "review_fix_tests")] | length')"
         assert_contains "#629 SC-9: ...a failure first" "$(sed -n 1p <<< "$S629_TESTS")" "attempt 1 rc=1"
         assert_contains "#629 SC-9: ...then a pass" "$(sed -n 2p <<< "$S629_TESTS")" "attempt 2 rc=0"
         assert_eq "#629 SC-9: ...and the phase's fix_sessions is 1" "1" "$(jq -r '.phases["1"].fix_sessions' "$P/.cct/auto-build/demo-feat/state.json")"

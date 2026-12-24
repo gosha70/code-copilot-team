@@ -634,8 +634,8 @@ all new say the reviewer raises something new every round. Under
 `unattended` the termination carries the same detail and history. The counts
 never change whether a stop happens, which stop it is, or what
 `/review-decide` may do with it. When they cannot be computed (the review
-state or a findings file is missing or unreadable, or a finding has no repeat
-key), `review_rounds` is `null` and the detail says the counts could not be
+state or a findings file is missing or unreadable, or any finding, blocking or
+advisory, has no repeat key), `review_rounds` is `null` and the detail says the counts could not be
 computed.
 
 **What `test.command` has to cover.** `test.command` is the only project

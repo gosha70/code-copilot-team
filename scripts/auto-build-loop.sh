@@ -4781,6 +4781,8 @@ run_session() {
     esac
     # Issue #629: before anything the session wrote is tested, committed or
     # reviewed. tasks.md is left alone here; it is discarded only at a stop.
+    # Only build, test-fix and review-fix sessions come through here; the
+    # review runner is invoked directly.
     session_discard_spec_edits
     [[ -z "$GUIDANCE_GIVEN" ]] || guidance_declined "$GUIDANCE_GIVEN" "${2:-}"
     local _rs_head0="$RS_OPEN_HEAD"
@@ -7093,6 +7095,8 @@ commit_parked_review_record() {
             journal "review_record_committed" "phase $n: $rec and $SPEC_REL/collaboration/build-review.md committed ($COMMIT_SHA) on the resume after origin_gate"
             echo "[auto-build] committed phase $n's review record ($rec) left by the origin_gate stop" >&2
             ;;
+        # Nothing to commit: the record is already committed. Another dirty
+        # path is refused later by the clean-worktree check, not here.
         1) ;;
         *) refuse_resume "could not commit phase $n's review record $rec (git failure) — the origin_gate stop stays unresolved; fix the repository state, then --resume" ;;
     esac
