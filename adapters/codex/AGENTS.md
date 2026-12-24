@@ -270,6 +270,12 @@ origin:
 ---
 ```
 
+An increment's `s<N>-plan.md` (`s` plus digits only, beside the base
+files) carries its own `origin:` block with at least one of `issue`,
+`urls`, `transcripts`. The escape hatches below are for the base
+`plan.md` only. One alignment record covers the base and every
+increment, so an `internal` base with increments needs one.
+
 ### Escape hatches
 
 Some specs genuinely have no external origin (pure-internal cleanups,
@@ -296,7 +302,8 @@ origin:
 Run this procedure at every gate. It produces a structured **alignment
 record** that the verifier script reads to decide whether to proceed.
 
-1. **Read every origin link into context.**
+1. **Read every origin link into context**, of `plan.md` and of each
+   `s<N>-plan.md`.
    - For `issue: <repo>#N`: fetch the issue body via `gh issue view N`
      or read the linked transcript.
    - For `urls:`: fetch each URL (`curl -fsSL`, with caching) and read
@@ -311,7 +318,7 @@ record** that the verifier script reads to decide whether to proceed.
 3. **State the working claim.** One paragraph derived from the current
    `spec.md` (or `plan.md` when no spec.md exists), describing what the
    working artifact actually delivers — feature shape, scope, surface,
-   data flow.
+   data flow — plus one sentence per increment from its `s<N>-spec.md`.
 
 4. **List concrete mismatches.** Each bullet names a specific feature,
    operation, surface, or data path that the origin requires but the
@@ -361,7 +368,8 @@ record** that the verifier script reads to decide whether to proceed.
 6. **Run the verifier script.**
    `scripts/check-origin-alignment.sh <feature-id>`. Exit code drives
    the gate's decision (see § Gates below). A record older than
-   `plan.md` or `spec.md` is stale (exit 4). When the files are tracked
+   `plan.md`, `spec.md` or an increment's `s<N>-plan.md` or
+   `s<N>-spec.md` is stale (exit 4). When the files are tracked
    and unmodified, "older" means an earlier commit (one commit touching
    both is fresh), so a checkout or a fresh clone gives the same answer;
    an uncommitted edit falls back to file modification times.

@@ -117,3 +117,24 @@ All SDD artifacts for a feature live under `specs/<feature-id>/`.
 | `collaboration/build-review.md` | when `CCT_PEER_REVIEW_ENABLED=true` | Build review artifact — PASS or approved bypass required (see `review-loop.md`) |
 
 The `specs/` directory should be committed to the repository so the Plan and Build phases can operate across session boundaries.
+
+## Increment Artifacts
+
+A feature that has shipped can get a later increment. Its plan, spec and tasks sit beside the base files in the same `specs/<feature-id>/` directory, named `<prefix>-plan.md`, `<prefix>-spec.md` and `<prefix>-tasks.md`.
+
+The prefix is a lower-case `s` followed by one or more digits and nothing else: `s2`, `s10` and `s02` are increments. `s2a-plan.md`, `s2-draft-plan.md`, `s2.1-plan.md`, `s-plan.md` and `S2-plan.md` are not: both gates ignore them, as they ignore any other file. Only regular files count.
+
+Once a directory's base files pass, `scripts/validate-spec.sh` validates every increment in it, with `--feature-id`, `--all` and `--unattended`. Each increment gets one `[PASS]` or `[FAIL]` line, and one invalid increment does not stop the next. The rules, in order; the first that fails is the one reported:
+
+1. `<prefix>-plan.md` exists (a spec or tasks file without its plan fails).
+2. Its frontmatter has a top-level `origin:` key (see the origin-confirmation skill).
+3. Its `spec_mode` is `full` or `lightweight`; `none` is refused.
+4. Its `feature_id` is not empty.
+5. Its `status` is `draft` or `approved`.
+6. `<prefix>-spec.md` exists and has `## User Scenarios`, `## Requirements` and `## Constraints`, in either mode: a lightweight increment needs all three.
+7. `<prefix>-spec.md` has no unresolved `[NEEDS CLARIFICATION]` marker.
+8. With `spec_mode: full`, `<prefix>-tasks.md` exists.
+
+The fields come from the increment's own plan and are not compared with the base: an increment may have another `spec_mode` or `status`, and a `spec_mode: none` base may have increments. `scripts/check-origin-alignment.sh` reads the increments too (see the origin-confirmation skill).
+
+The auto-build driver builds the phases of the directory's `tasks.md` only; `<prefix>-tasks.md` is not a phase source. Because the driver runs both gates, an invalid increment refuses a run at preflight, and an increment without an origin, or one edited after the latest alignment record, stops a run at the origin gate.
