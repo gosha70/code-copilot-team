@@ -189,7 +189,9 @@ SAME_TREE="null"
 
 add_refusal() {
   # add_refusal <path or empty> <reason>
-  REFUSALS_JSON=$(jq -c --arg p "$1" --arg r "$2" '. + [{path: (if $p == "" then null else $p end), reason: $r}]' <<< "$REFUSALS_JSON")
+  local updated
+  updated=$(jq -c --arg p "$1" --arg r "$2" '. + [{path: (if $p == "" then null else $p end), reason: $r}]' <<< "$REFUSALS_JSON") && [[ -n "$updated" ]] || return 1
+  REFUSALS_JSON="$updated"
 }
 
 refusal_count() { jq 'length' <<< "$REFUSALS_JSON"; }
@@ -321,7 +323,7 @@ CLAUDE_BIN=""
 STATUS="" STOP_REASON=""
 INVOCATIONS_JSON="[]"
 RECORD_WRITTEN=0
-IN_FLIGHT_SIDE="" IN_FLIGHT_BUDGET=""
+IN_FLIGHT_SIDE="" IN_FLIGHT_BUDGET="" IN_FLIGHT_RC="null"
 
 usd_from_micros() {
   # usd_from_micros <micros> — a decimal string with at most six decimals.
@@ -372,10 +374,11 @@ remaining_micros() {
 }
 
 add_invocation() {
-  # add_invocation <side> <budget> <exit, or null> <result file>
-  local side="$1" budget="$2" rc="$3" file="$4" readable="false"
+  # add_invocation <side> <budget> <exit, or null> <result file> — returns
+  # non-zero, with the rows as they were, when the new one could not be made.
+  local side="$1" budget="$2" rc="$3" file="$4" readable="false" updated
   result_readable "$file" && readable="true"
-  INVOCATIONS_JSON=$(jq -c --arg side "$side" --argjson budget "$budget" --argjson rc "$rc" \
+  updated=$(jq -c --arg side "$side" --argjson budget "$budget" --argjson rc "$rc" \
     --argjson readable "$readable" --slurpfile r "$( [[ "$readable" == true ]] && echo "$file" || echo /dev/null )" '
     ($r[0] // null) as $res |
     . + [{
@@ -386,7 +389,9 @@ add_invocation() {
       cost_usd: (if $res != null and ($res.costUsd | type) == "number" then $res.costUsd else null end),
       partial: (if $res != null and ($res.partial | type) == "boolean" then $res.partial else null end),
       partial_reason: (if $res != null then ($res.partialReason // null) else null end)
-    }]' <<< "$INVOCATIONS_JSON")
+    }]' <<< "$INVOCATIONS_JSON") && [[ -n "$updated" ]] || return 1
+  # One command: no signal can land between the row and the end of the flight.
+  INVOCATIONS_JSON="$updated" IN_FLIGHT_SIDE=""
 }
 
 read -r -d '' COMPARE_PROGRAM <<'JQ' || true
@@ -703,9 +708,7 @@ on_exit() {
     STATUS="$STATUS_FAILED"
     [[ -n "$STOP_REASON" ]] || STOP_REASON="the script stopped before the run finished (exit $rc)"
     # An invocation cut off in flight may have spent money: keep what it left.
-    # A signal can land after its row was stored: do not add it twice.
-    [[ -n "$IN_FLIGHT_SIDE" ]] && ! jq -e --arg side "$IN_FLIGHT_SIDE" 'any(.[]; .side == $side)' <<< "$INVOCATIONS_JSON" >/dev/null &&
-      add_invocation "$IN_FLIGHT_SIDE" "$IN_FLIGHT_BUDGET" null "$WORK/$IN_FLIGHT_SIDE/result.json"
+    [[ -n "$IN_FLIGHT_SIDE" ]] && add_invocation "$IN_FLIGHT_SIDE" "$IN_FLIGHT_BUDGET" "$IN_FLIGHT_RC" "$WORK/$IN_FLIGHT_SIDE/result.json"
     save_run_files
     if write_record; then
       message="$STOP_REASON; record: $RUN_DIR/record.json"
@@ -842,7 +845,7 @@ evaluate_side() {
   # evaluate_side <side> <budget string> — runs one invocation; returns its exit code.
   local side="$1" budget="$2" dir="$WORK/$1" rc=0
   say "run $RUN_ID: evaluating the $side copy with a launch budget of \$$budget" >&2
-  IN_FLIGHT_SIDE="$side" IN_FLIGHT_BUDGET="$budget"
+  IN_FLIGHT_SIDE="$side" IN_FLIGHT_BUDGET="$budget" IN_FLIGHT_RC="null"
   (
     cd "$dir"
     "$CLAUDE_BIN" plugin eval "$dir/plugin" \
@@ -851,8 +854,9 @@ evaluate_side() {
       --no-publish --trust-plugin --threshold 0 \
       --json "$dir/result.json" --report "$dir/report.html" --output-dir "$dir/results"
   ) >&2 || rc=$?
-  add_invocation "$side" "$budget" "$rc" "$dir/result.json"
-  IN_FLIGHT_SIDE=""
+  IN_FLIGHT_RC="$rc"
+  # The side stays in flight when its row could not be made: on_exit adds it.
+  add_invocation "$side" "$budget" "$rc" "$dir/result.json" || exit "$EXIT_INCOMPLETE"
   return "$rc"
 }
 

@@ -612,7 +612,7 @@ for sig in TERM HUP INT; do
   assert_eq "...and the work directory is gone" "" "$(ls -A "$T/tmp-exit")"
 done
 # A jq that sends TERM to the probe once an invocation's row is made: the
-# signal lands after the row is stored and before the side is out of flight.
+# signal lands while the row is being stored.
 mkdir -p "$T/term-jq"
 cat > "$T/term-jq/jq" <<EOF
 #!/bin/sh
@@ -625,8 +625,40 @@ rm -f "$STANDIN_DIR/base.mode"
 RC=0
 (cd "$REPO" && PATH="$T/term-jq:$PATH" TMPDIR="$T/tmp-exit" CCT_PROBE_CLAUDE_BIN="$STANDIN" \
   bash -c 'PROBE_PID=$$ exec bash "$@"' _ "$PROBE" run "${RUNARGS[@]}" --candidate good --run-id sig-stored) > /dev/null 2>&1 || RC=$?
-assert_eq "TERM just after the base row is stored: run exits 4" 4 "$RC"
+assert_eq "TERM just after the base row is made: run exits 4" 4 "$RC"
 assert_eq "...and the invocation is recorded once, with its exit code and cost" "failed|interrupted by a signal|base 0|1" "$(rec sig-stored '[.status, .stop_reason, ([.invocations[] | "\(.side) \(.exit_code)"] | join(",")), (.total_spent_usd | tostring)] | join("|")')"
+
+# A jq that dies once, before it prints the row (Ctrl-C reaches it too), with
+# or without a TERM to the probe: the row of a paid invocation is not lost.
+mkdir -p "$T/dead-jq"
+cat > "$T/dead-jq/jq" <<EOF
+#!/bin/sh
+case "\$*" in *"\$JQ_DIES_AT"*)
+  if [ ! -e "$T/dead-jq/died" ]; then
+    : > "$T/dead-jq/died"
+    [ -z "\$JQ_SIGNALS" ] || kill -s TERM "\$PROBE_PID"
+    exit 143
+  fi ;;
+esac
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$T/dead-jq/jq"
+dead_jq() {
+  # dead_jq <run-id> <candidate> <program text it dies at> <yes: also TERM the probe>
+  rm -f "$T/dead-jq/died" "$STANDIN_DIR/calls.log"
+  RC=0
+  (cd "$REPO" && PATH="$T/dead-jq:$PATH" JQ_DIES_AT="$3" JQ_SIGNALS="$4" TMPDIR="$T/tmp-exit" CCT_PROBE_CLAUDE_BIN="$STANDIN" \
+    bash -c 'PROBE_PID=$$ exec bash "$@"' _ "$PROBE" run "${RUNARGS[@]}" --candidate "$2" --run-id "$1") > /dev/null 2>&1 || RC=$?
+}
+one_row='[.status, ([.invocations[].side] | join(",")), (.total_spent_usd | tostring)] | join("|")'
+dead_jq row-signal good 'exit_code: $rc' yes
+assert_eq "TERM while the base row is made: run exits 4, with one invocation started" "4 1" "$RC $(calls)"
+assert_eq "...the record has one row and the cost the result file reported" "failed|base|1" "$(rec row-signal "$one_row" 2>&1)"
+dead_jq row-failed good 'exit_code: $rc' ""
+assert_eq "a base row that cannot be made stops the run" "4 1" "$RC $(calls)"
+assert_eq "...and the record has the row and the cost too" "failed|base|1" "$(rec row-failed "$one_row" 2>&1)"
+dead_jq refusal-signal h-safety 'reason: $r' yes
+assert_eq "TERM while a refusal is noted: the run is recorded, nothing was started" "4 0 failed" "$RC $(calls) $(rec refusal-signal .status 2>&1)"
 
 # A jq that writes nothing, and says it succeeded, where a record is made.
 mkdir -p "$T/bad-jq"
