@@ -34,7 +34,7 @@ code-copilot-team/
 ├── packages/
 │   └── agentic-records/                 Versioned record contract (#583): records, protocols, vocabularies, schemas, conformance kit, a worked example; its own tests; stdlib only
 ├── scripts/
-│   ├── cct                              The `cct` CLI: start, init, templates, sync, build, permissions, playwright, features, list, routing, doctor, config, home, llm, harness
+│   ├── cct                              The `cct` CLI: start, init, templates, sync, build, permissions, playwright, features, list, routing, refresh, doctor, config, home, llm, harness
 │   ├── generate.sh                      Builds adapter configs from shared/
 │   ├── session-analytics                Session Analytics launcher (CLI, Studio, MCP); code in session_analytics/
 │   ├── bench                            Terse benchmark comparison driver (wraps benchmark)

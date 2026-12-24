@@ -19,6 +19,7 @@
 #   cct home [migrate]     where CCT keeps this user's files; move a legacy home
 #   cct llm <...>          the LLM catalog: the targets `cct start --llm` accepts
 #   cct harness explain    what a `--llm` launch would set and remove, before it runs
+#   cct refresh [...]      run one capped refresh of routing calibration and benchmark evidence
 #   cct help               show this help
 set -euo pipefail
 
@@ -124,6 +125,13 @@ COMMANDS
                     cct harness exec <harness> [--llm <target>] [arguments...]
                                                  the same in this shell, never in a
                                                  multiplexer
+  refresh         Run one capped refresh of routing calibration and benchmark
+                  evidence (~/.cct/refresh.json names the jobs, cadence and caps;
+                  no daemon — wire it to cron/launchd/systemd or CI yourself):
+                    cct refresh --dry-run      print the plan and estimates; write nothing
+                    cct refresh                run the due jobs once
+                    cct refresh --force        run every configured job now
+                    cct refresh --job <name>   run only that job
   help            Show this help.
 
 EXAMPLES
@@ -280,6 +288,9 @@ case "$cmd" in
     esac
     exec bash "$SCRIPT_DIR/llm-cli.sh" harness "$@"
     ;;
+  refresh)
+    exec python3 "$SCRIPT_DIR/lib/cct_refresh.py" "$@"
+    ;;
   help|-h|--help) usage ;;
-  *) echo "cct: unknown command '$cmd'" >&2; echo "Did you mean: features, list, routing, doctor, config, home, llm, harness, run, start, init, templates, sync, build, permissions, playwright, help?" >&2; usage >&2; exit 2 ;;
+  *) echo "cct: unknown command '$cmd'" >&2; echo "Did you mean: features, list, routing, refresh, doctor, config, home, llm, harness, run, start, init, templates, sync, build, permissions, playwright, help?" >&2; usage >&2; exit 2 ;;
 esac

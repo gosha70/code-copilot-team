@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "jobs": [
+    {
+      "name": "routing-hybrid",
+      "kind": "routing-eval",
+      "preset": "hybrid-routing",
+      "evidence_root": "~/.cct/routing-evidence",
+      "cadence_sec": 86400,
+      "caps": {
+        "cost_usd": 5.0,
+        "wall_clock_sec": 3600
+      }
+    },
+    {
+      "name": "aider-smoke",
+      "kind": "benchmark",
+      "benchmark": "aider-polyglot",
+      "backend": "claude-code",
+      "model": "claude-sonnet-4-8",
+      "tasks": [
+        "python/bowling"
+      ],
+      "runs": 1,
+      "cadence_sec": 86400,
+      "caps": {
+        "cost_usd": 2.0,
+        "wall_clock_sec": 1800
+      }
+    }
+  ]
+}

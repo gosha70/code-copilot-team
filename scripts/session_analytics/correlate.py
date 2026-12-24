@@ -82,6 +82,24 @@ class RunRecord(NamedTuple):
     score: Optional[Score] = None
 
 
+def _under_partial_marker(path: Path, runs_root: Path) -> bool:
+    """True when ``path`` lies under a directory carrying the partial
+    marker (#574). A capped/failed refresh run is never ingested: its
+    attempts are not verdicts. The marker may sit at the run directory
+    root, an ancestor of every attempt inside it."""
+    current = path.parent
+    while True:
+        if (current / C.PARTIAL_MARKER_FILENAME).is_file():
+            return True
+        if current == runs_root or current.parent == current:
+            return False
+        try:
+            current.relative_to(runs_root)
+        except ValueError:
+            return False
+        current = current.parent
+
+
 def iter_run_records(
     runs_root: Path, stats: Optional["CorrelationStats"] = None
 ) -> Iterator[RunRecord]:
@@ -94,9 +112,12 @@ def iter_run_records(
     decoded, or parsed as JSON is skipped with a logged warning — it never
     aborts the walk — and, when ``stats`` is given, is counted in
     ``skipped_run_records`` so the drop is a visible counter, not just a log
-    line (its sibling score.json, if any, is dropped with it).
-    """
-    for path in sorted(Path(runs_root).resolve().rglob(C.RUN_RECORD_FILENAME)):
+    line (its sibling score.json, if any, is dropped with it). Run records
+    under a partial-marked directory tree (#574) are skipped whole."""
+    resolved_root = Path(runs_root).resolve()
+    for path in sorted(resolved_root.rglob(C.RUN_RECORD_FILENAME)):
+        if _under_partial_marker(path, resolved_root):
+            continue
         try:
             record = read_run_record(path)
         # ValueError covers both json.JSONDecodeError and UnicodeDecodeError

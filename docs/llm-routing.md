@@ -317,6 +317,171 @@ standing authority-guard tests rather than asserted. The gates are a
 proposes nothing clears every gate honestly. See
 [`scripts/session_analytics/README.md` § Calibration gates](../scripts/session_analytics/README.md#calibration-gates--shadow-knn-e3-of-109-issue-266).
 
+### Refreshing the evidence: `cct refresh` (#574)
+
+Routing evidence and benchmark baselines age as models, providers and the
+harness change. `cct refresh` re-runs the evaluations behind the
+Calibration panel and the Benchmark tab under explicit caps. It is **off by
+default**, runs **no daemon**, and is **read-only toward live routing** — it
+writes evidence only, never the registry, routing state or a policy.
+
+Configure jobs in `~/.cct/refresh.json` (the CCT home; an example is
+`shared/templates/refresh/refresh.json.example`):
+
+```json
+{
+  "schema_version": 1,
+  "jobs": [
+    {
+      "name": "routing-hybrid",
+      "kind": "routing-eval",
+      "preset": "hybrid-routing",
+      "evidence_root": "~/.cct/routing-evidence",
+      "cadence_sec": 86400,
+      "caps": {"cost_usd": 5.0, "wall_clock_sec": 3600}
+    },
+    {
+      "name": "aider-smoke",
+      "kind": "benchmark",
+      "benchmark": "aider-polyglot",
+      "backend": "claude-code",
+      "model": "claude-sonnet-4-8",
+      "tasks": ["python/bowling"],
+      "runs": 1,
+      "cadence_sec": 86400,
+      "caps": {"cost_usd": 2.0, "wall_clock_sec": 1800}
+    }
+  ]
+}
+```
+
+Every key is closed. `caps` has exactly `cost_usd` and `wall_clock_sec`,
+both required and greater than 0 (the `automation.json` cap shape — no
+silent defaults); `cadence_sec` is greater than 0. A `routing-eval` job
+names a shipped preset under `benchmarks/presets/` (or a path to a scenario
+JSON) and an `evidence_root` that resolves to one of the configured
+`routing_evidence_roots`. A `benchmark` job names an adapter, backend,
+model, task subset and `runs` (optional `attempt_timeout_sec`). The whole
+config and every path and adapter it names are validated before the first
+job spends anything.
+
+```bash
+cct refresh --dry-run       # the plan, due state, caps and history-based estimates; writes nothing
+cct refresh                 # run every job whose cadence has elapsed, once
+cct refresh --force         # run every configured job now
+cct refresh --job routing-hybrid
+```
+
+What a run does:
+
+- **routing-eval** validates the preset and registry against the ordered
+  arc before spending anything (initial preferred, a `quota_exhausted`
+  failover on a later ordinary task, an ordinary task between that quota
+  task and the next delegate — no delegate before the quota — a delegate
+  task after it with an ordinary task after that, a tier1-only control,
+  and a tier-2 builder whose provider and model differ from the preferred
+  reconciler), derives the profiles from the registry, runs the scenario
+  through the real supervisor and backends, and publishes a new evidence
+  set under the job's evidence root (the existing set-atomic publisher,
+  write-time redaction and manifest validation; provider/model in the
+  manifest's `execution_identity`, harness identity in
+  `toolchain_digest`). Every role that runs the backend — ordinary,
+  sweep, delegate and reconcile — goes through the live harness. Declared
+  provider *failure* events are injected deterministically at their task
+  boundary and the real backend executes the attempts past the stream; a
+  declared `success` event injects no transcript (the real backend runs
+  that task).
+  It then re-runs the held-out calibration evaluation so the persisted
+  report binds the new corpus and the Calibration panel stops rendering it
+  stale. Earlier sets are kept: the new set joins the corpus as history,
+  so a verdict flip stays visible as a flip.
+- **benchmark** runs the named subset into `benchmark_runs_root` and
+  correlates the runs root into the store (the same path as
+  `session-analytics correlate`), so the Benchmark tab shows the attempts.
+
+Caps stop a job: wall clock is an absolute deadline from job start (every
+child invocation is bounded by the time remaining to that deadline — a
+late attempt gets only what is left, and the live harness launches no
+backend once it has passed — and its process group is killed at the
+deadline, so a hung backend cannot hold the lock forever; Ctrl-C or
+SIGTERM kills the running child and backend and exits 130/143), and cost
+is cumulative spend checked before the next invocation. In a live routing
+evaluation only real backend attempts are priced: the deterministic replay
+attempts injected for preset failure events are not, so a real attempt
+after a replayed failure keeps its measured cost. The live harness
+captures backend stderr separately from the transcript the supervisor
+classifies and prices; on failure it writes the scrubbed tail to a side
+file named in the failure reason, and on success discards it. Spend is a measured transcript `total_cost_usd`, else an
+estimate from token usage and the operator price table, else unavailable —
+and unavailable spend stops the job rather than continuing uncapped. A
+wall-deadline kill keeps the reason `wall_clock_cap` even when the killed
+transcript carries no cost. A job
+that hits a cap writes a **partial result marked partial**: a dot-prefixed
+`.partial-<job>-<stamp>/` directory under the evidence root (invisible to
+evidence discovery, never a valid set or gate input) or a `partial.json`
+marker in the benchmark run directory (`correlate` skips every run record
+beneath it). A failed run (of either kind) also leaves a partial marked
+`run_failed` — its paid work is kept for inspection and a failed benchmark
+run is never ingested. A partial is never a verdict. Failed or capped jobs wait
+`cadence_sec` plus a bounded exponential backoff before the next attempt;
+routing evaluations honour the supervisor's provider cooldowns, and a
+concurrent invocation refuses instead of queueing. Each attempt is recorded `in_progress` in
+`~/.cct/refresh-state.json` before the job runs; an interrupted or crashed
+attempt becomes a `failed` (`interrupted`) record with the normal backoff on
+the next invocation. A benchmark run directory carries an `in_progress`
+partial marker from creation until it completes outside every cap, so a
+concurrent or later correlate never ingests it. The lock is
+`~/.cct/refresh.lock`.
+
+CCT runs no scheduler. Wire the one-shot command to whatever your machine
+already runs:
+
+```bash
+# cron — hourly at :17
+17 * * * * cd /path/to/code-copilot-team && ./scripts/cct refresh >> ~/.cct/refresh.log 2>&1
+```
+
+```ini
+# systemd timer: ~/.config/systemd/user/cct-refresh.service + .timer
+[Service]
+Type=oneshot
+WorkingDirectory=/path/to/code-copilot-team
+ExecStart=/path/to/code-copilot-team/scripts/cct refresh
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+```
+
+```xml
+<!-- launchd: ~/Library/LaunchAgents/com.cct.refresh.plist -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.cct.refresh</string>
+  <key>ProgramArguments</key><array>
+    <string>/path/to/code-copilot-team/scripts/cct</string>
+    <string>refresh</string>
+  </array>
+  <key>WorkingDirectory</key><string>/path/to/code-copilot-team</string>
+  <key>StartInterval</key><integer>3600</integer>
+</dict></plist>
+```
+
+```yaml
+# GitHub Actions — scheduled refresh (repository secrets hold provider credentials)
+on:
+  schedule:
+    - cron: "17 * * * *"
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/cct refresh
+        env:
+          CCT_SA_DSN: ${{ secrets.CCT_SA_DSN }}
+          CCT_SA_BENCHMARK_RUNS_ROOT: ${{ github.workspace }}/runs
+```
+
 The **Codex execution adapter** is delivered: `codex` is a first-class
 auto-build backend (`CCT_AUTOBUILD_BACKEND=codex`, binary via
 `CCT_CODEX_BIN`, optional `CCT_CODEX_MODEL`) and a selectable routing

@@ -211,7 +211,7 @@ for t in "${TEMPLATE_TYPES[@]}"; do
 done
 
 TEMPLATE_DIR_COUNT=$(find "$SHARED_DIR/templates" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
-assert_eq "exactly 15 template dirs (routing arrived with #248 T1, llm with #479)" "15" "$TEMPLATE_DIR_COUNT"
+assert_eq "exactly 16 template dirs (routing arrived with #248 T1, llm with #479, refresh with #574)" "16" "$TEMPLATE_DIR_COUNT"
 
 # Verify SDD templates exist
 assert_dir_exists "sdd dir exists" "$SHARED_DIR/templates/sdd"

@@ -528,6 +528,9 @@ RUN_RECORD_SESSION_ID_PATH = ("backend", "metadata", "session_id")
 # claude-code backend writes the same string as COPILOT_CLAUDE_CODE, so the
 # CLI scopes the link to records whose backend_id matches that constant.
 RUN_RECORD_BACKEND_ID_KEY = "backend_id"
+# #574: a capped/failed refresh run is marked partial by writing this file
+# at its run directory root; correlate skips every run record beneath it.
+PARTIAL_MARKER_FILENAME = "partial.json"
 
 # ── Benchmark outcomes (E9 outcome slice, issue #92) ───────────────────
 # score.json sits next to run-record.json in each attempt dir (writer:

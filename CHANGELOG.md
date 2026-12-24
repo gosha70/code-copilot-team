@@ -34,6 +34,25 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Capped, scheduled refresh of calibration and benchmark evidence.**
+  `cct refresh` runs the jobs in `~/.cct/refresh.json` whose cadence has
+  elapsed: a routing-evaluation preset publishes a new evidence set (with
+  harness/provenance in its manifest) and re-runs the held-out calibration
+  evaluation so stale banners clear, and a benchmark subset runs into the
+  runs folder and is correlated into the store. Every job requires
+  `caps.cost_usd` and `caps.wall_clock_sec`; a run that hits a cap records
+  a marked partial (a hidden `.partial-*` entry, or a `partial.json` marker
+  written at run start and kept on failure that `correlate` skips; a failed
+  run is marked too and never ingested) and never a verdict; an interrupted
+  attempt becomes a failed state record with backoff; child processes and
+  their backends are killed at the absolute wall deadline or on
+  Ctrl-C/SIGTERM; replay attempts are not priced, so a real attempt after
+  a replayed failure keeps its measured cost; backend stderr never reaches
+  the cost transcript and a failed backend's scrubbed stderr goes to a
+  named side file; delegate and reconcile legs run the same live harness.
+  `cct refresh --dry-run` prints
+  the plan and history-based estimates. Off by default, no daemon, and
+  read-only toward live routing (#574).
 - **The visual review checks that a change matches its screen.** A new
   rubric item, Local consistency, compares the new and changed regions of a
   screen that existed at the phase base with the components already beside
