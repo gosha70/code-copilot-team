@@ -107,7 +107,7 @@ shaping → shaped → bet → building → shipped
                                (an auto-build run moves the scopes itself as
                                phases land; see docs/auto-build.md, Hill Chart)
        │
-       ▼ (after all scopes done OR appetite exhausted)
+       ▼ (after all scopes done or cut OR appetite exhausted)
    /cooldown                — invokes cooldown-report,
                               transitions building → shipped or shelved
        │
@@ -178,8 +178,8 @@ Validation rules (see `scripts/validate-pitch.sh`):
 |---|---|---|
 | `pitch-shaper` | `/shape` | Lists open decisions for `/shape` to ask, produces a 3–7-scope pitch with appetite and circuit breaker. Sets `bet_status: shaped`. |
 | `scope-executor` | (manual or `/cycle-start` follow-up) | Reads pitch + hill.json, transitions a scope `uphill → downhill`, delegates implementation to the existing `build` agent. Thin adapter — no inlined build logic. |
-| `cycle-retro` | end of cycle | Parses `pitch.md`, `hill.json`, and `git log` to produce `specs/retros/cycle-NN.md`. Empty-case stub if no bets ran. |
-| `cooldown-report` | `/cooldown` | Summarizes bug fixes from `git log` + lists pitches shaped during cooldown. Recommends candidates for the next betting table. Writes `specs/retros/cooldown-after-NN.md`. |
+| `cycle-retro` | end of cycle | Parses `pitch.md`, `hill.json`, and `git log` to produce `specs/retros/cycle-NN.md`. A `cut` scope is reported as cut by decision with its note, not as carryover, and its cut alone does not make the outcome `partial`. Empty-case stub if no bets ran. |
+| `cooldown-report` | `/cooldown` | Summarizes bug fixes from `git log` + lists pitches shaped during cooldown. Reads `hill.json` of the closed cycle's pitches and lists each `cut` scope under "Scopes cut by decision", never as carryover. Recommends candidates for the next betting table. Writes `specs/retros/cooldown-after-NN.md`. |
 
 ## Slash commands
 
@@ -189,7 +189,7 @@ Validation rules (see `scripts/validate-pitch.sh`):
 | `/bet <pitch-id>` | Transitions `shaped → bet`. Sets `cycle: NN` (next free). Validates. |
 | `/cycle-start <pitch-id>` | Creates `hill.json` (all scopes `uphill`). Transitions `bet → building`. Validates. |
 | `/hill <scope> <up\|down\|done\|cut> [--force]` | Updates a scope's status. `cut` records the owner's cut of a scope (a circuit-breaker cut or a scope drop). Transition guard: `done → uphill`, and any move out of `cut`, requires `--force`. |
-| `/cooldown` | Invokes `cooldown-report`. If a pitch is `building`, asks the user to choose `shipped` or `shelved` and updates frontmatter. Validates. |
+| `/cooldown` | Invokes `cooldown-report`. If a pitch is `building`, asks the user to choose `shipped` or `shelved` and updates frontmatter. Sets `cut` scopes aside before suggesting the outcome and names them in the bet log as cut by decision, apart from unfinished ones. Validates. |
 
 ## Install surface
 

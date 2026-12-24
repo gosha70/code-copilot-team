@@ -1,0 +1,58 @@
+name: VS Code Review Companion
+
+# The review companion extension (issue #532, second step) lives in
+# packages/vscode-review-companion/. This job installs its pinned development
+# dependencies, type-checks it, runs its unit tests and packages it. The
+# hosted runner has no VS Code, so the in-editor test cannot run here: its
+# launcher must say so with its SKIPPED line, and the step fails if it does
+# not. The in-editor test is run on a developer's machine, not in CI.
+on:
+  pull_request:
+    paths:
+      - 'packages/vscode-review-companion/**'
+      - 'scripts/session_analytics/tests/fixtures/review_view/**'
+      - '.github/workflows/vscode-companion.yml'
+  push:
+    branches: [master, main]
+    paths:
+      - 'packages/vscode-review-companion/**'
+      - 'scripts/session_analytics/tests/fixtures/review_view/**'
+      - '.github/workflows/vscode-companion.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/vscode-review-companion
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: packages/vscode-review-companion/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Type check
+        run: npm run check
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Package
+        run: npm run package
+
+      - name: In-editor test is not run here (no VS Code on the runner; must print SKIPPED)
+        run: |
+          set -o pipefail
+          npm run test:editor 2>&1 | tee "$RUNNER_TEMP/test-editor.out"
+          grep -Fqx 'SKIPPED: in-editor test not run: no VS Code found' "$RUNNER_TEMP/test-editor.out"
