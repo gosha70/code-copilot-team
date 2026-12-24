@@ -625,6 +625,27 @@ age 199001010000 "$DIR/origin-alignment-2030-01-01-1200.md"
 age 200001010000 "$DIR/plan.md"
 expect_exit "inc-exempt-base-newer" 0 "increment: exempt base newer than the record, increment older → exit 0"
 
+# 15b. Exempt base, inline and block form: the increment is still dated.
+for form in inline block; do
+  DIR="$FIXTURE_ROOT/inc-exempt-stale-$form"
+  if [[ "$form" == "inline" ]]; then
+    ORIGIN_FM='origin: { type: internal, reason: "Refactor." }'
+  else
+    ORIGIN_FM=$'origin:\n  type: internal\n  reason: "Refactor."'
+  fi
+  write_plan "$DIR" "feature_id: inc-exempt-stale-$form
+spec_mode: lightweight
+status: draft
+$ORIGIN_FM"
+  inc_valid "$DIR" s2
+  write_alignment "$DIR" "aligned" "high"
+  age 198001010000 "$DIR/plan.md" "$DIR/s2-plan.md"
+  age 199001010000 "$DIR/origin-alignment-2030-01-01-1200.md"
+  age 200001010000 "$DIR/s2-spec.md"
+  expect_exit_msg "inc-exempt-stale-$form" 4 "alignment record older than s2-spec.md (stale)" \
+    "increment: exempt base ($form), record older than s2-spec.md → exit 4, names s2-spec.md"
+done
+
 # 16. Exempt base, an increment without origin.
 DIR="$FIXTURE_ROOT/inc-exempt-no-origin"
 write_plan "$DIR" "feature_id: inc-exempt-no-origin
