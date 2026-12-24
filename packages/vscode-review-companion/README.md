@@ -5,19 +5,21 @@ nothing: gates, caps and decisions are the driver's.
 
 This is the second step of issue #532. From a project open in VS Code, it
 opens the Harness Studio review page of that project's auto-build run in an
-editor tab, opens the run's spec and its evidence files as ordinary editor
-tabs, shows what the run waits for as read-only text, and can type one of
-the existing CCT commands into a terminal for you to run.
+editor tab, opens the run's spec, its evidence files and the files it
+changed as ordinary editor tabs, shows what the run waits for as read-only
+text, and can type one of the existing CCT commands into a terminal for you
+to run.
 
 ## What it is not
 
 - **No decision path.** It has no approve, reject, retry, resume or verdict
   control. It never runs `/review-decide`, `--resume` or any script, and it
   never presses Enter in a terminal: a person does.
-- **No writes and no processes.** It writes no file (not the ledger, not the
-  spec directory, not the store) and starts no process. A unit test reads
-  every file the package ships and fails on a file write, a process start or
-  a request other than the two below.
+- **No writes, and no command run.** It writes no file (not the ledger, not
+  the spec directory, not the store) and runs no command. (Opening its
+  terminal starts your shell, as opening any terminal does.) A unit test
+  reads every file the package ships and fails on a file write, a process
+  start, an editor command or a request other than the two below.
 - **No second derivation.** It reads the ledger's `state.json` only to find
   which run belongs to the workspace. Gates, findings, staleness, the
   evidence list and the decision come from the API's review record, which
@@ -35,8 +37,9 @@ the existing CCT commands into a terminal for you to run.
 | CCT Review: Open Review Page | Asks the API for the run's review record, then the Studio for `/runs/<key>`, and when both answer opens an editor tab that holds that page in a frame. One tab per run, reused. | yes, and the Studio |
 | CCT Review: Open Spec | Opens `specs/<feature-id>/spec.md` of the workspace for editing. A missing file is reported, not created. | no |
 | CCT Review: Open Evidence File | Lists the record's evidence files that exist in the workspace, and the missing ones as missing, and opens the one you pick. Takes an evidence id as its argument, so a key binding can open one directly. | yes |
+| CCT Review: Open Changed File | Lists the files each phase changed, by phase, from the record, and opens the one you pick as it is in the workspace now (not a diff). A deleted file, a file that is gone and a path leading outside the workspace are listed as such and not opened. A phase whose changed files the record does not know is listed with the recorded reason. Takes a path of the list as its argument. | yes |
 | CCT Review: Show What the Run Waits For | Opens a read-only text document made from the record's decision: the kind, reason, detail, phase and time, each open escalation's recorded actions word for word, the `/review-decide` choices when the record carries them, the sign-off line and its file, and the resume command. It says when it was read and is not refreshed. | yes |
-| CCT Review: Put a Run Command in the Terminal | Offers only `/review-decide approve`, `reject` or `retry` (from an escalation that carries them) and `scripts/auto-build-loop.sh <feature-id> --resume` (only when the record's resume command is exactly that text, for this run's feature; another form, such as one starting `./`, is not offered). The chosen text is typed into the extension's own terminal, named `CCT review` and opened in the run's workspace folder (created when there is none or it was closed, reused otherwise), never into a terminal of yours, **without a line end**. It is not run. `/review-decide` is a Claude Code command, not a shell one: start Claude Code in that terminal first. | yes |
+| CCT Review: Put a Run Command in the Terminal | Offers only `/review-decide approve`, `reject` or `retry` (from an escalation that carries them) and `scripts/auto-build-loop.sh <feature-id> --resume` (only when the record's resume command is exactly that text, for this run's feature; another form, such as one starting `./`, or a feature id starting with `-`, is not offered). The chosen text is typed into the extension's own terminal, named `CCT review` and opened in the run's workspace folder (created when there is none or it was closed, reused otherwise), never into a terminal of yours, **without a line end**. It is not run. Clear any text already on the line first: a command placed earlier and not run is still there, and the two run together. `/review-decide` is a Claude Code command, not a shell one: start Claude Code in that terminal first. | yes |
 
 Runs are found in each workspace folder's `.cct/auto-build/` and
 `.cct/auto-build-archive/`: a run is a directory whose `state.json` has a
@@ -56,13 +59,14 @@ Both have machine scope, so a workspace's own settings file cannot set them.
 A value is used only when it is an `http` URL whose host is `127.0.0.1` or
 `localhost`, with no user name, password, query or fragment. The extension's
 only requests are `GET {apiUrl}/api/runs/{key}/review` and
-`GET {studioUrl}/runs/{key}`, each with a timeout of 5 seconds.
+`GET {studioUrl}/runs/{key}`, with timeouts of 5 and 30 seconds: the Studio
+compiles the page on its first request.
 
 ## When the review cannot be shown
 
 Every command returns a result with `ok` and, when not ok, one reason, and
 shows one message for it. The extension keeps no copy of a record between
-commands: with the API down, Open Spec still works and the other four stop.
+commands: with the API down, Open Spec still works and the other five stop.
 
 | Reason | When | The message says |
 |---|---|---|
@@ -73,8 +77,10 @@ commands: with the API down, Open Spec still works and the other four stop.
 | `api_unreachable` | the API did not answer in time | the URL tried, and to start `./scripts/session-analytics serve` in the CCT checkout |
 | `run_not_served` | the API answered 404 for the key, or its record names another feature | that the API reads another ledger root, and to start it with `CCT_SA_AUTO_BUILD_ROOT` set to this workspace's `.cct` directory |
 | `record_unreadable` | any other status, or a body that is not the record | the status |
-| `studio_unreachable` | the page did not answer | the URL tried |
-| `file_missing` | the file to open is not there | its project-relative path |
+| `studio_unreachable` | the page did not answer | the URL tried; after a timeout, also that the Studio may still be compiling the page and to try again |
+| `file_missing` | the file to open is not there | its project-relative path, and that the run deleted it when the record says so |
+| `file_not_text` | the editor cannot open the file as text (an image, say) | its project-relative path |
+| `no_changed_files` | the record lists no changed file | that, with each phase's recorded reason when the list is not known |
 | `path_refused` | a name or path was refused | that it was refused, not the refused text |
 | `nothing_to_place` | the record carries no command to put in a terminal, or the command asked for is not one it offers | that the record carries no command, or that the command asked for is not offered and how many are |
 
@@ -122,10 +128,11 @@ prints one line per check and a summary line.
   appends a line to a mark file. A stand-in server on a loopback port chosen
   at run time plays the API and the Studio. Terminals in the instance use
   `/bin/sh`, so your shell's start-up files are not read.
-- **What it checks.** The five commands exist in the installed copy; the
+- **What it checks.** The six commands exist in the installed copy; the
   review page opens in a tab and its script ran; the spec and the failing
-  test log of the sample run open as editor tabs; the decision document has
-  the recorded reason and actions and cannot be typed into; a placed command
+  test log of the sample run open as editor tabs; a changed file opens, and
+  a deleted, missing, outside or binary one does not; the decision document
+  has the recorded reason and actions and cannot be typed into; a placed command
   is in the extension's own terminal in the run's folder and was not run,
   while the same text sent with a line end to a second terminal was (the
   control), and a terminal that was active in another folder received

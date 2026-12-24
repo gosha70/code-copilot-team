@@ -20,8 +20,9 @@ view ... Then add a thin VS Code companion extension that identifies the
 workspace/feature and opens that view, the relevant source locations, and
 existing CCT commands." The first step is merged (`specs/ide-review-view/`:
 the page `/runs/<key>` in Harness Studio and its two read-only routes). This
-spec is the second step: the extension. Nothing else of the issue is left
-after it (see "What this delivers of #532").
+spec is the second step: the extension. What each acceptance item of the
+issue stands on after it, and what is weaker than it could be, is in "What
+this delivers of #532".
 
 ## What exists already
 
@@ -62,7 +63,8 @@ of the gate.
 Session Analytics API and the Studio running
 **When** I run "CCT Review: Open Review Page"
 **Then** the review page of that run opens in an editor tab, and I can open
-the run's spec and any of its evidence files as ordinary editor tabs
+the run's spec, any of its evidence files and any file it changed as
+ordinary editor tabs
 
 ### US2: Reach the existing decision commands, and nothing new (Priority: HIGH)
 
@@ -86,8 +88,8 @@ opens, and nothing is shown from memory or guessed from the ledger
   other separately shipped package. It is plain JavaScript the editor loads
   as it is, with `dependencies` absent or empty; everything it needs at run
   time is the editor's API and Node's standard library. It contributes
-  exactly five commands (FR-5 to FR-9) and two settings (FR-4), and nothing
-  else: no view, no status bar item, no activation at startup (the editor
+  exactly six commands (FR-5 to FR-9 and FR-18) and two settings (FR-4), and
+  nothing else: no view, no status bar item, no activation at startup (the editor
   activates it when one of its commands is run). It declares nothing about
   untrusted workspaces, so the editor keeps it off in Restricted Mode.
 - **FR-2 Runs are found in the open workspace's ledger, read-only.** For
@@ -107,7 +109,7 @@ opens, and nothing is shown from memory or guessed from the ledger
   path, built from the workspace folder and a relative path with no `..`
   segment, has a real path inside that workspace folder's real path;
   otherwise it is refused and the person is told. This holds for the spec
-  path and for every evidence path taken from the record.
+  path and for every evidence or changed-file path taken from the record.
 - **FR-4 Two settings, loopback only, `GET` only.** `cctReview.apiUrl`
   (default `http://127.0.0.1:8765`) and `cctReview.studioUrl` (default
   `http://127.0.0.1:3000`), both with machine scope so a workspace's own
@@ -116,8 +118,9 @@ opens, and nothing is shown from memory or guessed from the ledger
   `127.0.0.1` or `localhost`, with no user name, password, query or
   fragment; anything else is refused and named. The extension's only
   requests are `GET {apiUrl}/api/runs/{key}/review` and
-  `GET {studioUrl}/runs/{key}`, each with a timeout. It sends no other
-  method and contacts no other host.
+  `GET {studioUrl}/runs/{key}`, each with a timeout; the page's is the
+  longer one, because the Studio compiles the page on its first request. It
+  sends no other method and contacts no other host.
 - **FR-5 Open the review page in the editor.** "CCT Review: Open Review
   Page" asks the API for the run's record, then the Studio for the page, and
   when both answer opens an editor tab that shows `{studioUrl}/runs/{key}`
@@ -153,8 +156,9 @@ opens, and nothing is shown from memory or guessed from the ledger
   that have one of two exact shapes: `/review-decide ` followed by
   `approve`, `reject` or `retry`, built from an escalation's
   `review_decide`; and `scripts/auto-build-loop.sh <feature-id> --resume`,
-  equal to the record's `resume_command`, where `<feature-id>` passes FR-3
-  and is the run's own. Any other text is not offered. The chosen text is
+  equal to the record's `resume_command`, where `<feature-id>` passes FR-3,
+  does not start with `-` (the script would read it as an option) and is the
+  run's own. Any other text is not offered. The chosen text is
   typed into a terminal the extension owns, named `CCT review` and opened in
   the run's workspace folder (created when there is none or it was closed,
   reused otherwise), never into a terminal of the person's, **without a
@@ -180,14 +184,16 @@ opens, and nothing is shown from memory or guessed from the ledger
   | `api_unreachable` | the API did not answer in time | the URL tried, and to start `./scripts/session-analytics serve` in the CCT checkout |
   | `run_not_served` | the API answered 404 for the key, or its record names another feature | that the API reads another ledger root, and to start it with `CCT_SA_AUTO_BUILD_ROOT` set to this workspace's `.cct` directory |
   | `record_unreadable` | any other status, or a body that is not the record | the status |
-  | `studio_unreachable` | the page did not answer | the URL tried |
-  | `file_missing` | the file to open is not there | its project-relative path |
+  | `studio_unreachable` | the page did not answer | the URL tried; after a timeout, also that the Studio may still be compiling the page and to try again |
+  | `file_missing` | the file to open is not there | its project-relative path, and that the run deleted it when the record says so |
+  | `file_not_text` | the editor cannot open the file as text | its project-relative path |
+  | `no_changed_files` | the record lists no changed file (FR-18) | that, with each phase's recorded reason when the list is not known |
   | `path_refused` | FR-3 refused a name or path | that it was refused, not the hostile text |
   | `nothing_to_place` | FR-9 has no text to offer | that the record carries no command |
 
   The extension keeps no copy of a record between commands. With the API
-  down, FR-6 still works and FR-5, FR-7, FR-8 and FR-9 stop with the reason;
-  no panel, document or terminal text is produced from an earlier answer.
+  down, FR-6 still works and FR-5, FR-7, FR-8, FR-9 and FR-18 stop with the
+  reason; no panel, document or terminal text is produced from an earlier answer.
 - **FR-12 Honest about enforcement.** The manifest's description, the
   package README and the first line of the FR-8 document say, in these
   words or closer: "Shows what the auto-build driver recorded. It enforces
@@ -235,10 +241,11 @@ opens, and nothing is shown from memory or guessed from the ledger
      timeout is a failure. It removes its temporary directory unless
      `CCT_VSCODE_KEEP=1`.
   5. *What is checked inside the editor* (`plan.md`, "The in-editor
-     checks"): the five commands exist; the review page opens in a tab and
+     checks"): the six commands exist; the review page opens in a tab and
      its script ran; the spec and the failing test log of the sample run
-     open as editor tabs; the FR-8 document has the recorded reason and
-     actions; a placed command is in a terminal and was **not** run, shown
+     open as editor tabs; a changed file opens, and a deleted, missing,
+     outside or binary one does not (FR-18); the FR-8 document has the
+     recorded reason and actions; a placed command is in a terminal and was **not** run, shown
      by a control that is run; and the `api_unreachable` and
      `run_not_served` results.
   6. *No desktop driving.* No `osascript`, no clipboard, no opening of an
@@ -252,7 +259,7 @@ opens, and nothing is shown from memory or guessed from the ledger
      `test.command`; it is run once during the build against a scratch
      stack (`tasks.md`), and is how the owner can repeat that.
 - **FR-15 Unit tests** (`npm test`, Node's own test runner, no editor): the
-  rules of FR-2 to FR-4 and FR-7 to FR-11 on small ledgers and records
+  rules of FR-2 to FR-4, FR-7 to FR-11 and FR-18 on small ledgers and records
   written to a temporary directory, the manifest's shape (FR-1), the
   package's file list (FR-13) and the source scan (FR-10). `plan.md`, "Test
   strategy", lists them.
@@ -273,6 +280,20 @@ opens, and nothing is shown from memory or guessed from the ledger
   `docs/repo-structure.md`: the package and the workflow. `CHANGELOG.md`
   `[Unreleased]`: a new entry for the extension, and in the review view's
   own entry the clause saying the extension is not part of it is corrected.
+- **FR-18 Open a changed file.** "CCT Review: Open Changed File" lists the
+  files each phase of the run changed, from the record's
+  `phases[].changed_files` (project-relative path and git's status letter),
+  grouped by phase, and opens the chosen one, as it is in the workspace now,
+  in an ordinary editor tab. The path passes FR-3 first: one that leads
+  outside the workspace folder (`..`, an absolute path, a symlink) is
+  refused, and its text is not shown. A file the phase deleted and a file that is no
+  longer there are listed as such and cannot be opened. A phase whose
+  `changed_files` is `null` is listed as not known with the record's
+  `changed_files_reason`; when no phase lists a file the command says so,
+  with those reasons, and shows no list. The command also accepts a path of
+  the list as its argument; when several phases list it, the last one's
+  entry is used. The extension asks git nothing, writes nothing and shows no
+  diff: the page has the commit ids.
 
 ## Constraints / What NOT to Build
 
@@ -322,7 +343,7 @@ opens, and nothing is shown from memory or guessed from the ledger
 
 | MVP acceptance item | Where it stands after this pull request |
 |---|---|
-| 1. Open a run from the editor and see phase, checkpoint, outcomes and links | The page (first step) opens in an editor tab (FR-5); spec and evidence open as editor tabs (FR-6, FR-7). Done |
+| 1. Open a run from the editor and see phase, checkpoint, outcomes and links | The page (first step) opens in an editor tab (FR-5); spec and evidence open as editor tabs (FR-6, FR-7), and so do the files the run changed (FR-18), when the API can list them: the project is a git work tree that holds the phases' commits. The command opens a changed file as it is now, not its diff. The committed sample run records no list, so the tests use a record made in the test. Done |
 | 2. Seven states distinguished; a bypass never a reviewer PASS | Done in the first step; the extension shows that page and derives no state of its own |
 | 3. Changes since the previous human checkpoint, navigable; generated text labelled | Done in the first step |
 | 4. Open the spec and reach the guarded review/continue workflow from the editor; no new approval path | FR-6, FR-8, FR-9, FR-10. Done |

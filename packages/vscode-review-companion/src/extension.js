@@ -1,6 +1,6 @@
 "use strict";
 
-// The part that touches the editor: five commands, the page tab, the
+// The part that touches the editor: six commands, the page tab, the
 // read-only "what the run waits for" document and the terminal placement.
 // Every command returns an FR-11 result and keeps no record between runs.
 
@@ -12,6 +12,13 @@ const { resolveInside } = require("./paths");
 const { checkLoopbackUrl, fetchRecord, checkPage } = require("./api");
 const { decisionLines, placeableCommands } = require("./decision");
 const { evidenceItems, STATE_OPENABLE, STATE_REFUSED } = require("./evidence");
+const {
+  changedFilePhases,
+  changedFileRows,
+  findChangedFile,
+  noChangedFiles,
+  STATE_DELETED,
+} = require("./changes");
 const {
   messageFor,
   placedMessage,
@@ -154,7 +161,7 @@ async function openReviewPage() {
   }
   const page = await checkPage(studio.base, run.key);
   if (!page.ok) {
-    return fail(page.reason, { url: page.url });
+    return fail(page.reason, { url: page.url, timedOut: page.timedOut });
   }
   // Two folders may hold runs with the same key, so a panel is the
   // folder's and the key's together.
@@ -179,12 +186,21 @@ async function openReviewPage() {
   return { ok: true, key: run.key, url: page.url };
 }
 
-/** @param {string} fsPath */
-async function showFile(fsPath) {
-  const document = await vscode.workspace.openTextDocument(
-    vscode.Uri.file(fsPath),
-  );
+/**
+ * @param {string} fsPath
+ * @param {string} relative
+ * @returns {Promise<{ ok: true } | { ok: false, reason: string }>}
+ */
+async function showFile(fsPath, relative) {
+  let document;
+  try {
+    document = await vscode.workspace.openTextDocument(vscode.Uri.file(fsPath));
+  } catch {
+    // The file is there (its caller resolved it): an image, say.
+    return fail(C.REASONS.FILE_NOT_TEXT, { relative });
+  }
   await vscode.window.showTextDocument(document, { preview: false });
+  return { ok: true };
 }
 
 async function openSpec() {
@@ -198,7 +214,10 @@ async function openSpec() {
   if (!resolved.ok) {
     return fail(resolved.reason, { relative });
   }
-  await showFile(resolved.path);
+  const shown = await showFile(resolved.path, relative);
+  if (!shown.ok) {
+    return shown;
+  }
   return { ok: true, path: resolved.path, relative };
 }
 
@@ -280,8 +299,79 @@ async function openEvidence(arg) {
   if (item.state !== STATE_OPENABLE || !item.fsPath) {
     return fail(C.REASONS.FILE_MISSING, { id: item.id, relative: item.path });
   }
-  await showFile(item.fsPath);
+  const shown = await showFile(item.fsPath, item.path);
+  if (!shown.ok) {
+    return shown;
+  }
   return { ok: true, id: item.id, path: item.fsPath, relative: item.path };
+}
+
+/** @param {unknown} arg a project-relative path from the record, or { path } */
+function changedPathOf(arg) {
+  const value =
+    arg && typeof arg === "object" ? /** @type {any} */ (arg).path : arg;
+  return typeof value === "string" ? value : null;
+}
+
+/** @param {unknown} arg */
+async function openChangedFile(arg) {
+  const picked = await pickRun();
+  if (!picked.ok) {
+    return picked;
+  }
+  const { run } = picked;
+  const record = await getRecord(run);
+  if (!record.ok) {
+    return record;
+  }
+  const phases = changedFilePhases(record.record, run.folder);
+  if (phases.every((p) => p.items.length === 0)) {
+    return fail(C.REASONS.NO_CHANGED_FILES, noChangedFiles(phases));
+  }
+  const wanted = changedPathOf(arg);
+  let item;
+  if (wanted !== null) {
+    item = findChangedFile(phases, wanted);
+    if (!item) {
+      return fail(C.REASONS.FILE_MISSING, {
+        relative: `the changed file entry ${wanted}`,
+      });
+    }
+  } else {
+    const chosen = await vscode.window.showQuickPick(
+      changedFileRows(phases).map((row) => ({
+        ...row,
+        kind: row.separator
+          ? vscode.QuickPickItemKind.Separator
+          : vscode.QuickPickItemKind.Default,
+      })),
+      {
+        placeHolder: "Open a changed file of the run, as it is now",
+        ignoreFocusOut: true,
+      },
+    );
+    if (chosen && chosen.unknown) {
+      return fail(C.REASONS.NO_CHANGED_FILES, noChangedFiles([chosen.unknown]));
+    }
+    if (!chosen || !chosen.item) {
+      return fail(C.REASONS.CANCELLED);
+    }
+    item = chosen.item;
+  }
+  if (item.state === STATE_REFUSED) {
+    return fail(C.REASONS.PATH_REFUSED);
+  }
+  if (!item.fsPath || !item.path) {
+    return fail(C.REASONS.FILE_MISSING, {
+      relative: item.path,
+      deletedBy: item.state === STATE_DELETED ? item.phase : undefined,
+    });
+  }
+  const shown = await showFile(item.fsPath, item.path);
+  if (!shown.ok) {
+    return shown;
+  }
+  return { ok: true, path: item.fsPath, relative: item.path };
 }
 
 async function showWaitsFor() {
@@ -390,6 +480,10 @@ function activate(context) {
     vscode.commands.registerCommand(C.COMMAND_OPEN_REVIEW_PAGE, openReviewPage),
     vscode.commands.registerCommand(C.COMMAND_OPEN_SPEC, openSpec),
     vscode.commands.registerCommand(C.COMMAND_OPEN_EVIDENCE, openEvidence),
+    vscode.commands.registerCommand(
+      C.COMMAND_OPEN_CHANGED_FILE,
+      openChangedFile,
+    ),
     vscode.commands.registerCommand(C.COMMAND_SHOW_WAITS_FOR, showWaitsFor),
     vscode.commands.registerCommand(C.COMMAND_PLACE_COMMAND, placeCommand),
   );

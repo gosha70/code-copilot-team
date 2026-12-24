@@ -2,7 +2,7 @@
 
 // The suite the test instance runs (plan.md, "The in-editor checks"). It
 // starts a stand-in server on a loopback port chosen at run time, points the
-// two settings at it, drives the five commands and writes one result per
+// two settings at it, drives the six commands and writes one result per
 // check to the file the launcher reads.
 
 const fs = require("fs");
@@ -23,6 +23,7 @@ const COMMANDS = {
   page: "cctReview.openReviewPage",
   spec: "cctReview.openSpec",
   evidence: "cctReview.openEvidence",
+  changed: "cctReview.openChangedFile",
   waits: "cctReview.showWaitsFor",
   place: "cctReview.placeCommand",
 };
@@ -166,6 +167,16 @@ async function activeTerminalElsewhere(dir) {
   return { terminal, received };
 }
 
+/**
+ * Only the stand-in server can say that the page's script ran.
+ * @param {boolean} live
+ */
+function pageCheckName(live) {
+  return live
+    ? "Open Review Page opens a tab of the extension (whether the page script ran is not checked in live mode)"
+    : "Open Review Page opens a tab of the extension, and the page script ran";
+}
+
 async function runSuite() {
   const config = JSON.parse(
     fs.readFileSync(
@@ -218,7 +229,7 @@ async function runSuite() {
 
   await check(
     1,
-    "the extension is the installed copy and its five commands exist",
+    "the extension is the installed copy and its six commands exist",
     async () => {
       const extension = vscode.extensions.getExtension(config.extensionId);
       expect(!!extension, `extension ${config.extensionId} not found`);
@@ -252,7 +263,7 @@ async function runSuite() {
 
   await check(
     3,
-    "Open Review Page opens a tab of the extension, and the page script ran",
+    pageCheckName(!!live),
     async () => {
       const result = await run(COMMANDS.page);
       expect(result && result.ok, `result ${JSON.stringify(result)}`);
@@ -512,12 +523,91 @@ async function runSuite() {
 
   await check(
     11,
-    "the API stopped: api_unreachable for the page, the evidence, the document and the terminal; Open Spec still works",
+    "Open Changed File opens a file of the record's list, and says why a deleted, gone, outside or binary one, or a record without a list, cannot be",
+    async () => {
+      const outside = path.join(path.dirname(config.mark), "outside.txt");
+      fs.writeFileSync(outside, "outside");
+      fs.symlinkSync(outside, path.join(config.workspace, "link.txt"));
+      fs.writeFileSync(
+        path.join(config.workspace, "logo.png"),
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0xff, 0]),
+      );
+      const plan = `specs/${feature}/plan.md`;
+      const [first, second, third] = sample.phases;
+      server.state.record = {
+        ...sample,
+        phases: [
+          {
+            ...first,
+            changed_files: [
+              { status: "A", path: plan, spec: true },
+              { status: "D", path: "src/old.py", spec: false },
+              { status: "M", path: "src/gone.py", spec: false },
+            ],
+            changed_files_reason: null,
+          },
+          {
+            ...second,
+            changed_files: [
+              { status: "M", path: "../outside.txt", spec: false },
+              { status: "A", path: "link.txt", spec: false },
+              { status: "A", path: "logo.png", spec: false },
+            ],
+            changed_files_reason: null,
+          },
+          third,
+        ],
+      };
+      const result = await run(COMMANDS.changed, plan);
+      expect(result && result.ok, `result ${JSON.stringify(result)}`);
+      const planPath = real(path.join(config.workspace, plan));
+      const activePath = () => {
+        const active = vscode.window.activeTextEditor;
+        return active ? active.document.uri.fsPath : "none";
+      };
+      expect(
+        activePath() !== "none" && real(activePath()) === planPath,
+        `active editor is ${activePath()}`,
+      );
+      for (const [file, reason] of [
+        ["src/old.py", "file_missing"],
+        ["src/gone.py", "file_missing"],
+        ["../outside.txt", "path_refused"],
+        ["link.txt", "path_refused"],
+        ["logo.png", "file_not_text"],
+      ]) {
+        const refused = await run(COMMANDS.changed, file);
+        expect(
+          refused && !refused.ok && refused.reason === reason,
+          `${file}: result ${JSON.stringify(refused)}`,
+        );
+        expect(
+          real(activePath()) === planPath,
+          `${file}: the active editor became ${activePath()}`,
+        );
+      }
+      server.state.record = sample;
+      const none = await run(COMMANDS.changed);
+      expect(
+        none &&
+          none.reason === "no_changed_files" &&
+          none.why.some((/** @type {string} */ w) =>
+            w.includes(first.changed_files_reason),
+          ),
+        `the sample's own record: result ${JSON.stringify(none)}`,
+      );
+    },
+  );
+
+  await check(
+    12,
+    "the API stopped: api_unreachable for the page, the evidence, the changed files, the document and the terminal; Open Spec still works",
     async () => {
       await server.stop();
       for (const [name, id, args] of [
         ["page", COMMANDS.page, []],
         ["evidence", COMMANDS.evidence, [EVIDENCE_ID]],
+        ["changed files", COMMANDS.changed, []],
         ["document", COMMANDS.waits, []],
         ["terminal", COMMANDS.place, [resume]],
       ]) {
@@ -550,4 +640,4 @@ async function runAndReport() {
   }
 }
 
-module.exports = { run: runAndReport };
+module.exports = { run: runAndReport, pageCheckName };

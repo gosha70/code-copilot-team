@@ -195,6 +195,16 @@ test("placeable: a resume command for another feature, or for a record of anothe
   assert.deepEqual(placeableCommands(milestone(), "../x"), []);
 });
 
+test('placeable: a feature id starting with "-" is not offered for the resume command', () => {
+  // The driver script would read it as an option, not as a feature id.
+  for (const id of ["--help", "-x"]) {
+    const record = milestone();
+    record.feature_id = id;
+    record.decision.resume_command = `scripts/auto-build-loop.sh ${id} --resume`;
+    assert.deepEqual(placeableCommands(record, id), [], id);
+  }
+});
+
 test('placeable: a resume command carrying a ";" is not offered (SC-5)', () => {
   const record = milestone();
   record.decision.resume_command = `${RESUME}; touch x`;

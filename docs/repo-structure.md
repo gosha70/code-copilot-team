@@ -33,7 +33,7 @@ code-copilot-team/
 │   └── pi/                              bin/pi-code, runtime/, resources/, docs/, setup.sh
 ├── packages/
 │   ├── agentic-records/                 Versioned record contract (#583): records, protocols, vocabularies, schemas, conformance kit, a worked example; its own tests; stdlib only
-│   └── vscode-review-companion/         VS Code extension (#532): opens a run's review page, spec and evidence from the editor; plain JavaScript, no runtime dependency; unit tests and an in-editor test
+│   └── vscode-review-companion/         VS Code extension (#532): opens a run's review page, spec, evidence and changed files from the editor; plain JavaScript, no runtime dependency; unit tests and an in-editor test
 ├── scripts/
 │   ├── cct                              The `cct` CLI: start, init, templates, sync, build, permissions, playwright, features, list, routing, refresh, doctor, config, home, llm, harness
 │   ├── generate.sh                      Builds adapter configs from shared/

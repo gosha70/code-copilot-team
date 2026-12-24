@@ -166,7 +166,13 @@ function placeableCommands(record, featureId) {
       }
     }
   }
-  if (isPlainName(featureId) && record.feature_id === featureId) {
+  // An id starting with "-" is a plain name, but the script would read it as
+  // an option.
+  if (
+    isPlainName(featureId) &&
+    !featureId.startsWith("-") &&
+    record.feature_id === featureId
+  ) {
     const expected = `${RESUME_COMMAND_SCRIPT} ${featureId} ${RESUME_FLAG}`;
     if (decision.resume_command === expected && !out.includes(expected)) {
       out.push(expected);

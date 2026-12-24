@@ -14,6 +14,7 @@ const {
   reviewUrl,
   pageUrl,
 } = require("../../src/api");
+const { REQUEST_TIMEOUT_MS } = require("../../src/constants");
 const { messageFor } = require("../../src/messages");
 const { PACKAGE_DIR, sampleRecord } = require("./helpers");
 
@@ -202,10 +203,13 @@ test("requests: no answer within the timeout is api_unreachable, and the page is
   );
   assert.equal(answer.reason, "api_unreachable");
   assert.ok(Date.now() - started < 3000);
-  assert.equal(
-    /** @type {any} */ (await checkPage(base, run.key, { timeoutMs: 300 }))
-      .reason,
-    "studio_unreachable",
+  const page = /** @type {any} */ (
+    await checkPage(base, run.key, { timeoutMs: 300 })
+  );
+  assert.equal(page.reason, "studio_unreachable");
+  assert.match(
+    String(messageFor("studio_unreachable", page)),
+    /did not answer in time .*still be compiling the page.*try again/i,
   );
   const message = String(messageFor("api_unreachable", answer));
   assert.match(
@@ -227,10 +231,23 @@ test("requests: a refused connection is api_unreachable and studio_unreachable",
     /** @type {any} */ (await fetchRecord(base, run)).reason,
     "api_unreachable",
   );
-  assert.equal(
-    /** @type {any} */ (await checkPage(base, run.key)).reason,
-    "studio_unreachable",
-  );
+  const started = Date.now();
+  const page = /** @type {any} */ (await checkPage(base, run.key));
+  assert.equal(page.reason, "studio_unreachable");
+  assert.ok(Date.now() - started < 2000, "a refused connection was waited for");
+  const message = String(messageFor("studio_unreachable", page));
+  assert.match(message, /the Studio did not answer at http/);
+  assert.doesNotMatch(message, /compiling/);
+});
+
+test("requests: a page that takes longer than the record's limit (the Studio compiling it) still opens", async (t) => {
+  const { base } = await serve(t, (_req, res) => {
+    setTimeout(() => {
+      res.writeHead(200);
+      res.end("<html></html>");
+    }, REQUEST_TIMEOUT_MS + 500);
+  });
+  assert.equal((await checkPage(base, run.key)).ok, true);
 });
 
 test("requests: a page answering 500 is studio_unreachable", async (t) => {

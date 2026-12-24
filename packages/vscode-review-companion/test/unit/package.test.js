@@ -13,13 +13,14 @@ const C = require("../../src/constants");
 const { messageFor, placedMessage } = require("../../src/messages");
 const { pageHtml } = require("../../src/page");
 const { PACKAGE_DIR } = require("./helpers");
+const { loadWithEditor } = require("./editor");
 
 const manifest = JSON.parse(
   fs.readFileSync(path.join(PACKAGE_DIR, "package.json"), "utf8"),
 );
 const WORDS_THE_EXTENSION_NEVER_USES = /approv|pass|gate/i;
 
-test('manifest: five commands, each titled "CCT Review:"', () => {
+test('manifest: six commands, each titled "CCT Review:"', () => {
   const commands = manifest.contributes.commands;
   assert.deepEqual(
     commands.map((c) => c.command),
@@ -125,10 +126,17 @@ test("package: vsce ls lists the manifest, the shipped source, the README and th
 // FR-10: what the shipped source must not contain. Each entry is a pattern
 // and why; the scan runs over every file vsce ls lists.
 const FORBIDDEN = [
+  // import('./x') is how a type of the package's own is named in a comment.
   [
-    /require\(\s*["'](child_process|https|net|http2|dgram|tls|worker_threads|cluster)["']\s*\)/,
-    "a process, socket or other network module",
+    /\bimport\s*\(\s*(?!["']\.\/)|getBuiltinModule|createRequire/,
+    "loads a module unseen",
   ],
+  [
+    /\bexecuteCommand\b/,
+    "an editor command (one can press Enter in a terminal or start a process)",
+  ],
+  [/\btasks\b|startDebugging/, "a task or debug session starts a process"],
+  [/\bshellPath\b|\bshellArgs\b/, "a terminal that starts a chosen program"],
   [
     /\b(spawn|spawnSync|exec|execSync|execFile|execFileSync|fork)\s*\(/,
     "starts a process",
@@ -153,6 +161,11 @@ const FORBIDDEN = [
   [/review-decide\.sh|auto-build-loop\.sh["'`]\s*,/, "runs a script"],
 ];
 
+// The only modules the shipped source loads, besides its own files. Anything
+// else (a process, socket or network module, with or without "node:") is a
+// finding, and so is a require whose name is not written out.
+const ALLOWED_MODULES = ["vscode", "fs", "path", "http"];
+
 /**
  * @param {string} file
  * @param {string} text
@@ -165,6 +178,12 @@ function scan(file, text) {
     const match = text.match(/** @type {RegExp} */ (pattern));
     if (match) {
       findings.push(`${file}: ${why}: ${match[0]}`);
+    }
+  }
+  for (const m of text.matchAll(/\brequire\b(?:\(\s*["']([^"']*)["']\s*\))?/g)) {
+    const name = m[1] ?? "";
+    if (!name.startsWith("./") && !ALLOWED_MODULES.includes(name)) {
+      findings.push(`${file}: a module that is not allowed: ${m[0]}`);
     }
   }
   if (
@@ -201,6 +220,17 @@ test("source scan: the scanner finds what it looks for", () => {
     'http.request(url, { method: "POST" }, cb)',
     "vscode.env.openExternal(uri)",
     "vscode.workspace.fs.writeFile(uri, data)",
+    'vscode.commands.executeCommand("workbench.action.terminal.sendSequence", { text: "\\r" });',
+    "vscode.tasks.executeTask(task);",
+    "const { tasks } = vscode;",
+    'require("node:https").get(url);',
+    'require("node:child_process");',
+    'require("node:net");',
+    'require("https");',
+    "require(name);",
+    'await import("node:child_process");',
+    'vscode.window.createTerminal({ shellPath: "/bin/sh", shellArgs: ["-c", text] });',
+    "vscode.window.createTerminal({ shellPath, shellArgs });",
   ];
   for (const line of planted) {
     assert.ok(scan("src/x.js", line).length > 0, line);
@@ -236,6 +266,14 @@ test("source scan: no file write, no process, no request but the two GETs, Enter
   );
 });
 
+test("in-editor suite: in live mode the page check's name does not say the script ran", () => {
+  const { pageCheckName } = loadWithEditor(
+    path.join(PACKAGE_DIR, "test", "editor", "suite", "index.js"),
+  );
+  assert.match(pageCheckName(false), /and the page script ran$/);
+  assert.match(pageCheckName(true), /script ran is not checked in live mode/);
+});
+
 test("messages: one per reason, the closed list, and none says approve, pass or gate", () => {
   const detail = {
     folders: ["/w"],
@@ -251,7 +289,9 @@ test("messages: one per reason, the closed list, and none says approve, pass or 
     "api_unreachable",
     "cancelled",
     "file_missing",
+    "file_not_text",
     "invalid_setting",
+    "no_changed_files",
     "no_run",
     "no_workspace",
     "nothing_to_place",
@@ -304,6 +344,12 @@ test("messages: one per reason, the closed list, and none says approve, pass or 
   const placed = placedMessage(C.TERMINAL_NAME, "/review-decide retry");
   assert.match(placed, /not run/);
   assert.match(placed, /CCT review/);
+  for (const text of ["/review-decide retry", "scripts/x.sh f --resume"]) {
+    assert.match(
+      placedMessage(C.TERMINAL_NAME, text),
+      /Clear any text already on the line first/,
+    );
+  }
 });
 
 test("messages: a refused path is not echoed", () => {

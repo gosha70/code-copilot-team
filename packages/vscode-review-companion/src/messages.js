@@ -16,11 +16,23 @@ const {
 const PREFIX = "CCT Review: ";
 
 /**
+ * Text from a record or a ledger may hold "[label](command:...)", which the
+ * editor would show in a message as a link that runs a command.
  * @param {string} reason
  * @param {Record<string, any>} [detail]
  * @returns {string | null} null when the person is told nothing
  */
 function messageFor(reason, detail = {}) {
+  const text = textFor(reason, detail);
+  return text === null ? null : text.replaceAll("](", "] (");
+}
+
+/**
+ * @param {string} reason
+ * @param {Record<string, any>} detail
+ * @returns {string | null}
+ */
+function textFor(reason, detail) {
   switch (reason) {
     case REASONS.NO_WORKSPACE:
       return `${PREFIX}no folder is open. Open the project folder first.`;
@@ -44,9 +56,19 @@ function messageFor(reason, detail = {}) {
     case REASONS.RECORD_UNREADABLE:
       return `${PREFIX}the API's answer is not the review record (status ${detail.status ?? "none"}).`;
     case REASONS.STUDIO_UNREACHABLE:
-      return `${PREFIX}the Studio did not answer at ${detail.url}.`;
+      return detail.timedOut
+        ? `${PREFIX}the Studio did not answer in time at ${detail.url}. It may still be compiling the page, which it does on the first request: try again.`
+        : `${PREFIX}the Studio did not answer at ${detail.url}.`;
     case REASONS.FILE_MISSING:
-      return `${PREFIX}${detail.relative ?? "the file"} is not in the workspace.`;
+      return detail.deletedBy
+        ? `${PREFIX}${detail.relative} was deleted by the run (${detail.deletedBy}): there is no file to open.`
+        : `${PREFIX}${detail.relative ?? "the file"} is not in the workspace.`;
+    case REASONS.FILE_NOT_TEXT:
+      return `${PREFIX}the editor cannot open ${detail.relative} as text.`;
+    case REASONS.NO_CHANGED_FILES: {
+      const why = Array.isArray(detail.why) ? detail.why.join("; ") : "";
+      return `${PREFIX}the record lists no changed files${why ? ` (${why})` : ""}.`;
+    }
     case REASONS.PATH_REFUSED:
       return `${PREFIX}a name or path from the ledger or the record was refused: it is not a plain name or it leads outside the workspace folder.`;
     case REASONS.NOTHING_TO_PLACE:
@@ -67,7 +89,7 @@ function placedMessage(terminalName, text) {
   const session = text.startsWith(REVIEW_DECIDE_COMMAND)
     ? " It is a Claude Code command: at a shell prompt, clear the line, start Claude Code there and place it again."
     : "";
-  return `${PREFIX}typed "${text}" into the terminal "${terminalName}". It was not run: press Enter there to run it.${session}`;
+  return `${PREFIX}typed "${text}" into the terminal "${terminalName}". It was not run: press Enter there to run it. Clear any text already on the line first, or the two run together.${session}`;
 }
 
 /**

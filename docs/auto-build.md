@@ -930,9 +930,10 @@ like any other ledger file: it is not detected. A listed file someone
 hard-linked on purpose is no longer served.
 
 **The VS Code review companion.** `packages/vscode-review-companion/` is a
-VS Code extension with five commands: open this page for the workspace's
+VS Code extension with six commands: open this page for the workspace's
 run in an editor tab, open the run's `spec.md`, open one of its evidence
-files, show what the run waits for as read-only text, and type one of two
+files, open one of the files a phase changed (as it is now, when the record
+lists them), show what the run waits for as read-only text, and type one of two
 existing commands (`/review-decide approve|reject|retry`, or
 `scripts/auto-build-loop.sh <feature-id> --resume`) into its own terminal
 without a line end, so a person runs it or not. It finds the run in the
@@ -940,7 +941,7 @@ workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` (each
 `state.json`), and takes everything else from
 `GET /api/runs/<key>/review`, the same record the page shows; it computes
 no state of its own. Like the page it enforces nothing and decides
-nothing: it writes no file, starts no process, presses no Enter, and talks
+nothing: it writes no file, runs no command, presses no Enter, and talks
 only to a loopback API and Studio (`cctReview.apiUrl` and
 `cctReview.studioUrl`, `http://127.0.0.1:8765` and `http://127.0.0.1:3000`
 by default). The API must read this workspace's ledgers: for a project

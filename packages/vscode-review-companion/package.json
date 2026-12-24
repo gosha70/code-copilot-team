@@ -1,7 +1,7 @@
 {
   "name": "cct-review-companion",
   "displayName": "CCT Review Companion",
-  "description": "Opens the CCT review page, the spec and the evidence of this workspace's auto-build run. Shows what the auto-build driver recorded. It enforces nothing and decides nothing: gates, caps and decisions are the driver's.",
+  "description": "Opens the CCT review page, the spec, the evidence and the changed files of this workspace's auto-build run. Shows what the auto-build driver recorded. It enforces nothing and decides nothing: gates, caps and decisions are the driver's.",
   "version": "0.1.0",
   "publisher": "code-copilot-team",
   "license": "MIT",
@@ -31,6 +31,10 @@
       {
         "command": "cctReview.openEvidence",
         "title": "CCT Review: Open Evidence File"
+      },
+      {
+        "command": "cctReview.openChangedFile",
+        "title": "CCT Review: Open Changed File"
       },
       {
         "command": "cctReview.showWaitsFor",

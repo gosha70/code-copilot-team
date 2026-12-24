@@ -6,89 +6,11 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const http = require("http");
-const Module = require("module");
 const C = require("../../src/constants");
-const { tempDir, writeState, sampleRecord } = require("./helpers");
+const { tempDir, sampleRecord } = require("./helpers");
+const { editor, vscode, createTerminal, openWorkspace } = require("./editor");
 
 const DECIDE = "/review-decide retry";
-
-/** The part of the editor's API the extension uses, with every terminal's input recorded. */
-const editor = {
-  /** @type {any[]} */ terminals: [],
-  /** @type {any} */ active: undefined,
-  /** @type {any[]} */ folders: [],
-  /** @type {string[]} */ messages: [],
-  /** @type {Map<string, (...args: any[]) => Promise<any>>} */ commands:
-    new Map(),
-  /** @type {(items: any[]) => any} */ pick: (items) => items[0],
-  apiUrl: "",
-};
-
-/** @param {{ name: string, cwd?: { fsPath: string } }} options */
-function createTerminal(options) {
-  const terminal = {
-    name: options.name,
-    creationOptions: options,
-    /** @type {{ code: number } | undefined} */ exitStatus: undefined,
-    /** @type {[string, boolean | undefined][]} */ sent: [],
-    show: () => {
-      editor.active = terminal;
-    },
-    /** @param {string} text @param {boolean} [enter] */
-    sendText: (text, enter) => {
-      terminal.sent.push([text, enter]);
-    },
-  };
-  editor.terminals.push(terminal);
-  return terminal;
-}
-
-const vscode = {
-  window: {
-    createTerminal,
-    get activeTerminal() {
-      return editor.active;
-    },
-    get terminals() {
-      return editor.terminals;
-    },
-    showQuickPick: async (/** @type {any[]} */ items) => editor.pick(items),
-    showInformationMessage: async (/** @type {string} */ m) =>
-      void editor.messages.push(m),
-    showWarningMessage: async () => undefined,
-    showErrorMessage: async () => undefined,
-  },
-  workspace: {
-    get workspaceFolders() {
-      return editor.folders.map((fsPath) => ({
-        uri: { scheme: "file", fsPath },
-      }));
-    },
-    getConfiguration: () => ({
-      inspect: () => ({ globalValue: editor.apiUrl }),
-    }),
-    registerTextDocumentContentProvider: () => ({}),
-    onDidCloseTextDocument: () => ({}),
-  },
-  commands: {
-    registerCommand: (/** @type {string} */ id, /** @type {any} */ handler) => {
-      editor.commands.set(id, handler);
-      return {};
-    },
-  },
-  Uri: { file: (/** @type {string} */ fsPath) => ({ fsPath }) },
-};
-
-const moduleLoader = /** @type {any} */ (Module);
-const load = moduleLoader._load;
-moduleLoader._load = (
-  /** @type {string} */ request,
-  /** @type {any[]} */ ...rest
-) => (request === "vscode" ? vscode : load(request, ...rest));
-const { activate } = require("../../src/extension");
-moduleLoader._load = load;
-activate(/** @type {any} */ ({ subscriptions: [] }));
 
 /** A record that offers both placeable shapes. */
 function record() {
@@ -108,38 +30,12 @@ function record() {
 }
 
 /**
- * Workspace folders that each hold the sample's run, and the API that serves it.
  * @param {import('node:test').TestContext} t
  * @param {number} [count]
  */
 async function setUp(t, count = 1) {
   const { sample, resume } = record();
-  const server = http.createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(sample));
-  });
-  await new Promise((resolve) =>
-    server.listen(0, "127.0.0.1", () => resolve(undefined)),
-  );
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const address = /** @type {import('net').AddressInfo} */ (server.address());
-  editor.apiUrl = `http://127.0.0.1:${address.port}`;
-  editor.terminals = [];
-  editor.active = undefined;
-  editor.messages = [];
-  editor.folders = Array.from({ length: count }, () => {
-    const folder = tempDir(t);
-    writeState(folder, `${C.LEDGER_DIRS[0]}/${sample.feature_id}`, {
-      feature_id: sample.feature_id,
-      attempt_id: sample.key,
-      status: "paused",
-    });
-    return folder;
-  });
-  return { resume, folder: editor.folders[0] };
+  return { resume, folder: await openWorkspace(t, sample, count) };
 }
 
 /** @param {string} text */
@@ -217,6 +113,10 @@ test("placement: the message says a /review-decide text is a Claude Code command
   await place(DECIDE);
   await place(resume);
   assert.equal(editor.messages.length, 2);
+  // Both texts are now on one line: each message says to clear it first.
+  for (const message of editor.messages) {
+    assert.match(message, /Clear any text already on the line first/);
+  }
   assert.match(editor.messages[0], /not run.*Claude Code/);
   assert.match(editor.messages[1], /not run/);
   assert.doesNotMatch(editor.messages[1], /Claude Code/);

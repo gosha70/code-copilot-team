@@ -156,9 +156,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   has a version the view does not know or phase keys it did not read. See
   `docs/auto-build.md`, "The Review View".
 - **A VS Code companion for the review page.**
-  `packages/vscode-review-companion/` is a VS Code extension with five
+  `packages/vscode-review-companion/` is a VS Code extension with six
   commands: open the review page of the workspace's auto-build run in an
   editor tab, open the run's `spec.md`, open one of its evidence files,
+  open one of the files it changed (listed by phase, from the record),
   show what the run waits for as read-only text (the recorded reason and
   human actions word for word, the `/review-decide` choices, the sign-off
   line, the resume command), and type `/review-decide approve|reject|retry`
@@ -166,8 +167,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   carries it, into its own terminal without a line end. It finds the run
   in the workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` and
   takes everything else from `GET /api/runs/{key}/review`. It writes no
-  file, starts no process, runs no command and decides nothing: gates,
-  caps and decisions stay the driver's. Its two settings accept only a
+  file, runs no command and decides nothing: gates, caps and decisions
+  stay the driver's. Its two settings accept only a
   loopback `http` URL, with machine scope, and its only requests are the
   two `GET`s for the record and the page. Names and paths from the ledger
   or the record are used only when they stay inside the workspace. It is

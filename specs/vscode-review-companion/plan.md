@@ -46,7 +46,10 @@ issue is in `origin/2026-12-24-task-instruction.md`.
 | "Support for other editors can follow" | VS Code only, one version | As the issue says |
 | A sample feature demonstrates a cycle | The committed sample run of the first step, driven from the editor by the in-editor test | A live cycle cannot be part of a test; the spec says so beside item 5 |
 
-Nothing of the issue is left out.
+Each acceptance item of the issue has an answer; what each stands on is the
+table in `spec.md`, "What this delivers of #532". Item 1's links to the
+changed files were missing from the first build and were added after its
+code review (FR-18).
 
 ## The proof run (2026-12-24, by the planner, outside the worktree)
 
@@ -114,16 +117,18 @@ tests can load it under plain Node:
 - **settings and requests**: FR-4, the URL rule, the two `GET`s with a
   timeout, and the mapping of an answer to `ok` or a reason of FR-11
   (including the feature check behind `run_not_served`);
+- **changed files**: FR-18, from a record and a folder to the phases and
+  what may be opened of each;
 - **decision text and placeable commands**: FR-8 and FR-9, from a record to
   lines of text and to the list of offered command texts.
 
-The part that touches the editor registers the five commands, shows picks
+The part that touches the editor registers the six commands, shows picks
 and messages, opens documents, owns the page tab, serves the FR-8 document
 through a read-only content provider, and types into its own terminal in
 the run's folder. Each command returns the FR-11 result.
 
 Fixed internal values (the two ledger directory names, the name pattern,
-the request timeout, the terminal's name, the reason words) are named
+the two request timeouts, the terminal's name, the reason words) are named
 constants in one place. The two URL defaults are the manifest's.
 
 ### The page tab
@@ -150,7 +155,7 @@ stand-in answers `GET /api/runs/<key>/review` with the committed
 `GET /runs/<key>` with a small page whose script calls the stand-in back;
 anything else gets 404. The suite points the two settings at it.
 
-1. The extension is present and its five commands are registered.
+1. The extension is present and its six commands are registered.
 2. Open Spec: the active editor is the sample's `spec.md`.
 3. Open Review Page: a tab of the extension's type is open, and the
    stand-in saw the page request **and** the script's call.
@@ -173,8 +178,14 @@ anything else gets 404. The suite points the two settings at it.
    and one is placed.
 9. A variant whose resume command carries `; touch x`: not offered.
 10. The stand-in answering 404: `run_not_served`, and no new tab.
-11. The stand-in stopped: `api_unreachable` for the page, the evidence, the
-    document and the terminal commands; Open Spec still works.
+11. Open Changed File with a variant whose phases list files: one that is
+    there is the active editor; a deleted one, one that is gone, one with
+    `..`, a symlink leaving the workspace and a binary one each give their
+    reason and open nothing; with the sample's own record, whose lists are
+    `null`, the result is `no_changed_files` with the recorded reason.
+12. The stand-in stopped: `api_unreachable` for the page, the evidence, the
+    changed files, the document and the terminal commands; Open Spec still
+    works.
 
 The instance's terminal uses `/bin/sh` (set in the throwaway profile), so
 the owner's shell start-up files are not read.
@@ -191,23 +202,29 @@ the owner's shell start-up files are not read.
     query, text that is not a URL are refused and named;
   - requests, against a server the test starts on a loopback port: 200 with
     the record; 404; another status; a body that is not JSON; a record
-    naming another feature; no answer within the timeout; a refused
-    connection; and that only `GET` was received;
+    naming another feature; no answer within the timeout; a page slower than
+    the record's limit; a refused connection, at once; and that only `GET`
+    was received;
   - decision text: the sample record's text line by line; a milestone
     variant (sign-off line and file, resume command); a review-breaker
     variant; a terminated variant; no decision; a missing field is left
     out;
   - placeable commands: the two shapes; a fourth choice word; a command
     other than `/review-decide`; a resume command for another feature; one
-    with a `;`; none;
+    with a `;`; one for a feature id starting with `-`; none;
   - evidence: entries that exist, entries the record marks absent, an entry
     whose file is gone, an entry whose path leaves the workspace;
-  - the manifest: five commands, each with a "CCT Review:" title; two
+  - changed files (FR-18): by phase; openable, deleted, gone and refused
+    entries; a phase with no list and its reason; no list at all; the
+    command itself against a stand-in for the editor's API;
+  - the manifest: six commands, each with a "CCT Review:" title; two
     settings with machine scope and the documented defaults; no runtime
     dependency; no activation event; the FR-12 sentence in the description;
   - the package's file list from `vsce ls`: the manifest, the shipped
     source, the README, the licence, and no test file;
-  - the source scan (FR-10) over the files of that list.
+  - the source scan (FR-10) over the files of that list, which also allows
+    only four named modules and no editor command, task, debug session or
+    terminal program.
 - **In-editor test** (`npm run test:editor`): the checks above, plus the
   launcher's own rules (FR-14.1 to .4), of which the no-editor case
   (SC-6) is a unit test that runs the launcher with `CCT_VSCODE_BIN` naming

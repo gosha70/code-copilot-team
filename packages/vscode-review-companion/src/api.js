@@ -11,6 +11,7 @@ const {
   STUDIO_PAGE_PATH,
   KEY_PLACEHOLDER,
   REQUEST_TIMEOUT_MS,
+  PAGE_TIMEOUT_MS,
   MAX_RECORD_BYTES,
   REASONS,
 } = require("./constants");
@@ -78,7 +79,7 @@ function pageUrl(base, key) {
  * One GET with a timeout. Never follows a redirect.
  * @param {string} url
  * @param {{ timeoutMs?: number, maxBytes?: number }} [options]
- * @returns {Promise<{ answered: false } | { answered: true, status: number, body: string, tooLarge: boolean }>}
+ * @returns {Promise<{ answered: false, timedOut?: boolean } | { answered: true, status: number, body: string, tooLarge: boolean }>}
  */
 function get(url, options = {}) {
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
@@ -130,7 +131,7 @@ function get(url, options = {}) {
       // Destroying the request destroys its socket and with it any response;
       // a late data, end or error event finds `settled` set and does nothing.
       request.destroy();
-      finish({ answered: false });
+      finish({ answered: false, timedOut: true });
     }, timeoutMs);
     request.on("error", () => finish({ answered: false }));
     request.end();
@@ -203,17 +204,23 @@ async function fetchRecord(apiBase, run, options = {}) {
 }
 
 /**
- * GET the Studio's page of a run; any 2xx answer is an answer.
+ * GET the Studio's page of a run; any 2xx answer is an answer. A refused
+ * connection fails at once; a Studio that is compiling the page is waited for.
  * @param {string} studioBase a checked base URL
  * @param {string} key a checked run key
  * @param {{ timeoutMs?: number }} [options]
- * @returns {Promise<{ ok: true, url: string } | { ok: false, reason: string, url: string }>}
+ * @returns {Promise<{ ok: true, url: string } | { ok: false, reason: string, url: string, timedOut: boolean }>}
  */
 async function checkPage(studioBase, key, options = {}) {
   const url = pageUrl(studioBase, key);
-  const answer = await get(url, options);
+  const answer = await get(url, { timeoutMs: PAGE_TIMEOUT_MS, ...options });
   if (!answer.answered || answer.status < 200 || answer.status >= 300) {
-    return { ok: false, reason: REASONS.STUDIO_UNREACHABLE, url };
+    return {
+      ok: false,
+      reason: REASONS.STUDIO_UNREACHABLE,
+      url,
+      timedOut: !answer.answered && answer.timedOut === true,
+    };
   }
   return { ok: true, url };
 }

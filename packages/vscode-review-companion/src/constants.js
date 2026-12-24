@@ -10,12 +10,14 @@ const SETTING_STUDIO_URL = "studioUrl";
 const COMMAND_OPEN_REVIEW_PAGE = "cctReview.openReviewPage";
 const COMMAND_OPEN_SPEC = "cctReview.openSpec";
 const COMMAND_OPEN_EVIDENCE = "cctReview.openEvidence";
+const COMMAND_OPEN_CHANGED_FILE = "cctReview.openChangedFile";
 const COMMAND_SHOW_WAITS_FOR = "cctReview.showWaitsFor";
 const COMMAND_PLACE_COMMAND = "cctReview.placeCommand";
 const COMMANDS = Object.freeze([
   COMMAND_OPEN_REVIEW_PAGE,
   COMMAND_OPEN_SPEC,
   COMMAND_OPEN_EVIDENCE,
+  COMMAND_OPEN_CHANGED_FILE,
   COMMAND_SHOW_WAITS_FOR,
   COMMAND_PLACE_COMMAND,
 ]);
@@ -33,6 +35,9 @@ const SPEC_FILE = "spec.md";
 const NAME_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/;
 
 const REQUEST_TIMEOUT_MS = 5000;
+// The Studio runs as a development server and compiles the page on its first
+// request, which takes several seconds; 5 were not enough on a busy machine.
+const PAGE_TIMEOUT_MS = 30000;
 const MAX_RECORD_BYTES = 8 * 1024 * 1024;
 const LOOPBACK_HOSTS = Object.freeze(["127.0.0.1", "localhost"]);
 const HTTP_PROTOCOL = "http:";
@@ -65,6 +70,8 @@ const REASONS = Object.freeze({
   RECORD_UNREADABLE: "record_unreadable",
   STUDIO_UNREACHABLE: "studio_unreachable",
   FILE_MISSING: "file_missing",
+  FILE_NOT_TEXT: "file_not_text",
+  NO_CHANGED_FILES: "no_changed_files",
   PATH_REFUSED: "path_refused",
   NOTHING_TO_PLACE: "nothing_to_place",
 });
@@ -79,6 +86,7 @@ module.exports = {
   COMMAND_OPEN_REVIEW_PAGE,
   COMMAND_OPEN_SPEC,
   COMMAND_OPEN_EVIDENCE,
+  COMMAND_OPEN_CHANGED_FILE,
   COMMAND_SHOW_WAITS_FOR,
   COMMAND_PLACE_COMMAND,
   COMMANDS,
@@ -89,6 +97,7 @@ module.exports = {
   SPEC_FILE,
   NAME_PATTERN,
   REQUEST_TIMEOUT_MS,
+  PAGE_TIMEOUT_MS,
   MAX_RECORD_BYTES,
   LOOPBACK_HOSTS,
   HTTP_PROTOCOL,
