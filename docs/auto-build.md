@@ -1049,3 +1049,21 @@ text; `/cooldown` reads the chart as usual and still asks about a
 partial cycle. The driver's gates are the verification that lets it
 mark `done`; the `scope-executor` agent's rule that a human marks
 `done` applies to session-driven cycles.
+
+**Two records of a cut.** The `cut` status of a scope in `hill.json` is
+the owner's record that a whole scope was cut; the owner sets it with
+`/hill <scope> cut`, and `/cooldown`, the cooldown report and the cycle
+retro read it as cut by decision, not as unfinished work. The cut line
+in `tasks.md` (see "A Phase That Skips Its Tasks") is the owner's
+statement that named tasks are not built; the driver's task check and
+the phase reviewer read it. The driver and its build sessions write
+neither. The driver decides what to build from `tasks.md` (its phase
+list is `phases.phases` in `automation.json` when that is set), never
+from a scope's status: a listed phase is built even when every scope it
+names is `cut`, and those scopes stay `cut`. A cut line that covers all
+of a phase's tasks does not skip the phase either: its session still
+starts, and the run stops if that session changes nothing. To leave out
+a phase that is not built yet, before the run remove its `## US<n>:`
+group from `tasks.md` and renumber the groups after it, since phase
+`<n>` takes its tasks from the group `## US<n>:`. If `phases.phases` is
+set, take the phase out of that list as well.

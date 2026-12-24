@@ -50,12 +50,14 @@ outcome: [shipped | partial | shelved]
 ## Circuit breaker activations
 
 <!-- Did any pitch hit its circuit breaker? If so, what did we ship vs. shelve? -->
+<!-- List each `cut` scope here as cut by decision, with its hill.json note and no invented trigger. -->
 
 - [pitch_id]: [hit / not hit]. [If hit: what shipped, what was shelved.]
 
 ## Carryover into cooldown
 
 <!-- Bug fixes, polish, scope cleanup that should land in the next cooldown. -->
+<!-- A `cut` scope is cut by decision, not carryover: do not list it here, and its cut alone does not make the outcome `partial`. -->
 
 - [ ] [Item] — [pitch_id, scope]
 - [ ] [Item]
