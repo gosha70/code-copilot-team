@@ -2,6 +2,9 @@
 # check-origin-alignment.sh — verify a feature's origin-alignment gate.
 #
 # Reads:    specs/<feature-id>/plan.md frontmatter for the origin: block
+# Reads:    specs/<feature-id>/s<N>-plan.md frontmatter for each increment's
+#           origin: block, and s<N>-plan.md / s<N>-spec.md for staleness
+#           (s<N> is a lower-case s followed by digits only: s2, s10)
 # Reads:    specs/<feature-id>/origin-alignment-*.md for the latest verdict
 #
 # Exit codes:
@@ -37,7 +40,10 @@ Usage: check-origin-alignment.sh <feature-id>
 
 Validates that the feature's plan.md carries an origin: block and that
 the latest origin-alignment-*.md record is fresh and indicates an
-acceptable verdict.
+acceptable verdict. Increment files beside the base (s<N>-plan.md and
+s<N>-spec.md, s<N> being a lower-case s followed by digits only) are read
+too: each increment plan needs its own origin: block, and one record
+covers the base and every increment.
 
 Exit codes:
   0 — aligned, high (proceed clean)
@@ -46,8 +52,10 @@ Exit codes:
       divergence acknowledged by the user)
   2 — partial (escalate to user)
   3 — derailed (escalate to user)
-  4 — missing or stale alignment record
-  5 — origin frontmatter missing or malformed
+  4 — missing or stale alignment record (stale: older than plan.md,
+      spec.md, or an increment's s<N>-plan.md or s<N>-spec.md)
+  5 — origin frontmatter missing or malformed, in plan.md or in an
+      increment's s<N>-plan.md (or an s<N>-spec.md without its plan)
 
 When exit ≥ 2, the caller must surface the three-resolution escalation
 prompt to the user (rescope / restart / document-divergence). See
@@ -188,6 +196,30 @@ is_older() {
   [[ "$(file_mtime "$a" 2>/dev/null || echo 0)" -lt "$(file_mtime "$b" 2>/dev/null || echo 0)" ]]
 }
 
+# ── Increments ───────────────────────────────────────────────
+# The distinct prefixes of the regular files named <prefix>-plan.md or
+# <prefix>-spec.md, where <prefix> is s plus digits only (the glob also
+# gives s2a-plan.md; the pattern test drops it). A space-separated string,
+# not an array: "${arr[@]}" of an empty array ends a Bash 3.2 script under
+# set -u.
+
+INCREMENTS=""
+for f in "$SPEC_DIR"/s[0-9]*-plan.md "$SPEC_DIR"/s[0-9]*-spec.md; do
+  [[ -f "$f" ]] || continue
+  name="${f##*/}"
+  case "$name" in
+    *-plan.md) prefix="${name%-plan.md}" ;;
+    *) prefix="${name%-spec.md}" ;;
+  esac
+  [[ "$prefix" =~ ^s[0-9]+$ ]] || continue
+  case " $INCREMENTS " in *" $prefix "*) continue ;; esac
+  INCREMENTS="${INCREMENTS:+$INCREMENTS }$prefix"
+done
+
+# Set when the base origin is the internal exemption and increments exist:
+# the base files are then not dated against the record, the increments are.
+BASE_EXEMPT=0
+
 # ── Validate origin block ────────────────────────────────────
 
 ORIGIN_BODY="$(fm_block_body "$PLAN" "origin")"
@@ -201,8 +233,11 @@ if [[ -z "$ORIGIN_BODY" ]]; then
   fi
   case "$ORIGIN_INLINE" in
     *"type: internal"*|*"type:internal"*)
-      echo "  ✓ $FEATURE_ID: origin: { type: internal } — gate passes by exemption"
-      exit 0
+      if [[ -z "$INCREMENTS" ]]; then
+        echo "  ✓ $FEATURE_ID: origin: { type: internal } — gate passes by exemption"
+        exit 0
+      fi
+      BASE_EXEMPT=1
       ;;
     *"type: unrecoverable"*|*"type:unrecoverable"*)
       echo "  ✗ $FEATURE_ID: origin: { type: unrecoverable } — origin not recoverable" >&2
@@ -222,8 +257,11 @@ if [[ "$ORIGIN_TYPE" == "internal" ]]; then
     echo "  ✗ $FEATURE_ID: origin: { type: internal } requires a reason field" >&2
     exit 5
   fi
-  echo "  ✓ $FEATURE_ID: origin: { type: internal, reason: \"$REASON\" } — gate passes by exemption"
-  exit 0
+  if [[ -z "$INCREMENTS" ]]; then
+    echo "  ✓ $FEATURE_ID: origin: { type: internal, reason: \"$REASON\" } — gate passes by exemption"
+    exit 0
+  fi
+  BASE_EXEMPT=1
 fi
 if [[ "$ORIGIN_TYPE" == "unrecoverable" ]]; then
   NOTE="$(fm_sub_field "$PLAN" "origin" "note")"
@@ -238,10 +276,34 @@ HAS_TRANSCRIPTS=0
 fm_sub_list_nonempty "$PLAN" "origin" "urls" && HAS_URLS=1
 fm_sub_list_nonempty "$PLAN" "origin" "transcripts" && HAS_TRANSCRIPTS=1
 
-if [[ -z "$ORIGIN_ISSUE" && "$HAS_URLS" -eq 0 && "$HAS_TRANSCRIPTS" -eq 0 ]]; then
+if [[ "$BASE_EXEMPT" -eq 0 && -z "$ORIGIN_ISSUE" && "$HAS_URLS" -eq 0 && "$HAS_TRANSCRIPTS" -eq 0 ]]; then
   echo "  ✗ $FEATURE_ID: origin: must include at least one of issue, urls, transcripts" >&2
   exit 5
 fi
+
+# ── Validate each increment's origin ─────────────────────────
+# Every increment, before the record is looked for, so exit 5 wins over
+# exit 4. An increment has no exemption: type: internal / unrecoverable are
+# not read for it, and the identifiers are read from the block form only.
+
+# shellcheck disable=SC2086  # prefixes are s plus digits, no spaces or globs
+for P in $INCREMENTS; do
+  INC_PLAN="$SPEC_DIR/$P-plan.md"
+  if [[ ! -f "$INC_PLAN" ]]; then
+    echo "  ✗ $FEATURE_ID: $P-spec.md is present without $P-plan.md" >&2
+    exit 5
+  fi
+  if [[ -z "$(fm_block_body "$INC_PLAN" "origin")" && -z "$(fm_top_field "$INC_PLAN" "origin")" ]]; then
+    echo "  ✗ $FEATURE_ID: $P-plan.md is missing an origin: block" >&2
+    exit 5
+  fi
+  if [[ -z "$(fm_sub_field "$INC_PLAN" "origin" "issue")" ]] \
+     && ! fm_sub_list_nonempty "$INC_PLAN" "origin" "urls" \
+     && ! fm_sub_list_nonempty "$INC_PLAN" "origin" "transcripts"; then
+    echo "  ✗ $FEATURE_ID: $P-plan.md origin: must include at least one of issue, urls, transcripts" >&2
+    exit 5
+  fi
+done
 
 # ── Find latest alignment record ─────────────────────────────
 # Format: origin-alignment-YYYY-MM-DD-HHMM.md (lexicographic = chronological).
@@ -261,20 +323,32 @@ if [[ -z "$LATEST_RECORD" ]]; then
 fi
 
 # Staleness check: alignment record must be newer than plan.md (and spec.md
-# if present): by commit order when all are tracked and unmodified, else by
-# mtime (is_older).
-if is_older "$LATEST_RECORD" "$PLAN"; then
+# if present), then than each increment's s<N>-plan.md and s<N>-spec.md
+# when present: by commit order when all are tracked and unmodified, else by
+# mtime (is_older). An exempt base's own files are not dated.
+if [[ "$BASE_EXEMPT" -eq 0 ]] && is_older "$LATEST_RECORD" "$PLAN"; then
   echo "  ✗ $FEATURE_ID: alignment record older than plan.md (stale)" >&2
   echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
   echo "    Run /origin-check $FEATURE_ID to produce a fresh record." >&2
   exit 4
 fi
-if [[ -f "$SPEC" ]] && is_older "$LATEST_RECORD" "$SPEC"; then
+if [[ "$BASE_EXEMPT" -eq 0 && -f "$SPEC" ]] && is_older "$LATEST_RECORD" "$SPEC"; then
   echo "  ✗ $FEATURE_ID: alignment record older than spec.md (stale)" >&2
   echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
   echo "    Run /origin-check $FEATURE_ID to produce a fresh record." >&2
   exit 4
 fi
+# shellcheck disable=SC2086  # prefixes are s plus digits, no spaces or globs
+for P in $INCREMENTS; do
+  for INC_FILE in "$P-plan.md" "$P-spec.md"; do
+    if [[ -f "$SPEC_DIR/$INC_FILE" ]] && is_older "$LATEST_RECORD" "$SPEC_DIR/$INC_FILE"; then
+      echo "  ✗ $FEATURE_ID: alignment record older than $INC_FILE (stale)" >&2
+      echo "    record: ${LATEST_RECORD#$REPO_DIR/}" >&2
+      echo "    Run /origin-check $FEATURE_ID to produce a fresh record." >&2
+      exit 4
+    fi
+  done
+done
 
 # ── Parse verdict ────────────────────────────────────────────
 

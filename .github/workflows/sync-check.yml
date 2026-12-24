@@ -115,6 +115,9 @@ jobs:
       - name: Run origin-alignment tests
         run: bash tests/test-origin-alignment.sh
 
+      - name: Run validate-spec increment tests
+        run: bash tests/test-validate-spec-increments.sh
+
       # docs/features.md is generated from shared/skills/, the claude-code
       # commands dir, and the capability catalog. Adding a command or skill
       # without regenerating leaves the published index lying about what the

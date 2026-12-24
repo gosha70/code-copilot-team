@@ -5,6 +5,11 @@
 # Checks that each spec directory conforms to the spec_mode declared
 # in its plan.md YAML frontmatter, per shared/skills/spec-workflow/SKILL.md.
 #
+# Reads plan.md, spec.md and tasks.md of each directory, then, once those
+# pass, every increment beside them: s<N>-plan.md, s<N>-spec.md and
+# s<N>-tasks.md, where s<N> is a lower-case s followed by digits only
+# (s2, s10). Any other file name is ignored.
+#
 # Usage:
 #   validate-spec.sh [--feature-id ID | --all]
 #   Default: --all
@@ -68,7 +73,107 @@ fail() {
 
 # ── Per-spec validation ──────────────────────────────────────
 
+# The base files, then every increment when the base passed.
 validate_spec_dir() {
+  local spec_dir="$1" fails_before=$TOTAL_FAIL
+  validate_base_dir "$spec_dir"
+  if [[ "$TOTAL_FAIL" -eq "$fails_before" ]]; then
+    validate_increments "$spec_dir"
+  fi
+}
+
+# Print the distinct increment prefixes of a directory, one per line: a
+# prefix is s plus digits only, taken from regular files named
+# <prefix>-plan.md, <prefix>-spec.md or <prefix>-tasks.md. The glob also
+# gives s2a-plan.md and s2-draft-plan.md; the pattern test drops them.
+increment_prefixes() {
+  local spec_dir="$1" suffix f name prefix seen=" "
+  for suffix in plan spec tasks; do
+    for f in "$spec_dir"/s[0-9]*-"$suffix".md; do
+      [[ -f "$f" ]] || continue
+      name="$(basename "$f")"
+      prefix="${name%-"$suffix".md}"
+      [[ "$prefix" =~ ^s[0-9]+$ ]] || continue
+      case "$seen" in *" $prefix "*) continue ;; esac
+      seen="$seen$prefix "
+      echo "$prefix"
+    done
+  done
+}
+
+# Validate every increment of a directory; one line each, and one invalid
+# increment never stops the next.
+validate_increments() {
+  local spec_dir="$1" prefix
+  for prefix in $(increment_prefixes "$spec_dir"); do
+    validate_increment "$spec_dir" "$prefix"
+  done
+}
+
+# One increment, by the rules in order; the first that fails is reported.
+# Always returns 0 so `set -e` never ends the script on an invalid increment.
+validate_increment() {
+  local spec_dir="$1" p="$2" id
+  id="$(basename "$spec_dir")"
+  local label="$id/$p" plan="$spec_dir/$p-plan.md" spec="$spec_dir/$p-spec.md"
+
+  if [[ ! -f "$plan" ]]; then
+    fail "$label: $p-plan.md not found (an increment's spec and tasks need its plan)"
+    return 0
+  fi
+
+  local has_origin
+  has_origin="$(sed -n '/^---$/,/^---$/p' "$plan" | grep -cE '^origin:' || true)"
+  if [[ "${has_origin:-0}" -eq 0 ]]; then
+    fail "$label: origin: missing from $p-plan.md frontmatter (see shared/skills/origin-confirmation/SKILL.md)"
+    return 0
+  fi
+
+  local spec_mode feature_id status
+  spec_mode="$(extract_frontmatter_field "$plan" "spec_mode")"
+  feature_id="$(extract_frontmatter_field "$plan" "feature_id")"
+  status="$(extract_frontmatter_field "$plan" "status")"
+
+  if [[ "$spec_mode" != "full" && "$spec_mode" != "lightweight" ]]; then
+    fail "$label: spec_mode '${spec_mode}' in $p-plan.md is not valid for an increment (must be full or lightweight)"
+    return 0
+  fi
+  if [[ -z "$feature_id" ]]; then
+    fail "$label: feature_id missing from $p-plan.md frontmatter"
+    return 0
+  fi
+  if [[ "$status" != "draft" && "$status" != "approved" ]]; then
+    fail "$label: status '${status}' in $p-plan.md is not valid (must be draft or approved)"
+    return 0
+  fi
+
+  if [[ ! -f "$spec" ]]; then
+    fail "$label: $p-spec.md not found"
+    return 0
+  fi
+  local missing_sections=""
+  grep -q '## User Scenarios' "$spec" || missing_sections="$missing_sections User Scenarios,"
+  grep -q '## Requirements' "$spec" || missing_sections="$missing_sections Requirements,"
+  grep -q '## Constraints' "$spec" || missing_sections="$missing_sections Constraints,"
+  if [[ -n "$missing_sections" ]]; then
+    fail "$label: $p-spec.md missing required sections:$missing_sections"
+    return 0
+  fi
+  # The same marker pattern as the base check.
+  if grep -qE '\[NEEDS CLARIFICATION\]:|\[NEEDS CLARIFICATION:' "$spec"; then
+    fail "$label: $p-spec.md has unresolved [NEEDS CLARIFICATION] markers"
+    return 0
+  fi
+
+  if [[ "$spec_mode" == "full" && ! -f "$spec_dir/$p-tasks.md" ]]; then
+    fail "$label: $p-tasks.md required for spec_mode=full but not found"
+    return 0
+  fi
+
+  pass "$label: increment artifacts valid (spec_mode=$spec_mode, status=$status)"
+}
+
+validate_base_dir() {
   local spec_dir="$1"
   local id
   id="$(basename "$spec_dir")"
