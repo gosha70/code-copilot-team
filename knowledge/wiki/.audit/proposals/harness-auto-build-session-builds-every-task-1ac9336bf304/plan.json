@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "source_path": "harness-edit:1ac9336bf304563b66f9b1f2926c35dc21909ac42f65f2a36eb2a5ed97351ac9",
+  "backend": "api",
+  "rationale": "The auto-build-loop skill now says that a build session builds every task of its group, that a cut is the owner's decision alone, and how the driver checks each phase's files against its task rows.",
+  "edits": [
+    {
+      "path": "workflows/auto-build-session-builds-every-task.md",
+      "action": "update",
+      "rationale": "The guidance page replaced by a later accepted harness edit.",
+      "preview": "preview/workflows/auto-build-session-builds-every-task.md",
+      "base_sha256": "fc2d5c17acc607c802e8f547a640e8b5f00dd103d00b20328f6a2c360eb4ae88"
+    },
+    {
+      "path": "log.md",
+      "action": "append-log",
+      "rationale": "Log the accepted harness edit.",
+      "preview": "preview/log.md"
+    }
+  ],
+  "proposer": {
+    "name": "claude-code-builder",
+    "source": "flag"
+  }
+}

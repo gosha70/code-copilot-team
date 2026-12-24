@@ -34,6 +34,14 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **A wiki page from an accepted skill edit.**
+  `knowledge/wiki/workflows/auto-build-session-builds-every-task.md` records
+  the change PR #614 made to the `auto-build-loop` skill: a build session
+  builds every task of its group, and only the owner cuts. It is the first
+  page landed with `./scripts/wiki propose --harness-edit` and
+  `./scripts/wiki promote`, so it comes with the promote's audit archive
+  under `knowledge/wiki/.audit/proposals/`. It was a trial of wiki-studio's
+  accepted-edit record (gosha70/wiki-studio issue 203).
 - **`/cooldown`, the cooldown report and the cycle retro read a `cut` scope
   as cut by decision (issue #630).** `/cooldown` sets the cut scopes aside
   before it suggests an outcome, names only `uphill` and `downhill` scopes as

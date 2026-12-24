@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "source_path": "harness-edit:952bd3f77be4879aea9cb2726c3fde3b2457c6ba2df611c6186da335b07af695",
+  "backend": "api",
+  "rationale": "The auto-build-loop skill now says that a build session builds every task of its group, that a cut is the owner's decision alone, and how the driver checks each phase's files against its task rows.",
+  "edits": [
+    {
+      "path": "workflows/auto-build-session-builds-every-task.md",
+      "action": "create",
+      "rationale": "The guidance page of an accepted harness edit.",
+      "preview": "preview/workflows/auto-build-session-builds-every-task.md",
+      "similar_pages": [
+        {
+          "path": "workflows/origin-alignment.md",
+          "title": "Run the Origin-Alignment Gate"
+        },
+        {
+          "path": "workflows/run-wiki-ingest.md",
+          "title": "Run the Wiki Ingest Pipeline"
+        },
+        {
+          "path": "workflows/promote-lesson-to-wiki.md",
+          "title": "Promote a Lesson to the Wiki"
+        },
+        {
+          "path": "workflows/doc-coverage-audit.md",
+          "title": "30-Day Doc Coverage Audit"
+        }
+      ]
+    },
+    {
+      "path": "index.md",
+      "action": "append-index",
+      "rationale": "Index the new guidance page.",
+      "preview": "preview/index.md"
+    },
+    {
+      "path": "log.md",
+      "action": "append-log",
+      "rationale": "Log the accepted harness edit.",
+      "preview": "preview/log.md"
+    }
+  ],
+  "proposer": {
+    "name": "claude-code-builder",
+    "source": "flag"
+  }
+}
