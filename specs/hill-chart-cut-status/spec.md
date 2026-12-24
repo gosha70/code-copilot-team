@@ -128,11 +128,14 @@ pitch's outcome `partial`
     Tasks") is the owner's statement that named tasks are not built. The
     driver's task check and the phase reviewer read it;
   - the driver and its build sessions write neither;
-  - the driver decides what to build from `tasks.md` alone. It does not read
-    a scope's status for that, so a phase that `tasks.md` lists is built even
-    when every scope it names is `cut`, and those scopes stay `cut`. An owner
-    who cuts a scope whose tasks are not built yet also changes `tasks.md`
-    before the run.
+  - the driver decides what to build from `tasks.md` (its phase list is
+    `phases.phases` in `automation.json` when that is set). It does not read
+    a scope's status for that, so a listed phase is built even when every
+    scope it names is `cut`, and those scopes stay `cut`. A cut line that
+    covers all of a phase's tasks does not skip the phase. An owner who cuts
+    a scope whose tasks are not built yet removes the phase's `## US<n>:`
+    group before the run and renumbers the groups after it, and takes the
+    phase out of `phases.phases` as well when that is set.
 - **FR-11 The Shape-Up guide.** `docs/shape-up-workflow.md` says that
   `/cooldown`, the cooldown report and the cycle retro read a `cut` scope as
   cut by decision (the `cycle-retro`, `cooldown-report` and `/cooldown` table

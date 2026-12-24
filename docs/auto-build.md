@@ -937,8 +937,13 @@ retro read it as cut by decision, not as unfinished work. The cut line
 in `tasks.md` (see "A Phase That Skips Its Tasks") is the owner's
 statement that named tasks are not built; the driver's task check and
 the phase reviewer read it. The driver and its build sessions write
-neither. The driver decides what to build from `tasks.md` alone and
-does not read a scope's status for that, so a phase that `tasks.md`
-lists is built even when every scope it names is `cut`, and those
-scopes stay `cut`. An owner who cuts a scope whose tasks are not built
-yet also changes `tasks.md` before the run.
+neither. The driver decides what to build from `tasks.md` (its phase
+list is `phases.phases` in `automation.json` when that is set), never
+from a scope's status: a listed phase is built even when every scope it
+names is `cut`, and those scopes stay `cut`. A cut line that covers all
+of a phase's tasks does not skip the phase either: its session still
+starts, and the run stops if that session changes nothing. To leave out
+a phase that is not built yet, before the run remove its `## US<n>:`
+group from `tasks.md` and renumber the groups after it, since phase
+`<n>` takes its tasks from the group `## US<n>:`. If `phases.phases` is
+set, take the phase out of that list as well.

@@ -9,7 +9,8 @@
 #   SC-1 the schema enum and the validator hold `cut`; the shipped copy of
 #        the validator is byte-identical to the source
 #   SC-2 every reader names `cut`
-#   SC-3 the phrase "cut by decision" and the report section are present
+#   SC-3 the phrase "cut by decision", the report section and each rule that
+#        tells a reader what to do with a cut scope are present
 #   SC-4 the hand-kept copies agree, and the generated copies carry SC-3
 #   SC-5 the driver writes only `downhill` and `done` to the chart
 #   SC-6 the auto-build guide explains both records of a cut
@@ -55,6 +56,23 @@ assert_same_but_effort() {
   else
     fail "$name" "$a and $b differ (lines starting effort: left out)"
   fi
+}
+
+# The rules that make a reader treat a cut as the owner's decision. The phrase
+# "cut by decision" alone stays in a file whose rules were deleted.
+assert_cooldown_rules() {  # <label> <file>
+  assert_grep "$1 sets the cut scopes aside first" "Set the \`cut\` scopes aside first" "$2"
+  assert_grep "$1 names only uphill and downhill as unfinished" "Name only the \`uphill\` and \`downhill\` scopes as unfinished" "$2"
+  assert_grep "$1 names each cut scope in the bet log" "The summary names each \`cut\` scope as cut by decision" "$2"
+}
+assert_report_rules() {  # <label> <file>
+  assert_grep "$1 reads the closed cycle's hill.json" "Read \`specs/pitches/<id>/hill.json\` of every pitch" "$2"
+  assert_grep "$1 adds a row for each cut scope" "For each scope whose status is \`cut\`, add one row" "$2"
+  assert_grep "$1 never lists a cut as carryover" "Never list it under \`## Carryover\`" "$2"
+}
+assert_retro_rules() {  # <label> <file>
+  assert_grep "$1 does not list a cut as carryover" 'it is not listed under "Carryover into cooldown"' "$2"
+  assert_grep "$1 does not call a pitch partial for its cuts" "is not given the outcome \`partial\` on account of its cuts" "$2"
 }
 
 CMD_SRC="$REPO_DIR/claude_code/.claude/commands"
@@ -106,7 +124,9 @@ for f in "$CMD_SRC/cooldown.md" "$AGT_SRC/cooldown-report.md" "$AGT_SRC/cycle-re
 done
 assert_grep "report section in the template" "## Scopes cut by decision" "$TPL/cooldown-report-template.md"
 assert_grep "report section in the agent" "## Scopes cut by decision" "$AGT_SRC/cooldown-report.md"
-assert_grep "cooldown-report agent reads hill.json" "hill.json" "$AGT_SRC/cooldown-report.md"
+assert_cooldown_rules "/cooldown" "$CMD_SRC/cooldown.md"
+assert_report_rules "cooldown-report agent" "$AGT_SRC/cooldown-report.md"
+assert_retro_rules "cycle-retro agent" "$AGT_SRC/cycle-retro.md"
 
 echo "=== SC-4: the copies agree ==="
 for c in hill.md cooldown.md; do
@@ -122,7 +142,10 @@ for f in "$PLUGIN/commands/cooldown.md" "$PLUGIN/agents/cooldown-report.md" "$PL
 done
 assert_grep "generated template carries the report section" "## Scopes cut by decision" "$PLUGIN/templates/sdd/cooldown-report-template.md"
 assert_grep "generated agent carries the report section" "## Scopes cut by decision" "$PLUGIN/agents/cooldown-report.md"
-assert_grep "generated agent reads hill.json" "hill.json" "$PLUGIN/agents/cooldown-report.md"
+assert_cooldown_rules "plugin /cooldown" "$PLUGIN/commands/cooldown.md"
+assert_cooldown_rules "pi /cooldown" "$PI_PROMPTS/cooldown.md"
+assert_report_rules "plugin cooldown-report agent" "$PLUGIN/agents/cooldown-report.md"
+assert_retro_rules "plugin cycle-retro agent" "$PLUGIN/agents/cycle-retro.md"
 
 echo "=== SC-5: the driver writes only downhill and done ==="
 # Calls of hill_set: leave out the definition line and comment lines, then
@@ -157,6 +180,16 @@ if printf '%s\n' "$section" | grep -qF "decides what to build from"; then
   pass "Hill Chart section says the driver decides what to build from tasks.md"
 else
   fail "Hill Chart section says the driver decides what to build from tasks.md"
+fi
+if printf '%s\n' "$section" | grep -qF "does not skip the phase"; then
+  pass "Hill Chart section says a cut line does not skip a phase"
+else
+  fail "Hill Chart section says a cut line does not skip a phase"
+fi
+if printf '%s\n' "$section" | grep -qF "renumber the groups after it"; then
+  pass "Hill Chart section says to renumber the groups after a removed phase"
+else
+  fail "Hill Chart section says to renumber the groups after a removed phase"
 fi
 
 echo ""
