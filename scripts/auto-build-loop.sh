@@ -500,7 +500,10 @@ keep_discarded_diff() {
         k=$((k + 1))
     done
     out="$dir/discarded-${rel##*/}-$k.diff"
-    if ! (set -C; git -C "$PROJECT_DIR" diff --no-color --no-ext-diff --no-textconv HEAD -- "$rel" > "$out") 2>/dev/null; then
+    # Created empty under noclobber first, so a path that exists by now is
+    # never written or removed; only a file this call created is removed.
+    (set -C; : > "$out") 2>/dev/null || return 1
+    if ! git -C "$PROJECT_DIR" diff --no-color --no-ext-diff --no-textconv HEAD -- "$rel" > "$out" 2>/dev/null; then
         rm -f "$out" 2>/dev/null
         return 1
     fi
@@ -7163,11 +7166,13 @@ commit_parked_review_record() {
             state_set '.phases[$p].commits += [$sha]' --arg p "$n" --arg sha "$COMMIT_SHA"
             # The line names what the commit holds, read from it: the named
             # record may have been missing, or build-review.md.
-            local held="" path absent=""
+            local held="" path absent="" found=0
             while IFS= read -r path; do
-                [[ -n "$path" ]] && held="${held:+$held and }$path"
+                [[ -n "$path" ]] || continue
+                held="${held:+$held and }$path"
+                [[ "$path" == "$rec" ]] && found=1
             done < <(git -C "$PROJECT_DIR" diff-tree --no-commit-id --name-only -r "$COMMIT_SHA" 2>/dev/null)
-            [[ " and $held and " == *" and $rec and "* || -e "$PROJECT_DIR/$rec" ]] \
+            [[ $found -eq 1 || -e "$PROJECT_DIR/$rec" ]] \
                 || absent="; the named record $rec was not there to commit"
             [[ -n "$held" ]] || held="(the commit's paths could not be read)"
             journal "review_record_committed" "phase $n: $held committed ($COMMIT_SHA) on the resume after origin_gate$absent"

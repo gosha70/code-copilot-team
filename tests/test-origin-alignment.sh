@@ -470,6 +470,9 @@ origin:
   reason: \"A refactor.\""
 write_alignment "$DIR" "aligned" "high"
 expect_exit "inc-internal-block" 5 "increment: type: internal with a reason, block form, no identifier → exit 5"
+expect_exit_msg "inc-internal-block" 5 "inc-internal-block: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: block-form type: internal → exit 5, the first line"
+expect_second_line no "increment: block-form type: internal gets the first line only"
 DIR="$FIXTURE_ROOT/inc-internal-inline"
 inc_base "$DIR"; inc_valid "$DIR" s2
 write_inc_plan "$DIR" s2 "feature_id: inc

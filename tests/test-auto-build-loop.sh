@@ -12218,11 +12218,12 @@ assert_contains "#629 follow-up SC-8: ...the second journal line names the secon
 rm -rf "$P"; rm -f "$S629_SCRIPT"
 
 # A diff that cannot be written never keeps a file from being put back (SC-9):
-# the put-back alone, with no current phase, and with a ledger path that is a
-# file, so the phase directory cannot be created.
+# the put-back alone, with no current phase, with a ledger path that is a
+# file, so the phase directory cannot be created, and with a phase directory
+# that exists but is read-only, so the diff file cannot be created in it.
 S629_FN=$(mktemp)
 sed -n '/^SPEC_FILES_OWNED=/p; /^spec_files_owned() {/,/^}/p; /^keep_discarded_diff() {/,/^}/p; /^session_discard_spec_edits() {/,/^}/p' "$DRIVER" > "$S629_FN"
-for S629_CASE in nophase nodir; do
+for S629_CASE in nophase nodir rodir; do
     P=$(setup_project)
     printf '\nA sentence the session added.\n' >> "$P/specs/demo-feat/plan.md"
     S629_J=$(mktemp)
@@ -12231,6 +12232,7 @@ for S629_CASE in nophase nodir; do
         case "$S629_CASE" in
             nophase) CURRENT_PHASE="" ;;
             nodir) mkdir -p "$P/.cct/auto-build" && : > "$LEDGER_DIR" ;;
+            rodir) mkdir -p "$LEDGER_DIR/phase-1" && chmod 500 "$LEDGER_DIR/phase-1" ;;
         esac
         journal() { printf '%s %s\n' "$1" "$2" >> "$S629_J"; }
         # shellcheck disable=SC1090
@@ -12241,6 +12243,7 @@ for S629_CASE in nophase nodir; do
         "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)"
     assert_contains "#629 follow-up SC-9 ($S629_CASE): ...the journal says the change could not be kept" \
         "$(cat "$S629_J")" "session_spec_edit_discarded specs/demo-feat/plan.md: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit; the discarded change could not be kept"
+    [[ "$S629_CASE" == "rodir" ]] && chmod 700 "$P/.cct/auto-build/demo-feat/phase-1"
     rm -rf "$P"; rm -f "$S629_J"
 done
 rm -f "$S629_FN"
