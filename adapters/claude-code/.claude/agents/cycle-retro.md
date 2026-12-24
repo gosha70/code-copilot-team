@@ -25,7 +25,12 @@ You are a cycle-retro agent. At the end of a cycle, you produce a structured ret
    - Circuit breaker activations — was the pre-declared rule triggered? What shipped vs. shelved?
    - Carryover into cooldown
    - Inputs to next betting table
-6. **Create `specs/retros/` if missing.** First-run case.
+6. **Treat a `cut` scope as the owner's decision.** A scope whose `hill.json` status is `cut` was cut by decision, not left unfinished:
+   - its row in "Hill chart final state" shows `cut` and the scope's `note`;
+   - it is listed under "Circuit breaker activations" as cut by decision, with the note and no invented trigger;
+   - it is not listed under "Carryover into cooldown";
+   - a pitch whose scopes are all `done` or `cut` is not given the outcome `partial` on account of its cuts.
+7. **Create `specs/retros/` if missing.** First-run case.
 
 ## Empty case
 

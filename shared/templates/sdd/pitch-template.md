@@ -39,7 +39,8 @@ the team will build and how they fit together.]
 
 <!-- 3–7 self-contained slices. Each scope is something a single executor can
      pick up and finish without blocking on another scope. Scopes appear on the
-     hill chart and get tracked uphill → downhill → done. -->
+     hill chart and get tracked uphill → downhill → done, or `cut` when the
+     owner cuts the scope (`/hill <scope> cut`). -->
 
 ### S1: [Scope name]
 
