@@ -73,4 +73,12 @@ function unreadableLedgers(count) {
     : `${count} ledger directories have no readable run state`;
 }
 
-module.exports = { messageFor, placedMessage, unreadableLedgers };
+/** The text of a decision document the extension no longer holds (e.g. a tab restored after a reload). */
+const DOCUMENT_GONE = `${PREFIX}this document is no longer held. Run "Show What the Run Waits For" again to read the record.\n`;
+
+module.exports = {
+  messageFor,
+  placedMessage,
+  unreadableLedgers,
+  DOCUMENT_GONE,
+};

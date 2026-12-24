@@ -163,10 +163,12 @@ function processesUsing(tmp) {
   if (listed.status !== 0) {
     return [];
   }
+  const own = new Set([String(process.pid), String(listed.pid)]);
   return listed.stdout
     .split("\n")
-    .filter((line) => line.includes(tmp) && !line.includes(" ps -ax"))
-    .map((line) => line.trim().split(/\s+/)[0]);
+    .filter((line) => line.includes(tmp))
+    .map((line) => line.trim().split(/\s+/)[0])
+    .filter((pid) => !own.has(pid));
 }
 
 /** The throwaway profile: workspace trust off (the extension is off in Restricted Mode), /bin/sh terminals, no updates. */

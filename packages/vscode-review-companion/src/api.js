@@ -99,6 +99,9 @@ function get(url, options = {}) {
       let size = 0;
       let tooLarge = false;
       response.on("data", (chunk) => {
+        if (settled) {
+          return;
+        }
         size += chunk.length;
         if (size > maxBytes) {
           tooLarge = true;

@@ -12,7 +12,12 @@ const { resolveInside } = require("./paths");
 const { checkLoopbackUrl, fetchRecord, checkPage } = require("./api");
 const { decisionLines, placeableCommands } = require("./decision");
 const { evidenceItems, STATE_OPENABLE, STATE_REFUSED } = require("./evidence");
-const { messageFor, placedMessage, unreadableLedgers } = require("./messages");
+const {
+  messageFor,
+  placedMessage,
+  unreadableLedgers,
+  DOCUMENT_GONE,
+} = require("./messages");
 const { pageHtml } = require("./page");
 
 /** @type {Set<string>} */
@@ -353,7 +358,8 @@ async function placeCommand(arg) {
 function activate(context) {
   context.subscriptions.push(
     vscode.workspace.registerTextDocumentContentProvider(C.WAITS_FOR_SCHEME, {
-      provideTextDocumentContent: (uri) => documents.get(uri.toString()) ?? "",
+      provideTextDocumentContent: (uri) =>
+        documents.get(uri.toString()) ?? DOCUMENT_GONE,
     }),
     vscode.workspace.onDidCloseTextDocument((document) => {
       if (document.uri.scheme === C.WAITS_FOR_SCHEME) {
