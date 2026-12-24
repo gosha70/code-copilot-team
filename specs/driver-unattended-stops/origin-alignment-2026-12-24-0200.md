@@ -55,3 +55,10 @@ Confidence: high
 Checked by re-reading issue #629 against spec.md, plan.md and tasks.md, and
 by reproducing items 1 to 4 on this branch with the driver suite's mocks
 (plan.md, "What was confirmed on this branch first").
+
+Re-checked the same day after one edit to spec.md: a row in "What stays open
+in issue #629" records a sixth stop the orchestrating session saw after the
+issue was filed (test-fix sessions run against a failure no session can
+fix), as left open, and one line under "What NOT to build" says no file
+under a `.claude/` directory is changed. No requirement changed. The verdict
+stands.

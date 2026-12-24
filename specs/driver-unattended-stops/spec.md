@@ -203,6 +203,7 @@ about the findings.
 | 5. Docs site build outside the gates | Documentation only (FR-19). `site/build-content.mjs` still reads link syntax inside code spans, and `scripts/check-doc-accuracy.sh` still does not run the content step. Both are changes to the docs site and the docs gate, not to the driver, and belong in their own pull request. |
 | A session cannot edit files under `claude_code/.claude/` | Open. The edit tool refuses the path as sensitive. The right answer is a permission the owner grants; a prompt that tells a session to write the file another way would route around that check. |
 | `cooldown-supervisor.sh` always passes `--resume` | Open. Whether the supervisor may start a run that has no ledger, under its default `unattended` profile, is a decision about its posture. |
+| Seen on 2026-12-24, after the issue was filed: test-fix sessions against a failure no session can fix | Open, recorded here only. A build session that was refused an edit for permission reasons said so with an `AUTO-BUILD-INCOMPLETE:` line; the tests then failed, the driver ran all three test-fix sessions, parked `test_failure`, and the resume refused on the tree the sessions had left. The driver reads that line only after the tests pass. Reading it earlier changes which stop a phase gets under each profile, so it is not a small change and is not planned here. |
 
 ### What NOT to build
 
@@ -212,6 +213,8 @@ about the findings.
   review request, or to any breaker's threshold.
 - No change to `site/`, `scripts/check-doc-accuracy.sh` or
   `scripts/cooldown-supervisor.sh`.
+- No file under a `.claude/` directory is changed. The skill's generated
+  copies that this change touches are outside it.
 - No new key in `automation.json`, no new command-line option.
 - No general "commit whatever the driver left" step on resume: FR-7 names
   two files.
