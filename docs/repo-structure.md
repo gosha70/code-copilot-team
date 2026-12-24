@@ -39,7 +39,7 @@ code-copilot-team/
 │   ├── session-analytics                Session Analytics launcher (CLI, Studio, MCP); code in session_analytics/
 │   ├── bench                            Terse benchmark comparison driver (wraps benchmark)
 │   ├── benchmark                        Benchmark harness CLI (run, compare, judge, calibrate, report)
-│   ├── wiki                             Wiki launcher: runs the .venv's wiki-studio 0.9.0 (ingest, promote, query, lint, audit-flush)
+│   ├── wiki                             Wiki launcher: runs the .venv's wiki-studio 0.11.0 (ingest, promote, query, lint, audit-flush)
 │   ├── wiki-ingest                      Alias: wiki ingest --legacy-single-source
 │   ├── validate-spec.sh                 SDD spec validator (CI + local)
 │   ├── pre-pr-check.sh                  Pre-PR close-keyword audit gate
@@ -62,13 +62,13 @@ code-copilot-team/
 │   ├── lib/cct-endpoint.sh              The endpoint origin sanitizer and base-URL rule, shared by routing and the LLM catalog (#479)
 │   ├── setup-reviewer.sh                Copilot independent-reviewer installer (Codex first)
 │   ├── setup-wiki.sh                    Managed wiki-studio install into .venv from the hashed lock (#384)
-│   ├── wiki-requirements.txt            wiki-studio==0.9.0 hash lock + provenance (#384)
+│   ├── wiki-requirements.txt            wiki-studio==0.11.0 hash lock + provenance (#384)
 │   ├── lib/wiki_env.sh                  One resolver for the wiki venv, interpreter range and state (#384)
 │   └── setup.sh                         Unified install entry point
 ├── tests/
 │   ├── test-hooks.sh                    198 hook tests
 │   ├── test-generate.sh                 341 generation + adapter tests
-│   ├── test-shared-structure.sh         937 structure + content tests
+│   ├── test-shared-structure.sh         943 structure + content tests
 │   ├── test-sync.sh                     163 sync + init metadata tests
 │   ├── test-litellm-proxy-deps.sh       13 benchmark proxy pin tests (+11 with --online)
 │   ├── test-coverage-parse.sh           46 coverage parser + safety tests
@@ -79,7 +79,7 @@ code-copilot-team/
 │   ├── test-review-loop.sh           239 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
 │   ├── test-auto-build-loop.sh        1797 auto-build driver tests
-│   ├── test-ui-harness.sh              87 visual-harness contract tests
+│   ├── test-ui-harness.sh              460 visual-harness contract tests
 │   ├── test-routing-config.sh         379 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
 │   ├── test-routing-failover.sh       260 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-tasks.sh          160 task metadata + floor + task-addressed explain tests (#254 C)

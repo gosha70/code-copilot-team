@@ -339,6 +339,104 @@ POLICY_EVENTS = frozenset({
     "coverage_gate", "verifier_gate", "advisory_skipped", "cost_debit_failed",
     "max_turns_continuation", "wip_push_failed", "notify_failed",
 })
+
+# ── The review view of one run (#532, ide-review-view) ──────────────────
+#: auto_build.evidence_max_bytes: the most text one evidence request returns.
+CFG_AUTO_BUILD_EVIDENCE_MAX_BYTES = "evidence_max_bytes"
+#: The closed list of evidence files (config_data/run-evidence.json).
+RUN_EVIDENCE_SPEC_FILE = "run-evidence.json"
+#: The seven states of a gate (FR-3).
+GATE_PASSED = "passed"
+GATE_FAILED = "failed"
+GATE_PARKED = "parked"
+GATE_BYPASSED = "bypassed"
+GATE_INCONCLUSIVE = "inconclusive"
+GATE_MISSING = "missing"
+GATE_STALE = "stale"
+GATE_STATES = (GATE_PASSED, GATE_FAILED, GATE_PARKED, GATE_BYPASSED, GATE_INCONCLUSIVE, GATE_MISSING, GATE_STALE)
+#: The states FR-5 rule 2 turns stale: those that stand on recorded evidence.
+GATE_STALEABLE = frozenset({GATE_PASSED, GATE_FAILED, GATE_BYPASSED, GATE_INCONCLUSIVE})
+#: Gate kinds; a gate id is phase-<n>/<kind>, run/verifier/<FR> or run/landing-tests.
+GATE_KIND_TESTS = "tests"
+GATE_KIND_TASKS = "tasks"
+GATE_KIND_REVIEW = "review"
+GATE_KIND_VERIFIER = "verifier"
+GATE_KIND_LANDING = "landing-tests"
+GATE_RUN_PREFIX = "run"
+#: The escalation reason that parks each gate (scripts/auto-build-loop.sh).
+GATE_STOP_REASONS = {
+    GATE_KIND_TESTS: "test_failure",
+    GATE_KIND_TASKS: "incomplete_phase",
+    GATE_KIND_REVIEW: "review_breaker",
+    GATE_KIND_LANDING: "test_failure",
+}
+#: A test_failure escalation whose history carries this key is the landing tests'.
+ESC_HISTORY_LANDING_RC_KEY = "landing_rc"
+#: The phase's task_check word → its gate state (spec decision 7).
+TASK_CHECK_STATES = {
+    "passed": GATE_PASSED,
+    "noted": GATE_FAILED,
+    "skipped": GATE_INCONCLUSIVE,
+    "owner_resolved": GATE_BYPASSED,
+}
+TASK_CHECK_OWNER_RESOLVED = "owner_resolved"
+REVIEW_VERDICT_PASS = "PASS"
+#: What a phase accepted on a human bypass says in place of a reviewer verdict (FR-4).
+REVIEW_VERDICT_BYPASSED = "bypassed"
+STATE_BYPASS_APPROVED_KEY = "bypass_approved"
+SUMMARY_BYPASS_KEY = "bypass"
+#: The ledger events the review view reads.
+LEDGER_EVENT_RESUMED = "resumed"
+LEDGER_EVENT_PHASE_TESTS = "phase_tests"
+LEDGER_EVENT_LANDING_TESTS = "landing_tests"
+LEDGER_EVENT_REVIEW_PASS = "review_pass"
+LEDGER_EVENT_REVIEW_BYPASS = "review_bypass_accepted"
+LEDGER_EVENT_TASK_CHECKS = frozenset({"task_check_passed", "task_check_noted", "task_check_skipped"})
+LEDGER_EVENT_MILESTONE = "milestone"
+#: Checkpoint ids (FR-2, FR-6).
+CHECKPOINT_START = "start"
+CHECKPOINT_RESUME_PREFIX = "resume-"
+#: Run statuses that put a decision before a person (FR-9).
+STATUS_PARKED = "parked"
+STATUS_MILESTONE_PAUSED = "milestone-paused"
+STATUS_TERMINATED = "terminated_policy"
+DECISION_PARKED = "parked"
+DECISION_MILESTONE = "milestone"
+DECISION_TERMINATED = "terminated"
+#: The /review-decide choices for an open review_breaker.
+REVIEW_DECIDE_CHOICES = ("approve", "reject", "retry")
+REVIEW_DECIDE_COMMAND = "/review-decide"
+#: The milestone sign-off line the driver asks for (milestone_pause).
+MILESTONE_SIGNOFF_LINE = "approved-by: <name> <date>"
+RESUME_COMMAND_TEMPLATE = "scripts/auto-build-loop.sh {feature_id} --resume"
+#: The subject tag of every driver commit (FR-5 rule 2).
+AUTO_BUILD_COMMIT_TAG = "[auto-build]"
+#: Seconds one read-only git command may take.
+REVIEW_GIT_TIMEOUT_SEC = 10
+#: Values from a ledger reach git or a path only when they match these.
+FEATURE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+GIT_COMMIT_ID_PATTERN = r"^[0-9a-f]{7,40}$"
+EVIDENCE_NAME_PATTERN = r"^[A-Za-z0-9._-]+$"
+#: An evidence id is <area>--<relative path with / written as -->.
+EVIDENCE_ID_SEPARATOR = "--"
+EVIDENCE_AREA_SPEC = "spec"
+EVIDENCE_AREA_LEDGER = "ledger"
+SPECS_DIR = "specs"
+SPEC_SUMMARY_FILE = "automation-summary.md"
+LEDGER_RUN_REPORT_FILE = "run-report.md"
+LEDGER_LANDING_LOG_FILE = "landing-test.log"
+#: The kept /review-decide decision of an escalation (consume_review_decision).
+LEDGER_DECISION_FILE_PREFIX = "decision-"
+#: The profile whose task gaps and review findings are noted and do not stop a run.
+PROFILE_ADVISORY = "advisory"
+#: How a finding with no recorded disposition is counted (FR-8).
+FINDING_OPEN_DISPOSITION = "open"
+#: The Studio page of one run (FR-2, FR-11).
+REVIEW_PAGE_PREFIX = "/runs/"
+#: The driver's event details name their phase as "phase <n> …" and a
+#: test exit code as "rc=<n>".
+LEDGER_EVENT_PHASE_PATTERN = r"^phase (\d+)\b"
+LEDGER_EVENT_RC_PATTERN = r"\brc=(-?\d+)\b"
 #: The human verdict on the PR a run produced (#190 §12). Absence = no
 #: verdict yet; nothing derives one.
 VERDICT_MERGED_UNMODIFIED = "merged_unmodified"

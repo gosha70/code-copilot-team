@@ -1,0 +1,31 @@
+{
+  "round": 2,
+  "verdict": "FAIL",
+  "reviewer_provider": "deepseek",
+  "invocation_cost_usd": 0.02,
+  "findings": [
+    {
+      "id": "f-8e17c0b9",
+      "severity": "blocking",
+      "category": "correctness",
+      "file": "src/greeting.py",
+      "line_hint": "20",
+      "description": "the French greeting drops the name when it has an accent",
+      "suggested_fix": "",
+      "first_seen_round": 1,
+      "disposition": null
+    },
+    {
+      "id": "f-1c62fa05",
+      "severity": "warning",
+      "category": "tests",
+      "file": "tests/test_greeting.py",
+      "line_hint": "31",
+      "description": "no test covers a name with an accent",
+      "suggested_fix": "",
+      "first_seen_round": 2,
+      "disposition": null
+    }
+  ],
+  "raw_output": "### Summary\n(the reviewer's text is kept here)\n"
+}

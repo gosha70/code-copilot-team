@@ -12,7 +12,9 @@ The curated knowledge layer for this project. Start here.
 
 If you are new, read [`overview.md`](overview.md) first. If you are
 about to add or change a page, read
-[`schema/WIKI_MAINTAINER.md`](schema/WIKI_MAINTAINER.md).
+[`schema/WIKI_MAINTAINER.md`](schema/WIKI_MAINTAINER.md), then
+[`schema/POLICY.md`](schema/POLICY.md) for what differs in this
+repository.
 
 ## How this wiki is organized
 

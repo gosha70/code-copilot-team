@@ -77,7 +77,7 @@ settle 4
 echo "navigation marks where you are (P0-3)"
 for route in "/:Overview" "/sessions:Sessions" "/graph:Graph" "/team:Team" \
              "/learn:Guides" "/settings:Settings" "/routing:Routing" \
-             "/llms:LLMs" "/analysis:Analysis pipeline"; do
+             "/llms:LLMs" "/analysis:Analysis pipeline" "/runs:Runs"; do
   path="${route%%:*}"; want="${route##*:}"
   P goto "$URL$path" >/dev/null 2>&1; settle 2
   got=$(ev '() => [...document.querySelectorAll("[aria-current=page]")].map(e=>e.textContent.trim()).join(",")')
@@ -86,6 +86,23 @@ done
 P goto "$URL/sessions/$BIG_ID" >/dev/null 2>&1; settle 3
 got=$(ev '() => [...document.querySelectorAll("[aria-current=page]")].map(e=>e.textContent.trim()).join(",")')
 check "a session page keeps Sessions marked" "[[ '$got' == 'Sessions' ]]" "marked '$got'"
+# The review page of one run (#532), reached the way a person reaches it:
+# the first "Review" link of the Runs list. The release stack points the
+# API at the committed sample run, so there is one to open.
+P goto "$URL/runs" >/dev/null 2>&1; settle 3
+REVIEW_PATH=$(ev '() => { const a=document.querySelector("a[href^=\"/runs/\"]"); return a ? a.getAttribute("href") : ""; }')
+if [[ -z "$REVIEW_PATH" ]]; then
+  echo "  FAIL: no /runs/ review link on the Runs page — the review page was NOT checked, and the contrast and reflow checks below skip it"
+  FAIL=$((FAIL + 1))
+else
+  P goto "$URL$REVIEW_PATH" >/dev/null 2>&1; settle 3
+  got=$(ev '() => [...document.querySelectorAll("[aria-current=page]")].map(e=>e.textContent.trim()).join(",")')
+  check "a review page keeps Runs marked" "[[ '$got' == 'Runs' ]]" "marked '$got'"
+  # A page that failed to load would pass the contrast and reflow checks
+  # below while measuring an error note; the record must be on it.
+  shown=$(ev '() => String(!!document.querySelector("[data-review=record]") && document.querySelectorAll("[data-gate]").length)')
+  check "the review page renders the run's gates" "[[ '$shown' != 'false' && '${shown:-0}' -gt 0 ]]" "read '$shown'"
+fi
 
 # ── P0-1: the list says how long it is ─────────────────────────────────
 echo "the sessions list says how long it is (P0-1)"
@@ -185,8 +202,16 @@ fi
 # The four original paths plus the three pages this release changed beyond
 # the P0 fixes: the Analysis flow (its warning text and funnel colours),
 # Routing (empty state until a registry is configured) and Benchmark.
-for path in "/" "/sessions" "/settings" "/learn" "/analysis" "/routing" "/benchmark" ${DOC_SLUG:+"$DOC_SLUG"}; do
+for path in "/" "/sessions" "/settings" "/learn" "/analysis" "/routing" "/benchmark" "/runs" \
+            ${DOC_SLUG:+"$DOC_SLUG"} ${REVIEW_PATH:+"$REVIEW_PATH"}; do
   P goto "$URL$path" >/dev/null 2>&1; settle 3
+  # On the review page, open one evidence file first so its text block
+  # is measured too.
+  if [[ -n "$REVIEW_PATH" && "$path" == "$REVIEW_PATH" ]]; then
+    clicked=$(ev '() => { const b=document.querySelector("#evidence button[data-evidence]"); if(!b) return "none"; b.click(); return "ok" }')
+    check "the review page opens an evidence file before measuring" "[[ '$clicked' == 'ok' ]]" "no present evidence file to open"
+    settle 2
+  fi
   # The document is only worth measuring if it actually renders a fence.
   # The gate takes whichever document the Learn index lists first, so
   # reordering the intents could put a fence-free page there and drop the
@@ -220,6 +245,14 @@ for width in 1440 768 390; do
   over=$(ev '() => String(document.documentElement.scrollWidth - document.documentElement.clientWidth)')
   if [[ "$width" == "1440" ]]; then
     check "no sideways scroll at 1440" "[[ '$over' -le 0 ]]" "overflow ${over}px"
+    if [[ -n "$REVIEW_PATH" ]]; then
+      P goto "$URL$REVIEW_PATH" >/dev/null 2>&1; settle 3
+      clicked=$(ev '() => { const b=document.querySelector("#evidence button[data-evidence]"); if(!b) return "none"; b.click(); return "ok" }')
+      check "the review page opens an evidence file at 1440" "[[ '$clicked' == 'ok' ]]" "no present evidence file to open"
+      settle 2
+      over=$(ev '() => String(document.documentElement.scrollWidth - document.documentElement.clientWidth)')
+      check "no sideways scroll at 1440 on the review page" "[[ '$over' -le 0 ]]" "overflow ${over}px"
+    fi
   else
     # Known gap P1-3, scheduled for the polish work: recorded so a
     # regression at the desktop width cannot hide behind it.

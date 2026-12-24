@@ -58,10 +58,12 @@ If you write a manual test plan with executable commands:
 
 Every command a page shows gets the cheapest real check that applies before it
 is committed, whether or not CI runs it. "Not executed in CI" is a label, not an
-exemption: wiki-studio 0.8.1 shipped the quickstart line
+exemption. In a past incident, the wiki-studio 0.8.1 release shipped the
+quickstart line
 `pip install 'memkernel[wiki]==0.6.0' 'wiki-studio[mcp]==0.8.1'`, which pip
-cannot resolve (memkernel 0.6.0 requires `mcp<2`, the extra needs `mcp>=2.3`);
-`pip install --dry-run` would have said so in seconds (#409).
+could not resolve (memkernel 0.6.0 requires `mcp<2`, the extra needs `mcp>=2.3`);
+`pip install --dry-run` would have said so in seconds (#409). The line is that
+release's record, not an install line to run.
 
 | Shown line | Cheapest real check |
 |---|---|

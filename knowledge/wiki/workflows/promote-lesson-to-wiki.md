@@ -3,7 +3,7 @@ page_type: workflow
 slug: promote-lesson-to-wiki
 title: Promote a Lesson to the Wiki
 status: stable
-last_reviewed: 2026-05-04
+last_reviewed: 2026-12-23
 sources:
   - issue: 12
   - path: claude_code/.claude/rules/copilot-conventions.md
@@ -84,7 +84,13 @@ forward-link breakage.
 
 1. **Read the schema.** Open [`../schema/WIKI_MAINTAINER.md`](../schema/WIKI_MAINTAINER.md)
    and the four files it requires. Do not skip this even if you
-   have done it before; the schema can change.
+   have done it before; the schema can change. Where its loop and
+   this page differ, this page applies: you edit the wiki files
+   directly and a person reviews the diff. Drafting outside the
+   wiki, `propose` and `promote` are for changes that go through a
+   wiki-studio proposal. A person approves wiki pages here; do not
+   run `wiki-studio approve`. See
+   [`../schema/POLICY.md`](../schema/POLICY.md).
 2. **Apply the gate.** Walk the four-question gate from
    [`../schema/ingest-rules.md`](../schema/ingest-rules.md). If
    the lesson does not pass, stop and tell the user *why* — do

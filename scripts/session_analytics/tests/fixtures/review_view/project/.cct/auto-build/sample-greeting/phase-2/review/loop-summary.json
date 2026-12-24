@@ -1,0 +1,14 @@
+{
+  "feature_id": "sample-greeting",
+  "date": "2026-12-20",
+  "phase": "build",
+  "verdict": "FAIL",
+  "rounds_completed": 2,
+  "attempt_count": 1,
+  "subject_provider": "claude",
+  "peer_provider": "deepseek",
+  "bypass": true,
+  "target_ref": "4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
+  "findings": {},
+  "breaker_type": "max_rounds"
+}
