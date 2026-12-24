@@ -1,0 +1,308 @@
+---
+spec_mode: full
+feature_id: increment-spec-artifacts
+risk_category: integration
+justification: |
+  Two gate scripts, their two suites, one CI step, two skills, one command,
+  one doc page and the generated copies. More than two files, and gates
+  that other tools call, so full.
+status: approved
+date: 2026-12-23
+issue: https://github.com/gosha70/code-copilot-team/issues/631
+origin:
+  issue: https://github.com/gosha70/code-copilot-team/issues/631
+  transcripts:
+    - specs/increment-spec-artifacts/origin/2026-12-23-issue-631.md
+  user_messages:
+    - "2026-12-24: auto-build every open issue that has no assignee; planner, builder, code reviewer, then a pull request and a DeepSeek review; the owner reviews the pull requests by hand"
+  origin_claim: |
+    Increment SDD artifacts live beside a shipped feature's base docs in the
+    same specs/<feature-id>/ directory, named s<N>-plan.md + s<N>-spec.md +
+    s<N>-tasks.md. Both repo gates read only the base plan.md / spec.md, so
+    they report PASS while an increment's artifacts go unchecked.
+    validate-spec.sh: validate s<N> increments sharing a spec dir:
+    s<N>-plan.md frontmatter (spec_mode in full/lightweight, feature_id,
+    status draft/approved, origin: present) + s<N>-spec.md required sections
+    (User Scenarios / Requirements / Constraints, no unresolved [NEEDS
+    CLARIFICATION]) + s<N>-tasks.md for full. Additive: only matches files
+    named s[0-9]*-plan.md. check-origin-alignment.sh: every s<N>-plan.md
+    must carry an origin: block with at least one identifier (issue / urls /
+    transcripts); the latest alignment record must not be older than
+    s<N>-plan.md or s<N>-spec.md (exit 4 stale otherwise). validate-spec.sh
+    has diverged significantly in CCT: port the same checks into CCT's
+    validate_spec_dir / staleness sections rather than applying the diff
+    verbatim.
+---
+
+# Plan: both spec gates read increment artifacts (#631)
+
+Approved under the owner's standing instruction of 2026-12-22 for this batch
+(plan and implement without a human in the loop; the owner reviews the PR),
+renewed for the batch of 2026-12-24.
+
+Requirements are in `spec.md`. This file says where they land, how they are
+tested and what can go wrong. It states behaviour; names of helper
+functions are the builder's choice unless a section says otherwise.
+
+## What exists today
+
+- `scripts/validate-spec.sh`: `validate_spec_dir` validates one directory
+  from `plan.md`, `spec.md` and `tasks.md`, printing `[PASS]` and `[FAIL]`
+  lines through `pass` and `fail`, and returns at the first failure. It is
+  called from four places in the CLI section (single directory and `--all`,
+  top level and `specs/pitches/`). `validate_admission` (the `--unattended`
+  bar) runs after it and calls `check-origin-alignment.sh`.
+- `scripts/check-origin-alignment.sh`: a straight-line script under
+  `set -uo pipefail`, written for Bash 3.2. It validates the base `origin:`
+  (exit 5), exits 0 early for the `internal` exemption at two places (the
+  inline form and the block form), finds the latest record (exit 4), checks
+  it against `plan.md` and `spec.md` with `is_older` (exit 4), then reads
+  the verdict. `is_older` dates two files by the commits that last touched
+  them when both are tracked and unmodified, else by modification times.
+- Callers of the two scripts: `scripts/auto-build-loop.sh` (preflight,
+  after each phase, at resumes), `validate_admission`, `.github/workflows/sync-check.yml`
+  (`validate-spec.sh --all`), `scripts/verify-runner.sh` and
+  `tests/test-release-readiness.sh` (`--all`), `tests/test-pi-adapter.sh`
+  (fixtures without increment files), and the `/origin-check`,
+  `/phase-complete` and `/auto-build` commands. None passes a file name;
+  all pass a feature id or `--all`. So no caller changes.
+- `scripts/validate-collaboration.sh` reads only `collaboration/` and is not
+  a consumer.
+
+## Files
+
+| File | Change | Requirement |
+|---|---|---|
+| `scripts/validate-spec.sh` | Validate every increment of a directory after its base passes; header comment | FR-1 to FR-7 |
+| `scripts/check-origin-alignment.sh` | Increment origins, increment staleness, the exempt base with increments; header comment and usage text | FR-1, FR-2, FR-8 to FR-14 |
+| `tests/test-validate-spec-increments.sh` | New suite for `validate-spec.sh` | AC-2 |
+| `tests/test-origin-alignment.sh` | New cases after the existing ones | AC-3 |
+| `.github/workflows/sync-check.yml` | One step that runs the new suite, next to "Run origin-alignment tests" | AC-2 |
+| `shared/skills/spec-workflow/SKILL.md` | A section "Increment Artifacts" | FR-16 |
+| `shared/skills/origin-confirmation/SKILL.md` | Increments in the frontmatter convention and in the staleness sentence of step 6 | FR-16 |
+| `claude_code/.claude/commands/origin-check.md` | Step 4: the increment files in the staleness clause and in the working claim | FR-16 |
+| `adapters/` | Regenerated by `bash scripts/generate.sh`, never edited by hand | FR-16 |
+| `docs/spec-driven-development.md` | The three files in the directory listing and one paragraph | FR-16 |
+| `CHANGELOG.md` | One entry under `[Unreleased]`, `### Added` | FR-16 |
+
+Not touched: `scripts/auto-build-loop.sh`, `scripts/validate-collaboration.sh`,
+`scripts/validate-pitch.sh`, `adapters/pi/runtime/`, `tests/test-counts.env`
+and `docs/repo-structure.md` (neither suite is a pinned one, and no pinned
+suite gains an assertion), `knowledge/wiki/`.
+
+## `scripts/validate-spec.sh`
+
+Find the increments of a directory once: for each of the three suffixes,
+take the files the glob `s[0-9]*-<suffix>.md` gives, keep a name only when
+it is a regular file and what stands before `-<suffix>.md` is `s` followed
+by digits only, and collect the distinct prefixes. The glob alone is not
+the rule: it also gives `s2a-plan.md` and `s2-draft-plan.md` (FR-1).
+
+Validate each prefix by FR-4 in the order given there, with one `[FAIL]`
+or one `[PASS]` line per increment (FR-5), using the script's own
+`extract_frontmatter_field`, `pass` and `fail`, the same frontmatter test
+for `origin:` and the same marker pattern as the base check. An increment's
+failure must not end the loop over the other increments (FR-6): the base
+function's early `return` is the pattern to avoid copying into the loop.
+
+Run this after the base validation of the same directory has passed, from
+inside `validate_spec_dir` or from its call sites, as long as all four call
+sites get it (FR-3). The order in which increments are reported is the
+order the shell lists them; it is not numeric (`s10` before `s2`) and
+nothing depends on it.
+
+The script runs under `set -euo pipefail`: a `grep` that finds nothing, and
+an empty array expanded on Bash 3.2, both end the script unless written
+for it.
+
+## `scripts/check-origin-alignment.sh`
+
+Order of the checks after the change:
+
+1. The base checks as today, with every exit 5 unchanged (FR-8).
+2. Where the base is the `internal` exemption (two places): with no
+   increment in the directory, print the line and exit 0 exactly as today.
+   With one, remember that the base is exempt and go on (FR-12).
+3. Each increment's origin: FR-9 rules 1 to 3, exit 5. Reuse the script's
+   frontmatter helpers (`fm_block_body`, `fm_top_field`, `fm_sub_field`,
+   `fm_sub_list_nonempty`), which take the file as an argument.
+4. The latest record, exit 4 when there is none, as today.
+5. Staleness with `is_older`, unchanged: `plan.md` and `spec.md` unless the
+   base is exempt, then each increment's plan and spec when the file exists
+   (FR-11). The three lines of a stale exit are the same as today with the
+   file name changed.
+6. The verdict, unchanged.
+
+The list of increments is built once, by the rule of the Terms section,
+from `s<N>-plan.md` and `s<N>-spec.md`. Under `set -u` on Bash 3.2,
+`"${arr[@]}"` of an empty array is an error that ends the script, so the
+list is kept in a form that is safe when empty: a newline-separated string
+read in a loop, or a count checked before the array is expanded (FR-14).
+This is the one place where the issue's patch cannot be applied as written.
+
+`is_older`, `clean_file_commit` and `file_mtime` are not edited.
+
+The header comment gains the two increment files under "Reads", and the
+usage text says in the lines for exit 4 and exit 5 that an increment's plan
+and spec count.
+
+## Documentation
+
+- `shared/skills/spec-workflow/SKILL.md`, a new section after "Spec
+  Artifacts Directory Convention": what an increment is, the three file
+  names and the prefix rule with the examples of the spec's table, what
+  `validate-spec.sh` requires (FR-4, in a short list), that a lightweight
+  increment still needs the three headings, and that the auto-build driver
+  builds the directory's `tasks.md` only and stops at its gates when an
+  increment is invalid or newer than the record. Keep the existing
+  headings: `tests/test-shared-structure.sh` looks for them.
+- `shared/skills/origin-confirmation/SKILL.md`: one paragraph in "Origin
+  frontmatter convention" (an `s<N>-plan.md` carries its own `origin:` with
+  at least one identifier; `type: internal` and `type: unrecoverable` are
+  for the base plan only; an `internal` base with increments needs a
+  record), a clause in step 3 (the working claim covers each increment's
+  spec) and the staleness sentence of step 6 extended to the increment
+  files. This skill is copied whole into the always-on files of several
+  adapters, and the Codex one has a size budget that `scripts/generate.sh`
+  enforces: keep the addition under about 900 bytes.
+- `claude_code/.claude/commands/origin-check.md`, step 4: "`plan.md` /
+  `spec.md`" becomes those two or an increment's plan or spec, and the
+  working claim is derived from `spec.md` and each increment's spec.
+- `docs/spec-driven-development.md`: three lines in the directory listing
+  under "Spec Artifacts Location" and one paragraph below it that points to
+  the skill. Describe any link in words or use an ordinary relative link
+  that resolves: the site content step reads link syntax even inside code
+  spans, so no made-up example link.
+- `CHANGELOG.md`: one entry at the end of `### Added` under `[Unreleased]`,
+  in the style of its neighbours, ending with `(#631)`. It names both
+  scripts, the file-name rule, exit 5 and exit 4, that directories without
+  increment files are unaffected, and that the driver does not build
+  increments. No closing verb before the issue number.
+
+## Test strategy
+
+Every fixture is built in a `mktemp -d` directory and pointed at with
+`CCT_SPECS_DIR`; the suites remove it on exit. No fixture is committed. No
+case needs a signal, a network call or a harness.
+
+### `tests/test-validate-spec-increments.sh` (new)
+
+Shape: like `tests/test-origin-alignment.sh` (own `pass`/`fail` counters, a
+`Results: N passed, M failed` block, exit 1 on any failure). No pinned
+count. Each case builds a base that is valid on its own (a `full` base
+unless said), adds increment files, runs
+`CCT_SPECS_DIR=<fixtures> bash scripts/validate-spec.sh --feature-id <id>`
+and asserts the exit code and the lines named.
+
+1. No increment file: exit 0, exactly the two base `[PASS]` lines, no line
+   with `increment`, `Results: 2 passed, 0 failed`.
+2. A valid `full` increment `s2` (plan, spec with the three headings,
+   tasks): exit 0, the FR-5 pass line for `<dir>/s2`, 3 passed.
+3. A valid `lightweight` increment without `s2-tasks.md`: exit 0.
+4. `full` without `s2-tasks.md`: exit 1, the fail line names `s2-tasks.md`.
+5. One case per rule of FR-4, each exit 1 with a line starting `<dir>/s2:`:
+   no `origin:`; `spec_mode: none`; `spec_mode` missing; `feature_id`
+   missing; `status: done`; `status` missing; no `s2-spec.md`; a
+   `lightweight` increment whose spec lacks `## User Scenarios`; a spec
+   lacking `## Constraints`; an unresolved marker in `s2-spec.md`.
+6. Orphans: only `s3-spec.md`, and only `s3-tasks.md`: each exit 1 and names
+   `s3-plan.md`.
+7. Names: an invalid `s10-plan.md` fails and names `s10`; an invalid
+   `s2a-plan.md`, an invalid `s2-draft-plan.md` and an invalid `s-plan.md`
+   each leave exit 0 and the two base lines only.
+8. Two increments, `s2` valid and `s3` invalid, and the reverse: exit 1,
+   one `[PASS]` and one `[FAIL]` increment line in both.
+9. A base with `spec_mode: none` and a valid increment: exit 0.
+10. An increment whose `spec_mode` and `status` differ from the base's:
+    exit 0, and the pass line shows the increment's values.
+11. `--all` over a fixture tree with one top-level directory and one under
+    `pitches/`, each with an invalid increment: exit 1 and both are named.
+12. A marker in `s2-plan.md` only (not in the spec): exit 0, as for the base
+    plan today.
+
+### `tests/test-origin-alignment.sh` (extended)
+
+New cases go after the existing ones, before the summary, using the
+suite's helpers (`write_plan`, `write_alignment`, `expect_exit`, and the
+git fixture with `git_commit` and `expect_git_exit`). The 26 existing
+assertions stay as they are. Where a message matters, capture standard
+error and assert the file name in it. Increment plans in the fixtures are
+written with the same frontmatter shape as `write_plan` gives.
+
+Modification-time fixtures (no git):
+
+1. Base aligned and high, `s2-plan.md` with an issue, `s2-spec.md`, record
+   newer than all: exit 0.
+2. `s2-plan.md` without `origin:`: exit 5, names `s2-plan.md`.
+3. `s2-plan.md` whose origin has only `origin_claim`: exit 5.
+4. `s2-plan.md` with `type: internal` and a reason, no identifier, in the
+   block form and in the inline form: exit 5 both.
+5. `s2-spec.md` without `s2-plan.md`: exit 5, names both files.
+6. `s2-plan.md` with only a non-empty `urls` list, and with only a
+   non-empty `transcripts` list: exit 0 both.
+7. Record older than `s2-plan.md`: exit 4, first line as in FR-11; record
+   older than `s2-spec.md`: exit 4, names `s2-spec.md`.
+8. Record older than `s2-tasks.md` only: exit 0.
+9. An increment without an origin and no record at all: exit 5, not 4.
+10. Names: `s2a-plan.md` without origin and newer than the record: exit 0;
+    `s10-plan.md` without origin: exit 5.
+11. Two increments, the second one's spec newer than the record: exit 4.
+12. A partial verdict with a valid increment: exit 2, as without it.
+13. Exempt base (inline form, and block form with a reason), one valid
+    increment, no record: exit 4 both.
+14. Exempt base, valid increment, fresh aligned-high record: exit 0, and
+    the output is the verdict line, not the exemption line.
+15. Exempt base, valid increment, record newer than the increment files but
+    older than the base `plan.md`: exit 0.
+16. Exempt base, increment without origin: exit 5.
+17. Exempt block-form base without a reason, plus a valid increment: exit 5
+    with today's message.
+
+Commit-order fixtures (the git fixture):
+
+18. Base, increment files and record committed together, then `s2-spec.md`
+    amended in a later commit, and the record's modification time set newer
+    than the spec's: exit 4.
+19. Increment files committed, record committed later, record's
+    modification time set to 1990: exit 0.
+20. Increment plan amended and a fresh record in one commit, record's
+    modification time set to 1990: exit 0.
+21. An uncommitted edit to a tracked `s2-plan.md` after the record: exit 4;
+    restore the file afterwards as the existing dirty case does.
+
+## Additivity (AC-1)
+
+`specs/increment-spec-artifacts/check-additive.sh` is part of the bundle,
+written and run by the planner on the unchanged tree (134 directories,
+identical, about 100 seconds). It copies both scripts and `scripts/lib` as
+they are at the base commit (the merge base with `origin/master`) and as
+they are in the working tree into two temporary directories, runs
+`validate-spec.sh --all`, and for every directory under `specs/` and
+`specs/pitches/` both scripts, over the real `specs/` tree, and compares
+output and exit code. It is in `test.command`, so every phase is held to
+it. The builder does not edit it. If `validate-spec.sh` comes to source
+another file outside `scripts/lib`, the script's `PATHS` line is the place
+to say so; no such change is planned.
+
+## Risks
+
+- **An empty array on Bash 3.2** (FR-14). The local `bash` is 3.2, so the
+  existing origin suite catches it on this host; CI's Bash 5 does not.
+- **`set -e` in `validate-spec.sh`.** A helper that returns nonzero for
+  "invalid increment" ends the whole script unless called in a condition.
+- **The glob taken for the rule.** `s[0-9]*` matches more than the prefix;
+  case 7 of the first suite and case 10 of the second hold it.
+- **Copying the base function's early `return`** would stop at the first
+  invalid increment; case 8 holds it, in both orders.
+- **The exempt base.** The two early exits are the only places where the
+  base flow changes; cases 13 to 17 and the existing exemption assertions
+  hold them, and AC-1 holds every real bundle.
+- **`tests/test-auto-build-loop.sh` is not in `test.command`**: it takes
+  about 45 minutes, longer than the command's timeout. It calls both
+  scripts over fixtures that have no increment file. CI runs it on the
+  pull request; the final reviewer should read that result.
+- **The Codex size budget** for the always-on origin-confirmation text;
+  `tests/test-generate.sh` in `test.command` fails when it is exceeded.
+- **A build or fix session must not edit `spec.md` or `plan.md`**: the
+  origin gate stops the run. A session that finds the plan wrong says so in
+  its notes and builds to `spec.md`.
