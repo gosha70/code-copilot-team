@@ -141,6 +141,31 @@ async function closeTerminals() {
   await waitFor(() => vscode.window.terminals.length === 0, 5000);
 }
 
+/**
+ * A person's own terminal, active, in another folder. It runs no shell: what
+ * is typed into it goes, once a line end arrives, to the file it returns.
+ * @param {string} dir
+ */
+async function activeTerminalElsewhere(dir) {
+  fs.mkdirSync(dir);
+  const received = path.join(dir, "received");
+  const terminal = vscode.window.createTerminal({
+    name: "elsewhere",
+    cwd: vscode.Uri.file(dir),
+    shellPath: "/bin/sh",
+    shellArgs: ["-c", "exec cat > received"],
+  });
+  terminal.show();
+  expect(
+    await waitFor(
+      () =>
+        fs.existsSync(received) && vscode.window.activeTerminal === terminal,
+    ),
+    "the other terminal did not start or is not the active one",
+  );
+  return { terminal, received };
+}
+
 async function runSuite() {
   const config = JSON.parse(
     fs.readFileSync(
@@ -322,9 +347,12 @@ async function runSuite() {
 
   await check(
     7,
-    "the placed resume command was not run, and the same text with a line end was (control)",
+    "with a terminal active in another folder, the resume command is placed in the extension's own, in the run's folder, and was not run; the same text with a line end was (control)",
     async () => {
       await closeTerminals();
+      const elsewhere = await activeTerminalElsewhere(
+        path.join(path.dirname(config.mark), "elsewhere"),
+      );
       server.state.record = {
         ...sample,
         decision: {
@@ -344,12 +372,15 @@ async function runSuite() {
         result && result.ok && result.placed === resume,
         `result ${JSON.stringify(result)}`,
       );
-      const terminal = vscode.window.terminals.find(
-        (t) => t.name === result.terminal,
+      const terminal = /** @type {vscode.Terminal} */ (
+        vscode.window.terminals.find((t) => t.name === result.terminal)
       );
       expect(!!terminal, `no terminal named ${result.terminal}`);
-      const shellPid = await /** @type {vscode.Terminal} */ (terminal)
-        .processId;
+      expect(
+        terminal !== elsewhere.terminal,
+        "the command was placed in the person's own terminal",
+      );
+      const shellPid = await terminal.processId;
       expect(typeof shellPid === "number", "the terminal has no shell process");
       await sleep(NOT_RUN_WAIT_MS);
       expect(
@@ -367,6 +398,27 @@ async function runSuite() {
       );
       const lines = fs.readFileSync(config.mark, "utf8").trim().split("\n");
       expect(lines.length === 1, `the mark file has ${lines.length} lines`);
+      // The person's Enter in each terminal: the placed text runs from the
+      // extension's own, so it is there and its relative path resolves; the
+      // other terminal held nothing but this line end.
+      terminal.sendText("", true);
+      expect(
+        await waitFor(
+          () =>
+            fs.readFileSync(config.mark, "utf8").trim().split("\n").length === 2,
+        ),
+        "Enter in the extension's terminal did not run the placed command",
+      );
+      elsewhere.terminal.sendText("", true);
+      expect(
+        await waitFor(() => fs.statSync(elsewhere.received).size > 0),
+        "the other terminal did not record its line end",
+      );
+      const received = fs.readFileSync(elsewhere.received, "utf8");
+      expect(
+        received.trim() === "",
+        `the other terminal received ${JSON.stringify(received)}`,
+      );
     },
   );
 

@@ -135,6 +135,8 @@ const panels = new Map();
 /** @type {Map<string, string>} */
 const documents = new Map();
 let documentCount = 0;
+/** The extension's own terminals, one per run folder. @type {Map<string, vscode.Terminal>} */
+const terminals = new Map();
 
 async function openReviewPage() {
   const picked = await pickRun();
@@ -321,6 +323,24 @@ function wantedTextOf(arg) {
   return null;
 }
 
+/**
+ * FR-9: both command shapes act on the project they are run in, so neither is
+ * typed into a terminal of the person's, whose folder is not known.
+ * @param {string} folder the run's workspace folder
+ */
+function ownTerminal(folder) {
+  const open = terminals.get(folder);
+  if (open && open.exitStatus === undefined) {
+    return open;
+  }
+  const created = vscode.window.createTerminal({
+    name: C.TERMINAL_NAME,
+    cwd: vscode.Uri.file(folder),
+  });
+  terminals.set(folder, created);
+  return created;
+}
+
 /** @param {unknown} arg */
 async function placeCommand(arg) {
   const picked = await pickRun();
@@ -348,12 +368,7 @@ async function placeCommand(arg) {
     }
     text = chosen;
   }
-  const terminal =
-    vscode.window.activeTerminal ??
-    vscode.window.createTerminal({
-      name: C.TERMINAL_NAME,
-      cwd: vscode.Uri.file(run.folder),
-    });
+  const terminal = ownTerminal(run.folder);
   terminal.show();
   terminal.sendText(text, false);
   void vscode.window.showInformationMessage(placedMessage(terminal.name, text));

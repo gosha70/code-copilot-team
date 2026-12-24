@@ -119,8 +119,8 @@ tests can load it under plain Node:
 
 The part that touches the editor registers the five commands, shows picks
 and messages, opens documents, owns the page tab, serves the FR-8 document
-through a read-only content provider, and types into the terminal. Each
-command returns the FR-11 result.
+through a read-only content provider, and types into its own terminal in
+the run's folder. Each command returns the FR-11 result.
 
 Fixed internal values (the two ledger directory names, the name pattern,
 the request timeout, the terminal's name, the reason words) are named
@@ -161,12 +161,14 @@ anything else gets 404. The suite points the two settings at it.
    word for word.
 6. Put a Run Command in the Terminal, with the sample's own record: the
    result is `nothing_to_place` (that record carries no command).
-7. The same with a milestone variant carrying the resume command, in a
-   workspace whose `scripts/auto-build-loop.sh` is a stand-in that appends a
-   line to a mark file: the command is placed, and after a wait the mark
-   file does not exist. Then the suite itself sends the same text with a
-   line end to a second terminal: the mark file appears with one line. The
-   first half means nothing without the second.
+7. The same with a milestone variant carrying the resume command, while
+   another terminal is active in a different folder, in a workspace whose
+   `scripts/auto-build-loop.sh` is a stand-in that appends a line to a mark
+   file: the command is placed, and after a wait the mark file does not
+   exist. The terminal is the extension's own in the run's folder, and the
+   other one received nothing. Then the suite itself sends the same text
+   with a line end to a control terminal: the mark file appears with one
+   line. The first half means nothing without the second.
 8. A review-breaker variant: the three `/review-decide` texts are offered
    and one is placed.
 9. A variant whose resume command carries `; touch x`: not offered.

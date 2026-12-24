@@ -36,7 +36,7 @@ the existing CCT commands into a terminal for you to run.
 | CCT Review: Open Spec | Opens `specs/<feature-id>/spec.md` of the workspace for editing. A missing file is reported, not created. | no |
 | CCT Review: Open Evidence File | Lists the record's evidence files that exist in the workspace, and the missing ones as missing, and opens the one you pick. Takes an evidence id as its argument, so a key binding can open one directly. | yes |
 | CCT Review: Show What the Run Waits For | Opens a read-only text document made from the record's decision: the kind, reason, detail, phase and time, each open escalation's recorded actions word for word, the `/review-decide` choices when the record carries them, the sign-off line and its file, and the resume command. It says when it was read and is not refreshed. | yes |
-| CCT Review: Put a Run Command in the Terminal | Offers only `/review-decide approve`, `reject` or `retry` (from an escalation that carries them) and `scripts/auto-build-loop.sh <feature-id> --resume` (only when the record's resume command is exactly that text, for this run's feature; another form, such as one starting `./`, is not offered). The chosen text is typed into the active terminal, whatever its folder, or into a new one named `CCT review` opened in the workspace folder when no terminal is active, **without a line end**. It is not run. | yes |
+| CCT Review: Put a Run Command in the Terminal | Offers only `/review-decide approve`, `reject` or `retry` (from an escalation that carries them) and `scripts/auto-build-loop.sh <feature-id> --resume` (only when the record's resume command is exactly that text, for this run's feature; another form, such as one starting `./`, is not offered). The chosen text is typed into the extension's own terminal, named `CCT review` and opened in the run's workspace folder (created when there is none or it was closed, reused otherwise), never into a terminal of yours, **without a line end**. It is not run. `/review-decide` is a Claude Code command, not a shell one: start Claude Code in that terminal first. | yes |
 
 Runs are found in each workspace folder's `.cct/auto-build/` and
 `.cct/auto-build-archive/`: a run is a directory whose `state.json` has a
@@ -126,10 +126,12 @@ prints one line per check and a summary line.
   review page opens in a tab and its script ran; the spec and the failing
   test log of the sample run open as editor tabs; the decision document has
   the recorded reason and actions and cannot be typed into; a placed command
-  is in a terminal and was not run, while the same text sent with a line end
-  to a second terminal was (the control); the review-breaker texts are
-  offered; a resume command carrying `; touch x` is not; and the
-  `run_not_served` and `api_unreachable` results.
+  is in the extension's own terminal in the run's folder and was not run,
+  while the same text sent with a line end to a second terminal was (the
+  control), and a terminal that was active in another folder received
+  nothing; the review-breaker texts are offered; a resume command carrying
+  `; touch x` is not; and the `run_not_served` and `api_unreachable`
+  results.
 - **Isolation.** Everything the instance owns is in one fresh temporary
   directory: `VSCODE_PORTABLE` points inside it, and so do `--user-data-dir`
   and `--extensions-dir`, so its profile, its extensions and its `argv.json`

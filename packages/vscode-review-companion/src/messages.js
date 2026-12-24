@@ -10,6 +10,7 @@ const {
   AUTO_BUILD_ROOT_ENV,
   CCT_DIR,
   CONFIG_SECTION,
+  REVIEW_DECIDE_COMMAND,
 } = require("./constants");
 
 const PREFIX = "CCT Review: ";
@@ -63,7 +64,10 @@ function messageFor(reason, detail = {}) {
  * @param {string} text
  */
 function placedMessage(terminalName, text) {
-  return `${PREFIX}typed "${text}" into the terminal "${terminalName}". It was not run: press Enter there to run it.`;
+  const session = text.startsWith(REVIEW_DECIDE_COMMAND)
+    ? " It is a Claude Code command: at a shell prompt, clear the line, start Claude Code there and place it again."
+    : "";
+  return `${PREFIX}typed "${text}" into the terminal "${terminalName}". It was not run: press Enter there to run it.${session}`;
 }
 
 /**

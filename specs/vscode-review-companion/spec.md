@@ -155,10 +155,12 @@ opens, and nothing is shown from memory or guessed from the ledger
   `review_decide`; and `scripts/auto-build-loop.sh <feature-id> --resume`,
   equal to the record's `resume_command`, where `<feature-id>` passes FR-3
   and is the run's own. Any other text is not offered. The chosen text is
-  typed into the active terminal, or a new one named `CCT review` opened in
-  the workspace folder when none is active, **without a line end**, and a
-  message names the terminal and says the text was not run. When the record
-  offers none, the command says so. The extension never presses Enter.
+  typed into a terminal the extension owns, named `CCT review` and opened in
+  the run's workspace folder (created when there is none or it was closed,
+  reused otherwise), never into a terminal of the person's, **without a
+  line end**, and a message names the terminal and says the text was not
+  run. When the record offers none, the command says so. The extension never
+  presses Enter.
 - **FR-10 No decision path, no write, no process.** The extension's own
   source (everything the package ships) calls no function that writes,
   creates, renames or removes a file, starts no process, and makes no
