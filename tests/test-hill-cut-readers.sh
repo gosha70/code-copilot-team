@@ -88,7 +88,7 @@ SHAPE_DOC="$REPO_DIR/docs/shape-up-workflow.md"
 
 echo "=== SC-1: status vocabulary ==="
 if command -v jq >/dev/null 2>&1; then
-  if jq -e '[.. | objects | select(has("enum")) | .enum[]] | index("cut")' \
+  if jq -e '.properties.scopes.items.properties.status.enum | index("cut")' \
       "$TPL/hill-chart.json" >/dev/null 2>&1; then
     pass "hill-chart.json status enum holds cut"
   else
@@ -148,17 +148,23 @@ assert_report_rules "plugin cooldown-report agent" "$PLUGIN/agents/cooldown-repo
 assert_retro_rules "plugin cycle-retro agent" "$PLUGIN/agents/cycle-retro.md"
 
 echo "=== SC-5: the driver writes only downhill and done ==="
-# Calls of hill_set: leave out the definition line and comment lines, then
-# take the word after the scope argument.
-calls=$(grep -E '(^|[^[:alnum:]_])hill_set[[:space:]]' "$DRIVER" \
-          | grep -vE '^[[:space:]]*#' | grep -vE 'hill_set[[:space:]]*\(\)')
+# The arguments of every hill_set call, one call per line: continuation lines
+# are joined, comment lines and the definition left out, and two calls on one
+# line give two. A status that is not a literal is not in the allowed set.
+calls=$(awk '
+  /\\$/ { sub(/\\$/, ""); buf = buf $0 " "; next }
+  { line = buf $0; buf = ""
+    if (line ~ /^[[:space:]]*#/) next
+    while (match(line, /(^|[^[:alnum:]_])hill_set[[:space:]]+/)) {
+      line = substr(line, RSTART + RLENGTH); print line } }
+' "$DRIVER")
 if [[ -z "$calls" ]]; then
   fail "driver has at least one hill_set call"
 else
   pass "driver has at least one hill_set call"
   bad=""
   while IFS= read -r line; do
-    status=$(printf '%s\n' "$line" | sed -E 's/.*hill_set[[:space:]]+[^[:space:]]+[[:space:]]+([^[:space:]]+).*/\1/' | tr -d "\"'")
+    status=$(printf '%s\n' "$line" | sed -E 's/^[^[:space:]]+[[:space:]]+([^[:space:];]+).*/\1/' | tr -d "\"'")
     case "$status" in downhill|done) ;; *) bad="$bad [$status]" ;; esac
   done <<< "$calls"
   if [[ -z "$bad" ]]; then
