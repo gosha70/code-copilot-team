@@ -778,8 +778,8 @@ that ran the build: nothing under `.cct/` is committed.
 Harness Studio has a page for one run, `/runs/<key>`, opened from the
 "Review →" link on each card of the Runs tab (`./scripts/session-analytics
 serve`, then `http://127.0.0.1:3000/runs/<key>`). It is the first step of
-issue #532; the editor extension that issue also asks for is not built. The
-page answers three questions from what the driver recorded: where the run
+issue #532; the second is a VS Code extension that opens it from the editor
+(see "The VS Code review companion" below). The page answers three questions from what the driver recorded: where the run
 stands, what changed since a person last looked, and what it is waiting for.
 Its sections, in order:
 
@@ -929,8 +929,33 @@ file. A hard link whose other name was removed has one link and is served
 like any other ledger file: it is not detected. A listed file someone
 hard-linked on purpose is no longer served.
 
-**Identifiers for a later editor extension.** These are stable and are what
-the extension of issue #532 is to use:
+**The VS Code review companion.** `packages/vscode-review-companion/` is a
+VS Code extension with five commands: open this page for the workspace's
+run in an editor tab, open the run's `spec.md`, open one of its evidence
+files, show what the run waits for as read-only text, and type one of two
+existing commands (`/review-decide approve|reject|retry`, or
+`scripts/auto-build-loop.sh <feature-id> --resume`) into its own terminal
+without a line end, so a person runs it or not. It finds the run in the
+workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` (each
+`state.json`), and takes everything else from
+`GET /api/runs/<key>/review`, the same record the page shows; it computes
+no state of its own. Like the page it enforces nothing and decides
+nothing: it writes no file, starts no process, presses no Enter, and talks
+only to a loopback API and Studio (`cctReview.apiUrl` and
+`cctReview.studioUrl`, `http://127.0.0.1:8765` and `http://127.0.0.1:3000`
+by default). The API must read this workspace's ledgers: for a project
+other than the CCT checkout, start it with `CCT_SA_AUTO_BUILD_ROOT` set to
+that project's `.cct` directory. It is installed from a checkout, not a
+marketplace: in that directory `npm ci`, `npm run package`, then
+`code --install-extension cct-review-companion.vsix`. It was run on VS Code
+1.151.1 on macOS only, by its in-editor test (`npm run test:editor`), which
+starts a separate VS Code with a throwaway profile; CI runs the package's
+type check, unit tests and packaging, and not the in-editor test. The
+package's `README.md` (`packages/vscode-review-companion/README.md`) has
+the commands, the settings, the messages and what the test touches.
+
+**Identifiers for the editor extension.** These are stable and are what
+the extension of issue #532 uses:
 
 | What | Identifier |
 |---|---|
