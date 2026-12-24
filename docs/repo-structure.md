@@ -32,7 +32,8 @@ code-copilot-team/
 │   ├── aider/                           CONVENTIONS.md, setup.sh
 │   └── pi/                              bin/pi-code, runtime/, resources/, docs/, setup.sh
 ├── packages/
-│   └── agentic-records/                 Versioned record contract (#583): records, protocols, vocabularies, schemas, conformance kit, a worked example; its own tests; stdlib only
+│   ├── agentic-records/                 Versioned record contract (#583): records, protocols, vocabularies, schemas, conformance kit, a worked example; its own tests; stdlib only
+│   └── vscode-review-companion/         VS Code extension (#532): opens a run's review page, spec, evidence and changed files from the editor; plain JavaScript, no runtime dependency; unit tests and an in-editor test
 ├── scripts/
 │   ├── cct                              The `cct` CLI: start, init, templates, sync, build, permissions, playwright, features, list, routing, refresh, doctor, config, home, llm, harness
 │   ├── generate.sh                      Builds adapter configs from shared/
@@ -110,6 +111,7 @@ code-copilot-team/
 ├── .github/workflows/codeql.yml         CI: CodeQL advanced setup — runs on fork PRs, one `CodeQL` check
 ├── .github/workflows/review-gate.yml    `reviewed` label → required status `External review on record` on the PR head
 ├── .github/workflows/publish-agentic-records.yml  an `agentic-records-v*` GitHub release → its wheel uploaded to PyPI unchanged
+├── .github/workflows/vscode-companion.yml  CI: the VS Code extension's type check, unit tests and package; the in-editor test is skipped there (no VS Code on the runner)
 ├── README.md
 ├── CONTRIBUTING.md
 └── LICENSE
