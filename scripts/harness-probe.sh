@@ -426,6 +426,7 @@ def by_case($r):
       value: {
         score: ((.aggregates.score? | numbers) // null),
         counted: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.error == null)] | length else null end),
+        errored: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.error != null)] | length else 0 end),
         skipped: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.skippedPaidGraders == true)] | length else 0 end)
       }
     }] | from_entries
@@ -455,6 +456,8 @@ by_case($base) as $bc | by_case($cand) as $cc |
      ($targets[] as $t | if ($bc | has($t)) and ($cc | has($t)) then empty else "the target case \($t) is not among the results' case names" end),
      ($rows[] | select(((.base_counted_runs // 0) < $min_counted) or ((.candidate_counted_runs // 0) < $min_counted))
        | "the case \(.name) has fewer than \($min_counted) counted runs (base \(.base_counted_runs // 0), candidate \(.candidate_counted_runs // 0))"),
+     ($names[] | select((($bc[.].errored // 0) + ($cc[.].errored // 0)) > 0)
+       | "the case \(.) has runs that ended with an error (base \($bc[.].errored // 0), candidate \($cc[.].errored // 0)), and its scores are means over those runs too, so they are not comparable"),
      ($names[] | select((($bc[.].skipped // 0) + ($cc[.].skipped // 0)) > 0)
        | "the case \(.) has runs whose judge graders the cost ceiling skipped (base \($bc[.].skipped // 0), candidate \($cc[.].skipped // 0)), so its scores are not comparable"),
      (if ($targets | length) > 0 and all($targets[]; ($bc[.].score // null) == 1)
@@ -524,8 +527,12 @@ def kind: if .target then "target" else "regression" end;
   "- The \(.side) invocation was given \(.budget_usd | usd), \(if .exit_code == null then "was interrupted" else "exited \(.exit_code)" end) and spent \(.cost_usd | usd)"
   + (if .partial == true then "; it reported a partial result (\(.partial_reason // "no reason given"))" else "" end)
   + (if .result_readable then "" else "; it wrote no readable result" end) + "."),
-"- Spent in all: \(.total_spent_usd | usd)"
-  + (if .passed_budget then ", \(.passed_budget_by_usd | usd) more than the launch budget (runs already in flight passed it)" else "" end) + ".",
+# At most one invocation has no cost: the candidate starts only after a base
+# that reported one.
+(any(.invocations[]; (.cost_usd | type) != "number" or .cost_usd < 0) as $unknown |
+  "- Spent in all: " + (if $unknown then "at least " else "" end) + (.total_spent_usd | usd)
+  + (if .passed_budget then ", \(.passed_budget_by_usd | usd) more than the launch budget (runs already in flight passed it)" else "" end)
+  + (if $unknown then "; the cost of one invocation is unknown" else "" end) + "."),
 "- CLI version the results report: base \(.claude_version.base // "unknown"), candidate \(.claude_version.candidate // "unknown")",
 "",
 "## Verdict",
@@ -538,6 +545,9 @@ def kind: if .target then "target" else "regression" end;
    "Improved: these target cases score higher under the candidate, and no case scores lower: \(.comparison.improved_target_cases | join(", "))."
  else "No change: no case scores lower and no target case scores higher." end),
 "",
+(if (.invocations | length) > 0 and (.cases.names - .targets) == [] then
+  "No regression case was run: every case is a target.", ""
+ else empty end),
 (if (.comparison.cases | length) > 0 then
   "| Case | Kind | Base score | Candidate score | Difference | Runs without an error (base / candidate) |",
   "|---|---|---|---|---|---|",

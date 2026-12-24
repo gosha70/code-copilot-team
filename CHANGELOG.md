@@ -56,7 +56,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   skills, runs `claude plugin eval` on both under one launch budget passed
   on the command line (runs in flight can pass it), and writes a record and
   a report with a verdict (`improved`, `regression`, `no_change` or
-  `inconclusive`) under `.cct/harness-refinement/<run-id>/`. `decide`
+  `inconclusive`) under `.cct/harness-refinement/<run-id>/`. Any run of a
+  case that ended with an error makes the verdict `inconclusive`. `decide`
   records a person's decision; `accepted` needs a complete `improved` run,
   and an accepted edit lands only as a pull request. No real evaluation has
   been run with it: its tests use a stand-in for `claude`, and the first
@@ -194,7 +195,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   or `scripts/auto-build-loop.sh <feature-id> --resume`, when the record
   carries it, into its own terminal without a line end. It finds the run
   in the workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` and
-  takes everything else from `GET /api/runs/{key}/review`. It writes no
+  takes everything else from `GET /api/runs/{key}/review`. An archived run
+  can be read but is offered no command, since the commands act on the
+  project's current run. It writes no
   file, runs no command and decides nothing: gates, caps and decisions
   stay the driver's. Its two settings accept only a
   loopback `http` URL, with machine scope, and its only requests are the

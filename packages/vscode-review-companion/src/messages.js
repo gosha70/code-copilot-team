@@ -6,6 +6,7 @@
 const {
   REASONS,
   LEDGER_DIRS,
+  ARCHIVE_LEDGER_DIR,
   SERVE_COMMAND,
   AUTO_BUILD_ROOT_ENV,
   CCT_DIR,
@@ -72,6 +73,9 @@ function textFor(reason, detail) {
     case REASONS.PATH_REFUSED:
       return `${PREFIX}a name or path from the ledger or the record was refused: it is not a plain name or it leads outside the workspace folder.`;
     case REASONS.NOTHING_TO_PLACE:
+      if (detail.archived) {
+        return `${PREFIX}this run is archived (its ledger is under ${ARCHIVE_LEDGER_DIR}/). The run commands act on the project's current run, so none is offered for this one.`;
+      }
       // The requested text is never echoed: it came from outside the record.
       return Array.isArray(detail.offered) && detail.offered.length > 0
         ? `${PREFIX}the requested command is not one the record offers. Run "Put a Run Command in the Terminal" without one to pick from the ${detail.offered.length} it offers.`

@@ -940,7 +940,8 @@ without a line end, so a person runs it or not. It finds the run in the
 workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` (each
 `state.json`), and takes everything else from
 `GET /api/runs/<key>/review`, the same record the page shows; it computes
-no state of its own. Like the page it enforces nothing and decides
+no state of its own. For an archived run it offers no command and says so:
+the commands act on the project's current run. Like the page it enforces nothing and decides
 nothing: it writes no file, runs no command, presses no Enter, and talks
 only to a loopback API and Studio (`cctReview.apiUrl` and
 `cctReview.studioUrl`, `http://127.0.0.1:8765` and `http://127.0.0.1:3000`

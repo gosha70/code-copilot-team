@@ -525,6 +525,18 @@ assert_eq "cmp-self-noise: the report gives the difference" "0.34" "$(rec cmp-se
 standin_reset; set_result base 1 false $B; set_result candidate 1 false $B
 CAND=master compare cmp-self no_change
 
+errored() {
+  # errored <run-id> <base results> <candidate results> <verdict> — with --runs 5.
+  standin_reset; set_result base 1 false $2; set_result candidate 1 false $3
+  probe "$REPO" run --candidate good "${RUNARGS[@]}" --runs 5 --run-id "$1"
+  assert_eq "$1: verdict $4" "$4" "$(rec "$1" .comparison.verdict)"
+}
+errored errored-base "case-a:0.2:3:2 case-b:1:5:0 case-c:0.67:5:0" "case-a:0.4:5:0 case-b:1:5:0 case-c:0.67:5:0" inconclusive
+assert_contains "...three runs without an error are not enough beside two that ended with one" "$(rec errored-base '.comparison.reasons[]')" "the case case-a has runs that ended with an error (base 2, candidate 0)"
+errored errored-candidate "case-a:0.2:5:0 case-b:0.4:5:0 case-c:0.67:5:0" "case-a:0.4:5:0 case-b:0.4:3:2 case-c:0.67:5:0" inconclusive
+assert_contains "...on the candidate side of a regression case too" "$(rec errored-candidate '.comparison.reasons[]')" "the case case-b has runs that ended with an error (base 0, candidate 2)"
+errored errored-none "case-a:0.2:5:0 case-b:1:5:0 case-c:0.67:5:0" "case-a:0.4:5:0 case-b:1:5:0 case-c:0.67:5:0" improved
+
 echo "=== SC-9: the record ==="
 REQUIRED='[["run_id"],["created_at"],["base","ref"],["base","commit"],["candidate","ref"],["candidate","commit"],["changed_files"],["weakness"],["signal"],["targets"],["cases","dir"],["cases","digest"],["model"],["runs"],["budget_usd"],["invocations"],["total_spent_usd"],["passed_budget"],["status"],["refusal_reasons"],["comparison","verdict"],["comparison","reasons"],["comparison","cases"],["claude_version"],["decision"]]'
 for id in iso base-partial refused-1; do
@@ -551,6 +563,20 @@ done
 assert_contains "report.md calls the budget a launch budget runs in flight can pass" "$REPORT" "runs in flight can pass it"
 
 assert_contains "report.md says a score covers all of the case's runs" "$REPORT" "over all of the case's runs, those that ended with an error included"
+
+report_of() { cat "$REPO/.cct/harness-refinement/$1/report.md"; }
+assert_contains "report.md gives the total when every cost is known" "$REPORT" "- Spent in all: \$2.44."
+assert_contains "...and only a lower bound when the base wrote no result" "$(report_of base-noresult)" "- Spent in all: at least \$0.00; the cost of one invocation is unknown."
+standin_reset; set_result base 1 false $B; set_result candidate null false $B
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --run-id cand-nocost
+assert_contains "...or when the candidate reported no cost" "$(report_of cand-nocost)" "- Spent in all: at least \$1.00; the cost of one invocation is unknown."
+
+NO_REGRESSION="No regression case was run: every case is a target."
+standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --target case-b --target case-c --run-id all-targets
+assert_eq "every case a target: the verdict can still be improved" "improved" "$(rec all-targets .comparison.verdict)"
+assert_contains "...and report.md says no regression case was run" "$(report_of all-targets)" "$NO_REGRESSION"
+assert_not_contains "report.md does not say so of a run with a regression case" "$REPORT" "$NO_REGRESSION"
 
 echo "=== a closed pipe, a signal, a failed write ==="
 mkdir -p "$T/tmp-exit"
@@ -607,7 +633,7 @@ assert_eq "accepted on an improved complete run is written" 0 "$RC"
 assert_eq "...with who and why" "accepted|the owner|the target case improved|https://example.com/pr/1" "$(rec iso '.decision | [.decision, .by, .reason, .pr] | join("|")')"
 assert_contains "...and the time" "$(rec iso .decision.decided_at)" "T"
 assert_contains "...and in report.md" "$(cat "$REPO/.cct/harness-refinement/iso/report.md")" "accepted by the owner"
-for id in cmp-no-change cmp-regression cmp-schema base-partial cmp-self; do
+for id in cmp-no-change cmp-regression cmp-schema base-partial cmp-self errored-base; do
   decide "$id" --decision accepted --by o --reason r
   assert_eq "accepted on $id ($(rec "$id" '.status + ", " + .comparison.verdict')) is refused" 3 "$RC"
   assert_eq "...and leaves no decision" "null" "$(rec "$id" .decision)"
