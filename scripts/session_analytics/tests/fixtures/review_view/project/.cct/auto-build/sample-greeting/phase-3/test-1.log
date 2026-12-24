@@ -1,0 +1,4 @@
+tests/test_greeting.py ......
+tests/test_cli.py F.
+FAILED tests/test_cli.py::test_cli_prints_greeting - AssertionError: expected 'Hello, Ada' on stdout
+1 failed, 7 passed in 0.04s

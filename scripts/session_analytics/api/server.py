@@ -1426,6 +1426,29 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         finally:
             conn.close()
 
+    @app.get("/api/runs/{key}/review")
+    def auto_build_run_review(key: str) -> dict[str, Any]:
+        """The review record of one run (#532): its gates, checkpoints,
+        changes and what it waits for, derived from the ledger, the spec
+        directory and git on each request. Read-only; GET only."""
+        from . import run_review as run_review_mod
+
+        record = run_review_mod.review_record(_cfg().auto_build, key)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"no auto-build run {key!r} under the ledger root")
+        return record
+
+    @app.get("/api/runs/{key}/evidence/{evidence_id}")
+    def auto_build_run_evidence(key: str, evidence_id: str) -> dict[str, Any]:
+        """The text of one file of the run's closed evidence list, found
+        by id, never by a path from the request. GET only."""
+        from . import run_review as run_review_mod
+
+        body = run_review_mod.evidence_text(_cfg().auto_build, key, evidence_id)
+        if body is None:
+            raise HTTPException(status_code=404, detail=f"no evidence {evidence_id!r} for auto-build run {key!r}")
+        return body
+
     @app.put("/api/runs/{key}/verdict")
     def auto_build_verdict(key: str, req: VerdictUpdate) -> dict[str, Any]:
         """Record what the human did with the run's PR; returns the run."""

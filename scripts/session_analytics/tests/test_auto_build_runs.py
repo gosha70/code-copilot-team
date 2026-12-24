@@ -23,6 +23,7 @@ from session_analytics.tests.support import RegistryResetTestCase
 
 NOW = datetime(2026, 9, 9, 17, 0, 0, tzinfo=timezone.utc)
 WINDOW = 900
+EVIDENCE_MAX_BYTES = 4096
 
 LANDED_KEY = "47908-474720888"
 TERMINATED_KEY = "83409-56971841"
@@ -68,7 +69,8 @@ class _Ledgers(RegistryResetTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.root = Path(tempfile.mkdtemp(prefix="cct-ledgers-"))
-        self.cfg = AutoBuildConfig(ledger_root=str(self.root), active_window_seconds=WINDOW)
+        self.cfg = AutoBuildConfig(ledger_root=str(self.root), active_window_seconds=WINDOW,
+                                   evidence_max_bytes=EVIDENCE_MAX_BYTES)
         self.dsn = self.sqlite_dsn()
         self.db = Database.connect(self.dsn)
         apply_ddl(self.db)
@@ -195,6 +197,28 @@ class TestReader(_Ledgers):
         self.assertIsNone(run["scores"])
         self.assertEqual(run["base_ref"], "f75ebaa5a09e")
 
+    def test_a_bypassed_phase_reports_bypassed_not_the_summary_verdict(self) -> None:
+        """#532 FR-4: from the state's bypass_approved or the summary's
+        bypass flag; a reviewed phase keeps its verdict."""
+        _write_ledger(
+            self.root, C.AUTO_BUILD_LIVE_DIR, "bypassed-feature",
+            _state("55555-666666666", feature_id="bypassed-feature", phases={
+                "1": {"title": "US1", "status": "done", "commits": ["a1"]},
+                "2": {"title": "US2", "status": "done", "commits": ["b2"], "bypass_approved": "esc-1"},
+                "3": {"title": "US3", "status": "done", "commits": ["c3"]},
+            }),
+            extra={
+                "phase-1/review/loop-summary.json": {"verdict": "PASS", "rounds_completed": 1, "bypass": False},
+                "phase-2/review/loop-summary.json": {"verdict": "PASS", "rounds_completed": 2},
+                "phase-3/review/loop-summary.json": {"verdict": "FAIL", "rounds_completed": 4, "bypass": True},
+            },
+        )
+        run = next(r for r in AB.scan_runs(self.root, now=NOW, active_window_seconds=WINDOW).runs
+                   if r["key"] == "55555-666666666")
+        self.assertEqual([p["review_verdict"] for p in run["phases"]["items"]],
+                         ["PASS", C.REVIEW_VERDICT_BYPASSED, C.REVIEW_VERDICT_BYPASSED])
+        self.assertNotIn("review PASS", "\n".join(AB.render_run(run)).split("phase 2:")[1].split("phase 3:")[0])
+
     def test_fr2_terminated_run_takes_reason_and_detail_from_termination_json(self) -> None:
         run = AB.scan_runs(self.root, now=NOW, active_window_seconds=WINDOW).runs[1]
         self.assertEqual(run["outcome"], "terminated_policy")
@@ -258,7 +282,7 @@ class TestReader(_Ledgers):
     def test_fr1_relative_root_resolves_under_the_repository(self) -> None:
         from session_analytics.config import REPO_ROOT
 
-        self.assertEqual(AB.resolve_root(AutoBuildConfig(".cct", 900)), REPO_ROOT / ".cct")
+        self.assertEqual(AB.resolve_root(AutoBuildConfig(".cct", 900, EVIDENCE_MAX_BYTES)), REPO_ROOT / ".cct")
         self.assertEqual(AB.resolve_root(self.cfg), self.root)
 
 
@@ -338,7 +362,7 @@ class TestListAndVerdicts(_Ledgers):
         parked = "\n".join(AB.render_run(payload["runs"][2]))
         self.assertIn("outcome: none yet", parked)
         missing = "\n".join(AB.render_list(AB.list_runs(
-            self.db, AutoBuildConfig(str(self.root / "nowhere"), WINDOW), now=NOW)))
+            self.db, AutoBuildConfig(str(self.root / "nowhere"), WINDOW, EVIDENCE_MAX_BYTES), now=NOW)))
         self.assertIn("not a directory", missing)
 
 

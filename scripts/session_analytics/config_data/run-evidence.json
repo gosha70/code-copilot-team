@@ -1,0 +1,36 @@
+{
+  "_comment": [
+    "The closed list of a run's evidence files (DATA, not code) — #532, the review view.",
+    "api/run_review.py lists exactly these, and GET /api/runs/{key}/evidence/{id}",
+    "serves only a file it finds by id in that list, never a path from the request.",
+    "'files' are listed whether or not they exist (exists: false says the file is missing);",
+    "'globs' list what they match. 'spec' is specs/<feature-id>/, 'ledger' the run's ledger",
+    "directory, 'phase' each phase-<n>/ directory of the ledger. Build and fix session",
+    "results, prompts and the config snapshot are deliberately not here."
+  ],
+  "areas": {
+    "spec": {
+      "label": "Spec",
+      "files": ["spec.md", "plan.md", "tasks.md", "automation.json", "automation-summary.md"],
+      "globs": ["collaboration/*.md"]
+    },
+    "ledger": {
+      "label": "Ledger",
+      "files": [
+        "state.json",
+        "events.jsonl",
+        "run-report.md",
+        "triage-report.md",
+        "verification-results.json",
+        "landing-test.log",
+        "reviewer-probe.json"
+      ],
+      "globs": ["termination*.json", "escalations/*.json", "conformance/*.log"]
+    },
+    "phase": {
+      "label": "Phase",
+      "files": ["review-context.md", "review/loop-summary.json"],
+      "globs": ["test*.log", "advisory-findings-*.json", "review/findings-round-*.json"]
+    }
+  }
+}

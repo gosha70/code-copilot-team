@@ -1,0 +1,5 @@
+{
+  "decision": "approve",
+  "timestamp": "2026-12-20T11:20:00Z",
+  "breaker_type": "max_rounds"
+}

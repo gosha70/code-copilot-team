@@ -218,6 +218,7 @@ from that directory instead (see [cct-home.md](cct-home.md)).
 | `sessions.idle_cutoff_seconds` | `900` | `CCT_SA_SESSIONS_IDLE_CUTOFF_SECONDS` |
 | `auto_build.ledger_root` | `".cct"` |  |
 | `auto_build.active_window_seconds` | `900` |  |
+| `auto_build.evidence_max_bytes` | `262144` |  |
 | `similarity.threshold` | `0.55` | `CCT_SA_SIMILARITY_THRESHOLD` |
 | `similarity.top_k` | `5` | `CCT_SA_SIMILARITY_TOP_K` |
 | `sources.aider` | *(empty)* |  |

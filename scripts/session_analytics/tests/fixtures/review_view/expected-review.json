@@ -1,0 +1,668 @@
+{
+  "key": "41001-532000001",
+  "feature_id": "sample-greeting",
+  "page": "/runs/41001-532000001",
+  "spec_dir": "specs/sample-greeting",
+  "spec_reason": null,
+  "run": {
+    "key": "41001-532000001",
+    "feature_id": "sample-greeting",
+    "profile": "advisory",
+    "backend": null,
+    "branch": "feature/sample-greeting",
+    "base_ref": "1f0c3a9e5b7d",
+    "status": "parked",
+    "outcome": null,
+    "disposition": {
+      "reason": "test_failure",
+      "detail": "tests still failing after 1 fix sessions (phase 3, log: .cct/auto-build/sample-greeting/phase-3/test-2.log)",
+      "phase": 3
+    },
+    "probe": null,
+    "earlier_terminations": [],
+    "fallbacks": [],
+    "concluded": true,
+    "live": false,
+    "started_at": "2026-12-20T09:00:00Z",
+    "updated_at": "2026-12-20T11:52:05Z",
+    "elapsed_sec": 10325,
+    "caps": {
+      "phases": 3,
+      "fix_sessions_per_phase": 1,
+      "wall_clock_sec": 14400,
+      "cost_usd": 20.0
+    },
+    "cost": {
+      "metered_usd": 3.25,
+      "estimated_usd": 0.0
+    },
+    "phases": {
+      "planned": 3,
+      "done": 2,
+      "current": 3,
+      "items": [
+        {
+          "n": 1,
+          "title": "US1: Greet a person by name",
+          "status": "done",
+          "rounds": 2,
+          "review_verdict": "PASS",
+          "fix_sessions": 0,
+          "commits": 1,
+          "session": null
+        },
+        {
+          "n": 2,
+          "title": "US2: Greet in two languages",
+          "status": "done",
+          "rounds": 2,
+          "review_verdict": "bypassed",
+          "fix_sessions": 0,
+          "commits": 1,
+          "session": null
+        },
+        {
+          "n": 3,
+          "title": "US3: Greet from the command line",
+          "status": "building",
+          "rounds": null,
+          "review_verdict": null,
+          "fix_sessions": 1,
+          "commits": 0,
+          "session": null
+        }
+      ]
+    },
+    "verifiers": {
+      "admission_mapped": 2,
+      "results": null
+    },
+    "policy_decisions": [
+      {
+        "ts": "2026-12-20T10:05:00Z",
+        "event": "parked",
+        "detail": "review_breaker: review loop reached its round limit (2) with 1 blocking finding open (phase 2)"
+      },
+      {
+        "ts": "2026-12-20T11:30:02Z",
+        "event": "review_bypass_accepted",
+        "detail": "phase 2 via esc-1"
+      },
+      {
+        "ts": "2026-12-20T11:52:05Z",
+        "event": "parked",
+        "detail": "test_failure: tests still failing after 1 fix sessions (phase 3, log: .cct/auto-build/sample-greeting/phase-3/test-2.log)"
+      }
+    ],
+    "escalations": 2,
+    "scores": null,
+    "pr": {
+      "number": null,
+      "url": null
+    },
+    "ledger": "auto-build/sample-greeting",
+    "verdict": null
+  },
+  "staleness": {
+    "status": {
+      "stale": false,
+      "last_write_at": "2026-12-20T11:52:05Z",
+      "seconds_since_write": null,
+      "window_seconds": 900
+    },
+    "branch": {
+      "checked": false,
+      "reason": "the project directory is not a git work tree",
+      "stale": false,
+      "reference": "5d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70",
+      "reference_phase": 2,
+      "branch": "feature/sample-greeting",
+      "commits_after": []
+    }
+  },
+  "checkpoints": [
+    {
+      "id": "start",
+      "at": "2026-12-20T09:00:00Z",
+      "text": "the run was started under an approved plan",
+      "evidence": [
+        "ledger--state.json",
+        "spec--plan.md"
+      ],
+      "missing": []
+    },
+    {
+      "id": "resume-1",
+      "at": "2026-12-20T11:30:00Z",
+      "text": "review breaker approved for phase 2 (human bypass)",
+      "evidence": [
+        "ledger--events.jsonl"
+      ],
+      "missing": []
+    }
+  ],
+  "last_checkpoint": "resume-1",
+  "phases": [
+    {
+      "n": 1,
+      "title": "US1: Greet a person by name",
+      "status": "done",
+      "since_checkpoint": false,
+      "finished_at": "2026-12-20T09:26:00Z",
+      "finish_recorded": true,
+      "base": "1f0c3a9e5b7d2f4a6c8e0b1d3f5a7c9e2b4d6f80",
+      "head": "3b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+      "changed_files": null,
+      "changed_files_reason": "the project directory is not a git work tree",
+      "findings": {
+        "round": 2,
+        "readable": true,
+        "reviewer_provider": "deepseek",
+        "verdict": "PASS",
+        "items": [
+          {
+            "id": "f-5b0d44a2",
+            "severity": "note",
+            "file": "src/greeting.py",
+            "line_hint": "4",
+            "description": "the fallback greeting is a literal; a named constant would read better",
+            "disposition": null
+          }
+        ],
+        "counts": {
+          "open": 1
+        },
+        "evidence": [
+          "ledger--phase-1--review--findings-round-2.json"
+        ],
+        "missing": []
+      }
+    },
+    {
+      "n": 2,
+      "title": "US2: Greet in two languages",
+      "status": "done",
+      "since_checkpoint": true,
+      "finished_at": "2026-12-20T11:31:00Z",
+      "finish_recorded": true,
+      "base": "3b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+      "head": "5d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70",
+      "changed_files": null,
+      "changed_files_reason": "the project directory is not a git work tree",
+      "findings": {
+        "round": 2,
+        "readable": true,
+        "reviewer_provider": "deepseek",
+        "verdict": "FAIL",
+        "items": [
+          {
+            "id": "f-8e17c0b9",
+            "severity": "blocking",
+            "file": "src/greeting.py",
+            "line_hint": "20",
+            "description": "the French greeting drops the name when it has an accent",
+            "disposition": null
+          },
+          {
+            "id": "f-1c62fa05",
+            "severity": "warning",
+            "file": "tests/test_greeting.py",
+            "line_hint": "31",
+            "description": "no test covers a name with an accent",
+            "disposition": null
+          }
+        ],
+        "counts": {
+          "open": 2
+        },
+        "evidence": [
+          "ledger--phase-2--review--findings-round-2.json"
+        ],
+        "missing": []
+      }
+    },
+    {
+      "n": 3,
+      "title": "US3: Greet from the command line",
+      "status": "building",
+      "since_checkpoint": true,
+      "finished_at": null,
+      "finish_recorded": true,
+      "base": "5d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70",
+      "head": null,
+      "changed_files": null,
+      "changed_files_reason": "no commit was recorded after the phase's base",
+      "findings": null
+    }
+  ],
+  "gates": [
+    {
+      "id": "phase-1/tests",
+      "phase": 1,
+      "kind": "tests",
+      "state": "passed",
+      "recorded": "test_rc=0",
+      "at": "2026-12-20T09:12:00Z",
+      "detail": "the last test run of phase 1 exited 0",
+      "evidence": [
+        "ledger--phase-1--test-1.log"
+      ],
+      "missing": [],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "phase-1/tasks",
+      "phase": 1,
+      "kind": "tasks",
+      "state": "inconclusive",
+      "recorded": "skipped",
+      "at": "2026-12-20T09:12:31Z",
+      "detail": "phase 1: no task row of its group names a file",
+      "evidence": [
+        "ledger--state.json",
+        "spec--tasks.md"
+      ],
+      "missing": [],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "phase-1/review",
+      "phase": 1,
+      "kind": "review",
+      "state": "passed",
+      "recorded": "PASS",
+      "at": "2026-12-20T09:25:00Z",
+      "detail": "the reviewer's verdict after 2 round(s)",
+      "evidence": [
+        "ledger--phase-1--review--loop-summary.json"
+      ],
+      "missing": [],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "phase-2/tests",
+      "phase": 2,
+      "kind": "tests",
+      "state": "passed",
+      "recorded": "test_rc=0",
+      "at": "2026-12-20T09:40:00Z",
+      "detail": "the last test run of phase 2 exited 0",
+      "evidence": [
+        "ledger--phase-2--test-1.log"
+      ],
+      "missing": [],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "phase-2/tasks",
+      "phase": 2,
+      "kind": "tasks",
+      "state": "failed",
+      "recorded": "noted",
+      "at": "2026-12-20T09:40:31Z",
+      "detail": "phase 2 does not build its whole task group; files its task rows name that the phase never changed: README.md; under the advisory profile a task gap is noted and does not stop the run",
+      "evidence": [
+        "ledger--state.json",
+        "spec--tasks.md"
+      ],
+      "missing": [],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "phase-2/review",
+      "phase": 2,
+      "kind": "review",
+      "state": "bypassed",
+      "recorded": "bypass",
+      "at": "2026-12-20T11:30:02Z",
+      "detail": "phase 2 was accepted on a human bypass, not on a reviewer verdict",
+      "evidence": [
+        "ledger--phase-2--review--loop-summary.json"
+      ],
+      "missing": [],
+      "escalation": null,
+      "decision": {
+        "escalation": "esc-1",
+        "reason": "review_breaker",
+        "resolved_by": "person",
+        "resolved_at": "2026-12-20T11:30:00Z",
+        "resolution": "review breaker approved for phase 2 (human bypass)",
+        "evidence": [
+          "ledger--escalations--esc-1.json",
+          "ledger--escalations--decision-esc-1.json"
+        ],
+        "missing": []
+      },
+      "prior_state": null
+    },
+    {
+      "id": "phase-3/tests",
+      "phase": 3,
+      "kind": "tests",
+      "state": "parked",
+      "recorded": "test_rc=1",
+      "at": "2026-12-20T11:52:05Z",
+      "detail": "tests still failing after 1 fix sessions (phase 3, log: .cct/auto-build/sample-greeting/phase-3/test-2.log)",
+      "evidence": [
+        "ledger--phase-3--test-2.log",
+        "ledger--escalations--esc-2.json"
+      ],
+      "missing": [],
+      "escalation": "esc-2",
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "phase-3/tasks",
+      "phase": 3,
+      "kind": "tasks",
+      "state": "missing",
+      "recorded": null,
+      "at": null,
+      "detail": "no task_check recorded for phase 3",
+      "evidence": [
+        "ledger--state.json",
+        "spec--tasks.md"
+      ],
+      "missing": [],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "phase-3/review",
+      "phase": 3,
+      "kind": "review",
+      "state": "missing",
+      "recorded": null,
+      "at": null,
+      "detail": "no review summary for phase 3: its review has not finished",
+      "evidence": [],
+      "missing": [
+        ".cct/auto-build/sample-greeting/phase-3/review/loop-summary.json"
+      ],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "run/verifier/FR-1",
+      "phase": null,
+      "kind": "verifier",
+      "state": "missing",
+      "recorded": null,
+      "at": null,
+      "detail": "FR-1 was mapped at admission and has no result",
+      "evidence": [],
+      "missing": [
+        ".cct/auto-build/sample-greeting/verification-results.json"
+      ],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "run/verifier/FR-2",
+      "phase": null,
+      "kind": "verifier",
+      "state": "missing",
+      "recorded": null,
+      "at": null,
+      "detail": "FR-2 was mapped at admission and has no result",
+      "evidence": [],
+      "missing": [
+        ".cct/auto-build/sample-greeting/verification-results.json"
+      ],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    },
+    {
+      "id": "run/landing-tests",
+      "phase": null,
+      "kind": "landing-tests",
+      "state": "missing",
+      "recorded": null,
+      "at": null,
+      "detail": "no landing_tests event: the run has not reached its landing tests",
+      "evidence": [],
+      "missing": [
+        ".cct/auto-build/sample-greeting/landing-test.log"
+      ],
+      "escalation": null,
+      "decision": null,
+      "prior_state": null
+    }
+  ],
+  "decision": {
+    "kind": "parked",
+    "reason": "test_failure",
+    "detail": "tests still failing after 1 fix sessions (phase 3, log: .cct/auto-build/sample-greeting/phase-3/test-2.log)",
+    "phase": 3,
+    "at": "2026-12-20T11:52:05Z",
+    "escalations": [
+      {
+        "id": "esc-2",
+        "reason": "test_failure",
+        "detail": "tests still failing after 1 fix sessions (phase 3, log: .cct/auto-build/sample-greeting/phase-3/test-2.log)",
+        "phase": 3,
+        "created": "2026-12-20T11:52:05Z",
+        "human_actions": [
+          "Inspect the history refs above, resolve the blocker (e.g. /review-decide, origin A/B/C, manual fix + commit)",
+          "Then rerun: scripts/auto-build-loop.sh sample-greeting --resume"
+        ],
+        "resumable": true,
+        "review_decide": null,
+        "evidence": [
+          "ledger--escalations--esc-2.json"
+        ],
+        "missing": []
+      }
+    ],
+    "signoff": null,
+    "resumable": null,
+    "resume_command": null,
+    "evidence": [
+      "ledger--run-report.md"
+    ],
+    "missing": []
+  },
+  "evidence": [
+    {
+      "id": "spec--spec.md",
+      "label": "Spec: spec.md",
+      "path": "specs/sample-greeting/spec.md",
+      "exists": true
+    },
+    {
+      "id": "spec--plan.md",
+      "label": "Spec: plan.md",
+      "path": "specs/sample-greeting/plan.md",
+      "exists": true
+    },
+    {
+      "id": "spec--tasks.md",
+      "label": "Spec: tasks.md",
+      "path": "specs/sample-greeting/tasks.md",
+      "exists": true
+    },
+    {
+      "id": "spec--automation.json",
+      "label": "Spec: automation.json",
+      "path": "specs/sample-greeting/automation.json",
+      "exists": true
+    },
+    {
+      "id": "spec--automation-summary.md",
+      "label": "Spec: automation-summary.md",
+      "path": "specs/sample-greeting/automation-summary.md",
+      "exists": true
+    },
+    {
+      "id": "spec--collaboration--build-review-phase-1.md",
+      "label": "Spec: collaboration/build-review-phase-1.md",
+      "path": "specs/sample-greeting/collaboration/build-review-phase-1.md",
+      "exists": true
+    },
+    {
+      "id": "spec--collaboration--build-review-phase-2.md",
+      "label": "Spec: collaboration/build-review-phase-2.md",
+      "path": "specs/sample-greeting/collaboration/build-review-phase-2.md",
+      "exists": true
+    },
+    {
+      "id": "ledger--state.json",
+      "label": "Ledger: state.json",
+      "path": ".cct/auto-build/sample-greeting/state.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--events.jsonl",
+      "label": "Ledger: events.jsonl",
+      "path": ".cct/auto-build/sample-greeting/events.jsonl",
+      "exists": true
+    },
+    {
+      "id": "ledger--run-report.md",
+      "label": "Ledger: run-report.md",
+      "path": ".cct/auto-build/sample-greeting/run-report.md",
+      "exists": true
+    },
+    {
+      "id": "ledger--triage-report.md",
+      "label": "Ledger: triage-report.md",
+      "path": ".cct/auto-build/sample-greeting/triage-report.md",
+      "exists": false
+    },
+    {
+      "id": "ledger--verification-results.json",
+      "label": "Ledger: verification-results.json",
+      "path": ".cct/auto-build/sample-greeting/verification-results.json",
+      "exists": false
+    },
+    {
+      "id": "ledger--landing-test.log",
+      "label": "Ledger: landing-test.log",
+      "path": ".cct/auto-build/sample-greeting/landing-test.log",
+      "exists": false
+    },
+    {
+      "id": "ledger--reviewer-probe.json",
+      "label": "Ledger: reviewer-probe.json",
+      "path": ".cct/auto-build/sample-greeting/reviewer-probe.json",
+      "exists": false
+    },
+    {
+      "id": "ledger--escalations--decision-esc-1.json",
+      "label": "Ledger: escalations/decision-esc-1.json",
+      "path": ".cct/auto-build/sample-greeting/escalations/decision-esc-1.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--escalations--esc-1.json",
+      "label": "Ledger: escalations/esc-1.json",
+      "path": ".cct/auto-build/sample-greeting/escalations/esc-1.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--escalations--esc-2.json",
+      "label": "Ledger: escalations/esc-2.json",
+      "path": ".cct/auto-build/sample-greeting/escalations/esc-2.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-1--review-context.md",
+      "label": "Phase 1: review-context.md",
+      "path": ".cct/auto-build/sample-greeting/phase-1/review-context.md",
+      "exists": false
+    },
+    {
+      "id": "ledger--phase-1--review--loop-summary.json",
+      "label": "Phase 1: review/loop-summary.json",
+      "path": ".cct/auto-build/sample-greeting/phase-1/review/loop-summary.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-1--test-1.log",
+      "label": "Phase 1: test-1.log",
+      "path": ".cct/auto-build/sample-greeting/phase-1/test-1.log",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-1--review--findings-round-1.json",
+      "label": "Phase 1: review/findings-round-1.json",
+      "path": ".cct/auto-build/sample-greeting/phase-1/review/findings-round-1.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-1--review--findings-round-2.json",
+      "label": "Phase 1: review/findings-round-2.json",
+      "path": ".cct/auto-build/sample-greeting/phase-1/review/findings-round-2.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-2--review-context.md",
+      "label": "Phase 2: review-context.md",
+      "path": ".cct/auto-build/sample-greeting/phase-2/review-context.md",
+      "exists": false
+    },
+    {
+      "id": "ledger--phase-2--review--loop-summary.json",
+      "label": "Phase 2: review/loop-summary.json",
+      "path": ".cct/auto-build/sample-greeting/phase-2/review/loop-summary.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-2--test-1.log",
+      "label": "Phase 2: test-1.log",
+      "path": ".cct/auto-build/sample-greeting/phase-2/test-1.log",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-2--review--findings-round-1.json",
+      "label": "Phase 2: review/findings-round-1.json",
+      "path": ".cct/auto-build/sample-greeting/phase-2/review/findings-round-1.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-2--review--findings-round-2.json",
+      "label": "Phase 2: review/findings-round-2.json",
+      "path": ".cct/auto-build/sample-greeting/phase-2/review/findings-round-2.json",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-3--review-context.md",
+      "label": "Phase 3: review-context.md",
+      "path": ".cct/auto-build/sample-greeting/phase-3/review-context.md",
+      "exists": false
+    },
+    {
+      "id": "ledger--phase-3--review--loop-summary.json",
+      "label": "Phase 3: review/loop-summary.json",
+      "path": ".cct/auto-build/sample-greeting/phase-3/review/loop-summary.json",
+      "exists": false
+    },
+    {
+      "id": "ledger--phase-3--test-1.log",
+      "label": "Phase 3: test-1.log",
+      "path": ".cct/auto-build/sample-greeting/phase-3/test-1.log",
+      "exists": true
+    },
+    {
+      "id": "ledger--phase-3--test-2.log",
+      "label": "Phase 3: test-2.log",
+      "path": ".cct/auto-build/sample-greeting/phase-3/test-2.log",
+      "exists": true
+    }
+  ]
+}
