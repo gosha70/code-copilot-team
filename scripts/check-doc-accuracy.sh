@@ -198,7 +198,7 @@ SITE_NODE_MIN=16
 SITE_SKIPPED=""
 echo "check-doc-accuracy: site content step"
 if ! node_version=$(node --version 2>/dev/null); then node_version=""; fi
-node_major=$(sed -n 's/^v\([0-9][0-9]*\)\..*/\1/p' <<< "$node_version" | head -1)
+node_major=$(sed -n 's/^v\([0-9][0-9]*\).*/\1/p' <<< "$node_version" | head -1)
 if [[ -z "$node_major" || "$node_major" -lt "$SITE_NODE_MIN" ]]; then
     if [[ -z "$node_major" ]]; then
         node_reason="no usable node on PATH"

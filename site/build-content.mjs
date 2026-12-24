@@ -210,7 +210,9 @@ function fenceOpening(line) {
 /** The index of the line that closes the fence opened on lines[at], or -1
  *  when the fence ends unclosed. */
 function fenceClose(lines, at, open) {
-  const closing = new RegExp(`^[ \\t]*\\${open.char}{${open.len},}\\s*$`);
+  // open.char is "`" or "~" (FENCE_RUN), neither special in a RegExp, so the
+  // run is the opener's own character and needs no escape.
+  const closing = new RegExp(`^[ \\t]*${open.char}{${open.len},}\\s*$`);
   for (let i = at + 1; i < lines.length; i++) {
     const q = quotePrefix(lines[i], open.depth);
     if (q.depth < open.depth) return -1;

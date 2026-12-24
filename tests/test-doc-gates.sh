@@ -174,6 +174,16 @@ A span over a line break: `it starts here and
 ````
 
 An image in a span: `<img src="/docs/images/zz-missing-9.png">` ends here.
+
+~~~
+```
+[ten](zz-missing-10.md)
+~~~
+
+```
+~~~
+[eleven](zz-missing-11.md)
+```
 EOF
 # Every link below is real, and none sits inside code.
 plant_guide "adapters/pi/docs/zz-real-links.md" <<'EOF'
@@ -219,11 +229,15 @@ OUT=$(bash "$GATE" --counts-only 2>&1) || true
 assert "dead links inside code leave the site content step ok" \
   "grep -qE '^  ok: site content step: staged' <<<\"\$OUT\""
 EXAMPLES="$STAGED/pi/zz-code-examples.md"
-for n in 1 2 3 4 5 6 7 8; do
+for n in 1 2 3 4 5 6 7 8 10 11; do
   assert "  the example link $n is staged as written" "grep -qF '](zz-missing-$n.md)' '$EXAMPLES'"
 done
 assert "  the <img> in a span is staged as written" \
   "grep -qF '<img src=\"/docs/images/zz-missing-9.png\">' '$EXAMPLES'"
+# Past its frontmatter, the staged copy is the guide less its H1 (line 1),
+# byte for byte: no link and no <img> in it was rewritten.
+assert "  the whole guide is staged as written, past its frontmatter" \
+  "diff <(sed 1d '$REPO_DIR/adapters/pi/docs/zz-code-examples.md' | sed '/./,\$!d') <(awk 'f >= 2; /^---\$/ { f++ }' '$EXAMPLES') >/dev/null"
 REAL="$STAGED/pi/zz-real-links.md"
 for anchor in beside code-text after-stray list row cell paragraph escaped after-fence after-unclosed; do
   assert "the real link sc3-$anchor is rewritten" \
