@@ -449,7 +449,10 @@ another directory can satisfy the row. The phase stops when the
 session's result carries the marker, or when a file a task row names was not
 changed at all between the phase's start and its commit. A session that
 changed nothing and carries the marker stops the same way, not as
-`git_anomaly`.
+`git_anomaly`. A session that carries the marker and after which
+`test.command` fails stops at once, under every profile, as
+`incomplete_phase`, before any test-fix session runs (see "Sessions, Resumes
+and Review Stops").
 
 **Whose edits count.** The rows are read as the owner wrote them: as
 `tasks.md` had them where the feature branch left its base branch (its merge
@@ -514,8 +517,12 @@ the rows and cut lines as the owner's commits now give them; it refuses, naming 
 still unchanged. Resuming is the owner's decision on anything the session
 said with the marker; the reviewer and the summary are told the owner
 resumed over it. The phase then goes on to its review, which covers the
-owner's commits as well. When the session changed nothing, `--resume` runs
-the phase's build session again, and the prompt lists the cuts now in force.
+owner's commits as well. When the stop came before the phase's commit,
+`--resume` takes the work committed by hand as the phase's when it is the
+whole phase and the tests pass (see "Sessions, Resumes and Review Stops");
+otherwise, and when nothing was committed outside the spec directory (a cut
+line alone), it runs the phase's build session again, and the prompt lists
+the cuts now in force.
 
 **The reviewer is told.** Every review request of a phase, gating and
 advisory, carries a section "What This Phase Was Meant to Build": the group
@@ -538,7 +545,7 @@ never moved.
 
 Seven issues built unattended in one night stopped, or let a defect through,
 in ways that each needed a person's hands (issue #629). The driver now
-handles four of them itself.
+handles four of them itself, and two more stops the run of issue #630 showed.
 
 **A session's edit to the spec files.** The feature's `spec.md` and
 `plan.md` (in `specs/<feature-id>/`, or the pitch's directory), and every
@@ -680,6 +687,91 @@ exactly one JSON object, or any finding, blocking or advisory, has no repeat
 key), `review_rounds` is `null` and the detail says the counts could not be
 computed.
 
+**A session that says it could not do a task, and failing tests.** A build
+session ended with an `AUTO-BUILD-INCOMPLETE:` line, the tests failed because
+of what it left out, and the driver used to run every test-fix session and
+stop as `test_failure`, never mentioning what the session had said. Now, when
+`test.command` first fails after a build session whose result has that line,
+the run stops as `incomplete_phase` at once, under every profile, with no
+test-fix session run. The detail has the session's line, the exit code and
+log of `test.command`, and says that the session's work is uncommitted in the
+working tree. The ways on: finish the work, or state the cut in `tasks.md`,
+commit it all on the run's branch and `--resume` (the next paragraph); or
+remove what stopped the session, discard the uncommitted work and `--resume`
+to run the build session again. The stop's history has `session_note`, an
+empty `untouched` list, `last_log`, `test_rc` and `fix_sessions: 0`;
+`phase_tests` and the phase's `test_rc` and `test_log` record the failure as
+before. With passing tests, or without the line, nothing changes: the task
+check reads the line as before, and failing tests get their test-fix
+sessions. The driver cannot tell whether the failure is about the task the
+session named, so under `advisory` a run that a test-fix session might have
+repaired now stops.
+
+**Work committed by hand after a stop.** A person who committed the missing
+work and ran `--resume` used to get the phase's build session again, which had
+nothing left to change, and a `git_anomaly` stop every time. A commit by hand
+is a commit after the phase's start (`phase_base_ref`) that is not a merge,
+not a driver commit and not one a session made (the same test the task check
+uses for whose edits count), and that changes a path outside the spec
+directory. The driver knows who committed, not who wrote the content: such a
+commit may hold a session's uncommitted work, and the committer may be
+another agent. On `--resume` from a `test_failure`, `git_anomaly` or
+`incomplete_phase` stop of a phase that has no phase commit, the work
+committed by hand is the phase's when all of these hold:
+
+1. there is at least one commit by hand since the phase's start;
+2. the phase's start is an ancestor of HEAD, with no merge commit between;
+3. the tree outside the spec directory differs between the two;
+4. every file the uncut task rows of the phase name was changed between the
+   phase's start and HEAD (the task check's measure, without its allowance
+   for an earlier attempt's commits before the phase's start, which are not
+   in the review's diff);
+5. `test.command` passes on HEAD.
+
+Then no build session runs for the phase. HEAD becomes the phase's commit,
+and the phase goes on to its task check, its review from the phase's start
+(so every commit since is in the reviewed diff) and its phase gate. When the
+phase's last build session had written the `AUTO-BUILD-INCOMPLETE:` line, the
+resume is the owner's decision on it: `task_check` is `owner_resolved`, the
+line stays in `task_gaps`, the accepted cuts are frozen and the phase's hill
+chart scopes are held. Without the line the ordinary task check runs.
+
+- When there are commits by hand but condition 2, 3 or 4 does not hold, the
+  driver says why on stderr, journals `hand_work_not_taken` with the reason
+  (for a partial commit, the files still unchanged), and the phase's build
+  session runs again as before. A group whose rows name no file cannot meet
+  condition 4 and takes this path.
+- When only the tests fail, `--resume` refuses with the log named and the
+  stop unresolved. The tests run once per resume.
+- With nothing committed, or only files in the spec directory (a cut line),
+  the resume is as before. A `build_session_error` resume runs the build
+  session again, because the session did not finish.
+- When a build session finishes with passing tests, changes nothing and has
+  no `AUTO-BUILD-INCOMPLETE:` line, and commits by hand meeting conditions 1
+  to 3 exist, they become the phase's commit instead of a `git_anomaly` stop,
+  and the task check judges missing files as it always does. When condition 2
+  or 3 fails, the stop is `git_anomaly` as before and the detail adds the
+  reason; for a merge it also says to take the merge out of the branch before
+  `--resume`. A phase commit that fails for a git error is never replaced.
+- Taking the work is journaled as `hand_work_taken`, naming the phase, each
+  commit by hand and the HEAD taken. The phase in `state.json` has
+  `hand_commits`, and `commits` has them and the HEAD taken, that HEAD last.
+  On a resume the passing run is the phase's `test_rc` and `test_log`, the
+  log kept in the phase's ledger directory as
+  `test-by-hand-<escalation>.log`, and a `phase_tests` event says it followed
+  work committed by hand. When a build session's own phase commit follows
+  commits by hand, `hand_commits` is recorded too. The phase's entry in
+  `automation-summary.md` then has a line `Commits by hand:` naming them.
+- Not covered: "whole work" is a check of changed files, not of content; a
+  file touched but half done passes it, and the tests and the reviewer judge
+  the content. The driver cannot tell an unrelated commit, a cherry-pick or a
+  fast-forwarded branch from the phase's work: every commit since the phase's
+  start, without a merge, is reviewed as part of the phase. A commit whose
+  subject carries `[auto-build]`, or that the driver attributed to a session,
+  is never a commit by hand. A test-fix session is not asked for the
+  `AUTO-BUILD-INCOMPLETE:` line. `unattended` runs end on these stops and are
+  not resumable, as before.
+
 **What `test.command` has to cover.** `test.command` is the only project
 check the driver runs. A check that CI runs and `test.command` does not, such
 as a documentation build, a link check or a generated-file check, is first
@@ -732,8 +824,9 @@ writes, when the run records that it does not read the inbox.
 **When a note is read.** Only immediately before a phase's build prompt is
 composed: when a phase starts, and when `--resume` restarts a phase's build
 session. Nothing else reads the inbox: not a turn-limit continuation, a fix
-session, a review round, or a resume that continues a phase past its build
-commit. A note left during a phase, or while the run is stopped, waits for
+session, a review round, a resume that continues a phase past its build
+commit, or one that continues a phase from work committed by hand (no build
+prompt is composed for it). A note left during a phase, or while the run is stopped, waits for
 the next such point; a note left after the last phase's build session started
 is never read. Notes left before the run starts reach phase 1.
 
