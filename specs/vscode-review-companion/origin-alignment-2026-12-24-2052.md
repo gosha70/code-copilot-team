@@ -5,13 +5,6 @@ of the batch (not by the owner), after the code review of the built branch.
 It replaces the record of 15:23 local time, which went stale when the review
 fixes (commit 8591cdf) changed spec.md and plan.md.
 
-Origin alignment check — vscode-review-companion
-
-Checked 2026-12-24 by the orchestrating session of the batch (not by the
-owner), after the build's review of phase 1 stopped at its limit. It
-replaces the earlier record of the same day, which went stale when the fix
-(commit 503751c) corrected FR-9 in spec.md and two sentences of plan.md.
-
 Origin: issue #532 (`origin/2026-12-24-issue-532.md`, read in full; open, no
 assignee, no comments), and the task this plan was written under
 (`origin/2026-12-24-task-instruction.md`). The issue's first step is merged
