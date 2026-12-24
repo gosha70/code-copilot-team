@@ -25,11 +25,11 @@ Scan `specs/pitches/*/pitch.md` for `bet_status: building`.
 
 If no active pitch was found in step 1, skip steps 3–5 and jump to step 6 (cooldown-report only — no frontmatter to mutate).
 
-Otherwise read `hill.json` for the active pitch:
+Otherwise read `hill.json` for the active pitch. Set the `cut` scopes aside first: a `cut` scope is cut by decision, the owner's, and is never counted as unfinished. Judge the outcome on the scopes that remain:
 
-- All scopes `done`, or `done` and `cut` → suggest `shipped` (name the cut scopes in the bet log line).
-- Some `done`, some still `uphill` or `downhill` → suggest `shipped` (partial) or `shelved`. Ask the user.
-- No scopes `done` → suggest `shelved`. Ask the user to confirm.
+- Every remaining scope is `done` (at least one) → suggest `shipped` (name the cut scopes in the bet log line).
+- Some remaining scopes are `done`, some still `uphill` or `downhill` → suggest `shipped` (partial) or `shelved`. Ask the user. Name only the `uphill` and `downhill` scopes as unfinished; name the cut scopes apart, as cut by decision.
+- No scope is `done`, also when every scope is `cut` → suggest `shelved`. Ask the user to confirm.
 
 A driver-built cycle arrives here with its scopes already moved by the auto-build driver (phase landed = scope `done`); its automation summary ends with a `Hill chart:` line stating the final state, and a scope no phase named is left where the driver found it. The driver never moves a `cut` scope, and a scope whose phase its task check stopped or flagged stays `downhill` until you set it with `/hill`.
 
@@ -40,6 +40,8 @@ Use AskUserQuestion: "Was the bet `<pitch-id>` shipped or shelved?" — `shipped
 - `bet_status:` from `building` → `shipped` or `shelved` per user's choice.
 
 Append to bet log: `| <YYYY-MM-DD> | <shipped|shelved> | Cycle NN closed. <one-line summary of hill final state>. |`
+
+The summary names each `cut` scope as cut by decision, apart from the unfinished ones, with its note when it has one (for example `S1, S2 done; S3 cut by decision`).
 
 ### 5. Re-validate
 

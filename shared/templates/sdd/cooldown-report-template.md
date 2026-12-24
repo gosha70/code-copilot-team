@@ -65,9 +65,20 @@ duration: [1w | 2w]
 <!-- Ambiguity fallback (use only when multiple shaped pitches tie with no
      clear ordering — list them above and ask the user to pick). -->
 
+## Scopes cut by decision
+
+<!-- One row per `cut` scope in hill.json of the pitches of the cycle that
+     just closed. The note is copied as written; a cut scope with no note
+     gets "(no note recorded)". When no scope is cut, replace the table with
+     the single line "None." -->
+
+| Pitch | Scope | Note |
+|-------|-------|------|
+| [pitch_id] | [S<n> — name] | [note as written, or (no note recorded)] |
+
 ## Carryover
 
-<!-- Anything still open at end of cooldown. -->
+<!-- Anything still open at end of cooldown. A `cut` scope is cut by decision: never list it here, and never call it unfinished, open, in progress or partial. Only `uphill` and `downhill` scopes are unfinished. -->
 
 - [ ] [Item still open]
 - [ ] [Item still open]
