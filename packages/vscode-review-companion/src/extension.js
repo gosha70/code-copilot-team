@@ -154,20 +154,24 @@ async function openReviewPage() {
   if (!page.ok) {
     return fail(page.reason, { url: page.url });
   }
-  let panel = panels.get(run.key);
+  // Two folders may hold runs with the same key, so a panel is the
+  // folder's and the key's together.
+  const panelKey = `${run.folder}\u0000${run.key}`;
+  const title = `CCT review: ${run.feature_id}`;
+  let panel = panels.get(panelKey);
   if (panel) {
+    panel.title = title;
     panel.webview.html = pageHtml(page.url);
     panel.reveal();
   } else {
     panel = vscode.window.createWebviewPanel(
       C.PAGE_VIEW_TYPE,
-      `CCT review: ${run.feature_id}`,
+      title,
       vscode.ViewColumn.Active,
       { enableScripts: true, localResourceRoots: [] },
     );
-    const key = run.key;
-    panel.onDidDispose(() => panels.delete(key));
-    panels.set(key, panel);
+    panel.onDidDispose(() => panels.delete(panelKey));
+    panels.set(panelKey, panel);
     panel.webview.html = pageHtml(page.url);
   }
   return { ok: true, key: run.key, url: page.url };

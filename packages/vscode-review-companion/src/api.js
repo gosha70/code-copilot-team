@@ -127,6 +127,8 @@ function get(url, options = {}) {
       response.on("error", () => finish({ answered: false }));
     });
     const timer = setTimeout(() => {
+      // Destroying the request destroys its socket and with it any response;
+      // a late data, end or error event finds `settled` set and does nothing.
       request.destroy();
       finish({ answered: false });
     }, timeoutMs);
