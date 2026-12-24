@@ -6155,7 +6155,9 @@ verify_pass_gate() {
 # repeated when an earlier round had a finding with the same repeat key
 # (file, category and location: the identity the runner's stale-finding
 # breaker keeps in state.json). Prints a JSON list, or null when the state, a
-# round's findings file or a finding's repeat key is missing or unreadable.
+# round's findings file or a finding's repeat key is missing or unreadable, or
+# a findings file is not exactly one JSON object: an empty file would vanish
+# from the rounds read below and renumber the ones after it.
 # Read only: it never decides a stop.
 review_rounds_json() {
     local rd="$PROJECT_DIR/.cct/review" max f k out files=()
@@ -6168,14 +6170,15 @@ review_rounds_json() {
         if [[ "$k" =~ ^[0-9]+$ ]] && (( k > max )); then max=$k; fi
     done
     for ((k = 1; k <= max; k++)); do
-        [[ -f "$rd/findings-round-$k.json" ]] || { echo null; return 0; }
+        jq -e -s 'length == 1 and (.[0] | type) == "object"' "$rd/findings-round-$k.json" >/dev/null 2>&1 \
+            || { echo null; return 0; }
         files+=("$rd/findings-round-$k.json")
     done
     [[ ${#files[@]} -gt 0 ]] || { echo '[]'; return 0; }
     out=$(jq -c -n --slurpfile st "$rd/state.json" '
         ($st[0].findings // {}) as $acc
         | [inputs] as $files
-        | if ($files | all(type == "object" and ((.findings // []) | type) == "array")) | not then null
+        | if ($files | all(((.findings // []) | type) == "array")) | not then null
           else (reduce range(0; $files | length) as $i ({seen: [], out: [], bad: false};
                 . as $s
                 | ($files[$i].findings // []) as $fs

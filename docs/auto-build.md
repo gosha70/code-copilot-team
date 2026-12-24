@@ -558,8 +558,12 @@ before.
   change the session committed itself is not undone. The origin gate judges both, and still
   stops a session's committed edit.
 - The rule holds whatever the plan's origin type, and even when a task row
-  names the file: a phase whose task is to edit its own plan stops at the
-  task check, with the journal saying why.
+  names the file. A phase whose task is to edit its own plan loses that edit,
+  and the task check finds the file unchanged: under `pr`, `merge` and
+  `unattended` the phase stops as `incomplete_phase`; under `advisory` the gap
+  is noted (`task_check_noted`) and the run goes on. A phase that changed
+  nothing else stops before the task check, under every profile, because there
+  is nothing to commit.
 - `tasks.md` is handled as before: an uncommitted session edit is discarded
   at a stop and left alone when a session returns.
 - The build, test-fix and review-fix prompts say not to edit the two files,
@@ -634,8 +638,9 @@ all new say the reviewer raises something new every round. Under
 `unattended` the termination carries the same detail and history. The counts
 never change whether a stop happens, which stop it is, or what
 `/review-decide` may do with it. When they cannot be computed (the review
-state or a findings file is missing or unreadable, or any finding, blocking or
-advisory, has no repeat key), `review_rounds` is `null` and the detail says the counts could not be
+state or a findings file is missing or unreadable, a findings file is not
+exactly one JSON object, or any finding, blocking or advisory, has no repeat
+key), `review_rounds` is `null` and the detail says the counts could not be
 computed.
 
 **What `test.command` has to cover.** `test.command` is the only project

@@ -301,7 +301,11 @@ mock sessions and reviewers, except SC-14.
    internal` such an edit lands today; after this change it does not. The
    two files are the owner's in every run, and one rule is simpler to trust
    than a rule with exceptions. A phase whose task is to edit its own plan
-   will stop at the task check, with the journal saying why.
+   will lose that edit and be reported by the task check: it stops as
+   `incomplete_phase` under `pr`, `merge` and `unattended`, and is noted
+   (`task_check_noted`) while the run goes on under `advisory`. A phase that
+   changed nothing else stops before the task check, under every profile,
+   because there is nothing to commit.
 3. **The review record is committed on resume, not at the stop.** The resume
    is where the refusal is, it also repairs runs that are already parked,
    and a stop stays a step that commits nothing under the attended profiles.

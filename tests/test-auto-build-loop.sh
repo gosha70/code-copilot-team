@@ -11949,6 +11949,42 @@ assert_contains "#629 SC-1: ...session_spec_edit_discarded is journaled naming p
     "$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')" "specs/demo-feat/plan.md"
 rm -rf "$P"; rm -f "$S629_SCRIPT"
 
+echo "--- a task row that names plan.md: the edit is put back, and what happens next depends on the profile (FR-1)"
+S629_SCRIPT=$(mktemp)
+for S629_CASE in advisory pr only; do
+    P=$(setup_project); single_phase "$P"
+    # "only": the plan edit is the phase's one task, so nothing is left to commit.
+    awk -v only="$S629_CASE" '/^\| 1 \| Create demo.sh/ { if (only != "only") print; print "| 2 | Add a sentence to the plan | specs/demo-feat/plan.md |"; next } {print}' \
+        "$P/specs/demo-feat/tasks.md" > "$P/tasks.tmp" && mv "$P/tasks.tmp" "$P/specs/demo-feat/tasks.md"
+    printf '%s\n' 'printf "\nA sentence the task asked for.\n" >> specs/demo-feat/plan.md' > "$S629_SCRIPT"
+    [[ "$S629_CASE" == "only" ]] || printf '%s\n' 'echo "echo ok" > demo.sh' >> "$S629_SCRIPT"
+    BARE=""
+    if [[ "$S629_CASE" == "pr" ]]; then
+        cfg_set "$P" '.profile = "pr" | .pr = {closes: [99], title: ""}'
+        BARE=$(add_remote "$P")
+    else
+        git -C "$P" commit -qam "fixture: a task row names plan.md"
+    fi
+    CCT_GH_BIN="$GH_STUB" MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+    S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+    assert_contains "#629 FR-1 ($S629_CASE): the edit a task row asked for is discarded" \
+        "$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')" "specs/demo-feat/plan.md"
+    case "$S629_CASE" in
+        advisory)
+            assert_exit "#629 FR-1: ...under advisory the run goes on and lands" 0 "$RC"
+            assert_contains "#629 FR-1: ...with the task check's gap noted" \
+                "$(s629_events "$P" | jq -r 'select(.event == "task_check_noted") | .detail')" "task 2: specs/demo-feat/plan.md" ;;
+        pr)
+            assert_exit "#629 FR-1: ...under pr the phase stops" 4 "$RC"
+            assert_eq "#629 FR-1: ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)" ;;
+        only)
+            assert_exit "#629 FR-1: ...a phase with no other change stops, under advisory too" 4 "$RC"
+            assert_eq "#629 FR-1: ...because there is nothing to commit" "phase 1 build session produced no changes" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" ;;
+    esac
+    rm -rf "$P"; [[ -z "$BARE" ]] || rm -rf "$BARE"
+done
+rm -f "$S629_SCRIPT"
+
 echo "--- a test-fix and a review-fix session's edits are put back; the three prompts say so (SC-2, SC-3, SC-6)"
 P=$(setup_project); single_phase "$P"; s629_origin "$P"
 printf '#!/usr/bin/env bash\n[ -f tested.ok ]\n' > "$P/project-test.sh"
@@ -12155,13 +12191,18 @@ assert_eq "#629 SC-12: ...every round is one new, none repeated" \
 rm -rf "$P"; rm -f "$S629_REV" "$S629_CNT" "$S629_PROFILE"
 
 # A breaker the runner trips (review.max_rounds) before the driver's own.
-for S629_CASE in kept removed; do
+for S629_CASE in kept removed emptied; do
     P=$(setup_project); single_phase "$P"
     cfg_set "$P" '.build.max_fix_sessions_per_phase = 5 | .review.max_rounds = 2'
     S629_SCRIPT=$(mktemp)
     cat > "$S629_SCRIPT" << SCRIPTLET
 source "$DEFAULT_SCRIPT"
-[[ "$S629_CASE" == "removed" && -f .cct/review/findings-round-2.json ]] && rm -f .cct/review/findings-round-1.json
+if [[ -f .cct/review/findings-round-2.json ]]; then
+    case "$S629_CASE" in
+        removed) rm -f .cct/review/findings-round-1.json ;;
+        emptied) : > .cct/review/findings-round-1.json ;;
+    esac
+fi
 SCRIPTLET
     REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
     S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
@@ -12173,11 +12214,33 @@ SCRIPTLET
             '[{"round":1,"blocking":1,"new":1,"repeated":0},{"round":2,"blocking":1,"new":0,"repeated":1}]' \
             "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
     else
-        assert_eq "#629 SC-13: with an earlier round's findings file gone, review_rounds is null" "null" "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
-        assert_contains "#629 SC-13: ...and the detail says the counts could not be computed" "$S629_DETAIL" "could not be computed"
+        assert_eq "#629 SC-13: with an earlier round's findings file $S629_CASE, review_rounds is null" "null" "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
+        assert_contains "#629 SC-13 ($S629_CASE): ...and the detail says the counts could not be computed" "$S629_DETAIL" "could not be computed"
     fi
     rm -rf "$P"; rm -f "$S629_SCRIPT"
 done
+
+# A findings file that is not exactly one JSON object gives null; the rounds
+# after it are never renumbered (FR-18).
+S629_FN=$(mktemp)
+sed -n '/^review_rounds_json() {/,/^}/p' "$DRIVER" > "$S629_FN"
+s629_rounds() {  # <round 2's findings file, as text> -> review_rounds of three rounds
+    local d; d=$(mktemp -d); mkdir -p "$d/.cct/review"
+    echo '{"current_round":3,"findings":{"a":{"repeat_key":"k1"},"c":{"repeat_key":"k3"}}}' > "$d/.cct/review/state.json"
+    echo '{"findings":[{"id":"a","severity":"blocking"}]}' > "$d/.cct/review/findings-round-1.json"
+    printf '%s' "$1" > "$d/.cct/review/findings-round-2.json"
+    echo '{"findings":[{"id":"c","severity":"blocking"}]}' > "$d/.cct/review/findings-round-3.json"
+    ( PROJECT_DIR="$d"; source "$S629_FN"; review_rounds_json )
+    rm -rf "$d"
+}
+assert_eq "#629 FR-18: three readable findings files give three rounds" \
+    '[{"round":1,"blocking":1,"new":1,"repeated":0},{"round":2,"blocking":0,"new":0,"repeated":0},{"round":3,"blocking":1,"new":1,"repeated":0}]' \
+    "$(s629_rounds '{"findings":[]}')"
+assert_eq "#629 FR-18: an empty findings file gives null" "null" "$(s629_rounds '')"
+assert_eq "#629 FR-18: a whitespace-only findings file gives null" "null" "$(s629_rounds $'\n \n')"
+assert_eq "#629 FR-18: a findings file with two JSON documents gives null" "null" "$(s629_rounds '{"findings":[]}{"findings":[]}')"
+assert_eq "#629 FR-18: a findings file that is not an object gives null" "null" "$(s629_rounds '[]')"
+rm -f "$S629_FN"
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"
