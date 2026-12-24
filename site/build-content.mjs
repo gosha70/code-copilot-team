@@ -11,6 +11,18 @@
 //   - to any other repo file      -> a GitHub blob URL on the default branch
 //   - to an image under docs/images -> a file copied into site/public/images
 // A link that cannot be resolved fails the build rather than shipping a 404.
+//
+// Code is left alone: a link target or an <img> source inside a fenced block
+// or a code span is an example, staged exactly as written and never resolved
+// (#629). A fence opens on a run of three or more backticks or tildes (after
+// any block-quote markers, indentation and list markers) and closes on a line
+// holding only a run of the same character, at least as long. One that leaves
+// its block quote or its indentation before closing, or reaches the end of
+// the document, is not a fence: a wrong skip would hide a dead link, so doubt
+// goes to "not code". A code span pairs runs of exactly the same number of
+// backticks within one block. It does not cross a blank line, a fence, a
+// change of block-quote depth, a heading, a list item or a table row, nor an
+// unescaped pipe inside such a row. An indented code block is not recognised.
 import { mkdir, readFile, writeFile, rm, copyFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, basename, extname } from "node:path";
@@ -156,6 +168,171 @@ function rewrite(target, fromRel) {
   return `${BLOB}/${rel}${anchor}`; // a real file with no page: send them to GitHub
 }
 
+const QUOTE_MARKER = /^[ \t]*>[ \t]?/;
+const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const TABLE_ROW = /^[ \t]*\|/;
+const FENCE_RUN = /^(`{3,}|~{3,})/;
+
+/** Strip at most `max` block-quote markers; how many there were, and where
+ *  the rest of the line starts. */
+function quotePrefix(line, max = Infinity) {
+  let pos = 0;
+  let depth = 0;
+  for (let m; depth < max && (m = QUOTE_MARKER.exec(line.slice(pos))); depth += 1) pos += m[0].length;
+  return { depth, pos };
+}
+
+/** The fence a line opens, or null. Its indent is counted from the end of the
+ *  last block-quote marker, as the indent of the lines inside it is. */
+function fenceOpening(line) {
+  let pos = 0;
+  let depth = 0;
+  let base = 0;
+  for (let m; ; ) {
+    const rest = line.slice(pos);
+    if ((m = QUOTE_MARKER.exec(rest))) {
+      pos += m[0].length;
+      depth += 1;
+      base = pos;
+    } else if ((m = LIST_MARKER.exec(rest))) {
+      pos += m[0].length;
+    } else break;
+  }
+  pos += /^[ \t]*/.exec(line.slice(pos))[0].length;
+  const run = FENCE_RUN.exec(line.slice(pos));
+  if (!run) return null;
+  const char = run[1][0];
+  if (char === "`" && line.slice(pos + run[1].length).includes("`")) return null;
+  return { char, len: run[1].length, depth, indent: pos - base };
+}
+
+/** The index of the line that closes the fence opened on lines[at], or -1
+ *  when the fence ends unclosed. */
+function fenceClose(lines, at, open) {
+  const closing = new RegExp(`^[ \\t]*\\${open.char}{${open.len},}\\s*$`);
+  for (let i = at + 1; i < lines.length; i++) {
+    const q = quotePrefix(lines[i], open.depth);
+    if (q.depth < open.depth) return -1;
+    const rest = lines[i].slice(q.pos);
+    const blank = rest.trim() === "";
+    if (!blank && /^[ \t]*/.exec(rest)[0].length < open.indent) return -1;
+    if (closing.test(rest)) return i;
+  }
+  return -1;
+}
+
+/** Push the code spans of text[start, end) onto ranges. */
+function codeSpans(text, start, end, ranges) {
+  let i = start;
+  while (i < end) {
+    if (text[i] === "\\") {
+      let j = i;
+      while (j < end && text[j] === "\\") j++;
+      if (j < end && text[j] === "`" && (j - i) % 2 === 1) j++; // an escaped backtick
+      i = j;
+      continue;
+    }
+    if (text[i] !== "`") {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < end && text[j] === "`") j++;
+    const n = j - i;
+    let close = -1;
+    for (let k = j; k < end; ) {
+      if (text[k] !== "`") {
+        k++;
+        continue;
+      }
+      let m = k;
+      while (m < end && text[m] === "`") m++;
+      if (m - k === n) {
+        close = k;
+        break;
+      }
+      k = m;
+    }
+    if (close < 0) {
+      i = j; // no partner: ordinary text, and the search goes on after it
+    } else {
+      ranges.push([i, close + n]);
+      i = close + n;
+    }
+  }
+}
+
+/** The [start, end) offsets of every fenced block and code span in text. */
+function codeRanges(text) {
+  const lines = text.split("\n");
+  const offsets = [];
+  for (let i = 0, at = 0; i < lines.length; at += lines[i].length + 1, i++) offsets.push(at);
+  const ranges = [];
+  let block = null; // [start, end) of the lines a code span may cross
+  let blockDepth = 0;
+  const flush = () => {
+    if (block) codeSpans(text, block[0], block[1], ranges);
+    block = null;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const start = offsets[i];
+    const end = start + line.length;
+    const open = fenceOpening(line);
+    const close = open ? fenceClose(lines, i, open) : -1;
+    if (close >= 0) {
+      flush();
+      ranges.push([start, offsets[close] + lines[close].length]);
+      i = close;
+      continue;
+    }
+    const q = quotePrefix(line);
+    const rest = line.slice(q.pos);
+    if (rest.trim() === "") {
+      flush();
+      continue;
+    }
+    const heading = HEADING.test(rest);
+    if (TABLE_ROW.test(rest)) {
+      flush();
+      // Each cell is its own block: a span does not cross an unescaped pipe.
+      let cell = start;
+      for (let k = start + q.pos, slashes = 0; k < end; k++) {
+        if (text[k] === "|" && slashes % 2 === 0) {
+          codeSpans(text, cell, k, ranges);
+          cell = k + 1;
+        }
+        slashes = text[k] === "\\" ? slashes + 1 : 0;
+      }
+      codeSpans(text, cell, end, ranges);
+      continue;
+    }
+    if (block && (q.depth !== blockDepth || heading || LIST_MARKER.test(rest))) flush();
+    if (block) block[1] = end;
+    else block = [start, end];
+    blockDepth = q.depth;
+    if (heading) flush(); // a heading is one line
+  }
+  flush();
+  return ranges;
+}
+
+/** text.replace(pattern, fn), leaving alone a match whose captured group
+ *  starts inside code. The pattern carries the "dg" flags. */
+function replaceOutsideCode(text, pattern, fn) {
+  const ranges = codeRanges(text);
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(pattern)) {
+    const at = m.indices[1][0];
+    if (ranges.some(([a, b]) => at >= a && at < b)) continue;
+    out += text.slice(last, m.index) + fn(m[0], m[1]);
+    last = m.index + m[0].length;
+  }
+  return out + text.slice(last);
+}
+
 for (const [rel, meta] of staged) {
   const body = await readFile(join(REPO, rel), "utf8");
   const title = titleFrom(rel, body);
@@ -164,10 +341,12 @@ for (const [rel, meta] of staged) {
     // markdown or the HTML form the README uses for its logo block, or every
     // page shows its name twice.
     .replace(/^<h1>[\s\S]*?<\/h1>/, "")
-    .replace(/^#\s+.*$/m, "")
-    .replace(/\]\(([^)\s]+)\)/g, (m, t) => `](${rewrite(t, rel)})`)
-    .replace(/<img\s+[^>]*src="([^"]+)"[^>]*>/g, (m, src) =>
-      src.startsWith("/docs/images/") ? m.replace(src, `${BASE}/images/${basename(src)}`) : m);
+    .replace(/^#\s+.*$/m, "");
+  // Code ranges are offsets into the text each rewrite runs on, so the second
+  // rewrite finds them again after the first has changed lengths.
+  content = replaceOutsideCode(content, /\]\(([^)\s]+)\)/dg, (m, t) => `](${rewrite(t, rel)})`);
+  content = replaceOutsideCode(content, /<img\s+[^>]*src="([^"]+)"[^>]*>/dg, (m, src) =>
+    src.startsWith("/docs/images/") ? m.replace(src, `${BASE}/images/${basename(src)}`) : m);
   const frontmatter = [
     "---",
     `title: ${JSON.stringify(title)}`,

@@ -8,6 +8,13 @@
 # by planting a file the registry does not know about and asserting each gate
 # names it, then removing it.
 #
+# The gate also runs the docs site's content step (#629). Guides planted in
+# adapters/pi/docs/, which a registry glob covers, are staged by it under
+# site/src/content/docs/pi/, where their staged copies are read. While one is
+# planted the README's generated blocks may be stale, so those cases look at
+# the content step's own lines, not at a clean exit. The cases with no usable
+# node put a stub first on PATH. The rest need node 16 or later.
+#
 # Run from the repo root:
 #   bash tests/test-doc-gates.sh
 
@@ -16,11 +23,28 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 GATE="$REPO_DIR/scripts/check-doc-accuracy.sh"
+STAGED="$REPO_DIR/site/src/content/docs"
 PASS=0
 FAIL=0
 PLANTED=()
+TMP=$(mktemp -d)
 
-cleanup() { for f in "${PLANTED[@]:-}"; do [[ -n "$f" ]] && rm -f "$f"; done; }
+# Planted guides go, also when an assertion fails; a staged copy of one goes
+# with it, and the site is restaged so no planted page stays under site/.
+cleanup() {
+  local f restage=0
+  for f in "${PLANTED[@]:-}"; do
+    [[ -n "$f" ]] || continue
+    rm -f "$f"
+    case "$f" in
+      "$REPO_DIR"/adapters/pi/docs/*) rm -f "$STAGED/pi/${f##*/}"; restage=1 ;;
+    esac
+  done
+  if [[ $restage -eq 1 ]] && command -v node >/dev/null 2>&1; then
+    (cd "$REPO_DIR/site" && node build-content.mjs >/dev/null 2>&1) || true
+  fi
+  rm -rf "$TMP"
+}
 trap cleanup EXIT
 
 assert() {
@@ -37,11 +61,21 @@ plant() {  # <path> — a guide no registry lists
   PLANTED+=("$REPO_DIR/$1")
 }
 
+plant_guide() {  # <path> — a guide, its text on stdin
+  PLANTED+=("$REPO_DIR/$1")
+  cat > "$REPO_DIR/$1"
+}
+
 echo "=== documentation gates ==="
 
 cd "$REPO_DIR"
+STATUS_BEFORE=$(git status --porcelain)
 CLEAN_OUT=$(bash "$GATE" --counts-only 2>&1) || true
+STATUS_AFTER=$(git status --porcelain)
 assert "the tree as committed passes the gates" "grep -q 'check-doc-accuracy: clean' <<<\"\$CLEAN_OUT\""
+assert "the site content step runs under --counts-only and stages the documents" \
+  "grep -qE '^  ok: site content step: staged [0-9]+ documents' <<<\"\$CLEAN_OUT\""
+assert "the gate leaves git status as it found it" "[[ \"\$STATUS_BEFORE\" == \"\$STATUS_AFTER\" ]]"
 
 # ── a guide directly under docs/ ─────────────────────────────
 plant "docs/zz-unregistered-guide.md"
@@ -78,6 +112,144 @@ OUT=$(bash "$GATE" --counts-only 2>&1) || true
 assert "a guide inside a globbed directory is covered by that glob" \
   "grep -q 'reaches the site: adapters/pi/docs/zz-unregistered-adapter-guide.md' <<<\"\$OUT\""
 rm -f "$REPO_DIR/adapters/pi/docs/zz-unregistered-adapter-guide.md"
+
+# ── the site content step: a dead link fails the gate ────────
+# A stub lychee stands in for the link check, so the full mode runs offline.
+mkdir -p "$TMP/lychee"
+printf '#!/bin/sh\nexit 0\n' > "$TMP/lychee/lychee"
+chmod +x "$TMP/lychee/lychee"
+plant_guide "adapters/pi/docs/zz-dead-link.md" <<'EOF'
+# Dead link
+
+Planted by tests/test-doc-gates.sh: [a dead link](zz-missing-target.md).
+EOF
+for mode in --counts-only full; do
+  RC=0
+  if [[ "$mode" == full ]]; then
+    OUT=$(PATH="$TMP/lychee:$PATH" bash "$GATE" 2>&1) || RC=$?
+  else
+    OUT=$(bash "$GATE" --counts-only 2>&1) || RC=$?
+  fi
+  assert "a dead link in a published guide fails the gate ($mode), with a DRIFT line for the site content step" \
+    "[[ $RC -eq 1 ]] && grep -q 'DRIFT: site content step' <<<\"\$OUT\""
+  assert "  and the step's output names the guide and the target ($mode)" \
+    "grep -qF 'adapters/pi/docs/zz-dead-link.md links to adapters/pi/docs/zz-missing-target.md' <<<\"\$OUT\""
+done
+rm -f "$REPO_DIR/adapters/pi/docs/zz-dead-link.md"
+
+# ── the site content step leaves code alone ──────────────────
+# Every link below is dead, and every one sits inside code.
+plant_guide "adapters/pi/docs/zz-code-examples.md" <<'EOF'
+# Code examples
+
+A single-backtick span: `[one](zz-missing-1.md)` ends here.
+
+A double-backtick span: ``[two](zz-missing-2.md) holds a ` inside`` ends here.
+
+A span over a line break: `it starts here and
+[three](zz-missing-3.md) ends here` and that is all.
+
+```text
+[four](zz-missing-4.md)
+```
+
+~~~
+[five](zz-missing-5.md)
+~~~
+
+- a list item
+
+  ```
+  [six](zz-missing-6.md)
+  ```
+
+> ```
+> [seven](zz-missing-7.md)
+> ```
+
+````markdown
+```
+[eight](zz-missing-8.md)
+```
+````
+
+An image in a span: `<img src="/docs/images/zz-missing-9.png">` ends here.
+EOF
+# Every link below is real, and none sits inside code.
+plant_guide "adapters/pi/docs/zz-real-links.md" <<'EOF'
+# Real links
+
+Beside a span: `code` and [a](../../../docs/install.md#sc3-beside).
+
+[`a code span as the text`](../../../docs/install.md#sc3-code-text)
+
+After a stray ` backtick: [b](../../../docs/install.md#sc3-after-stray)
+
+- an item with a stray ` backtick
+- the next item [c](../../../docs/install.md#sc3-list) and a later ` backtick
+
+| Column | Other |
+|--------|-------|
+| a stray ` backtick | x |
+| [d](../../../docs/install.md#sc3-row) | a later ` backtick |
+| a stray ` | [e](../../../docs/install.md#sc3-cell) | a later ` |
+
+A paragraph with a stray ` backtick.
+
+The next paragraph [f](../../../docs/install.md#sc3-paragraph) and a later ` backtick.
+
+Escaped: \` [g](../../../docs/install.md#sc3-escaped) \` and done.
+
+```
+a closed fence
+```
+
+After the fence [h](../../../docs/install.md#sc3-after-fence) and a stray ` backtick.
+
+> ```
+> a fence in a block quote, never closed
+
+After the quote [i](../../../docs/install.md#sc3-after-unclosed)
+
+```
+another fence
+```
+EOF
+OUT=$(bash "$GATE" --counts-only 2>&1) || true
+assert "dead links inside code leave the site content step ok" \
+  "grep -qE '^  ok: site content step: staged' <<<\"\$OUT\""
+EXAMPLES="$STAGED/pi/zz-code-examples.md"
+for n in 1 2 3 4 5 6 7 8; do
+  assert "  the example link $n is staged as written" "grep -qF '](zz-missing-$n.md)' '$EXAMPLES'"
+done
+assert "  the <img> in a span is staged as written" \
+  "grep -qF '<img src=\"/docs/images/zz-missing-9.png\">' '$EXAMPLES'"
+REAL="$STAGED/pi/zz-real-links.md"
+for anchor in beside code-text after-stray list row cell paragraph escaped after-fence after-unclosed; do
+  assert "the real link sc3-$anchor is rewritten" \
+    "grep -qF 'install/#sc3-$anchor)' '$REAL' && ! grep -qF 'docs/install.md#sc3-$anchor' '$REAL'"
+done
+rm -f "$REPO_DIR/adapters/pi/docs/zz-code-examples.md" "$REPO_DIR/adapters/pi/docs/zz-real-links.md"
+
+# ── no usable node ───────────────────────────────────────────
+# A node that reports version 14, and one that cannot run. Locally that is a
+# printed skip, and the gate stays clean; with CI set it is a tooling error.
+mkdir -p "$TMP/old-node" "$TMP/broken-node"
+printf '#!/bin/sh\necho v14.21.3\n' > "$TMP/old-node/node"
+printf '#!/bin/sh\necho "node: cannot execute" >&2\nexit 126\n' > "$TMP/broken-node/node"
+chmod +x "$TMP/old-node/node" "$TMP/broken-node/node"
+for stub in old-node broken-node; do
+  RC=0
+  OUT=$(env -u CI PATH="$TMP/$stub:$PATH" bash "$GATE" --counts-only 2>&1) || RC=$?
+  assert "$stub, CI unset: the site content step is a printed SKIPPED, and the gate exits 0" \
+    "[[ $RC -eq 0 ]] && grep -q 'site content step SKIPPED' <<<\"\$OUT\""
+  assert "  and the last line starts with 'check-doc-accuracy: clean' and names the skip" \
+    "tail -n 1 <<<\"\$OUT\" | grep -qE '^check-doc-accuracy: clean.*site content step SKIPPED'"
+  RC=0
+  OUT=$(CI=true PATH="$TMP/$stub:$PATH" bash "$GATE" --counts-only 2>&1) || RC=$?
+  assert "$stub, CI=true: exit 2, and the message names node" \
+    "[[ $RC -eq 2 ]] && grep -q 'needs node' <<<\"\$OUT\""
+done
 
 # ── the tree is left as it was found ─────────────────────────
 FINAL=$(bash "$GATE" --counts-only 2>&1) || true
