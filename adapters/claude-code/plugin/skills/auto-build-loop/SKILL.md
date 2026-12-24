@@ -145,11 +145,14 @@ gating reviewer + N advisory (non-gating) reviewers**:
    trigger. A session that believes a task cannot or should not be built
    ends its final message with a line starting `AUTO-BUILD-INCOMPLETE:`
    instead of reporting the phase done. The feature's `spec.md` and
-   `plan.md` are the owner's: an uncommitted change a build, test-fix or
-   review-fix session leaves in either (a file HEAD has) is put back when
-   the session returns and at every stop (`session_spec_edit_discarded`),
-   and the prompts say so; an edit the session committed itself still
-   reaches the origin gate.
+   `plan.md`, and every increment's `s<N>-plan.md` and `s<N>-spec.md`, are
+   the owner's: an uncommitted change a build, test-fix or review-fix
+   session leaves in one of them (a file HEAD has) is put back when the
+   session returns and at every stop (`session_spec_edit_discarded`), its
+   diff first kept in the phase's ledger directory as
+   `discarded-<file name>-<k>.diff`, and the prompts say so; an edit the
+   session committed itself still reaches the origin gate. An increment's
+   `s<N>-tasks.md` is not put back.
 3. **Test**: driver runs `test.command`; failures get bounded fix sessions
    (`build.max_fix_sessions_per_phase`), then park. After the last phase a
    landing test gate runs `test.command` once more on the final head before

@@ -202,6 +202,11 @@ is_older() {
 # gives s2a-plan.md; the pattern test drops it). A space-separated string,
 # not an array: "${arr[@]}" of an empty array ends a Bash 3.2 script under
 # set -u.
+# The same prefix rule is tested by increment_prefixes in
+# scripts/validate-spec.sh and by spec_files_owned in
+# scripts/auto-build-loop.sh; the "Increment Artifacts" section of
+# shared/skills/spec-workflow/SKILL.md states it. The "#629" section of
+# tests/test-auto-build-loop.sh checks the driver against this script.
 
 INCREMENTS=""
 for f in "$SPEC_DIR"/s[0-9]*-plan.md "$SPEC_DIR"/s[0-9]*-spec.md; do
@@ -307,6 +312,9 @@ for P in $INCREMENTS; do
      && ! fm_sub_list_nonempty "$INC_PLAN" "origin" "urls" \
      && ! fm_sub_list_nonempty "$INC_PLAN" "origin" "transcripts"; then
     echo "  ✗ $FEATURE_ID: $P-plan.md origin: must include at least one of issue, urls, transcripts" >&2
+    if [[ -n "$(fm_top_field "$INC_PLAN" "origin")" ]]; then
+      echo "    an increment's origin must be the block form with an issue, urls or transcripts; type: internal is not accepted for an increment" >&2
+    fi
     exit 5
   fi
 done

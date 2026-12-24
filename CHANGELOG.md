@@ -166,7 +166,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   unresolved marker; a `full` increment needs its tasks; a spec or tasks
   file without its plan fails. `check-origin-alignment.sh` exits 5 when an
   `s<N>-plan.md` has no `origin:` with an issue, URL or transcript (an
-  increment has no `internal` exemption) and exits 4 when the latest record
+  increment has no `internal` exemption; for an `origin:` written inline, a
+  second line says an increment's origin must be the block form) and exits 4
+  when the latest record
   is older than an `s<N>-plan.md` or `s<N>-spec.md`, dated by the same
   commit-order rule as the base files; one record covers the base and every
   increment, so an `internal` base with increments needs one. A directory
@@ -178,15 +180,19 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 - **auto-build: four rough edges of an unattended run's stops are fixed
   (issue #629).** A build, test-fix or review-fix session's uncommitted edit
-  to the feature's `spec.md` or `plan.md` is put back when the session returns
-  and at every stop (`session_spec_edit_discarded`), so it no longer reaches
-  the phase commit and stops the run at the origin gate; an edit the session
-  commits itself still does, and the three prompts say not to edit the two
-  files. `--resume` after an `origin_gate` stop commits the stopped phase's
-  review record itself, two named files on the run's branch
-  (`review_record_committed`), where it used to refuse on the unclean tree
-  every time. A test failure after a review fix gets one test-fix session
-  before the run stops as `test_failure` (`review_fix_tests`), and the
+  to the feature's `spec.md`, `plan.md` or an increment's `s<N>-plan.md` or
+  `s<N>-spec.md` is put back when the session returns and at every stop
+  (`session_spec_edit_discarded`), so it no longer reaches the phase commit
+  and stops the run at the origin gate; an edit the session commits itself
+  still does, and the three prompts say not to edit these files. The
+  session's change is first kept as a diff in the phase's ledger directory
+  (`discarded-<file name>-<k>.diff`, never overwritten), named in the journal.
+  `--resume` after an `origin_gate` stop commits the stopped phase's review
+  record itself, two named files on the run's branch
+  (`review_record_committed`, which names the paths the commit holds and says
+  when the named record was not there), where it used to refuse on the
+  unclean tree every time. A test failure after a review fix gets one
+  test-fix session before the run stops as `test_failure` (`review_fix_tests`), and the
   review-fix prompt says a change to the tests must move every place their
   number is pinned. A `review_breaker` stop of the review loop reports, for
   each round, how many blocking findings were new and how many repeated
