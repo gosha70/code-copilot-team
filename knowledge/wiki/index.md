@@ -63,6 +63,9 @@ repository.
   semi-automated single-source promotion: the
   `scripts/wiki-ingest` CLI applies the four-question gate and
   drafts a typed page; human approval still gating.
+- [An auto-build session builds every task, and only the owner cuts](workflows/auto-build-session-builds-every-task.md) —
+  a build session builds every task of its group, and only the owner
+  cuts; from the `auto-build-loop` skill edit of PR #614.
 
 ## Incidents
 
@@ -130,4 +133,3 @@ for when to file one.)
 - [`citation-rules.md`](schema/citation-rules.md) — how to cite
 - [`lint-rules.md`](schema/lint-rules.md) — what the linter
   checks
-- [An auto-build session builds every task, and only the owner cuts](workflows/auto-build-session-builds-every-task.md)
