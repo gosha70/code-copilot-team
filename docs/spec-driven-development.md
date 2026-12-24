@@ -47,11 +47,16 @@ specs/
     ├── plan.md              ← Always present
     ├── spec.md              ← full / lightweight
     ├── tasks.md             ← full only
+    ├── s2-plan.md           ← A later increment's plan (own origin:)
+    ├── s2-spec.md           ← That increment's spec
+    ├── s2-tasks.md          ← Its tasks (increment spec_mode full only)
     ├── lessons-learned.md   ← End of project
     └── collaboration/       ← Peer review artifacts (dual mode)
         ├── plan-consult.md  ← Peer review of plan phase
         └── build-review.md  ← Peer review of build phase
 ```
+
+A feature that has shipped can get a later increment beside its base files, named with a lower-case `s` and digits only (`s2`, `s10`). Both gates read it: `validate-spec.sh` checks each increment's plan frontmatter, spec sections and, for `full`, its tasks, and `check-origin-alignment.sh` requires an `origin:` with an identifier in each `s<N>-plan.md` (exit 5) and calls the record stale when it is older than an `s<N>-plan.md` or `s<N>-spec.md` (exit 4). A directory without increment files is checked as before. The auto-build driver builds the base `tasks.md` only. The rules are in the "Increment Artifacts" section of the [spec-workflow skill](../shared/skills/spec-workflow/SKILL.md).
 
 ### Risk Classification
 

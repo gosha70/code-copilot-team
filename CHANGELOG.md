@@ -155,6 +155,24 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   no path. The record's `notices`, shown as a banner, say when `state.json`
   has a version the view does not know or phase keys it did not read. See
   `docs/auto-build.md`, "The Review View".
+- **Both spec gates read a feature's increment files.** A later increment
+  sits beside the base files as `s<N>-plan.md`, `s<N>-spec.md` and
+  `s<N>-tasks.md`, where `s<N>` is a lower-case `s` and digits only (`s2`,
+  `s10`; `s2a-plan.md` is ignored). Once the base passes,
+  `validate-spec.sh` gives each increment one line: its plan needs an
+  `origin:` key, `spec_mode` `full` or `lightweight`, a `feature_id` and a
+  `status` of `draft` or `approved`; its spec needs the three sections
+  `## User Scenarios`, `## Requirements` and `## Constraints` and no
+  unresolved marker; a `full` increment needs its tasks; a spec or tasks
+  file without its plan fails. `check-origin-alignment.sh` exits 5 when an
+  `s<N>-plan.md` has no `origin:` with an issue, URL or transcript (an
+  increment has no `internal` exemption) and exits 4 when the latest record
+  is older than an `s<N>-plan.md` or `s<N>-spec.md`, dated by the same
+  commit-order rule as the base files; one record covers the base and every
+  increment, so an `internal` base with increments needs one. A directory
+  without increment files gives the same output as before. The auto-build
+  driver does not build increments: it builds the base `tasks.md` and stops
+  at its gates when an increment fails them (#631).
 
 ### Fixed
 
