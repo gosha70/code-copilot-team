@@ -43,3 +43,4 @@ Append-only. One bullet per entry, newest at the top. Format:
 - 2026-05-03 — created `use-llm-wiki-as-knowledge-layer` (decision): record the rationale for introducing the wiki layer per issue #12.
 - 2026-05-03 — created `recover-after-bad-ai-git-op` (playbook): operational recipe for triaging destructive AI git operations.
 - 2026-05-03 — created `glossary/index` (glossary): seed glossary with the project's most-used terms.
+- 2026-12-22 — create auto-build-session-builds-every-task (workflow): accepted harness edit (skill)

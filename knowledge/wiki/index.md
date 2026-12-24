@@ -130,3 +130,4 @@ for when to file one.)
 - [`citation-rules.md`](schema/citation-rules.md) — how to cite
 - [`lint-rules.md`](schema/lint-rules.md) — what the linter
   checks
+- [An auto-build session builds every task, and only the owner cuts](workflows/auto-build-session-builds-every-task.md)
