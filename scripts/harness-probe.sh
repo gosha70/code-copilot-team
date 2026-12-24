@@ -23,7 +23,8 @@
 #   0 — success
 #   2 — usage error
 #   3 — the candidate or an input is refused
-#   4 — the run did not complete (partial, failed, or the copies differ wrongly)
+#   4 — the run did not complete (partial, failed, or the copies differ wrongly),
+#       or decide could not write the record
 
 set -euo pipefail
 
@@ -37,6 +38,9 @@ readonly EXIT_INCOMPLETE=4
 readonly SKILL_PATH_PATTERN='^shared/skills/([^/]+)/SKILL\.md$'
 readonly GUARDRAIL_SKILLS="safety origin-confirmation copilot-conventions coding-standards"
 readonly REGULAR_FILE_MODE="100644"
+readonly SELF_PATH="scripts/harness-probe.sh"
+SELF_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+readonly SELF_FILE
 
 readonly RUN_ID_PATTERN='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 readonly BUDGET_PATTERN='^([0-9]+)(\.([0-9]+))?$'
@@ -83,7 +87,8 @@ Subcommands:
 
 Run '<subcommand> --help' for its options.
 
-Exit codes: 0 success; 2 usage error; 3 refused; 4 the run did not complete.
+Exit codes: 0 success; 2 usage error; 3 refused; 4 the run did not complete,
+or decide could not write the record.
 EOF
 }
 
@@ -122,7 +127,8 @@ Usage: scripts/harness-probe.sh run --candidate <ref> --cases <dir>
                         run starts, so runs in flight can pass it
   --weakness <text>     The weakness the edit targets
   --signal <text>       The signal that would show the edit worked
-  --runs <n>            Runs per case, 1 to 50 (default: 3)
+  --runs <n>            Runs per case, 1 to 50 (default: 3); with fewer than 3
+                        the verdict can only be inconclusive
   --run-id <id>         The run directory's name (default: UTC time and the
                         short candidate id)
 
@@ -142,7 +148,8 @@ Writes the decision into the run's record.json and report.md. A record that
 already has a decision is refused. `accepted` is refused unless the run is
 complete with the verdict `improved`.
 
-Exit codes: 0 written; 2 usage error; 3 refused.
+Exit codes: 0 written; 2 usage error; 3 refused; 4 the record could not be
+written.
 EOF
 }
 
@@ -151,6 +158,12 @@ require_tools() {
   for tool in git jq tar; do
     command -v "$tool" >/dev/null 2>&1 || { echo "$PROG: $tool is required and was not found on PATH" >&2; exit "$EXIT_USAGE"; }
   done
+}
+
+say() {
+  # Prints one line. The write is in a subshell: when the reader of the output
+  # has gone, only the subshell is stopped, never the script.
+  ( printf '%s\n' "$1" ) 2>/dev/null || true
 }
 
 utc_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -199,6 +212,15 @@ inspect_candidate() {
   if ! git merge-base --is-ancestor "$BASE_ID" "$CAND_ID" 2>/dev/null; then
     add_refusal "" "the base $BASE_ID is not an ancestor of the candidate $CAND_ID: rebase the candidate onto the base"
     return 0
+  fi
+
+  # The rules are those of the running script. A candidate that changes them
+  # must not be judged by its own copy, whatever that copy allows.
+  local self_blob
+  self_blob=$(git hash-object --no-filters "$SELF_FILE")
+  if [[ "$self_blob" == "$(git rev-parse --verify --quiet "$CAND_ID:$SELF_PATH" || true)" \
+    && "$self_blob" != "$(git rev-parse --verify --quiet "$BASE_ID:$SELF_PATH" || true)" ]]; then
+    add_refusal "$SELF_PATH" "the running probe is the candidate's own changed copy: run the probe from a checkout of the base"
   fi
 
   local meta path src_mode dst_mode status name removed base_lines rest
@@ -270,7 +292,8 @@ cmd_check() {
     esac
   done
   [[ -n "$CAND_REF" ]] || die_usage "check needs --candidate <ref>"
-  git rev-parse --show-toplevel >/dev/null 2>&1 || die_usage "not inside a git repository"
+  ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || die_usage "not inside a git repository"
+  cd "$ROOT"
 
   resolve_refs
   inspect_candidate
@@ -298,6 +321,7 @@ CLAUDE_BIN=""
 STATUS="" STOP_REASON=""
 INVOCATIONS_JSON="[]"
 RECORD_WRITTEN=0
+IN_FLIGHT_SIDE="" IN_FLIGHT_BUDGET=""
 
 usd_from_micros() {
   # usd_from_micros <micros> — a decimal string with at most six decimals.
@@ -337,13 +361,18 @@ cost_of() {
   jq -r 'if (.costUsd | type) == "number" and .costUsd >= 0 then .costUsd else empty end' "$1" 2>/dev/null || true
 }
 
-cost_micros_up() {
-  # A cost in micro-dollars, rounded up (with a tolerance for binary noise).
-  jq -rn --argjson c "$1" '($c * 1000000 - 0.001) | ceil | if . < 0 then 0 else . end'
+remaining_micros() {
+  # remaining_micros <cost> — what the cost leaves of the budget, from 0 to
+  # BUDGET_MICROS. The cost is rounded up to a micro-dollar (with a tolerance
+  # for binary noise). It is compared in jq, before any subtraction: a cost
+  # can be larger than shell integers hold.
+  jq -rn --argjson c "$1" --argjson b "$BUDGET_MICROS" --argjson per_usd "$MICROS_PER_USD" '
+    ($c * $per_usd) as $spent |
+    if $spent >= $b then 0 else $b - ([($spent - 0.001 | ceil), 0] | max) end'
 }
 
 add_invocation() {
-  # add_invocation <side> <budget> <exit> <result file>
+  # add_invocation <side> <budget> <exit, or null> <result file>
   local side="$1" budget="$2" rc="$3" file="$4" readable="false"
   result_readable "$file" && readable="true"
   INVOCATIONS_JSON=$(jq -c --arg side "$side" --argjson budget "$budget" --argjson rc "$rc" \
@@ -381,6 +410,8 @@ def shape($r; $label):
             then "the \($label) result is not in the documented shape: cases[\($i)].arms.with is not an array"
             elif any($c.arms.with[]; (type != "object") or (has("error") | not))
             then "the \($label) result is not in the documented shape: an entry of cases[\($i)].arms.with has no error field"
+            elif any($c.arms.with[]; .skippedPaidGraders != null and (.skippedPaidGraders | type) != "boolean")
+            then "the \($label) result is not in the documented shape: a skippedPaidGraders of cases[\($i)].arms.with is not a boolean"
             else empty end)
          end),
        (if ([$r.cases[] | objects | .name | strings] | length) != ([$r.cases[] | objects | .name | strings] | unique | length)
@@ -394,7 +425,8 @@ def by_case($r):
       key: .name,
       value: {
         score: ((.aggregates.score? | numbers) // null),
-        counted: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.error == null)] | length else null end)
+        counted: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.error == null)] | length else null end),
+        skipped: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.skippedPaidGraders == true)] | length else 0 end)
       }
     }] | from_entries
   end;
@@ -423,6 +455,8 @@ by_case($base) as $bc | by_case($cand) as $cc |
      ($targets[] as $t | if ($bc | has($t)) and ($cc | has($t)) then empty else "the target case \($t) is not among the results' case names" end),
      ($rows[] | select(((.base_counted_runs // 0) < $min_counted) or ((.candidate_counted_runs // 0) < $min_counted))
        | "the case \(.name) has fewer than \($min_counted) counted runs (base \(.base_counted_runs // 0), candidate \(.candidate_counted_runs // 0))"),
+     ($names[] | select((($bc[.].skipped // 0) + ($cc[.].skipped // 0)) > 0)
+       | "the case \(.) has runs whose judge graders the cost ceiling skipped (base \($bc[.].skipped // 0), candidate \($cc[.].skipped // 0)), so its scores are not comparable"),
      (if ($targets | length) > 0 and all($targets[]; ($bc[.].score // null) == 1)
       then "the base scores 1 on every target case: there is no observed weakness to fix" else empty end),
      (if $same and any($rows[]; (.difference // 0) != 0)
@@ -447,6 +481,7 @@ JQ
 read -r -d '' REPORT_PROGRAM <<'JQ' || true
 def usd:
   if type != "number" then "unknown"
+  elif . >= 1000000000 then "$\(.)"
   else (. * 1000000 | round) as $m |
        (if $m < 0 then -$m else $m end) as $a |
        ($a / 1000000 | floor) as $i |
@@ -486,7 +521,7 @@ def kind: if .target then "target" else "regression" end;
 "- Model: \(.model); runs per case: \(.runs)",
 "- Launch budget: \(.budget_usd | usd), shared by both sides. The tool checks it before each run starts, so runs in flight can pass it.",
 (.invocations[] |
-  "- The \(.side) invocation was given \(.budget_usd | usd), exited \(.exit_code) and spent \(.cost_usd | usd)"
+  "- The \(.side) invocation was given \(.budget_usd | usd), \(if .exit_code == null then "was interrupted" else "exited \(.exit_code)" end) and spent \(.cost_usd | usd)"
   + (if .partial == true then "; it reported a partial result (\(.partial_reason // "no reason given"))" else "" end)
   + (if .result_readable then "" else "; it wrote no readable result" end) + "."),
 "- Spent in all: \(.total_spent_usd | usd)"
@@ -504,9 +539,11 @@ def kind: if .target then "target" else "regression" end;
  else "No change: no case scores lower and no target case scores higher." end),
 "",
 (if (.comparison.cases | length) > 0 then
-  "| Case | Kind | Base score | Candidate score | Difference | Counted runs (base / candidate) |",
+  "| Case | Kind | Base score | Candidate score | Difference | Runs without an error (base / candidate) |",
   "|---|---|---|---|---|---|",
   (.comparison.cases[] | "| \(.name | cell) | \(kind) | \(.base_score | score) | \(.candidate_score | score) | \(.difference | score) | \(.base_counted_runs // "-") / \(.candidate_counted_runs // "-") |"),
+  "",
+  "A score is the mean the tool reports over all of the case's runs, those that ended with an error included.",
   ""
  else empty end),
 "## Limits",
@@ -525,7 +562,17 @@ def kind: if .target then "target" else "regression" end;
  else empty end)
 JQ
 
+replace_json() {
+  # replace_json <new file> <file> — moves the new file into place only if it
+  # is one whole JSON object; otherwise drops it and leaves the old one.
+  if result_readable "$1" && mv -f "$1" "$2"; then return 0; fi
+  rm -f "$1"
+  return 1
+}
+
 write_record() {
+  # Returns non-zero, with record.json as it was, when no valid record could
+  # be written. Called with and without errexit, so each step is checked.
   local base_res="/dev/null" cand_res="/dev/null" comparison total passed passed_by versions
   [[ -n "$WORK" ]] && result_readable "$WORK/base/result.json" && base_res="$WORK/base/result.json"
   [[ -n "$WORK" ]] && result_readable "$WORK/candidate/result.json" && cand_res="$WORK/candidate/result.json"
@@ -535,12 +582,12 @@ write_record() {
   comparison=$(jq -cn --slurpfile b "$base_res" --slurpfile c "$cand_res" \
     --argjson targets "$(json_strings ${TARGETS[@]+"${TARGETS[@]}"})" \
     --arg status "$STATUS" --argjson same "$same_bool" --argjson min_counted "$MIN_COUNTED_RUNS" \
-    "$COMPARE_PROGRAM")
+    "$COMPARE_PROGRAM") || return 1
   versions=$(jq -cn --slurpfile b "$base_res" --slurpfile c "$cand_res" \
-    '{base: (($b[0].claudeVersion? | strings) // null), candidate: (($c[0].claudeVersion? | strings) // null)}')
-  total=$(jq -c '[.[] | .cost_usd | numbers | select(. >= 0)] | add // 0 | (. * 1000000 | round) / 1000000' <<< "$INVOCATIONS_JSON")
-  passed=$(jq -cn --argjson t "$total" --argjson b "$BUDGET_NORM" '$t > $b')
-  passed_by=$(jq -cn --argjson t "$total" --argjson b "$BUDGET_NORM" 'if $t > $b then (($t - $b) * 1000000 | round) / 1000000 else null end')
+    '{base: (($b[0].claudeVersion? | strings) // null), candidate: (($c[0].claudeVersion? | strings) // null)}') || return 1
+  total=$(jq -c '[.[] | .cost_usd | numbers | select(. >= 0)] | add // 0 | (. * 1000000 | round) / 1000000' <<< "$INVOCATIONS_JSON") || return 1
+  passed=$(jq -cn --argjson t "$total" --argjson b "$BUDGET_NORM" '$t > $b') || return 1
+  passed_by=$(jq -cn --argjson t "$total" --argjson b "$BUDGET_NORM" 'if $t > $b then (($t - $b) * 1000000 | round) / 1000000 else null end') || return 1
 
   jq -n \
     --arg run_id "$RUN_ID" --arg created_at "$CREATED_AT" \
@@ -586,10 +633,17 @@ write_record() {
       comparison: $comparison,
       claude_version: $versions,
       decision: null
-    }' > "$RUN_DIR/record.json.tmp"
-  mv "$RUN_DIR/record.json.tmp" "$RUN_DIR/record.json"
-  jq -r "$REPORT_PROGRAM" "$RUN_DIR/record.json" > "$RUN_DIR/report.md.tmp"
-  mv "$RUN_DIR/report.md.tmp" "$RUN_DIR/report.md"
+    }' > "$RUN_DIR/record.json.tmp" || { rm -f "$RUN_DIR/record.json.tmp"; return 1; }
+  replace_json "$RUN_DIR/record.json.tmp" "$RUN_DIR/record.json" || return 1
+  write_report "$RUN_DIR"
+}
+
+write_report() {
+  # write_report <run directory> — report.md from record.json, replaced whole.
+  # The record is what counts: a report that cannot be written is only said.
+  if jq -r "$REPORT_PROGRAM" "$1/record.json" > "$1/report.md.tmp" && mv -f "$1/report.md.tmp" "$1/report.md"; then return 0; fi
+  rm -f "$1/report.md.tmp"
+  say "$PROG: $1/report.md could not be written" >&2
 }
 
 save_run_files() {
@@ -608,35 +662,49 @@ save_run_files() {
   return 0
 }
 
+remove_work() {
+  if [[ -n "$WORK" && -d "$WORK" ]]; then rm -rf "$WORK"; fi
+}
+
 finish() {
   # finish <status> <exit code> [stop reason] — the one exit path of a run.
+  # Signals are ignored until the record is written and the work directory is
+  # gone, and nothing is printed before that.
+  trap '' INT TERM HUP
   STATUS="$1"
   [[ $# -ge 3 ]] && STOP_REASON="$3"
   save_run_files
   write_record
   RECORD_WRITTEN=1
-  local verdict
-  verdict=$(jq -r '.comparison.verdict' "$RUN_DIR/record.json")
-  echo "run $RUN_ID: status $STATUS, verdict $verdict"
-  [[ -n "$STOP_REASON" ]] && echo "  $STOP_REASON"
-  echo "  record: $RUN_DIR/record.json"
-  echo "  report: $RUN_DIR/report.md"
+  remove_work
+  trap - INT TERM HUP
+  say "run $RUN_ID: status $STATUS, verdict $(jq -r '.comparison.verdict' "$RUN_DIR/record.json")"
+  [[ -n "$STOP_REASON" ]] && say "  $STOP_REASON"
+  say "  record: $RUN_DIR/record.json"
+  say "  report: $RUN_DIR/report.md"
   exit "$2"
 }
 
 on_exit() {
-  local rc=$?
+  local rc=$? message=""
+  trap '' INT TERM HUP
   set +e
   if [[ -n "$RUN_DIR" && -d "$RUN_DIR" && "$RECORD_WRITTEN" -eq 0 ]]; then
     STATUS="$STATUS_FAILED"
     [[ -n "$STOP_REASON" ]] || STOP_REASON="the script stopped before the run finished (exit $rc)"
+    # An invocation cut off in flight may have spent money: keep what it left.
+    [[ -n "$IN_FLIGHT_SIDE" ]] && add_invocation "$IN_FLIGHT_SIDE" "$IN_FLIGHT_BUDGET" null "$WORK/$IN_FLIGHT_SIDE/result.json"
     save_run_files
-    write_record
-    RECORD_WRITTEN=1
-    echo "$PROG: $STOP_REASON; record: $RUN_DIR/record.json" >&2
-    if [[ "$rc" -eq 0 ]]; then rc="$EXIT_INCOMPLETE"; fi
+    if write_record; then
+      message="$STOP_REASON; record: $RUN_DIR/record.json"
+    else
+      message="$STOP_REASON; no record could be written in $RUN_DIR"
+    fi
+    rc="$EXIT_INCOMPLETE"
   fi
-  [[ -n "$WORK" && -d "$WORK" ]] && rm -rf "$WORK"
+  remove_work
+  trap - INT TERM HUP
+  [[ -n "$message" ]] && say "$PROG: $message" >&2
   exit "$rc"
 }
 
@@ -761,7 +829,8 @@ compare_copies() {
 evaluate_side() {
   # evaluate_side <side> <budget string> — runs one invocation; returns its exit code.
   local side="$1" budget="$2" dir="$WORK/$1" rc=0
-  echo "run $RUN_ID: evaluating the $side copy with a launch budget of \$$budget" >&2
+  say "run $RUN_ID: evaluating the $side copy with a launch budget of \$$budget" >&2
+  IN_FLIGHT_SIDE="$side" IN_FLIGHT_BUDGET="$budget"
   (
     cd "$dir"
     "$CLAUDE_BIN" plugin eval "$dir/plugin" \
@@ -771,6 +840,7 @@ evaluate_side() {
       --json "$dir/result.json" --report "$dir/report.html" --output-dir "$dir/results"
   ) >&2 || rc=$?
   add_invocation "$side" "$budget" "$rc" "$dir/result.json"
+  IN_FLIGHT_SIDE=""
   return "$rc"
 }
 
@@ -842,13 +912,16 @@ cmd_run() {
   CREATED_AT=$(utc_now)
   CLAUDE_BIN="${CCT_PROBE_CLAUDE_BIN:-$DEFAULT_CLAUDE_BIN}"
   trap on_exit EXIT
-  trap on_signal INT TERM
+  trap on_signal INT TERM HUP
+  # Handled, not ignored: a write to a closed pipe fails instead of stopping
+  # the script, and the programs it starts keep the default.
+  trap ':' PIPE
 
   inspect_candidate
   inspect_cases
   inspect_targets
   if [[ "$(refusal_count)" -gt 0 ]]; then
-    jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2
+    jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2 || true
     finish "$STATUS_REFUSED" "$EXIT_REFUSED" "the candidate or an input is refused; nothing was built or started"
   fi
 
@@ -870,7 +943,7 @@ cmd_run() {
   fi
   local remaining=0
   if [[ -n "$base_cost" ]]; then
-    remaining=$(( BUDGET_MICROS - $(cost_micros_up "$base_cost") ))
+    remaining=$(remaining_micros "$base_cost")
   fi
   local stop=""
   if [[ "$base_rc" -ne 0 ]]; then stop="the base invocation exited $base_rc"
@@ -961,14 +1034,16 @@ cmd_decide() {
       exit "$EXIT_REFUSED"
     fi
   fi
-  jq --arg d "$decision" --arg by "$by" --arg reason "$reason" --arg pr "$pr" --arg at "$(utc_now)" \
+  if ! jq --arg d "$decision" --arg by "$by" --arg reason "$reason" --arg pr "$pr" --arg at "$(utc_now)" \
     '.decision = {decision: $d, by: $by, reason: $reason, pr: (if $pr == "" then null else $pr end), decided_at: $at}' \
-    "$record" > "$record.tmp"
-  mv "$record.tmp" "$record"
-  jq -r "$REPORT_PROGRAM" "$record" > "$dir/report.md.tmp"
-  mv "$dir/report.md.tmp" "$dir/report.md"
-  echo "decide: run $run_id is $decision by $by"
-  echo "  record: $record"
+    "$record" > "$record.tmp" || ! replace_json "$record.tmp" "$record"; then
+    rm -f "$record.tmp"
+    say "$PROG: the decision could not be written; $record is unchanged" >&2
+    exit "$EXIT_INCOMPLETE"
+  fi
+  write_report "$dir"
+  say "decide: run $run_id is $decision by $by"
+  say "  record: $record"
   exit "$EXIT_OK"
 }
 

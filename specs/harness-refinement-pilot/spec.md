@@ -96,6 +96,7 @@ On this branch (master `3c1c0d8`), with no evaluation run:
   | `cases[].name` | the case |
   | `cases[].aggregates.score` | mean score of the case's plugin-arm runs |
   | `cases[].arms.with[]` | one entry per run of the plugin arm; `error` is null or a reason |
+  | `cases[].arms.with[].skippedPaidGraders` | `true` when the cost ceiling skipped the run's judge graders, so its score is not comparable; may be absent |
 
   The page does not name the per-run score, the grader verdict fields, or how
   a case that never started appears in a partial result. The comparison uses
@@ -121,7 +122,8 @@ On this branch (master `3c1c0d8`), with no evaluation run:
   (the design's D9: it is off because nothing invokes it).
 - **FR-3** Exit codes: 0 success; 2 usage error; 3 the candidate (or an
   input) is refused; 4 the run did not complete (partial, failed, or the
-  two copies are not what they should be).
+  two copies are not what they should be), or `decide` could not write the
+  record.
 
 ### What may be edited (`check`, and the first step of `run`)
 
@@ -151,7 +153,10 @@ On this branch (master `3c1c0d8`), with no evaluation run:
   run of the base against itself, and the record says so.
 - **FR-8** The rules of FR-6 and the list of FR-6.4 live in the script, read
   from the checkout the person runs, never from the candidate commit. The
-  script is outside the allowed set, so no candidate can widen it.
+  script is outside the allowed set, so a candidate cannot widen it as long
+  as the person runs the probe from a checkout of the base, which the guide
+  says to do; the script refuses when the running copy is the candidate's
+  and differs from the base's.
 
 ### Two isolated copies (`run`)
 
@@ -227,9 +232,10 @@ On this branch (master `3c1c0d8`), with no evaluation run:
   - `inconclusive`, with every reason listed, when any of these holds: the
     run is not complete; a result is not in the documented shape
     (`schemaVersion` is not 1, or a field of the table is missing or of the
-    wrong type); the two results do not have the same case names; a target
-    name is not among them (a case file can set another name); a case
-    has fewer than three counted runs on either side; the base scores 1 on
+    wrong type; only `skippedPaidGraders` may be missing); the two results
+    do not have the same case names; a target name is not among them (a
+    case file can set another name); a case has fewer than three counted runs on either side; any run of a case on
+    either side has `skippedPaidGraders` true; the base scores 1 on
     every target case (there is no observed weakness to fix); the
     candidate is identical to the base and any case's scores differ (the
     difference is noise, and the report gives it);
@@ -483,8 +489,8 @@ file under a `.claude/` directory.
   changed.
 - No file under a `.claude/` directory changes.
 - No launcher, `cmux`, `osascript`, `tests/test-hooks.sh` or `ollama` in any
-  test; fixtures stay in temporary directories; no fixture raises a real
-  signal.
+  test; fixtures stay in temporary directories; no fixture raises a crash
+  signal (the suite sends TERM, HUP and INT to a probe it started itself).
 - Bash, `git`, `jq` and `tar` only, as the repository's other scripts; the
   suite has to pass on Linux (CI) and macOS.
 

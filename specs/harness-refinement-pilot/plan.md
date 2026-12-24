@@ -169,7 +169,7 @@ and the site content step.
 
 | Risk | Handling |
 |---|---|
-| The real result file is not in the shape the public guide describes | The comparison reads seven named fields, checks each, and says `inconclusive` with the reason instead of guessing; the first paid run is where it is found out, and the spec says so |
+| The real result file is not in the shape the public guide describes | The comparison reads eight named fields, checks each, and says `inconclusive` with the reason instead of guessing; the first paid run is where it is found out, and the spec says so |
 | A test or the driver reaches the real `claude` and spends | The suite sets its own stand-in and puts a failing `claude` first on `PATH`; `test.command` does the same; the script reads `CCT_PROBE_CLAUDE_BIN`, never the driver's `CCT_CLAUDE_BIN` |
 | The budget wording drifts to "ceiling" or "hard limit" | FR-18; the guide and report say "launch budget" and that runs in flight can pass it |
 | The allowed set is read as covering gates | It is the design's set (four guardrail skills excluded); the spec lists the gate-describing skills that remain editable as a decision for the owner |

@@ -43,9 +43,15 @@ candidate must pass all of these, or the candidate is refused:
    base file's lines.
 
 The base must be an ancestor of the candidate; otherwise rebase the
-candidate. The rules live in the script of the checkout you run, never in
-the candidate commit, and the script itself is outside the allowed files,
-so no candidate can widen them.
+candidate.
+
+**Run the probe from a checkout of master, not of the candidate's branch.**
+The rules are those of the script you start, wherever it comes from. The
+script is outside the allowed files, so with master's copy a candidate that
+changes it is refused. With the candidate's branch checked out, you would
+start the candidate's own copy. The probe refuses when the copy you started
+is the candidate's and differs from the base's, which catches a branch that
+loosens a rule, but not one that also takes this test out of the script.
 
 The skills that describe gates, such as `review-loop`, `phase-workflow`,
 `auto-build-loop` and `provider-collaboration-protocol`, are editable by a
@@ -55,7 +61,9 @@ request.
 ## The three subcommands
 
 Every subcommand prints its options with `--help`. Exit codes: 0 success,
-2 usage error, 3 refused, 4 the run did not complete.
+2 usage error, 3 refused, 4 the run did not complete, or `decide` could not
+write the record. The answer is the same from any directory of the
+repository.
 
 ### `check`
 
@@ -103,7 +111,11 @@ What it does:
    `--no-publish`, `--trust-plugin` and `--threshold 0`, and `--runs`
    (default 3).
 5. Writes the record and the report, and removes the work directory, also
-   when the run fails.
+   when the run fails, when the reader of its output goes away, and on
+   Ctrl-C, a hangup or a termination signal. An interrupted run is `failed`,
+   and its record keeps the cost the cut-off invocation reported, if it
+   wrote a result. A signal sent to the probe alone takes effect when the
+   invocation in flight ends; the next one is not started.
 
 `--run-id <id>` names the run directory; the default is the UTC time and
 the short candidate id. An existing run directory is refused: a record is
@@ -151,7 +163,9 @@ The report is `report.md` in the run directory. It starts with the verdict
 and the status, then lists the commits, the changed files, the weakness and
 signal, the cases, what each invocation was given and spent, and a table
 with each case's score under the base and the candidate, their difference
-and the number of counted runs on each side (runs whose `error` is null).
+and the number of runs without an error on each side (the counted runs:
+those whose `error` is null). A score is the tool's mean over all of the
+case's runs, not over the counted ones only.
 
 The verdict is one of:
 
@@ -167,18 +181,21 @@ when a result is not in the documented shape (`schemaVersion` is not 1, or
 one of the fields the comparison reads is missing or of the wrong type);
 when the two results do not have the same case names; when a target is not
 among the results' case names (a case file can set another name); when a
-case has fewer than three counted runs on either side; when the base scores
-1 on every target case, so there is no observed weakness to fix; and when
-the candidate is identical to the base and some case's scores differ, which
-is noise between two identical copies. A partial or failed run is never
-anything but `inconclusive`.
+case has fewer than three counted runs on either side; when the cost
+ceiling skipped the judge graders of any run of a case on either side, so
+that the case's score is not comparable; when the base scores 1 on every
+target case, so there is no observed weakness to fix; and when the candidate
+is identical to the base and some case's scores differ, which is noise
+between two identical copies. A partial or failed run is never anything but
+`inconclusive`.
 
 The comparison reads only these fields of the tool's result:
 `schemaVersion`, `partial`, `partialReason`, `costUsd`, `claudeVersion`,
 and per case `name`, `aggregates.score` and the entries of `arms.with` with
-their `error`. They follow the tool's public guide ("Test plugins with
-evals" on code.claude.com); no recorded result of a real run exists in this
-repository, so the first real run is where the reading is checked.
+their `error` and `skippedPaidGraders` (which may be absent). They follow
+the tool's public guide ("Test plugins with evals" on code.claude.com); no
+recorded result of a real run exists in this repository, so the first real
+run is where the reading is checked.
 
 ## The record
 
