@@ -165,9 +165,10 @@ opens, and nothing is shown from memory or guessed from the ledger
   line end**, and a message names the terminal and says the text was not
   run. When the record offers none, the command says so. The extension never
   presses Enter.
-- **FR-10 No decision path, no write, no process.** The extension's own
+- **FR-10 No decision path, no write, no command run.** The extension's own
   source (everything the package ships) calls no function that writes,
-  creates, renames or removes a file, starts no process, and makes no
+  creates, renames or removes a file, runs no command, starts no process of
+  its own (opening a terminal starts the person's shell, FR-9), and makes no
   request other than the two of FR-4. It does not run `review-decide`,
   `--resume` or any script. A test reads the shipped source and fails on any
   of these.
