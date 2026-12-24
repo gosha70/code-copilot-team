@@ -158,7 +158,7 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
-- **auto-build: four stops of an unattended run no longer need a person
+- **auto-build: four rough edges of an unattended run's stops are fixed
   (issue #629).** A build, test-fix or review-fix session's uncommitted edit
   to the feature's `spec.md` or `plan.md` is put back when the session returns
   and at every stop (`session_spec_edit_discarded`), so it no longer reaches

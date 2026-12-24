@@ -7077,13 +7077,14 @@ resume_terminated() {
 # clean-worktree check refused every --resume (issue #629). The resume
 # commits the file the ledger names and collaboration/build-review.md, and
 # nothing else, on the run's own branch only. Nothing pending commits
-# nothing; a git failure refuses the resume with the stop unresolved.
+# nothing; another branch or a git failure refuses the resume with the stop
+# unresolved.
 commit_parked_review_record() {
     local n="$1" rec cur rc=0
     rec=$(state_get ".phases[\"$n\"].review_record // empty")
     [[ -n "$rec" ]] || return 0
     cur=$(git -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-    [[ "$cur" == "$BRANCH_NAME" ]] || return 0
+    [[ "$cur" == "$BRANCH_NAME" ]] || refuse_resume "not on the run's branch $BRANCH_NAME (HEAD: ${cur:-unknown}), so phase $n's review record $rec cannot be committed — the origin_gate stop stays unresolved; check out $BRANCH_NAME, then --resume"
     driver_commit "docs($FEATURE_ID): phase $n review record [auto-build]" \
         "$PROJECT_DIR/$rec" "$SPEC_DIR/collaboration/build-review.md" || rc=$?
     case $rc in

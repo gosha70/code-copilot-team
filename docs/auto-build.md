@@ -554,8 +554,8 @@ could not be recorded. Each file put back is journaled as
 put back is journaled as `artifact_error`, and the origin gate decides as
 before.
 
-- A spec file HEAD does not have is not removed, and a change the session
-  committed itself is not undone. The origin gate judges both, and still
+- A spec file HEAD does not have is left as it is, staged or not, and a
+  change the session committed itself is not undone. The origin gate judges both, and still
   stops a session's committed edit.
 - The rule holds whatever the plan's origin type, and even when a task row
   names the file: a phase whose task is to edit its own plan stops at the
@@ -580,8 +580,8 @@ always.
 
 - With nothing pending (a stop at preflight, or a record already committed)
   nothing is committed and the resume goes on as before.
-- A git failure in that commit refuses the resume and leaves the stop
-  unresolved.
+- A resume on any other branch, or a git failure in that commit, refuses the
+  resume and leaves the stop unresolved.
 - Any other uncommitted path is left alone, and the resume refuses on the
   unclean tree as before.
 
@@ -601,8 +601,8 @@ names the phase, the round and the last log, and the history has
 - It is a session like any other: spend is checked before it, its cost is
   debited, a session that did not finish stops the run, and the phase's
   guidance block is in its prompt.
-- Each run of `test.command` after a review fix is journaled as
-  `review_fix_tests` with the phase, the round, the attempt, the exit code
+- Each run of `test.command` after a review fix, pass or fail, is journaled
+  as `review_fix_tests` with the phase, the round, the attempt, the exit code
   and the log. `phase_tests` and the phase's `test_rc` and `test_log` remain
   the test gate after the build.
 - Its files in the phase's ledger directory are
