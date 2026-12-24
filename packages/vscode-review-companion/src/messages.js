@@ -1,0 +1,76 @@
+"use strict";
+
+// FR-11: one message per reason. No message says the extension approves,
+// passes or gates anything.
+
+const {
+  REASONS,
+  LEDGER_DIRS,
+  SERVE_COMMAND,
+  AUTO_BUILD_ROOT_ENV,
+  CCT_DIR,
+  CONFIG_SECTION,
+} = require("./constants");
+
+const PREFIX = "CCT Review: ";
+
+/**
+ * @param {string} reason
+ * @param {Record<string, any>} [detail]
+ * @returns {string | null} null when the person is told nothing
+ */
+function messageFor(reason, detail = {}) {
+  switch (reason) {
+    case REASONS.NO_WORKSPACE:
+      return `${PREFIX}no folder is open. Open the project folder first.`;
+    case REASONS.NO_RUN: {
+      const folders = Array.isArray(detail.folders)
+        ? detail.folders.join(", ")
+        : "";
+      const unread = detail.passedOver
+        ? ` (${unreadableLedgers(detail.passedOver)})`
+        : "";
+      return `${PREFIX}no auto-build ledger was found in the workspace. Looked in ${LEDGER_DIRS.join("/ and ")}/ of: ${folders}${unread}.`;
+    }
+    case REASONS.CANCELLED:
+      return null;
+    case REASONS.INVALID_SETTING:
+      return `${PREFIX}the setting ${CONFIG_SECTION}.${detail.setting} is not used: ${detail.why}.`;
+    case REASONS.API_UNREACHABLE:
+      return `${PREFIX}the Session Analytics API did not answer at ${detail.url}. Start it with ${SERVE_COMMAND} in the CCT checkout.`;
+    case REASONS.RUN_NOT_SERVED:
+      return `${PREFIX}the API at ${detail.url} does not serve this run: it reads another ledger root. Start it with ${AUTO_BUILD_ROOT_ENV} set to this workspace's ${CCT_DIR} directory (${detail.cctDir}).`;
+    case REASONS.RECORD_UNREADABLE:
+      return `${PREFIX}the API's answer is not the review record (status ${detail.status ?? "none"}).`;
+    case REASONS.STUDIO_UNREACHABLE:
+      return `${PREFIX}the Studio did not answer at ${detail.url}.`;
+    case REASONS.FILE_MISSING:
+      return `${PREFIX}${detail.relative ?? "the file"} is not in the workspace.`;
+    case REASONS.PATH_REFUSED:
+      return `${PREFIX}a name or path from the ledger or the record was refused: it is not a plain name or it leads outside the workspace folder.`;
+    case REASONS.NOTHING_TO_PLACE:
+      return `${PREFIX}the record carries no command to put in a terminal.`;
+    default:
+      return `${PREFIX}${reason}.`;
+  }
+}
+
+/**
+ * @param {string} terminalName
+ * @param {string} text
+ */
+function placedMessage(terminalName, text) {
+  return `${PREFIX}typed "${text}" into the terminal "${terminalName}". It was not run: press Enter there to run it.`;
+}
+
+/**
+ * FR-2: how many ledger directories were left out of the run list.
+ * @param {number} count
+ */
+function unreadableLedgers(count) {
+  return count === 1
+    ? "1 ledger directory has no readable run state"
+    : `${count} ledger directories have no readable run state`;
+}
+
+module.exports = { messageFor, placedMessage, unreadableLedgers };
