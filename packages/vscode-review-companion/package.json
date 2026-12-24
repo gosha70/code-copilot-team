@@ -1,0 +1,78 @@
+{
+  "name": "cct-review-companion",
+  "displayName": "CCT Review Companion",
+  "description": "Opens the CCT review page, the spec, the evidence and the changed files of this workspace's auto-build run. Shows what the auto-build driver recorded. It enforces nothing and decides nothing: gates, caps and decisions are the driver's.",
+  "version": "0.1.0",
+  "publisher": "code-copilot-team",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gosha70/code-copilot-team.git",
+    "directory": "packages/vscode-review-companion"
+  },
+  "engines": {
+    "vscode": "^1.151.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./src/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "cctReview.openReviewPage",
+        "title": "CCT Review: Open Review Page"
+      },
+      {
+        "command": "cctReview.openSpec",
+        "title": "CCT Review: Open Spec"
+      },
+      {
+        "command": "cctReview.openEvidence",
+        "title": "CCT Review: Open Evidence File"
+      },
+      {
+        "command": "cctReview.openChangedFile",
+        "title": "CCT Review: Open Changed File"
+      },
+      {
+        "command": "cctReview.showWaitsFor",
+        "title": "CCT Review: Show What the Run Waits For"
+      },
+      {
+        "command": "cctReview.placeCommand",
+        "title": "CCT Review: Put a Run Command in the Terminal"
+      }
+    ],
+    "configuration": {
+      "title": "CCT Review",
+      "properties": {
+        "cctReview.apiUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:8765",
+          "scope": "machine",
+          "description": "The Session Analytics API, loopback only (http, host 127.0.0.1 or localhost)."
+        },
+        "cctReview.studioUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:3000",
+          "scope": "machine",
+          "description": "Harness Studio, loopback only (http, host 127.0.0.1 or localhost)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "test": "node --test \"test/unit/**/*.test.js\"",
+    "package": "vsce package --no-dependencies --out cct-review-companion.vsix",
+    "test:editor": "node test/editor/launch.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/vscode": "1.150.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "5.7.3"
+  }
+}
