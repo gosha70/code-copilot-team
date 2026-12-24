@@ -46,6 +46,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   cuts alone. `docs/auto-build.md` explains how the `cut` status differs from
   the cut line of `tasks.md`. The status itself came with #609; a new
   `tests/test-hill-cut-readers.sh` pins every reader to it.
+- **The probe of the one-candidate harness refinement pilot.**
+  `scripts/harness-probe.sh check` says whether a candidate commit edits
+  only allowed skill files (an existing `shared/skills/<name>/SKILL.md`, not
+  a guardrail skill, not rewritten whole) and names every path it refuses.
+  `run` exports the base and the candidate with `git archive` into a
+  temporary directory, builds a plugin copy from each with its own
+  `scripts/generate.sh`, checks that the copies differ only in the edited
+  skills, runs `claude plugin eval` on both under one launch budget passed
+  on the command line (runs in flight can pass it), and writes a record and
+  a report with a verdict (`improved`, `regression`, `no_change` or
+  `inconclusive`) under `.cct/harness-refinement/<run-id>/`. `decide`
+  records a person's decision; `accepted` needs a complete `improved` run,
+  and an accepted edit lands only as a pull request. No real evaluation has
+  been run with it: its tests use a stand-in for `claude`, and the first
+  paid run is left to the owner, with its command and estimated cost in the
+  new guide, `docs/harness-refinement.md` (#550).
 - **Capped, scheduled refresh of calibration and benchmark evidence.**
   `cct refresh` runs the jobs in `~/.cct/refresh.json` whose cadence has
   elapsed: a routing-evaluation preset publishes a new evidence set (with

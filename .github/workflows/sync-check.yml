@@ -229,6 +229,13 @@ jobs:
       - name: pre-pr-check tests
         run: bash tests/test-pre-pr-check.sh
 
+      # harness-probe.sh is the probe of the harness refinement pilot
+      # (#550). The suite drives it against throwaway repositories with a
+      # stand-in evaluation program; a failing `claude` first on PATH shows
+      # the real CLI is never called.
+      - name: Harness probe tests
+        run: bash tests/test-harness-probe.sh
+
       # The hardening audit reads rulesets as well as classic protection;
       # a gh stub serves both sources so the reading is pinned.
       - name: GitHub hardening audit tests

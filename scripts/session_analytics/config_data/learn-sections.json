@@ -60,7 +60,8 @@
         "docs/repo-structure.md",
         "docs/configuration-layers.md",
         "docs/install.md",
-        "docs/cct-home.md"
+        "docs/cct-home.md",
+        "docs/harness-refinement.md"
       ]
     },
     {
