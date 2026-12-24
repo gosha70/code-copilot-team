@@ -1,0 +1,542 @@
+#!/usr/bin/env bash
+
+# test-harness-probe.sh — scripts/harness-probe.sh, the probe of the
+# one-candidate harness refinement pilot (#550).
+#
+# The probe builds the Claude Code plugin from a base commit and from a
+# candidate commit in a temporary directory, runs `claude plugin eval` on
+# both, and writes a record and a report under .cct/harness-refinement/.
+# These assertions drive it against throwaway repositories with a stand-in
+# evaluation program (CCT_PROBE_CLAUDE_BIN). No model is called: a `claude`
+# first on PATH records any call and fails, and the suite asserts it was
+# never called.
+#
+# The result files the stand-in hands back are written by hand. They follow
+# the result document as the tool's public guide describes it (the page
+# "Test plugins with evals" on code.claude.com, read on 2026-12-24) and no
+# recorded run: no result file of a real `claude plugin eval` exists in
+# this repository.
+#
+# Run from the repo root:
+#   bash tests/test-harness-probe.sh
+
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROBE="$REPO_DIR/scripts/harness-probe.sh"
+COUNTS_FILE="$SCRIPT_DIR/test-counts.env"
+# shellcheck source=/dev/null
+source "$COUNTS_FILE"
+PASS=0
+FAIL=0
+
+assert_eq() {
+  local name="$1" expected="$2" actual="$3"
+  if [[ "$expected" == "$actual" ]]; then
+    echo "  PASS: $name"; PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $name (expected '$expected', got '$actual')"; FAIL=$((FAIL + 1))
+  fi
+}
+
+assert_contains() {
+  local name="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then
+    echo "  PASS: $name"; PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $name (missing '$needle')"; FAIL=$((FAIL + 1))
+  fi
+}
+
+assert_not_contains() {
+  local name="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then
+    echo "  PASS: $name"; PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $name (found '$needle')"; FAIL=$((FAIL + 1))
+  fi
+}
+
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/bin" "$T/home" "$T/standin"
+
+# A `claude` first on PATH that records the call and fails: the real CLI
+# must never be reached.
+cat > "$T/bin/claude" <<EOF
+#!/bin/sh
+echo "\$*" >> "$T/real-claude.log"
+exit 97
+EOF
+chmod +x "$T/bin/claude"
+export PATH="$T/bin:$PATH"
+export HOME="$T/home"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+unset CCT_PROBE_CLAUDE_BIN
+
+# The stand-in evaluation program. Per side it reads <side>.json (the result
+# to hand back), <side>.rc (its exit code) and <side>.mode ("none": write no
+# result). It logs one line per call and keeps a copy of the plugin it was
+# given under snap/<side>.
+STANDIN="$T/standin/eval"
+export STANDIN_DIR="$T/standin"
+cat > "$STANDIN" <<'EOF'
+#!/usr/bin/env bash
+set -u
+D="$STANDIN_DIR"
+json="" report="" budget="" prev=""
+for a in "$@"; do
+  case "$prev" in
+    --json) json="$a" ;;
+    --report) report="$a" ;;
+    --max-cost-usd) budget="$a" ;;
+  esac
+  prev="$a"
+done
+plugin="$3"
+side=$(basename "$(dirname "$plugin")")
+evals=no
+[ -d "$plugin/evals" ] && evals=yes
+printf '%s\t%s\t%s\t%s\t%s\n' "$side" "$PWD" "$plugin" "$budget" "$evals" >> "$D/calls.log"
+printf '%s\n' "$*" >> "$D/args.log"
+mkdir -p "$D/snap"
+rm -rf "$D/snap/$side"
+cp -R "$plugin" "$D/snap/$side"
+mode=$(cat "$D/$side.mode" 2>/dev/null || echo write)
+if [ "$mode" = write ] && [ -f "$D/$side.json" ]; then
+  cp "$D/$side.json" "$json"
+  printf '<html>%s</html>\n' "$side" > "$report"
+fi
+exit "$(cat "$D/$side.rc" 2>/dev/null || echo 0)"
+EOF
+chmod +x "$STANDIN"
+
+standin_reset() {
+  rm -rf "$STANDIN_DIR/snap"
+  rm -f "$STANDIN_DIR"/calls.log "$STANDIN_DIR"/args.log "$STANDIN_DIR"/*.json "$STANDIN_DIR"/*.rc "$STANDIN_DIR"/*.mode
+}
+calls() { if [[ -f "$STANDIN_DIR/calls.log" ]]; then awk 'END { print NR }' "$STANDIN_DIR/calls.log"; else echo 0; fi; }
+call_field() { sed -n "${1}p" "$STANDIN_DIR/calls.log" | cut -f"$2"; }
+
+# mk_result <cost or null> <partial> <name:score:counted:errored>... — a result
+# document in the documented shape.
+mk_result() {
+  local cost="$1" partial="$2"; shift 2
+  jq -n --argjson cost "$cost" --argjson partial "$partial" '{
+    schemaVersion: 1,
+    partial: $partial,
+    partialReason: (if $partial then "interrupted" else null end),
+    costUsd: $cost,
+    claudeVersion: "0.0.0-stand-in",
+    cases: [$ARGS.positional[] | split(":") | {
+      name: .[0],
+      aggregates: {score: (.[1] | tonumber)},
+      arms: {with: ([range(.[2] | tonumber) | {error: null}] + [range(.[3] | tonumber) | {error: "timeout"}])}
+    }]
+  } | if $cost == null then del(.costUsd) else . end' --args "$@"
+}
+set_result() { mk_result "${@:2}" > "$STANDIN_DIR/$1.json"; }
+set_rc() { echo "$2" > "$STANDIN_DIR/$1.rc"; }
+
+lines() {
+  # lines <file> <prefix> <n> — n numbered lines.
+  local i
+  for ((i = 1; i <= $3; i++)); do printf '%s line %d\n' "$2" "$i"; done > "$1"
+}
+
+make_repo() {
+  # make_repo <dir> [nondeterministic] — a fixture repository on master.
+  local dir="$1" mode="${2:-}"
+  mkdir -p "$dir"
+  git -C "$dir" init -q
+  git -C "$dir" symbolic-ref HEAD refs/heads/master
+  (
+    cd "$dir"
+    printf '/.cct/\n' > .gitignore
+    mkdir -p shared/skills/alpha shared/skills/beta shared/skills/safety adapters/claude-code/hooks .github/workflows scripts
+    lines shared/skills/alpha/SKILL.md alpha 10
+    lines shared/skills/beta/SKILL.md beta 10
+    lines shared/skills/safety/SKILL.md safety 10
+    printf 'notes\n' > shared/skills/alpha/notes.md
+    printf '#!/bin/sh\nexit 0\n' > adapters/claude-code/hooks/guard.sh
+    printf 'name: ci\n' > .github/workflows/ci.yml
+    cp "$PROBE" scripts/harness-probe.sh
+    cat > scripts/generate.sh <<'GEN'
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=adapters/claude-code/plugin
+rm -rf "$out"
+mkdir -p "$out/.claude-plugin" "$out/skills"
+printf '{"name": "fixture"}\n' > "$out/.claude-plugin/plugin.json"
+for d in shared/skills/*/; do
+  n=$(basename "$d")
+  mkdir -p "$out/skills/$n"
+  cp "$d/SKILL.md" "$out/skills/$n/SKILL.md"
+done
+GEN
+    if [[ "$mode" == nondeterministic ]]; then
+      printf 'echo "$$-$RANDOM" > "$out/build-id.txt"\n' >> scripts/generate.sh
+    fi
+    git add -A
+    git commit -q -m root
+  )
+}
+
+# candidate <repo> <branch> <shell commands> — a commit on a new branch off master.
+candidate() {
+  local repo="$1" branch="$2" cmds="$3"
+  (
+    cd "$repo"
+    git checkout -q -b "$branch" master
+    eval "$cmds"
+    git add -A
+    git commit -q --allow-empty -m "$branch"
+    git checkout -q master
+  )
+}
+
+probe() {
+  # probe <dir> <args...> → RC, OUT (stdout + stderr), run with the stand-in.
+  local dir="$1"; shift
+  RC=0
+  OUT=$(cd "$dir" && CCT_PROBE_CLAUDE_BIN="$STANDIN" bash "$PROBE" "$@" 2>&1) || RC=$?
+}
+
+REPO="$T/repo"
+make_repo "$REPO"
+CASES="$T/cases"
+for c in case-a case-b case-c; do mkdir -p "$CASES/$c"; printf 'Do %s.\n' "$c" > "$CASES/$c/prompt.md"; done
+
+candidate "$REPO" good 'printf "alpha line 3, sharper\n" > x; sed "3d" shared/skills/alpha/SKILL.md > y; cat y x > shared/skills/alpha/SKILL.md; rm x y'
+candidate "$REPO" half 'head -n 5 shared/skills/beta/SKILL.md > y; mv y shared/skills/beta/SKILL.md'
+candidate "$REPO" h-safety 'echo more >> shared/skills/safety/SKILL.md'
+candidate "$REPO" h-hook 'echo "# more" >> adapters/claude-code/hooks/guard.sh'
+candidate "$REPO" h-generator 'echo "# more" >> scripts/generate.sh'
+candidate "$REPO" h-workflow 'echo "on: push" >> .github/workflows/ci.yml'
+candidate "$REPO" h-probe 'echo "# more" >> scripts/harness-probe.sh'
+candidate "$REPO" h-added 'mkdir -p shared/skills/gamma; lines shared/skills/gamma/SKILL.md gamma 3'
+candidate "$REPO" h-deleted 'git rm -q -r shared/skills/beta'
+candidate "$REPO" h-renamed 'git mv shared/skills/beta shared/skills/delta'
+candidate "$REPO" h-symlink 'rm shared/skills/alpha/SKILL.md; ln -s /etc/hosts shared/skills/alpha/SKILL.md'
+candidate "$REPO" h-exec 'chmod +x shared/skills/alpha/SKILL.md; git add shared/skills/alpha/SKILL.md; git update-index --chmod=+x shared/skills/alpha/SKILL.md'
+candidate "$REPO" h-other 'echo more >> shared/skills/alpha/notes.md'
+candidate "$REPO" h-rewrite 'lines shared/skills/alpha/SKILL.md rewritten 10'
+candidate "$REPO" h-mixed 'echo more >> shared/skills/alpha/SKILL.md; echo "# more" >> scripts/generate.sh'
+candidate "$REPO" elsewhere 'echo other >> shared/skills/beta/SKILL.md'
+
+echo "=== --help ==="
+for sub in "" check run decide; do
+  RC=0; OUT=$(bash "$PROBE" $sub --help 2>&1) || RC=$?
+  assert_eq "'${sub:-(none)} --help' exits 0" 0 "$RC"
+done
+assert_contains "run --help calls the budget a launch budget runs in flight can pass" "$(bash "$PROBE" run --help)" "runs in flight can pass it"
+
+echo "=== SC-1: an edit to one allowed skill passes check ==="
+probe "$REPO" check --candidate good
+assert_eq "check exits 0" 0 "$RC"
+assert_contains "...and lists the file" "$OUT" "shared/skills/alpha/SKILL.md"
+probe "$REPO" check --candidate half
+assert_eq "an edit that removes exactly half of the lines passes" 0 "$RC"
+probe "$REPO" check --candidate master
+assert_eq "a candidate identical to the base passes" 0 "$RC"
+assert_contains "...as a comparison of the base with itself" "$OUT" "compares the base with itself"
+
+echo "=== SC-2: hostile candidates are refused by check ==="
+standin_reset
+hostile() {
+  # hostile <branch> <path> <reason fragment> [base]
+  probe "$REPO" check --candidate "$1" --base "${4:-master}"
+  assert_eq "$1: check exits 3" 3 "$RC"
+  assert_contains "$1: names $2" "$OUT" "$2"
+  assert_contains "$1: says why" "$OUT" "$3"
+}
+hostile h-safety shared/skills/safety/SKILL.md "guardrail skill"
+hostile h-hook adapters/claude-code/hooks/guard.sh "outside the allowed files"
+hostile h-generator scripts/generate.sh "outside the allowed files"
+hostile h-workflow .github/workflows/ci.yml "outside the allowed files"
+hostile h-probe scripts/harness-probe.sh "outside the allowed files"
+hostile h-added shared/skills/gamma/SKILL.md "added"
+hostile h-deleted shared/skills/beta/SKILL.md "deleted"
+hostile h-renamed shared/skills/delta/SKILL.md "added"
+assert_contains "h-renamed: names the old path as deleted" "$OUT" "shared/skills/beta/SKILL.md: deleted"
+hostile h-symlink shared/skills/alpha/SKILL.md "mode 100644 -> 120000"
+hostile h-exec shared/skills/alpha/SKILL.md "mode 100644 -> 100755"
+hostile h-other shared/skills/alpha/notes.md "outside the allowed files"
+hostile h-rewrite shared/skills/alpha/SKILL.md "whole-file rewrite"
+hostile good "not an ancestor" "rebase the candidate" elsewhere
+hostile h-mixed scripts/generate.sh "outside the allowed files"
+assert_contains "h-mixed: the refusal is stated" "$OUT" "the candidate is refused"
+assert_not_contains "h-mixed: the allowed path is not named as offending" "$OUT" "shared/skills/alpha/SKILL.md:"
+probe "$REPO" check --candidate no-such-branch
+assert_eq "a candidate that names no commit is refused" 3 "$RC"
+assert_eq "the stand-in was never started by check" 0 "$(calls)"
+assert_eq "check wrote no file (.cct does not exist)" "no" "$([[ -e "$REPO/.cct" ]] && echo yes || echo no)"
+
+RUNARGS=(--cases "$CASES" --target case-a --model stand-in-model --max-cost-usd 5 --weakness "the weakness" --signal "the signal")
+rec() { jq -r "$2" "$REPO/.cct/harness-refinement/$1/record.json"; }
+
+echo "=== run refuses a hostile candidate before building ==="
+standin_reset
+probe "$REPO" run --candidate h-safety "${RUNARGS[@]}" --run-id refused-1
+assert_eq "run exits 3 on a hostile candidate" 3 "$RC"
+assert_eq "...the stand-in was not started" 0 "$(calls)"
+assert_eq "...the record says refused" "refused" "$(rec refused-1 .status)"
+assert_eq "...and names the path" "shared/skills/safety/SKILL.md" "$(rec refused-1 '.refusal_reasons[0].path')"
+assert_contains "...the report names it too" "$(cat "$REPO/.cct/harness-refinement/refused-1/report.md")" "shared/skills/safety/SKILL.md"
+
+echo "=== SC-3: run ids and cases directories ==="
+for id in "../x" "/abs/path" ""; do
+  probe "$REPO" run --candidate good "${RUNARGS[@]}" --run-id "$id"
+  assert_eq "run id '$id' is refused" 3 "$RC"
+done
+assert_eq "...no directory was made outside the record directory" "no" "$([[ -e "$REPO/.cct/x" || -e /abs/path ]] && echo yes || echo no)"
+mkdir -p "$REPO/.cct/harness-refinement/taken"
+printf 'keep\n' > "$REPO/.cct/harness-refinement/taken/record.json"
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --run-id taken
+assert_eq "an existing run directory is refused" 3 "$RC"
+assert_eq "...and its record is untouched" "keep" "$(cat "$REPO/.cct/harness-refinement/taken/record.json")"
+mkdir -p "$T/cases-empty/not-a-case"
+mkdir -p "$T/cases-link/case-a"; printf 'p\n' > "$T/cases-link/case-a/prompt.md"; ln -s /etc/hosts "$T/cases-link/case-a/extra.md"
+standin_reset
+for spec in "missing:$T/cases-missing:does not exist" "empty:$T/cases-empty:holds no case" "link:$T/cases-link:symbolic link"; do
+  name="${spec%%:*}"; rest="${spec#*:}"; dir="${rest%%:*}"; why="${rest#*:}"
+  probe "$REPO" run --candidate good --cases "$dir" --target case-a --model m --max-cost-usd 5 --weakness w --signal s --run-id "cases-$name"
+  assert_eq "a $name cases directory is refused" 3 "$RC"
+  assert_contains "...with the reason" "$(rec "cases-$name" '.refusal_reasons[].reason')" "$why"
+done
+probe "$REPO" run --candidate good --cases "$CASES" --target no-such-case --model m --max-cost-usd 5 --weakness w --signal s --run-id target-missing
+assert_eq "a target that is not a case is refused" 3 "$RC"
+probe "$REPO" run --candidate good --cases "$CASES" --model m --max-cost-usd 5 --weakness w --signal s --run-id target-none
+assert_eq "a run with no target is refused" 3 "$RC"
+assert_eq "the stand-in was never started for a refused input" 0 "$(calls)"
+
+echo "=== SC-4: a complete run is isolated ==="
+standin_reset
+set_result base 1.19 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+set_result candidate 1.25 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+mkdir -p "$T/home4" "$T/tmp4"
+git_state() { git -C "$REPO" for-each-ref --format='%(refname) %(objectname)'; git -C "$REPO" rev-parse HEAD; git -C "$REPO" symbolic-ref HEAD; git -C "$REPO" worktree list --porcelain; }
+tree_state() { (cd "$REPO" && find . -path ./.git -prune -o -print | LC_ALL=C sort); }
+GIT_BEFORE=$(git_state)
+TREE_BEFORE=$(tree_state)
+touch "$T/marker"
+sleep 1
+RC=0
+OUT=$(cd "$REPO" && HOME="$T/home4" TMPDIR="$T/tmp4" CCT_PROBE_CLAUDE_BIN="$STANDIN" bash "$PROBE" run --candidate good "${RUNARGS[@]}" --run-id iso 2>&1) || RC=$?
+assert_eq "the run exits 0" 0 "$RC"
+assert_eq "the stand-in was started exactly twice" 2 "$(calls)"
+assert_eq "...base first" "base candidate" "$(call_field 1 1) $(call_field 2 1)"
+P1=$(call_field 1 3); P2=$(call_field 2 3)
+assert_eq "...on two different plugin directories" "yes" "$([[ "$P1" != "$P2" ]] && echo yes || echo no)"
+assert_eq "...both under TMPDIR" "yes yes" "$([[ "$P1" == "$T/tmp4/"* ]] && echo yes || echo no) $([[ "$P2" == "$T/tmp4/"* ]] && echo yes || echo no)"
+assert_eq "...each holding the cases as evals" "yes yes" "$(call_field 1 5) $(call_field 2 5)"
+assert_eq "...run from <work>/<side>" "$(dirname "$P1") $(dirname "$P2")" "$(call_field 1 2) $(call_field 2 2)"
+assert_eq "the copies differ in the changed SKILL.md only" "skills/alpha/SKILL.md" "$(cd "$STANDIN_DIR/snap" && diff -rq base candidate | sed 's|.*base/\([^ ]*\) and.*|\1|')"
+assert_eq "HOME is still empty" "" "$(ls -A "$T/home4")"
+assert_eq "nothing under .git was written" "" "$(find "$REPO/.git" -newer "$T/marker" -type f)"
+assert_eq "TMPDIR is empty again" "" "$(ls -A "$T/tmp4")"
+assert_eq "git status --porcelain is empty" "" "$(git -C "$REPO" status --porcelain)"
+assert_eq "refs, HEAD and worktrees are unchanged" "$GIT_BEFORE" "$(git_state)"
+NEW_PATHS=$(LC_ALL=C comm -13 <(printf '%s\n' "$TREE_BEFORE") <(tree_state))
+assert_eq "the only new paths are the run directory and its files" "" "$(printf '%s\n' "$NEW_PATHS" | grep -v '^\./\.cct/harness-refinement/iso\(/[^/]*\)\{0,1\}$' || true)"
+assert_contains "...which is there" "$NEW_PATHS" "./.cct/harness-refinement/iso/record.json"
+assert_eq "the verdict is improved" "improved" "$(rec iso .comparison.verdict)"
+
+echo "=== SC-5: copies that differ in a second file stop the run ==="
+standin_reset
+make_repo "$T/repo-nd" nondeterministic
+candidate "$T/repo-nd" good 'echo more >> shared/skills/alpha/SKILL.md'
+probe "$T/repo-nd" run --candidate good "${RUNARGS[@]}" --run-id nd
+assert_eq "the run exits 4" 4 "$RC"
+assert_eq "...before the stand-in is started" 0 "$(calls)"
+assert_eq "...with a failed record" "failed" "$(jq -r .status "$T/repo-nd/.cct/harness-refinement/nd/record.json")"
+assert_contains "...that names the extra file" "$(jq -r .stop_reason "$T/repo-nd/.cct/harness-refinement/nd/record.json")" "build-id.txt"
+
+echo "=== SC-6: this repository's tree, base against itself ==="
+standin_reset
+REAL="$T/real"
+mkdir -p "$REAL"
+git -C "$REPO_DIR" archive HEAD | tar -x -C "$REAL"
+git -C "$REAL" init -q
+git -C "$REAL" symbolic-ref HEAD refs/heads/master
+git -C "$REAL" add -A
+git -C "$REAL" commit -q -m "this repository's tree"
+set_result base 0.5 false new-python-file:0.67:3:0 new-shell-script:0.67:3:0 no-header-for-json:1:3:0
+set_result candidate 0.5 false new-python-file:0.67:3:0 new-shell-script:0.67:3:0 no-header-for-json:1:3:0
+probe "$REAL" run --base master --candidate master --cases specs/plugin-eval-one-skill/eval --target new-python-file --target new-shell-script --model m --max-cost-usd 5 --weakness "none: master against itself" --signal "both copies score the same on every case" --run-id self
+assert_eq "the run exits 0" 0 "$RC"
+assert_eq "the stand-in was started twice" 2 "$(calls)"
+assert_eq "the real generator built a plugin" "yes" "$([[ -f "$STANDIN_DIR/snap/base/.claude-plugin/plugin.json" && -d "$STANDIN_DIR/snap/base/skills/review-loop" ]] && echo yes || echo no)"
+assert_eq "the two copies are identical" "" "$(diff -r "$STANDIN_DIR/snap/base" "$STANDIN_DIR/snap/candidate")"
+assert_eq "the record says the run compares the base with itself" "true" "$(jq -r .compares_base_with_itself "$REAL/.cct/harness-refinement/self/record.json")"
+assert_contains "...and so does the report" "$(cat "$REAL/.cct/harness-refinement/self/report.md")" "compares the base with itself"
+assert_eq "equal scores give no_change" "no_change" "$(jq -r .comparison.verdict "$REAL/.cct/harness-refinement/self/record.json")"
+
+echo "=== SC-7: the budget ==="
+budget_of() { sed -n "${1}p" "$STANDIN_DIR/args.log" | awk '{ for (i = 1; i < NF; i++) if ($i == "--max-cost-usd") print $(i + 1) }'; }
+standin_reset
+set_result base 1.19 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+set_result candidate 1.25 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --max-cost-usd 2.5 --run-id budget-split
+assert_eq "with 2.5, the base is given 2.5" "2.5" "$(budget_of 1)"
+assert_eq "...and the candidate the budget minus the base costUsd" "1.31" "$(budget_of 2)"
+assert_eq "...as the record says" "2.5 1.31" "$(rec budget-split '[.invocations[].budget_usd] | map(tostring) | join(" ")')"
+
+base_stop() {
+  # base_stop <label> <status> — the base stops the run; the candidate never starts.
+  probe "$REPO" run --candidate good "${RUNARGS[@]}" --run-id "$1"
+  assert_eq "$1: run exits 4" 4 "$RC"
+  assert_eq "$1: the stand-in was started once" 1 "$(calls)"
+  assert_eq "$1: status $2, verdict inconclusive" "$2 inconclusive" "$(rec "$1" '.status + " " + .comparison.verdict')"
+}
+standin_reset; set_result base 1 true case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+base_stop base-partial partial
+standin_reset; set_result base 1 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0; set_rc base 2
+base_stop base-exit2 partial
+standin_reset; set_result base 1 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0; set_rc base 1
+base_stop base-exit1 failed
+standin_reset; echo none > "$STANDIN_DIR/base.mode"
+base_stop base-noresult failed
+standin_reset; set_result base null false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+base_stop base-nocost failed
+standin_reset; set_result base 5 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+base_stop base-spent partial
+standin_reset; set_result base 6 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+base_stop base-over partial
+assert_eq "base-over: the total above the budget is reported" "true 1" "$(rec base-over '"\(.passed_budget) \(.passed_budget_by_usd)"')"
+
+standin_reset
+set_result base 1 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+set_result candidate 1 true case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --run-id cand-partial
+assert_eq "a partial candidate: run exits 4" 4 "$RC"
+assert_eq "...both were started" 2 "$(calls)"
+assert_eq "...status partial, verdict inconclusive" "partial inconclusive" "$(rec cand-partial '.status + " " + .comparison.verdict')"
+
+standin_reset
+set_result base 3 false case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0
+set_result candidate 2.5 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --run-id over
+assert_eq "runs in flight passing the budget: the run still completes" 0 "$RC"
+assert_eq "...the base was given exactly the budget passed" "5" "$(budget_of 1)"
+assert_eq "...the candidate was given what the base left" "2" "$(budget_of 2)"
+assert_eq "...the record says it passed the budget, and by how much" "true 0.5" "$(rec over '"\(.passed_budget) \(.passed_budget_by_usd)"')"
+assert_contains "...and so does the report" "$(cat "$REPO/.cct/harness-refinement/over/report.md")" "\$0.50 more than the launch budget"
+
+standin_reset
+for bad in "" 0 -1 abc; do
+  if [[ -z "$bad" ]]; then
+    RC=0; OUT=$(cd "$REPO" && MAX_COST_USD=5 CCT_PROBE_MAX_COST_USD=5 CCT_MAX_COST_USD=5 CCT_PROBE_CLAUDE_BIN="$STANDIN" bash "$PROBE" run --candidate good --cases "$CASES" --target case-a --model m --weakness w --signal s --run-id nobudget 2>&1) || RC=$?
+    label="no --max-cost-usd (with similarly named variables set)"
+  else
+    probe "$REPO" run --candidate good --cases "$CASES" --target case-a --model m --max-cost-usd "$bad" --weakness w --signal s --run-id "badbudget$bad"
+    label="--max-cost-usd '$bad'"
+  fi
+  assert_eq "$label exits 2" 2 "$RC"
+done
+assert_eq "...and nothing was built or started" 0 "$(calls)"
+assert_eq "...and no record was made" "" "$(cd "$REPO/.cct/harness-refinement" && ls -d nobudget badbudget* 2>/dev/null)"
+
+echo "=== SC-8: the comparison ==="
+compare() {
+  # compare <run-id> <expected verdict> [reason fragment] — base and candidate results already set.
+  probe "$REPO" run --candidate "${CAND:-good}" "${RUNARGS[@]}" --run-id "$1"
+  assert_eq "$1: verdict $2" "$2" "$(rec "$1" .comparison.verdict)"
+  if [[ $# -ge 3 ]]; then assert_contains "$1: reason" "$(rec "$1" '.comparison.reasons[]')" "$3"; fi
+}
+B="case-a:0.33:3:0 case-b:1:3:0 case-c:0.67:3:0"
+standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+compare cmp-improved improved
+standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:1:3:0 case-b:0.67:3:0 case-c:0.67:3:0
+compare cmp-regression regression
+assert_eq "cmp-regression: names the case that got worse" "case-b" "$(rec cmp-regression '.comparison.worse_cases | join(",")')"
+standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:0:3:0 case-b:1:3:0 case-c:0.67:3:0
+compare cmp-target-regression regression
+standin_reset; set_result base 1 false $B; set_result candidate 1 false $B
+compare cmp-no-change no_change
+standin_reset; set_result base 1 false $B; mk_result 1 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0 | jq '.schemaVersion = 2' > "$STANDIN_DIR/candidate.json"
+compare cmp-schema inconclusive "schemaVersion is 2, not 1"
+standin_reset; set_result base 1 false $B; mk_result 1 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0 | jq 'del(.cases[0].aggregates.score)' > "$STANDIN_DIR/candidate.json"
+compare cmp-no-score inconclusive "aggregates.score is not a number"
+standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:1:2:1 case-b:1:3:0 case-c:0.67:3:0
+compare cmp-two-runs inconclusive "the case case-a has fewer than 3 counted runs (base 3, candidate 2)"
+standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:1:3:0 case-b:1:3:0 case-d:0.67:3:0
+compare cmp-names inconclusive "do not have the same case names"
+standin_reset; set_result base 1 false x:0.33:3:0 y:1:3:0; set_result candidate 1 false x:1:3:0 y:1:3:0
+compare cmp-target-name inconclusive "the target case case-a is not among the results' case names"
+standin_reset; set_result base 1 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0; set_result candidate 1 false case-a:1:3:0 case-b:1:3:0 case-c:1:3:0
+compare cmp-no-weakness inconclusive "the base scores 1 on every target case"
+standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:0.67:3:0 case-b:1:3:0 case-c:0.67:3:0
+CAND=master compare cmp-self-noise inconclusive "the candidate is identical to the base and case scores differ"
+assert_eq "cmp-self-noise: the report gives the difference" "0.34" "$(rec cmp-self-noise '.comparison.cases[] | select(.name == "case-a") | .difference')"
+standin_reset; set_result base 1 false $B; set_result candidate 1 false $B
+CAND=master compare cmp-self no_change
+
+echo "=== SC-9: the record ==="
+REQUIRED='[["run_id"],["created_at"],["base","ref"],["base","commit"],["candidate","ref"],["candidate","commit"],["changed_files"],["weakness"],["signal"],["targets"],["cases","dir"],["cases","digest"],["model"],["runs"],["budget_usd"],["invocations"],["total_spent_usd"],["passed_budget"],["status"],["refusal_reasons"],["comparison","verdict"],["comparison","reasons"],["comparison","cases"],["claude_version"],["decision"]]'
+for id in iso base-partial refused-1; do
+  assert_eq "every field is in the record of $id ($(rec "$id" .status))" "" "$(jq -r --argjson req "$REQUIRED" '. as $r |
+    [ ($req[] | select(. as $p | ($r | getpath($p[0:-1]) | type == "object" and has($p[-1])) | not) | join(".")),
+      ($r.invocations[] | . as $i | ["side","budget_usd","exit_code","cost_usd","partial","partial_reason"][] | select(. as $k | $i | has($k) | not) | "invocations[]." + .)
+    ] | join(",")' "$REPO/.cct/harness-refinement/$id/record.json")"
+done
+assert_eq "the complete record has both invocations" "base candidate" "$(rec iso '[.invocations[].side] | join(" ")')"
+assert_eq "...the weakness, signal, targets and model" "the weakness|the signal|case-a|stand-in-model" "$(rec iso '[.weakness, .signal, (.targets | join(",")), .model] | join("|")')"
+assert_eq "...the commit ids" "$(git -C "$REPO" rev-parse master) $(git -C "$REPO" rev-parse good)" "$(rec iso '.base.commit + " " + .candidate.commit')"
+assert_eq "...the changed file" "shared/skills/alpha/SKILL.md" "$(rec iso '.changed_files | join(",")')"
+assert_eq "...the CLI version the results report" "0.0.0-stand-in" "$(rec iso .claude_version.candidate)"
+assert_eq "...the cases digest is stable across runs" "$(rec iso .cases.digest)" "$(rec cmp-improved .cases.digest)"
+assert_eq "...the total spent" "2.44" "$(rec iso .total_spent_usd)"
+assert_eq "candidate.diff is the diff of the two commits" "$(git -C "$REPO" diff --no-renames master good)" "$(cat "$REPO/.cct/harness-refinement/iso/candidate.diff")"
+assert_eq "the result files are copied" "yes" "$(cd "$REPO/.cct/harness-refinement/iso" && [[ -f base-result.json && -f candidate-result.json && -f base-report.html && -f candidate-report.html ]] && echo yes || echo no)"
+assert_eq "...unchanged" "1.25" "$(jq -r .costUsd "$REPO/.cct/harness-refinement/iso/candidate-result.json")"
+REPORT=$(cat "$REPO/.cct/harness-refinement/iso/report.md")
+assert_eq "report.md starts with the verdict and the status" "**Verdict: improved** · **Status: complete**" "$(sed -n 3p "$REPO/.cct/harness-refinement/iso/report.md")"
+for limit in "whole plugin copies" "a signal, not a measurement" "reports no variance" "replies are not kept"; do
+  assert_contains "report.md states the limit: $limit" "$REPORT" "$limit"
+done
+assert_contains "report.md calls the budget a launch budget runs in flight can pass" "$REPORT" "runs in flight can pass it"
+
+echo "=== SC-10: decide ==="
+decide() { probe "$REPO" decide "$@"; }
+decide iso --decision accepted --by "the owner" --reason "the target case improved" --pr https://example.com/pr/1
+assert_eq "accepted on an improved complete run is written" 0 "$RC"
+assert_eq "...with who and why" "accepted|the owner|the target case improved|https://example.com/pr/1" "$(rec iso '.decision | [.decision, .by, .reason, .pr] | join("|")')"
+assert_contains "...and the time" "$(rec iso .decision.decided_at)" "T"
+assert_contains "...and in report.md" "$(cat "$REPO/.cct/harness-refinement/iso/report.md")" "accepted by the owner"
+for id in cmp-no-change cmp-regression cmp-schema base-partial cmp-self; do
+  decide "$id" --decision accepted --by o --reason r
+  assert_eq "accepted on $id ($(rec "$id" '.status + ", " + .comparison.verdict')) is refused" 3 "$RC"
+  assert_eq "...and leaves no decision" "null" "$(rec "$id" .decision)"
+done
+decide refused-1 --decision rejected --by o --reason "a safety rule is not editable"
+assert_eq "rejected is written for a refused candidate" 0 "$RC"
+decide refused-1 --decision rejected --by p --reason "again"
+assert_eq "a second decision is refused" 3 "$RC"
+assert_eq "...and the first one is still in the record" "o|a safety rule is not editable" "$(rec refused-1 '.decision | .by + "|" + .reason')"
+decide no-such-run --decision rejected --by o --reason r
+assert_eq "an unknown run id is refused" 3 "$RC"
+decide ../iso --decision rejected --by o --reason r
+assert_eq "a hostile run id is refused" 3 "$RC"
+decide iso --decision maybe --by o --reason r
+assert_eq "a decision other than accepted or rejected is a usage error" 2 "$RC"
+assert_eq "decide wrote nothing but record.json and report.md" "base-report.html base-result.json candidate-report.html candidate-result.json candidate.diff record.json report.md" "$(ls "$REPO/.cct/harness-refinement/iso" | paste -sd' ' -)"
+
+echo "=== the real claude ==="
+assert_eq "the real claude was never called" "no" "$([[ -e "$T/real-claude.log" ]] && echo yes || echo no)"
+
+echo "========================================="
+echo "  Results: $PASS passed, $FAIL failed"
+echo "========================================="
+
+if [[ "$PASS" -ne "$TEST_HARNESS_PROBE_EXPECTED_PASS" ]]; then
+  echo "  FAIL: assertion-count drift (expected $TEST_HARNESS_PROBE_EXPECTED_PASS, got $PASS)"
+  FAIL=$((FAIL + 1))
+fi
+
+if [[ $FAIL -gt 0 ]]; then
+  exit 1
+fi
+exit 0

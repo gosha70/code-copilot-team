@@ -43,6 +43,7 @@ code-copilot-team/
 │   ├── wiki-ingest                      Alias: wiki ingest --legacy-single-source
 │   ├── validate-spec.sh                 SDD spec validator (CI + local)
 │   ├── pre-pr-check.sh                  Pre-PR close-keyword audit gate
+│   ├── harness-probe.sh                 The harness refinement pilot's probe: `check`, `run` and `decide` one candidate skill edit against master with `claude plugin eval` (#550)
 │   ├── peer-review-runner.sh            Peer review execution engine
 │   ├── auto-build-loop.sh               Autonomous build driver (advisory|pr|merge; unattended policy core)
 │   ├── auto-build-note.sh               `cct run note`: one note into a running build's guidance inbox (#575)
@@ -89,6 +90,7 @@ code-copilot-team/
 │   ├── test-routing-delegation.sh     186 route-class + packet execution + reconciliation tests (#254 C T3-T5), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-recovery.sh       426 probe-state + timing + probe + tick-wake tests (#257 D)
 │   ├── test-pre-pr-check.sh           46 close-keyword audit + base resolution tests (#408, #608)
+│   ├── test-harness-probe.sh          206 harness refinement pilot tests (#550)
 │   ├── test-github-hardening.sh       14 hardening audit tests (classic + ruleset sources)
 │   ├── test-cct-home.sh               371 home resolver + `cct home` tests (#411)
 │   ├── test-llm-catalog.sh            153 LLM catalog, project policy + `cct llm` tests (#479, #400)
