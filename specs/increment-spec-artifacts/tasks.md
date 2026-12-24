@@ -8,6 +8,9 @@ Requirements are in `spec.md`; where they land and the test cases are in
 - Do not edit `spec.md`, `plan.md` or `check-additive.sh` of this bundle:
   an edit to the first two stops the run at the origin gate. If one of them
   looks wrong, build to `spec.md` and say so in your notes.
+- Edit no file under a `.claude/` directory (`claude_code/.claude/`,
+  `adapters/claude-code/.claude/`): the edit is refused. Nothing in this
+  plan needs one. `bash scripts/generate.sh` may be run as usual.
 - Do not edit `scripts/auto-build-loop.sh`, `scripts/validate-collaboration.sh`,
   `adapters/pi/runtime/`, `tests/test-counts.env` or any existing assertion.
 - Add no increment file (`s<N>-plan.md`, `s<N>-spec.md`, `s<N>-tasks.md`)
@@ -51,13 +54,13 @@ they now are, not against the issue's patches.
 | # | [P] | Task | File(s) | Owner | Done |
 |---|-----|------|---------|-------|------|
 | 6 | | The section "Increment Artifacts": names, prefix rule with examples, what `validate-spec.sh` requires, the driver builds `tasks.md` only | `shared/skills/spec-workflow/SKILL.md` | build | [ ] |
-| 7 | | Increments in the frontmatter convention, in step 3 and in the staleness sentence of step 6; under about 900 bytes added | `shared/skills/origin-confirmation/SKILL.md` | build | [ ] |
-| 8 | | Step 4: the increment files in the staleness clause and in the working claim | `claude_code/.claude/commands/origin-check.md` | build | [ ] |
-| 9 | | Run `bash scripts/generate.sh` and keep what it writes; edit nothing under `adapters/` by hand | `adapters/` | build | [ ] |
-| 10 | | The three files in the directory listing and one paragraph; no made-up example link | `docs/spec-driven-development.md` | build | [ ] |
-| 11 | | One entry at the end of `### Added` under `[Unreleased]`, ending with `(#631)`, no closing verb before the number | `CHANGELOG.md` | build | [ ] |
+| 7 | | Increments in the frontmatter convention, in steps 1 and 3 and in the staleness sentence of step 6; under about 900 bytes added | `shared/skills/origin-confirmation/SKILL.md` | build | [ ] |
+| 8 | | Run `bash scripts/generate.sh` and keep what it writes; edit nothing under `adapters/` by hand; nothing under `adapters/claude-code/.claude/` changes | `adapters/` | build | [ ] |
+| 9 | | The three files in the directory listing and one paragraph; no made-up example link | `docs/spec-driven-development.md` | build | [ ] |
+| 10 | | One entry at the end of `### Added` under `[Unreleased]`, ending with `(#631)`, no closing verb before the number | `CHANGELOG.md` | build | [ ] |
 
 **Checkpoint US2**
 - [ ] `bash scripts/generate.sh` run a second time changes nothing
 - [ ] `bash scripts/check-doc-accuracy.sh` is clean and `(cd site && node build-content.mjs)` passes with node 24 first on `PATH`
 - [ ] `git diff --stat <phase base> -- scripts/ tests/` is empty for this phase
+- [ ] `git status --short -- claude_code/.claude adapters/claude-code/.claude` prints nothing

@@ -218,16 +218,21 @@ is not.
   the driver builds `tasks.md` only), the origin-confirmation skill (an
   increment plan carries its own `origin:` with an identifier and no
   exemption; one record covers base and increments; the record goes stale
-  on an increment's plan or spec), the `/origin-check` command (the working
-  claim of a record covers each increment's spec), and
-  `docs/spec-driven-development.md` (the files in the directory listing and
+  on an increment's plan or spec; the origins read and the working claim of
+  a record cover each increment), and `docs/spec-driven-development.md` (the files in the directory listing and
   a short paragraph). The header comment and the usage text of each script
   say what it now reads. The generated copies under `adapters/` are
   regenerated. `CHANGELOG.md` gets one new entry under `[Unreleased]`,
-  `### Added`.
+  `### Added`. None of these says that the `/origin-check` command itself
+  mentions increments: its text is not changed here (see "Left for the
+  owner").
 
 ## Constraints
 
+- No file under a `.claude/` directory is edited (`claude_code/.claude/`,
+  `adapters/claude-code/.claude/`): no agent of this batch can write there.
+  `scripts/generate.sh` is still run; with no source under `.claude/`
+  changed it rewrites nothing there.
 - No change to `scripts/auto-build-loop.sh`, `scripts/validate-collaboration.sh`
   (it reads only `collaboration/`), `scripts/validate-pitch.sh`, the Pi
   runtime, or any existing assertion of an existing suite.
@@ -257,6 +262,31 @@ is not.
   wiki's own promotion workflow.
 - **A rule for near-miss names.** `s2a-plan.md` is ignored, not refused.
 
+## Left for the owner
+
+One file under `.claude/` describes what the origin gate reads and cannot
+be edited by this batch. The gate and the origin-confirmation skill, which
+the command points to as "the full protocol", are complete without it; the
+command's step 4 just keeps naming the base files only. After this change
+is merged, edit `claude_code/.claude/commands/origin-check.md`, step 4, in
+three places, then run `bash scripts/generate.sh` (it updates the copies in
+`adapters/claude-code/.claude/commands/`, `adapters/claude-code/plugin/commands/`
+and `adapters/pi/resources/prompts/`):
+
+1. Replace
+   `is older than the most recent edit to` + "`plan.md` / `spec.md`." with:
+   is older than the most recent edit to `plan.md` / `spec.md`, or to an
+   increment's `s<N>-plan.md` / `s<N>-spec.md`.
+2. After the bullet that begins "Read every link in the `origin:` block of",
+   add the bullet:
+   - Do the same for the `origin:` block of every `s<N>-plan.md` in the
+     directory.
+3. Replace the bullet "State the working claim (one paragraph derived from
+   the current `spec.md`)." with:
+   - State the working claim (one paragraph derived from the current
+     `spec.md`, plus one sentence per increment derived from its
+     `s<N>-spec.md`).
+
 ## Acceptance Criteria
 
 - **AC-1 (additive).** `bash specs/increment-spec-artifacts/check-additive.sh`
@@ -274,7 +304,7 @@ is not.
   modification time is older.
 - **AC-4.** Both suites pass when `bash` is 3.2 (it is on this host) and on
   CI's Bash 5.
-- **AC-5.** `git diff <base> -- scripts/auto-build-loop.sh scripts/validate-collaboration.sh adapters/pi/runtime`
+- **AC-5.** `git diff <base> -- scripts/auto-build-loop.sh scripts/validate-collaboration.sh adapters/pi/runtime claude_code/.claude adapters/claude-code/.claude`
   is empty.
 - **AC-6.** `bash scripts/generate.sh` leaves `adapters/` unchanged,
   `bash scripts/check-doc-accuracy.sh` is clean, and the site content step
@@ -305,7 +335,10 @@ is not.
 7. **The driver is left alone** (FR-15) and building an increment with it is
    not part of this work.
 8. **The Pi runtime's gate is left alone.**
-9. **`spec_mode: full`**: the issue names none; the change touches more than
+9. **The `/origin-check` command text is left for the owner**, because no
+   agent of this batch can edit a file under `.claude/`. The issue asks for
+   the two scripts; the pull request still closes it.
+10. **`spec_mode: full`**: the issue names none; the change touches more than
    two files.
 
 ## For the owner
