@@ -451,9 +451,33 @@ session_discard_tasks_edits() {
     fi
 }
 
+# The feature's spec.md and plan.md are the owner's: the origin gate compares
+# its alignment record with them. The driver starts every phase, and every
+# recovery that sets the current phase, from a clean tree, so an uncommitted
+# change to either when a session returns or at a stop is the session's
+# (issue #629). It is put back as HEAD has it. A file HEAD does not have is
+# left, and a change the session committed itself is the origin gate's to
+# judge.
+SPEC_FILES_OWNED=(spec.md plan.md)
+session_discard_spec_edits() {
+    local f rel
+    for f in "${SPEC_FILES_OWNED[@]}"; do
+        rel="$SPEC_REL/$f"
+        git -C "$PROJECT_DIR" cat-file -e "HEAD:$rel" 2>/dev/null || continue
+        [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]] || continue
+        if git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+            echo "[auto-build] discarded a session's uncommitted edit to $rel: the spec files are the owner's" >&2
+            journal "session_spec_edit_discarded" "$rel: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit"
+        else
+            journal "artifact_error" "could not put back a session's uncommitted edit to $rel"
+        fi
+    done
+}
+
 # On TERM/INT/HUP the foreground session process has exited by the time the
 # shell runs this trap; record its commits and discard an uncommitted
-# tasks.md edit so only a SIGKILL/crash leaves session_open_head behind.
+# tasks.md, spec.md or plan.md edit so only a SIGKILL/crash leaves
+# session_open_head behind.
 signal_session_cleanup() {
     local _open=""
     if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
@@ -461,7 +485,10 @@ signal_session_cleanup() {
         RS_OPEN_HEAD=""
         record_session_commits "$_open" && session_open_head_clear
     fi
-    [[ -n "$_open" ]] && session_discard_tasks_edits
+    if [[ -n "$_open" ]]; then
+        session_discard_tasks_edits
+        session_discard_spec_edits
+    fi
     return 0
 }
 
@@ -512,11 +539,13 @@ dispose() {
         RS_OPEN_HEAD=""
         record_session_commits "$_rs_open" && session_open_head_clear
     fi
-    # The driver starts from a clean tree, so an uncommitted tasks.md edit
-    # at any phase park (including after a review-fix session, past the
-    # build commit) is the session's, not an owner fix to commit on resume.
+    # The driver starts from a clean tree, so an uncommitted tasks.md,
+    # spec.md or plan.md edit at any phase park (including after a
+    # review-fix session, past the build commit) is the session's, not an
+    # owner fix to commit on resume.
     if [[ -n "${CURRENT_PHASE:-}" && -f "${STATE:-}" ]]; then
         session_discard_tasks_edits
+        session_discard_spec_edits
     fi
     if [[ "${PROFILE:-advisory}" != "unattended" ]]; then
         park "$@"
@@ -4750,6 +4779,9 @@ run_session() {
         codex) run_codex_session "$@" ;;
         *)     run_claude_session "$@" ;;
     esac
+    # Issue #629: before anything the session wrote is tested, committed or
+    # reviewed. tasks.md is left alone here; it is discarded only at a stop.
+    session_discard_spec_edits
     [[ -z "$GUIDANCE_GIVEN" ]] || guidance_declined "$GUIDANCE_GIVEN" "${2:-}"
     local _rs_head0="$RS_OPEN_HEAD"
     RS_OPEN_HEAD=""
@@ -5080,6 +5112,21 @@ guidance_declined() {
     done < <(session_final_text "$f" | grep -E "^[[:space:]*_\`-]*${RG_DECLINED_MARKER}" || true)
 }
 
+# spec_files_rule [review-fix]: the build, test-fix and review-fix prompts'
+# rule on the spec files (issue #629). The driver discards an uncommitted
+# session edit to either (session_discard_spec_edits).
+spec_files_rule() {
+    echo "- Do NOT edit this feature's $SPEC_REL/spec.md or $SPEC_REL/plan.md; the driver"
+    if [[ "${1:-}" == "review-fix" ]]; then
+        echo "  discards such an edit. If one of them is wrong, or a finding asks for a change"
+        echo "  to it, say so in your final message and dispose the finding 'deferred' with"
+        echo "  what should change, so the owner can decide."
+    else
+        echo "  discards such an edit. If one of them is wrong, say so in your final message"
+        echo "  so the owner can decide."
+    fi
+}
+
 compose_build_prompt() {
     # compose_build_prompt <phase-num> <phase-title> <out-file>
     local n="$1" title="$2" out="$3" cuts gblock
@@ -5095,6 +5142,7 @@ compose_build_prompt() {
         echo "## Hard rules"
         echo "- Do NOT run git commit, git push, or change branches; the driver commits."
         echo "- Do NOT edit files under specs/ except artifacts this phase explicitly owns."
+        spec_files_rule
         echo "- Write nothing outside this repository."
         echo "- Build EVERY task of this phase's group below. A cut, scope drop or deferral"
         echo "  named in the spec, the pitch or tasks.md (a circuit-breaker cut, a 'drop X if"
@@ -5592,6 +5640,33 @@ run_tests() {
     return $rc
 }
 
+# compose_test_fix_prompt <phase> <failing-log> <out-file>: the one prompt of
+# a test-fix session, after the build and after a review fix (issue #629).
+compose_test_fix_prompt() {
+    local n="$1" tlog="$2" out="$3" gblock
+    gblock=$(guidance_block "$n" session)
+    GUIDANCE_GIVEN=""; [[ -z "$gblock" ]] || GUIDANCE_GIVEN="$n"
+    {
+        echo "# Auto-build fix session: make the test command pass (phase $n)"
+        echo
+        echo "Hard rules: no git commit/push; fix only what the failures require."
+        spec_files_rule
+        echo
+        echo "## Failing command"
+        echo '```'
+        echo "$TEST_CMD"
+        echo '```'
+        echo "## Output (tail)"
+        echo '```'
+        tail -100 "$tlog"
+        echo '```'
+        if [[ -n "$gblock" ]]; then
+            echo
+            printf '%s\n' "$gblock"
+        fi
+    } > "$out"
+}
+
 # ── Landing test gate (#403) ─────────────────────────────────
 # The wiki-studio 0.8.0 run (2026-10-27) landed with phase-4 and phase-5
 # test logs ending in "FAIL Required test coverage of 92% not reached"
@@ -5944,6 +6019,10 @@ compose_fix_prompt() {
         echo "  it passed (exit 0; see test_claim.command). It does not block. Do not"
         echo "  change code to satisfy it — dispose it 'disputed' citing that run,"
         echo "  unless you find a real defect behind the claim."
+        spec_files_rule review-fix
+        echo "- The driver runs the project's test command after this session. A change to"
+        echo "  the tests must also update every place the project pins their number or"
+        echo "  lists them."
         echo
         echo "## Findings (JSON)"
         # raw_output — the reviewer's full transcript, routinely >1MB — is already
@@ -6066,6 +6145,61 @@ verify_pass_gate() {
         if [[ -n "$blocking" && "$blocking" != "0" ]]; then
             dispose "review_breaker" "hard gate: blocking_findings_open=$blocking in build-review.md" "null"
         fi
+    fi
+}
+
+# review_rounds_json: for each round of the live review loop, its blocking
+# findings, how many are new and how many repeated (issue #629). A finding is
+# repeated when an earlier round had a finding with the same repeat key
+# (file, category and location: the identity the runner's stale-finding
+# breaker keeps in state.json). Prints a JSON list, or null when the state, a
+# round's findings file or a finding's repeat key is missing or unreadable.
+# Read only: it never decides a stop.
+review_rounds_json() {
+    local rd="$PROJECT_DIR/.cct/review" max f k out files=()
+    [[ -f "$rd/state.json" ]] || { echo null; return 0; }
+    max=$(jq -r '.current_round // 0' "$rd/state.json" 2>/dev/null) || max=""
+    [[ "$max" =~ ^[0-9]+$ ]] || { echo null; return 0; }
+    for f in "$rd"/findings-round-*.json; do
+        [[ -e "$f" ]] || continue
+        k=${f##*/findings-round-}; k=${k%.json}
+        if [[ "$k" =~ ^[0-9]+$ ]] && (( k > max )); then max=$k; fi
+    done
+    for ((k = 1; k <= max; k++)); do
+        [[ -f "$rd/findings-round-$k.json" ]] || { echo null; return 0; }
+        files+=("$rd/findings-round-$k.json")
+    done
+    [[ ${#files[@]} -gt 0 ]] || { echo '[]'; return 0; }
+    out=$(jq -c -n --slurpfile st "$rd/state.json" '
+        ($st[0].findings // {}) as $acc
+        | [inputs] as $files
+        | if ($files | all(type == "object" and ((.findings // []) | type) == "array")) | not then null
+          else (reduce range(0; $files | length) as $i ({seen: [], out: [], bad: false};
+                . as $s
+                | ($files[$i].findings // []) as $fs
+                | ($fs | map($acc[(.id // "" | tostring)].repeat_key? // null)) as $ks
+                | if ($ks | any(. == null)) then .bad = true
+                  else ([range(0; $fs | length) | select($fs[.].severity == "blocking") | $ks[.]]) as $bk
+                  | .out += [{round: ($i + 1), blocking: ($bk | length),
+                              new: ([$bk[] | . as $k | select(any($s.seen[]; . == $k) | not)] | length),
+                              repeated: ([$bk[] | . as $k | select(any($s.seen[]; . == $k))] | length)}]
+                  | .seen += $ks
+                  end)
+               | if .bad then null else .out end)
+          end' "${files[@]}" 2>/dev/null) || out=""
+    printf '%s\n' "${out:-null}"
+}
+
+# review_rounds_clause <review-rounds-json>: the clause the stop's detail
+# carries, so the terminal line, the run report and the notification show it.
+review_rounds_clause() {
+    local rr="$1"
+    if [[ "$rr" == "null" || -z "$rr" ]]; then
+        echo "; the new and repeated blocking findings of each round could not be computed (the review state, a findings file or a finding's repeat key is missing or unreadable)"
+    elif [[ "$(jq 'length' <<< "$rr" 2>/dev/null)" == "0" ]]; then
+        echo "; no review round has a findings file"
+    else
+        jq -r '"; blocking findings by round: " + (map("round \(.round): \(.blocking) (\(.new) new, \(.repeated) repeated)") | join("; "))' <<< "$rr"
     fi
 }
 
@@ -6225,9 +6359,11 @@ run_review_loop() {
                         '{breaker_type: "driver_fix_sessions_exhausted",
                           rounds_completed: ($r | tonumber), tripped_at: $t}' \
                         > "$PROJECT_DIR/.cct/review/breaker-tripped.json"
-                    dispose "review_breaker" "max fix sessions ($MAX_FIX_SESSIONS) exhausted in phase $n" \
-                        "$(jq -n --arg f "$phase_dir" --arg fixes "$fix_count" \
-                            '{findings_dir: $f, fix_sessions: ($fixes | tonumber)}')"
+                    local _rr
+                    _rr=$(review_rounds_json)
+                    dispose "review_breaker" "max fix sessions ($MAX_FIX_SESSIONS) exhausted in phase $n$(review_rounds_clause "$_rr")" \
+                        "$(jq -n --arg f "$phase_dir" --arg fixes "$fix_count" --argjson rr "$_rr" \
+                            '{findings_dir: $f, fix_sessions: ($fixes | tonumber), review_rounds: $rr}')"
                 fi
                 local findings="$PROJECT_DIR/.cct/review/findings-round-$round.json"
                 # #209: never compose a fix prompt from an unusable findings
@@ -6283,8 +6419,26 @@ run_review_loop() {
                     || dispose "build_session_error" "findings artifact is not valid JSON, refusing to compose a fix prompt from it (phase $n round $round, file: $findings)" "null"
                 run_session "$fixp" "$fixr"
                 [[ "$SESSION_SUBTYPE" == "success" ]] || dispose "build_session_error" "fix session subtype=$SESSION_SUBTYPE (phase $n round $round)" "null"
-                local tlog="$phase_dir/test-fix-$fix_count.log"
-                run_tests "$tlog" || dispose "test_failure" "tests failed after review fix (phase $n round $round, log: $tlog)" "null"
+                # Issue #629: a failure gets one test-fix session, which is
+                # not a review-fix session against MAX_FIX_SESSIONS; its work
+                # goes into the same fix commit. phase_tests and the phase's
+                # test_rc/test_log stay the test gate after the build.
+                local tlog="$phase_dir/test-fix-$fix_count.log" _rt_rc=0
+                run_tests "$tlog" || _rt_rc=$?
+                journal "review_fix_tests" "phase $n round $round attempt 1 rc=$_rt_rc (log: $tlog)"
+                if [[ $_rt_rc -ne 0 ]]; then
+                    local tfixp="$phase_dir/fix-prompt-review-tests-$round.md"
+                    compose_test_fix_prompt "$n" "$tlog" "$tfixp"
+                    state_set '.phases[$p].fix_sessions += 1' --arg p "$n"
+                    run_session "$tfixp" "$phase_dir/fix-result-review-tests-$round.json"
+                    [[ "$SESSION_SUBTYPE" == "success" ]] || dispose "build_session_error" "test-fix session after the review fix subtype=$SESSION_SUBTYPE (phase $n round $round)" "null"
+                    tlog="$phase_dir/test-fix-review-tests-$round.log"
+                    _rt_rc=0; run_tests "$tlog" || _rt_rc=$?
+                    journal "review_fix_tests" "phase $n round $round attempt 2 rc=$_rt_rc (log: $tlog)"
+                    [[ $_rt_rc -eq 0 ]] || dispose "test_failure" \
+                        "tests failed after review fix (phase $n round $round, log: $tlog) and after one test-fix session" \
+                        "$(jq -n --arg log "$tlog" '{last_log: $log, test_fix_sessions: 1}')"
+                fi
                 local _fx_rc=0 _fx_why
                 driver_commit "fix($FEATURE_ID): address review round $round findings [auto-build]" || _fx_rc=$?
                 if [[ $_fx_rc -eq 1 ]]; then
@@ -6327,11 +6481,13 @@ run_review_loop() {
                     btype=$(jq -r '.breaker_type // .breaker // "unknown"' "$PROJECT_DIR/.cct/review/breaker-tripped.json")
                 # Live .cct/review/ state is intentionally left in place:
                 # /review-decide operates on it after parking (FR-4).
-                dispose "review_breaker" "circuit breaker '$btype' in phase $n round $round" \
+                local _rr
+                _rr=$(review_rounds_json)
+                dispose "review_breaker" "circuit breaker '$btype' in phase $n round $round$(review_rounds_clause "$_rr")" \
                     "$(jq -n --arg b "$PROJECT_DIR/.cct/review/breaker-tripped.json" \
                         --argjson findings "$(ls "$PROJECT_DIR"/.cct/review/findings-round-*.json 2>/dev/null | jq -Rs 'split("\n") | map(select(. != ""))')" \
-                        --arg fixes "$fix_count" \
-                        '{breaker_file: $b, findings_files: $findings, fix_sessions: ($fixes | tonumber)}')"
+                        --arg fixes "$fix_count" --argjson rr "$_rr" \
+                        '{breaker_file: $b, findings_files: $findings, fix_sessions: ($fixes | tonumber), review_rounds: $rr}')"
                 ;;
             *)
                 # #233 (review round 2): an exit this arm catches (126/127
@@ -6507,27 +6663,8 @@ run_phase() {
                     "$(jq -n --arg log "$tlog" --arg fixes "$((attempt - 1))" \
                         '{last_log: $log, fix_sessions: ($fixes | tonumber)}')"
             fi
-            local fixp="$phase_dir/fix-prompt-tests-$attempt.md" gblock
-            gblock=$(guidance_block "$n" session)
-            GUIDANCE_GIVEN=""; [[ -z "$gblock" ]] || GUIDANCE_GIVEN="$n"
-            {
-                echo "# Auto-build fix session: make the test command pass (phase $n)"
-                echo
-                echo "Hard rules: no git commit/push; fix only what the failures require."
-                echo
-                echo "## Failing command"
-                echo '```'
-                echo "$TEST_CMD"
-                echo '```'
-                echo "## Output (tail)"
-                echo '```'
-                tail -100 "$tlog"
-                echo '```'
-                if [[ -n "$gblock" ]]; then
-                    echo
-                    printf '%s\n' "$gblock"
-                fi
-            } > "$fixp"
+            local fixp="$phase_dir/fix-prompt-tests-$attempt.md"
+            compose_test_fix_prompt "$n" "$tlog" "$fixp"
             state_set '.phases[$p].fix_sessions += 1' --arg p "$n"
             run_session "$fixp" "$phase_dir/fix-result-tests-$attempt.json"
             [[ "$SESSION_SUBTYPE" == "success" ]] || dispose "build_session_error" "test-fix session subtype=$SESSION_SUBTYPE (phase $n)" "null"
@@ -6935,6 +7072,31 @@ resume_terminated() {
     echo "[auto-build] resuming at the review step after terminated_policy ($reason)" >&2
 }
 
+# commit_parked_review_record <phase>: an origin_gate stop after a phase's
+# review had finished leaves that phase's review record uncommitted, and the
+# clean-worktree check refused every --resume (issue #629). The resume
+# commits the file the ledger names and collaboration/build-review.md, and
+# nothing else, on the run's own branch only. Nothing pending commits
+# nothing; a git failure refuses the resume with the stop unresolved.
+commit_parked_review_record() {
+    local n="$1" rec cur rc=0
+    rec=$(state_get ".phases[\"$n\"].review_record // empty")
+    [[ -n "$rec" ]] || return 0
+    cur=$(git -C "$PROJECT_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    [[ "$cur" == "$BRANCH_NAME" ]] || return 0
+    driver_commit "docs($FEATURE_ID): phase $n review record [auto-build]" \
+        "$PROJECT_DIR/$rec" "$SPEC_DIR/collaboration/build-review.md" || rc=$?
+    case $rc in
+        0)
+            state_set '.phases[$p].commits += [$sha]' --arg p "$n" --arg sha "$COMMIT_SHA"
+            journal "review_record_committed" "phase $n: $rec and $SPEC_REL/collaboration/build-review.md committed ($COMMIT_SHA) on the resume after origin_gate"
+            echo "[auto-build] committed phase $n's review record ($rec) left by the origin_gate stop" >&2
+            ;;
+        1) ;;
+        *) refuse_resume "could not commit phase $n's review record $rec (git failure) — the origin_gate stop stays unresolved; fix the repository state, then --resume" ;;
+    esac
+}
+
 # Decisions are single-use: consumed (archived to the escalation dir) the
 # moment they resolve a breaker, so a later breaker can never reuse one.
 consume_review_decision() {
@@ -7105,6 +7267,7 @@ resume_parked() {
             local oe=0
             bash "$SCRIPT_DIR/check-origin-alignment.sh" "$FEATURE_ID" >/dev/null 2>&1 || oe=$?
             [[ $oe -le 1 ]] || refuse_resume "origin still misaligned (exit $oe) — produce a fresh aligned origin-alignment record or commit origin-divergence.md (rescope/restart/document-divergence is your call, never the driver's)"
+            commit_parked_review_record "$phase"
             resolve_escalation "$esc_file" "origin gate cleared (exit $oe)"
             ;;
         provider_unavailable)

@@ -2224,7 +2224,8 @@ rm -rf "$P"
 
 # origin_gate MID-RUN (the build itself derails the origin frontmatter)
 # → phase-gate re-check trips → terminated_policy, exit 6, mandatory
-# artifacts. Admission cannot subsume the phase gate.
+# artifacts. Admission cannot subsume the phase gate. The session commits
+# its edit: an uncommitted one is put back when the session returns (#629).
 P=$(setup_project); single_phase "$P"; unattended_cfg "$P"
 cfg_set "$P" '.pr={closes:[99],title:""}'
 admit_project "$P"
@@ -2235,6 +2236,7 @@ if [[ ! -f demo.sh ]]; then
     printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
     sed -i '' 's/^  type: internal$/  issue: missing-repo#0/' specs/demo-feat/plan.md 2>/dev/null || \
         sed -i 's/^  type: internal$/  issue: missing-repo#0/' specs/demo-feat/plan.md
+    git add specs/demo-feat/plan.md && git commit -q -m "session: derail the origin"
 fi
 SCRIPTLET
 MOCK_CLAUDE_SCRIPT="$ORIGIN_DRIFT_SCRIPT" run_driver "$P"
@@ -2260,6 +2262,10 @@ REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P"
 assert_exit "unattended review breaker terminates (exit 6)" 6 "$RC"
 assert_eq "termination reason review_breaker" "review_breaker" \
     "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/termination.json" 2>/dev/null)"
+assert_eq "#629: the termination's history carries review_rounds" "array" \
+    "$(jq -r '.history.review_rounds | type' "$P/.cct/auto-build/demo-feat/termination.json" 2>/dev/null)"
+assert_contains "#629: ...and its detail the counts" \
+    "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/termination.json" 2>/dev/null)" "blocking findings by round: round 1:"
 assert_eq "status terminated_policy (not parked)" "terminated_policy" \
     "$(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
 assert_contains "blocked push journaled as artifact skip" \
@@ -11902,6 +11908,276 @@ assert_contains "#575 SC-7: ...and counts the note left there" "$(cat "$P/$GL/ru
 rm -rf "$P"
 rm -f "$G_ALL_SCRIPT" "$G_ONLY_DEMO_SCRIPT" "$G_NOTHING_SCRIPT"
 unset GH_PR_STATE CCT_GH_BIN
+
+# ══════════════════════════════════════════════════════════════
+echo "=== issue #629: sessions, resumes and review stops ==="
+# ══════════════════════════════════════════════════════════════
+
+# An origin issue with a fresh alignment record: the origin gate compares
+# the record with plan.md and spec.md, so an edit to either that reached a
+# commit would stop the run.
+s629_origin() {
+    local p="$1"
+    sed -i '' 's/^  type: internal$/  issue: gosha70\/demo#1/' "$p/specs/demo-feat/plan.md" 2>/dev/null || \
+        sed -i 's/^  type: internal$/  issue: gosha70\/demo#1/' "$p/specs/demo-feat/plan.md"
+    printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$p/specs/demo-feat/origin-alignment-2026-07-13-1200.md"
+    git -C "$p" add -A && git -C "$p" commit -q -m "an origin issue and its alignment record"
+}
+s629_events() { cat "$1/.cct/auto-build/demo-feat/events.jsonl" 2>/dev/null; }
+s629_run_paths() {  # <project> <path>: the run's commits that touch <path>
+    git -C "$1" log --format=%h main-dev..feature/demo-feat -- "$2" 2>/dev/null | grep -c . | tr -d ' '
+}
+s629_escs() { ls "$1"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | wc -l | tr -d ' '; }
+
+echo "--- a build session's uncommitted edit to plan.md is put back (SC-1)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"
+S629_PLAN=$(git -C "$P" show HEAD:specs/demo-feat/plan.md)
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    printf '\nA sentence the build session added.\n' >> specs/demo-feat/plan.md
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 SC-1: a build session's edit to plan.md does not stop the run" 0 "$RC"
+assert_eq "#629 SC-1: ...no stop is recorded" "0" "$(s629_escs "$P")"
+assert_eq "#629 SC-1: ...the phase commit holds the session's work" "1" "$(s629_run_paths "$P" demo.sh)"
+assert_eq "#629 SC-1: ...no commit of the run contains plan.md" "0" "$(s629_run_paths "$P" specs/demo-feat/plan.md)"
+assert_eq "#629 SC-1: ...plan.md at HEAD is what it was before the run" "$S629_PLAN" "$(git -C "$P" show HEAD:specs/demo-feat/plan.md)"
+assert_contains "#629 SC-1: ...session_spec_edit_discarded is journaled naming plan.md" \
+    "$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')" "specs/demo-feat/plan.md"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- a test-fix and a review-fix session's edits are put back; the three prompts say so (SC-2, SC-3, SC-6)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"
+printf '#!/usr/bin/env bash\n[ -f tested.ok ]\n' > "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: tests pass once tested.ok exists"
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -n "$latest" ]]; then
+    round=$(basename "$latest" | sed 's/findings-round-\([0-9]*\).json/\1/')
+    echo "fix pass $MOCK_SESSION_N" >> fixes.log
+    jq '{round: .round, dispositions: [.findings[]? | {id: .id, disposition: "fixed", rationale: "mock fix", commit_ref: ""}]}' \
+        "$latest" > ".cct/review/resolution-round-$round.json"
+    printf '\nA sentence the review-fix session added.\n' >> specs/demo-feat/spec.md
+elif [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+else
+    touch tested.ok
+    printf '\nA sentence the test-fix session added.\n' >> specs/demo-feat/plan.md
+fi
+SCRIPTLET
+REVIEW_PROFILE="$FAIL_ONCE_PROFILE" MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 SC-2/SC-3: the run with a test-fix and a review-fix session lands" 0 "$RC"
+assert_eq "#629 SC-3: ...the test-fix session's work is in the phase commit" "1" "$(s629_run_paths "$P" tested.ok)"
+assert_eq "#629 SC-3: ...no commit of the run contains plan.md" "0" "$(s629_run_paths "$P" specs/demo-feat/plan.md)"
+assert_eq "#629 SC-2: ...a fix commit holds the review-fix session's work" "1" "$(s629_run_paths "$P" fixes.log)"
+assert_eq "#629 SC-2: ...no commit of the run contains spec.md" "0" "$(s629_run_paths "$P" specs/demo-feat/spec.md)"
+S629_DISC=$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')
+assert_contains "#629 SC-3: ...the discarded plan.md edit is journaled" "$S629_DISC" "specs/demo-feat/plan.md"
+assert_contains "#629 SC-2: ...the discarded spec.md edit is journaled" "$S629_DISC" "specs/demo-feat/spec.md"
+S629_PD="$P/.cct/auto-build/demo-feat/phase-1"
+for S629_F in build-prompt.md fix-prompt-tests-1.md fix-prompt-1.md; do
+    S629_T=$(cat "$S629_PD/$S629_F" 2>/dev/null)
+    assert_contains "#629 SC-6: $S629_F names spec.md" "$S629_T" "specs/demo-feat/spec.md"
+    assert_contains "#629 SC-6: $S629_F names plan.md" "$S629_T" "specs/demo-feat/plan.md"
+    assert_contains "#629 SC-6: $S629_F says the driver discards the edit" "$S629_T" "discards such an edit"
+done
+S629_T=$(cat "$S629_PD/fix-prompt-1.md" 2>/dev/null)
+assert_contains "#629 SC-6: the review-fix prompt asks for a deferred disposition" "$S629_T" "dispose the finding 'deferred'"
+assert_contains "#629 SC-6: the review-fix prompt says the driver runs the tests after it" "$S629_T" "The driver runs the project's test command after this session"
+assert_contains "#629 SC-6: ...and that every pinned count must move with the tests" "$S629_T" "every place the project pins their number"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- a stop never leaves a session's spec-file edit in the tree (SC-4)"
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+printf '\nA sentence the session added.\n' >> specs/demo-feat/plan.md
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_IS_ERROR=true MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 SC-4: a session whose result the driver refuses stops the run" 4 "$RC"
+assert_eq "#629 SC-4: ...as build_session_error" "build_session_error" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+assert_eq "#629 SC-4: ...and leaves no change to plan.md" "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)"
+rm -rf "$P"
+# A session that exits with no result stops inside the backend, before the
+# put-back on return: the stop itself puts the file back (FR-2).
+printf 'exit 3\n' >> "$S629_SCRIPT"
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 SC-4: a session that exits with no result stops the run" 4 "$RC"
+assert_contains "#629 SC-4: ...as a session with no result" "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)" "no result JSON"
+assert_eq "#629 SC-4: ...and the stop leaves no change to plan.md" "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- a spec file HEAD does not have is not removed (SC-5)"
+P=$(setup_project); single_phase "$P"
+awk '/^spec_mode: lightweight$/ {print "spec_mode: none"; print "justification: a fixture with no spec.md"; next} {print}' \
+    "$P/specs/demo-feat/plan.md" > "$P/plan.tmp" && mv "$P/plan.tmp" "$P/specs/demo-feat/plan.md"
+git -C "$P" rm -q specs/demo-feat/spec.md && git -C "$P" commit -qam "fixture: a plan that needs no spec.md"
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    printf '# Spec: written by the session\n' > specs/demo-feat/spec.md
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 SC-5: a session that creates spec.md lands" 0 "$RC"
+assert_eq "#629 SC-5: ...the file it created is still there" "# Spec: written by the session" "$(cat "$P/specs/demo-feat/spec.md" 2>/dev/null)"
+assert_eq "#629 SC-5: ...nothing was put back" "0" "$(s629_events "$P" | grep -c '"session_spec_edit_discarded"' | tr -d ' ')"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- a committed plan.md edit still stops at the origin gate; --resume commits the review record (SC-7, SC-8)"
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    printf '\nA sentence the build session committed.\n' >> specs/demo-feat/plan.md
+    git add specs/demo-feat/plan.md && git commit -q -m "session: amend the plan"
+fi
+SCRIPTLET
+for S629_CASE in clean untracked; do
+    P=$(setup_project); single_phase "$P"; s629_origin "$P"
+    MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+    S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+    S629_REC=specs/demo-feat/collaboration/build-review-phase-1.md
+    if [[ "$S629_CASE" == "clean" ]]; then
+        assert_exit "#629 SC-7: a plan.md edit the session committed stops the run" 4 "$RC"
+        assert_eq "#629 SC-7: ...at the origin gate" "origin_gate" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)"
+        assert_contains "#629 SC-7: ...after the phase" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" "after phase 1"
+        assert_eq "#629 SC-7: ...with the review record left uncommitted" "?? $S629_REC" "$(git -C "$P" status --porcelain -- "$S629_REC")"
+    fi
+    printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$P/specs/demo-feat/origin-alignment-2026-07-14-1200.md"
+    git -C "$P" add specs/demo-feat/origin-alignment-2026-07-14-1200.md && git -C "$P" commit -q -m "owner: a fresh alignment record"
+    if [[ "$S629_CASE" == "clean" ]]; then
+        run_driver "$P" --resume
+        assert_exit "#629 SC-7: --resume with a fresh record lands the run" 0 "$RC"
+        assert_contains "#629 SC-7: ...the review record is in a commit" "$(git -C "$P" log -1 --format=%s -- "$S629_REC")" "review record"
+        assert_eq "#629 SC-7: ...the tree is clean" "" "$(git -C "$P" status --porcelain | grep -v '^?? \.cct/')"
+        assert_contains "#629 SC-7: ...review_record_committed is journaled" \
+            "$(s629_events "$P" | jq -r 'select(.event == "review_record_committed") | .detail')" "$S629_REC"
+    else
+        printf 'owner notes\n' > "$P/specs/demo-feat/owner-notes.md"
+        run_driver "$P" --resume
+        assert_exit "#629 SC-8: another untracked file in the spec directory refuses the resume" 1 "$RC"
+        assert_contains "#629 SC-8: ...on the unclean tree" "$OUTPUT" "worktree is not clean"
+        assert_eq "#629 SC-8: ...and that file is in no commit" "0" "$(git -C "$P" log --all --format=%h -- specs/demo-feat/owner-notes.md | grep -c . | tr -d ' ')"
+        assert_eq "#629 SC-8: ...it is still untracked" "?? specs/demo-feat/owner-notes.md" "$(git -C "$P" status --porcelain -- specs/demo-feat/owner-notes.md)"
+    fi
+    rm -rf "$P"
+done
+rm -f "$S629_SCRIPT"
+
+echo "--- a test failure after a review fix gets one test-fix session (SC-9, SC-10)"
+for S629_CASE in repairs fails; do
+    S629_SCRIPT=$(mktemp)
+    cat > "$S629_SCRIPT" << SCRIPTLET
+latest=\$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ "\$MOCK_SESSION_N" == "1" ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+elif [[ "\$MOCK_SESSION_N" == "2" ]]; then
+    round=\$(basename "\$latest" | sed 's/findings-round-\([0-9]*\).json/\1/')
+    jq '{round: .round, dispositions: [.findings[]? | {id: .id, disposition: "fixed", rationale: "mock fix", commit_ref: ""}]}' \
+        "\$latest" > ".cct/review/resolution-round-\$round.json"
+    echo "review fix" > fix2.txt
+    touch broken.flag
+else
+    echo "test fix" > fix3.txt
+    [[ "$S629_CASE" == "repairs" ]] && rm -f broken.flag
+fi
+SCRIPTLET
+    P=$(setup_project); single_phase "$P"
+    printf '#!/usr/bin/env bash\n[ ! -f broken.flag ]\n' > "$P/project-test.sh"
+    git -C "$P" commit -qam "fixture: tests fail while broken.flag exists"
+    S629_ARGV=$(mktemp)
+    REVIEW_PROFILE="$FAIL_ONCE_PROFILE" MOCK_CLAUDE_ARGV_LOG="$S629_ARGV" MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+    S629_TESTS=$(s629_events "$P" | jq -r 'select(.event == "review_fix_tests") | .detail')
+    if [[ "$S629_CASE" == "repairs" ]]; then
+        assert_exit "#629 SC-9: a test-fix session that repairs the tests lets the run land" 0 "$RC"
+        assert_eq "#629 SC-9: ...exactly one more session ran (build, review fix, test fix)" "3" "$(grep -c '^ARGV' "$S629_ARGV" | tr -d ' ')"
+        S629_FIX=$(git -C "$P" log --format=%H --grep 'address review round 1' main-dev..feature/demo-feat | head -1)
+        assert_eq "#629 SC-9: ...the fix commit holds both sessions' changes" "fix2.txt fix3.txt" \
+            "$(git -C "$P" show --name-only --format= "$S629_FIX" -- fix2.txt fix3.txt | sort | paste -sd' ' -)"
+        assert_eq "#629 SC-9: ...review_fix_tests is journaled twice" "2" "$(grep -c . <<< "$S629_TESTS" | tr -d ' ')"
+        assert_contains "#629 SC-9: ...a failure first" "$(sed -n 1p <<< "$S629_TESTS")" "attempt 1 rc=1"
+        assert_contains "#629 SC-9: ...then a pass" "$(sed -n 2p <<< "$S629_TESTS")" "attempt 2 rc=0"
+        assert_eq "#629 SC-9: ...and the phase's fix_sessions is 1" "1" "$(jq -r '.phases["1"].fix_sessions' "$P/.cct/auto-build/demo-feat/state.json")"
+    else
+        S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+        assert_exit "#629 SC-10: a test-fix session that does not repair the tests stops the run" 4 "$RC"
+        assert_eq "#629 SC-10: ...as test_failure" "test_failure" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)"
+        assert_contains "#629 SC-10: ...the detail still says the tests failed after the review fix" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" "tests failed after review fix"
+        assert_eq "#629 SC-10: ...exactly one test-fix session ran" "3" "$(grep -c '^ARGV' "$S629_ARGV" | tr -d ' ')"
+        assert_eq "#629 SC-10: ...the history records it" "1" "$(jq -r '.history.test_fix_sessions' "$S629_ESC" 2>/dev/null)"
+    fi
+    rm -rf "$P"; rm -f "$S629_SCRIPT" "$S629_ARGV"
+done
+
+echo "--- a review_breaker stop reports new and repeated blocking findings for each round (SC-11, SC-12, SC-13)"
+P=$(setup_project); single_phase "$P"
+REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P"
+S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+assert_exit "#629 SC-11: a reviewer that raises the same finding every round stops the run" 4 "$RC"
+assert_eq "#629 SC-11: ...as review_breaker, the fix sessions exhausted" "review_breaker" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)"
+assert_eq "#629 SC-11: ...review_rounds: round 1 new, every later round repeated" \
+    '[{"round":1,"blocking":1,"new":1,"repeated":0},{"round":2,"blocking":1,"new":0,"repeated":1},{"round":3,"blocking":1,"new":0,"repeated":1}]' \
+    "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
+assert_contains "#629 SC-11: ...the detail keeps its words" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" "max fix sessions (2) exhausted in phase 1"
+assert_contains "#629 SC-11: ...and carries the counts" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" "round 3: 1 (0 new, 1 repeated)"
+rm -rf "$P"
+
+S629_REV=$(mktemp); S629_CNT=$(mktemp -u)
+cat > "$S629_REV" << EOF
+n=\$(( \$(cat "$S629_CNT" 2>/dev/null || echo 0) + 1 )); echo "\$n" > "$S629_CNT"
+printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|file%s.sh|near top|Missing check %s|Add check\n\n### Verdict\nFAIL\n' "\$n" "\$n"
+EOF
+S629_PROFILE=$(mktemp)
+cat > "$S629_PROFILE" << EOF
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "bash $S629_REV"
+timeout_sec = 10
+healthcheck = "true"
+EOF
+P=$(setup_project); single_phase "$P"
+REVIEW_PROFILE="$S629_PROFILE" run_driver "$P"
+S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+assert_eq "#629 SC-12: a reviewer that names another file every round stops as review_breaker" "review_breaker" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)"
+assert_eq "#629 SC-12: ...every round is one new, none repeated" \
+    '[{"round":1,"blocking":1,"new":1,"repeated":0},{"round":2,"blocking":1,"new":1,"repeated":0},{"round":3,"blocking":1,"new":1,"repeated":0}]' \
+    "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
+rm -rf "$P"; rm -f "$S629_REV" "$S629_CNT" "$S629_PROFILE"
+
+# A breaker the runner trips (review.max_rounds) before the driver's own.
+for S629_CASE in kept removed; do
+    P=$(setup_project); single_phase "$P"
+    cfg_set "$P" '.build.max_fix_sessions_per_phase = 5 | .review.max_rounds = 2'
+    S629_SCRIPT=$(mktemp)
+    cat > "$S629_SCRIPT" << SCRIPTLET
+source "$DEFAULT_SCRIPT"
+[[ "$S629_CASE" == "removed" && -f .cct/review/findings-round-2.json ]] && rm -f .cct/review/findings-round-1.json
+SCRIPTLET
+    REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+    S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+    S629_DETAIL=$(jq -r '.detail' "$S629_ESC" 2>/dev/null)
+    assert_eq "#629 SC-13 ($S629_CASE): the runner's breaker stops the run as review_breaker" "review_breaker" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)"
+    assert_contains "#629 SC-13 ($S629_CASE): ...with the runner's breaker named" "$S629_DETAIL" "circuit breaker 'max_rounds' in phase 1 round 2"
+    if [[ "$S629_CASE" == "kept" ]]; then
+        assert_eq "#629 SC-13: ...and review_rounds in its history" \
+            '[{"round":1,"blocking":1,"new":1,"repeated":0},{"round":2,"blocking":1,"new":0,"repeated":1}]' \
+            "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
+    else
+        assert_eq "#629 SC-13: with an earlier round's findings file gone, review_rounds is null" "null" "$(jq -c '.history.review_rounds' "$S629_ESC" 2>/dev/null)"
+        assert_contains "#629 SC-13: ...and the detail says the counts could not be computed" "$S629_DETAIL" "could not be computed"
+    fi
+    rm -rf "$P"; rm -f "$S629_SCRIPT"
+done
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"

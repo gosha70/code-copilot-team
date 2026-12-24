@@ -145,7 +145,12 @@ gating reviewer + N advisory (non-gating) reviewers**:
    owner's decision alone, never taken on a session's reading of its
    trigger. A session that believes a task cannot or should not be built
    ends its final message with a line starting `AUTO-BUILD-INCOMPLETE:`
-   instead of reporting the phase done.
+   instead of reporting the phase done. The feature's `spec.md` and
+   `plan.md` are the owner's: an uncommitted change a build, test-fix or
+   review-fix session leaves in either (a file HEAD has) is put back when
+   the session returns and at every stop (`session_spec_edit_discarded`),
+   and the prompts say so; an edit the session committed itself still
+   reaches the origin gate.
 3. **Test**: driver runs `test.command`; failures get bounded fix sessions
    (`build.max_fix_sessions_per_phase`), then park. After the last phase a
    landing test gate runs `test.command` once more on the final head before
@@ -166,9 +171,14 @@ gating reviewer + N advisory (non-gating) reviewers**:
    group and the accepted cuts; an omitted task without one is blocking.
 5. **Review**: driver initializes `.cct/review/state.json` and invokes
    `review-round-runner.sh` with `CCT_REVIEW_BASE_REF=<phase-base>` so the
-   whole phase diff is reviewed. FAIL → fix session + driver commit +
-   `commit_ref` injection into `fixed` dispositions → re-review. BREAKER →
-   park. A fix session that changes nothing goes to the next round with no
+   whole phase diff is reviewed. FAIL → fix session + `test.command` (a
+   failure gets one test-fix session, not counted against
+   `build.max_fix_sessions_per_phase`, then parks `test_failure`;
+   `review_fix_tests`) + driver commit + `commit_ref` injection into
+   `fixed` dispositions → re-review. BREAKER → park; a `review_breaker`
+   stop of the loop carries `review_rounds` (each round's blocking findings,
+   new or repeated by the runner's repeat key) in its history and detail,
+   `null` when they cannot be computed. A fix session that changes nothing goes to the next round with no
    commit when its resolution file disposes of every blocking finding as
    `disputed`, `deferred` or `not-applicable` and calls none `fixed` (a
    false finding needs no change); otherwise an empty fix parks
@@ -224,7 +234,7 @@ re-derives resolution from human-produced artifacts, per reason:
 | Reason | Human action | `--resume` detects |
 |---|---|---|
 | `review_breaker` | `/review-decide approve\|reject\|retry` in a session (works for runner breakers AND driver fix-exhaustion — the driver writes `breaker-tripped.json` for its own breakers) | `decision.json`: approve → single-use, phase-scoped bypass accepted by the PASS gate; reject → run `aborted`; retry → review loop re-entered on the live state (attempt/round numbering preserved) |
-| `origin_gate` | rescope / restart / document divergence — the driver NEVER picks for you | `check-origin-alignment.sh` exit <= 1 (fresh aligned record or committed `origin-divergence.md`) |
+| `origin_gate` | rescope / restart / document divergence — the driver NEVER picks for you | `check-origin-alignment.sh` exit <= 1 (fresh aligned record or committed `origin-divergence.md`); a stop after the phase's review passed: the driver commits that phase's review record itself, on the run's branch (`review_record_committed`) |
 | `test_failure` / `build_session_error` / `git_anomaly` | fix manually, commit | clean worktree AND `test.command` green |
 | `provider_unavailable` | fix providers.toml or the provider service | targeted health (`--provider` chain) passes |
 | `cap_exceeded` | raise `caps.*` / `phases.max_phases` in `automation.json` | refreshed caps no longer exceeded (wall-clock guard restarts on resume) |

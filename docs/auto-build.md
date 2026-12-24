@@ -391,7 +391,9 @@ usage-limit pattern of `scripts/cooldown-supervisor.sh`
 `scripts/lib/supervisor-defaults.sh`), and an error result otherwise.
 
 The session is debited like any other. What it wrote stays in the working
-tree: it is not tested, not committed as the phase and not reviewed. (A
+tree, except an edit to `spec.md` or `plan.md`, which is put back (see
+"Sessions, Resumes and Review Stops" below): it is not tested, not committed
+as the phase and not reviewed. (A
 termination's artifact commit takes the feature's spec directory, as it does
 for every termination.)
 
@@ -529,6 +531,118 @@ every scope the phase names), and neither does any other phase, earlier or
 later, that names the same scope; they stay `downhill` until the owner
 sets them with `/hill`. A scope the owner cut with `/hill <scope> cut` is
 never moved.
+
+## Sessions, Resumes and Review Stops
+
+Seven issues built unattended in one night stopped, or let a defect through,
+in ways that each needed a person's hands (issue #629). The driver now
+handles four of them itself.
+
+**A session's edit to the spec files.** The feature's `spec.md` and
+`plan.md` (in `specs/<feature-id>/`, or the pitch's directory) are the
+owner's: the origin gate compares the alignment record with them. A build
+session that added a sentence to `plan.md` used to get it into the phase
+commit, and the phase gate then stopped the run at `origin_gate` ("alignment
+record older than plan.md (stale)"). Now, when a build, test-fix or
+review-fix session returns, the driver puts back an uncommitted change the
+session left in either file, an edit or a deletion, as HEAD has it, before it
+tests, commits or reviews anything the session wrote. It does the same at
+every stop where it discards a session's uncommitted `tasks.md` edit: a stop
+during a phase, a signal that ends a session, and a session whose commits
+could not be recorded. Each file put back is journaled as
+`session_spec_edit_discarded` and reported on stderr; a file that cannot be
+put back is journaled as `artifact_error`, and the origin gate decides as
+before.
+
+- A spec file HEAD does not have is not removed, and a change the session
+  committed itself is not undone. The origin gate judges both, and still
+  stops a session's committed edit.
+- The rule holds whatever the plan's origin type, and even when a task row
+  names the file: a phase whose task is to edit its own plan stops at the
+  task check, with the journal saying why.
+- `tasks.md` is handled as before: an uncommitted session edit is discarded
+  at a stop and left alone when a session returns.
+- The build, test-fix and review-fix prompts say not to edit the two files,
+  that the driver discards such an edit, and that a session that finds one of
+  them wrong, or a finding that asks for a change to one, says so in its final
+  message so the owner can decide. A review-fix session disposes such a
+  finding `deferred`, with what should change.
+
+**The review record after an `origin_gate` stop.** A phase gate that stops at
+`origin_gate` after the phase's review passed leaves that phase's review
+record uncommitted, and `--resume` used to refuse on the unclean tree however
+often it ran. When `--resume` finds the origin check passing, it now commits
+the record itself before it goes on: the file the ledger names
+(`.phases[<n>].review_record`) and `collaboration/build-review.md`, and
+nothing else, on the run's own branch only (`review_record_committed`,
+journaled). The phase gate then runs again and commits its summary line as
+always.
+
+- With nothing pending (a stop at preflight, or a record already committed)
+  nothing is committed and the resume goes on as before.
+- A git failure in that commit refuses the resume and leaves the stop
+  unresolved.
+- Any other uncommitted path is left alone, and the resume refuses on the
+  unclean tree as before.
+
+**Tests that fail after a review fix.** When `test.command` fails after a
+review-fix session, one test-fix session runs, with the prompt a test-fix
+session after the build gets (the failing command and the tail of its
+output), and the tests run again. If they pass, the round goes on, and the
+one fix commit holds both sessions' work. If they still fail, the run stops as
+`test_failure`; the detail still says `tests failed after review fix` and
+names the phase, the round and the last log, and the history has
+`test_fix_sessions: 1`.
+
+- There is one such attempt for each review-fix session. It is not a
+  review-fix session against `build.max_fix_sessions_per_phase`; it adds one
+  to the phase's `fix_sessions` in the ledger, as a test-fix session after
+  the build does.
+- It is a session like any other: spend is checked before it, its cost is
+  debited, a session that did not finish stops the run, and the phase's
+  guidance block is in its prompt.
+- Each run of `test.command` after a review fix is journaled as
+  `review_fix_tests` with the phase, the round, the attempt, the exit code
+  and the log. `phase_tests` and the phase's `test_rc` and `test_log` remain
+  the test gate after the build.
+- Its files in the phase's ledger directory are
+  `fix-prompt-review-tests-<round>.md`, `fix-result-review-tests-<round>.json`
+  and `test-fix-review-tests-<round>.log`.
+- The review-fix prompt says that the driver runs the project's test command
+  after the session, and that a change to the tests must also update every
+  place the project pins their number or lists them.
+
+**What a review stop reports.** A `review_breaker` stop raised by the review
+loop, the driver's own (fix sessions exhausted) or one the review runner
+tripped, says for each round that has a findings file in `.cct/review/` how
+many blocking findings it had, how many were new and how many repeated. A
+finding is repeated when an earlier round had a finding with the same repeat
+key in `.cct/review/state.json`: the same file, category and location, the
+identity the runner's stale-finding breaker already keeps. A reworded finding
+about the same place is therefore repeated, and a finding about another place
+in the same file is new. The counts are in the stop's history as
+`review_rounds`, a list of `{round, blocking, new, repeated}`, and in a clause
+of its detail, so the terminal line, the run report and the notification show
+them:
+
+```
+[auto-build] PARK: review_breaker — max fix sessions (3) exhausted in phase 2; blocking findings by round: round 1: 2 (2 new, 0 repeated); round 2: 2 (1 new, 1 repeated); round 3: 1 (0 new, 1 repeated); round 4: 1 (0 new, 1 repeated)
+```
+
+Rounds that keep repeating say the code is not converging; rounds that are
+all new say the reviewer raises something new every round. Under
+`unattended` the termination carries the same detail and history. The counts
+never change whether a stop happens, which stop it is, or what
+`/review-decide` may do with it. When they cannot be computed (the review
+state or a findings file is missing or unreadable, or a finding has no repeat
+key), `review_rounds` is `null` and the detail says the counts could not be
+computed.
+
+**What `test.command` has to cover.** `test.command` is the only project
+check the driver runs. A check that CI runs and `test.command` does not, such
+as a documentation build, a link check or a generated-file check, is first
+seen on the pull request, after the run has landed. It belongs in
+`test.command`.
 
 ## The Run Report
 

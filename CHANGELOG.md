@@ -158,6 +158,24 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **auto-build: four stops of an unattended run no longer need a person
+  (issue #629).** A build, test-fix or review-fix session's uncommitted edit
+  to the feature's `spec.md` or `plan.md` is put back when the session returns
+  and at every stop (`session_spec_edit_discarded`), so it no longer reaches
+  the phase commit and stops the run at the origin gate; an edit the session
+  commits itself still does, and the three prompts say not to edit the two
+  files. `--resume` after an `origin_gate` stop commits the stopped phase's
+  review record itself, two named files on the run's branch
+  (`review_record_committed`), where it used to refuse on the unclean tree
+  every time. A test failure after a review fix gets one test-fix session
+  before the run stops as `test_failure` (`review_fix_tests`), and the
+  review-fix prompt says a change to the tests must move every place their
+  number is pinned. A `review_breaker` stop of the review loop reports, for
+  each round, how many blocking findings were new and how many repeated
+  (`review_rounds`). No gate judges anything differently. The guide also says
+  what `test.command` has to cover: a check CI runs and it does not is first
+  seen on the pull request. See `docs/auto-build.md`, "Sessions, Resumes and
+  Review Stops". The other items of issue #629 stay open there.
 - **The origin-alignment record's age no longer depends on the checkout.**
   `check-origin-alignment.sh` compared file modification times, so a
   checkout, a `git switch` or a fresh clone could turn "stale" into
