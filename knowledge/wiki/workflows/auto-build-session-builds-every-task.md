@@ -15,6 +15,8 @@ sources:
     sha: 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e
   - path: adapters/cursor/.cursor/rules/auto-build-loop.mdc
     sha: 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e
+  - path: adapters/github-copilot/.github/instructions/auto-build-loop.instructions.md
+    sha: 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e
   - path: adapters/pi/resources/skills/auto-build-loop/SKILL.md
     sha: 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e
 page_id: pg-5916e9873ab6426384ba48a41dcd944c
@@ -30,7 +32,7 @@ Use this when you run the auto-build driver on a spec whose tasks.md, pitch or s
 
 1. A build session builds every task of its `## US<n>:` group. It never takes a cut on its own reading of the cut's trigger.
 2. A session that believes a task cannot or should not be built ends its final message with a line starting `AUTO-BUILD-INCOMPLETE:`, instead of reporting the phase done.
-3. Before review, the driver compares the phase's changed files with the File(s) column of the group's task rows. A file never changed, or the `AUTO-BUILD-INCOMPLETE:` line, stops the phase as `incomplete_phase` under the `pr`, `merge` and `unattended` profiles; `advisory` records it and holds the hill scope.
+3. Before review, the driver compares the phase's changed files with the File(s) column of the group's task rows. A file never changed, or the `AUTO-BUILD-INCOMPLETE:` line, stops the phase as `incomplete_phase` under the `pr`, `merge` and `unattended` profiles; `advisory` records it and holds the hill scope. A group with no File(s) column is skipped with a note, so the check did not run for it: read the note before you trust the phase.
 4. To take a cut, the owner commits a line in tasks.md: `<!-- cut: tasks 19,20,22 (owner, YYYY-MM-DD) -->`. Only rows and cut lines the owner wrote count.
 5. To resume an `incomplete_phase` stop: build the missing tasks, or commit the owner's cut line.
 
@@ -54,5 +56,6 @@ Use this when you run the auto-build driver on a spec whose tasks.md, pitch or s
 - Evidence: `url: https://github.com/gosha70/wiki-studio/blob/e6490a6/specs/retros/cooldown-after-15.md (retrieved 2026-12-24)`
 - Evidence: `path: adapters/claude-code/plugin/skills/auto-build-loop/SKILL.md at 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e`
 - Evidence: `path: adapters/cursor/.cursor/rules/auto-build-loop.mdc at 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e`
+- Evidence: `path: adapters/github-copilot/.github/instructions/auto-build-loop.instructions.md at 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e`
 - Evidence: `path: adapters/pi/resources/skills/auto-build-loop/SKILL.md at 0f0ab140f3ffe1f5022d7b2ed975e2daf5cc0b9e`
-- Reviewed by (the record's claim, not an approval): gosha70
+- Reviewed by (the record's claim, not an approval): external review; the reviewed label and the merge by gosha70
