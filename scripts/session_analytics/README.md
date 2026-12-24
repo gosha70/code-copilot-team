@@ -1661,7 +1661,8 @@ Two more read-only routes, in `api/run_review.py`, back the Studio page
   terminated), `evidence` and `notices` (strings the page shows in a
   banner above its first section, empty when there is nothing to say: a
   `schema_version` in `state.json` that is absent or not one the view
-  knows, today only 1, and the number of phase keys it did not read). A
+  knows, today only 1, the number of phase keys it did not read, and that
+  the run is archived, so the commands it lists act on another run). A
   gate's `state` is one of `passed`, `failed`, `parked`, `bypassed`,
   `inconclusive`, `missing` and `stale`; `docs/auto-build.md`, "The
   Review View", gives the rule for each. Every

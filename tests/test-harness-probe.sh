@@ -571,12 +571,16 @@ standin_reset; set_result base 1 false $B; set_result candidate null false $B
 probe "$REPO" run --candidate good "${RUNARGS[@]}" --run-id cand-nocost
 assert_contains "...or when the candidate reported no cost" "$(report_of cand-nocost)" "- Spent in all: at least \$1.00; the cost of one invocation is unknown."
 
-NO_REGRESSION="No regression case was run: every case is a target."
+NO_REGRESSION="No regression case was run: every case in the table is a target."
 standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
 probe "$REPO" run --candidate good "${RUNARGS[@]}" --target case-b --target case-c --run-id all-targets
 assert_eq "every case a target: the verdict can still be improved" "improved" "$(rec all-targets .comparison.verdict)"
 assert_contains "...and report.md says no regression case was run" "$(report_of all-targets)" "$NO_REGRESSION"
 assert_not_contains "report.md does not say so of a run with a regression case" "$REPORT" "$NO_REGRESSION"
+standin_reset; set_result base 1 false x:0.33:3:0 case-b:1:3:0; set_result candidate 1 false x:1:3:0 case-b:1:3:0
+probe "$REPO" run --candidate good "${RUNARGS[@]}" --target case-b --target case-c --run-id all-targets-renamed
+assert_contains "a result that names another case: the table shows it as a regression case" "$(report_of all-targets-renamed)" "| x | regression |"
+assert_not_contains "...and report.md does not say that no regression case was run" "$(report_of all-targets-renamed)" "No regression case was run"
 
 echo "=== a closed pipe, a signal, a failed write ==="
 mkdir -p "$T/tmp-exit"
@@ -607,6 +611,23 @@ for sig in TERM HUP INT; do
   assert_eq "...the record has the status, the reason and what was spent" "failed|interrupted by a signal|1" "$(rec "sig-$sig" '[.status, .stop_reason, (.total_spent_usd | tostring)] | join("|")')"
   assert_eq "...and the work directory is gone" "" "$(ls -A "$T/tmp-exit")"
 done
+# A jq that sends TERM to the probe once an invocation's row is made: the
+# signal lands after the row is stored and before the side is out of flight.
+mkdir -p "$T/term-jq"
+cat > "$T/term-jq/jq" <<EOF
+#!/bin/sh
+"$(command -v jq)" "\$@"; rc=\$?
+case "\$*" in *"exit_code: \\\$rc"*) kill -s TERM "\$PROBE_PID" ;; esac
+exit \$rc
+EOF
+chmod +x "$T/term-jq/jq"
+rm -f "$STANDIN_DIR/base.mode"
+RC=0
+(cd "$REPO" && PATH="$T/term-jq:$PATH" TMPDIR="$T/tmp-exit" CCT_PROBE_CLAUDE_BIN="$STANDIN" \
+  bash -c 'PROBE_PID=$$ exec bash "$@"' _ "$PROBE" run "${RUNARGS[@]}" --candidate good --run-id sig-stored) > /dev/null 2>&1 || RC=$?
+assert_eq "TERM just after the base row is stored: run exits 4" 4 "$RC"
+assert_eq "...and the invocation is recorded once, with its exit code and cost" "failed|interrupted by a signal|base 0|1" "$(rec sig-stored '[.status, .stop_reason, ([.invocations[] | "\(.side) \(.exit_code)"] | join(",")), (.total_spent_usd | tostring)] | join("|")')"
+
 # A jq that writes nothing, and says it succeeded, where a record is made.
 mkdir -p "$T/bad-jq"
 cat > "$T/bad-jq/jq" <<EOF

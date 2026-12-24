@@ -48,7 +48,9 @@ use it; with several you pick one. A name from a file is used only when it
 is one plain path segment, and a file is opened only when its real path is
 inside the workspace folder. A run under `.cct/auto-build-archive/` is an
 archived one: its page, spec, evidence and changed files open as any run's
-do, and no command is offered for it.
+do, and no command is offered for it. The page marks it as archived in a
+notice above its first section, and still lists the commands recorded for
+it: they act on the project's current run.
 
 ## Settings
 

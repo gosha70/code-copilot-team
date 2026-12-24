@@ -201,6 +201,20 @@ class TestFixture(unittest.TestCase):
     def test_sc6_the_fixture_has_no_notice(self) -> None:
         self.assertEqual(self.rec["notices"], [])
 
+    def test_an_archived_run_gives_one_notice_and_keeps_its_record(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="cct-review-") as tmp:
+            project = Path(tmp) / "project"
+            shutil.copytree(FIXTURE / "project", project)
+            cct = project / ".cct"
+            (cct / C.AUTO_BUILD_LIVE_DIR).rename(cct / C.AUTO_BUILD_ARCHIVE_DIR)
+            rec = RR.review_record(_cfg(cct), FIXTURE_KEY, now=NOW)
+        self.assertEqual(len(rec["notices"]), 1)
+        for text in ("archived", ".cct/auto-build-archive/", "/review-decide", "sign-off line", "--resume",
+                     "the project's current run, not on this one"):
+            self.assertIn(text, rec["notices"][0])
+        self.assertEqual(rec["decision"]["escalations"][0]["human_actions"],
+                         self.rec["decision"]["escalations"][0]["human_actions"])
+
     def test_an_unknown_key_has_no_record(self) -> None:
         self.assertIsNone(RR.review_record(self.cfg, "no-such-run", now=NOW))
         self.assertIsNone(RR.evidence_text(self.cfg, "no-such-run", "ledger--state.json", now=NOW))
@@ -779,6 +793,14 @@ class TestOpener(_Temp):
                 self.assertEqual(len(rec["notices"]), 1)
                 self.assertNotIn(MARKER, rec["notices"][0])
         self.assertEqual(self.record(_state())["notices"], [])
+
+    def test_a_live_run_of_a_feature_named_like_the_archive_has_no_notice(self) -> None:
+        live = self.project / ".cct" / C.AUTO_BUILD_LIVE_DIR / C.AUTO_BUILD_ARCHIVE_DIR
+        live.mkdir(parents=True)
+        (live / C.LEDGER_STATE_FILE).write_text(
+            json.dumps(_state(feature_id=C.AUTO_BUILD_ARCHIVE_DIR)), encoding="utf-8")
+        rec = RR.review_record(_cfg(self.project / ".cct"), KEY, now=NOW)
+        self.assertEqual(rec["notices"], [])
 
     def test_sc8_a_value_ending_in_a_newline_is_refused(self) -> None:
         self.assertIsNone(RR._commit(HEX[1] + "\n"))

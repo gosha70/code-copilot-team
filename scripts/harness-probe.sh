@@ -545,8 +545,8 @@ def kind: if .target then "target" else "regression" end;
    "Improved: these target cases score higher under the candidate, and no case scores lower: \(.comparison.improved_target_cases | join(", "))."
  else "No change: no case scores lower and no target case scores higher." end),
 "",
-(if (.invocations | length) > 0 and (.cases.names - .targets) == [] then
-  "No regression case was run: every case is a target.", ""
+(if (.comparison.cases | length) > 0 and all(.comparison.cases[]; .target) then
+  "No regression case was run: every case in the table is a target.", ""
  else empty end),
 (if (.comparison.cases | length) > 0 then
   "| Case | Kind | Base score | Candidate score | Difference | Runs without an error (base / candidate) |",
@@ -703,7 +703,9 @@ on_exit() {
     STATUS="$STATUS_FAILED"
     [[ -n "$STOP_REASON" ]] || STOP_REASON="the script stopped before the run finished (exit $rc)"
     # An invocation cut off in flight may have spent money: keep what it left.
-    [[ -n "$IN_FLIGHT_SIDE" ]] && add_invocation "$IN_FLIGHT_SIDE" "$IN_FLIGHT_BUDGET" null "$WORK/$IN_FLIGHT_SIDE/result.json"
+    # A signal can land after its row was stored: do not add it twice.
+    [[ -n "$IN_FLIGHT_SIDE" ]] && ! jq -e --arg side "$IN_FLIGHT_SIDE" 'any(.[]; .side == $side)' <<< "$INVOCATIONS_JSON" >/dev/null &&
+      add_invocation "$IN_FLIGHT_SIDE" "$IN_FLIGHT_BUDGET" null "$WORK/$IN_FLIGHT_SIDE/result.json"
     save_run_files
     if write_record; then
       message="$STOP_REASON; record: $RUN_DIR/record.json"

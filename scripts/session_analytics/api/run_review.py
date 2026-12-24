@@ -813,10 +813,16 @@ def _decision(ctx: _Run, escs: list[dict[str, Any]], links: _Links) -> Optional[
 # ── the record ─────────────────────────────────────────────────────────
 
 def _notices(ctx: _Run) -> list[str]:
-    """What the page must say above its first section (FR-10): a state
-    file in a version the view does not know, and phase keys it did not
-    read. Only counts and version numbers, never a key's text."""
+    """What the page must say above its first section (FR-10): a run in
+    the archive, a state file in a version the view does not know, and
+    phase keys it did not read. Only counts and version numbers, never a
+    key's text."""
     out: list[str] = []
+    if Path(ctx.run["ledger"]).parts[0] == C.AUTO_BUILD_ARCHIVE_DIR:
+        where = ctx.ledger.parent.relative_to(ctx.project).as_posix()
+        out.append(f"This run is archived: its ledger is under {where}/. /review-decide, a sign-off line and "
+                   f"--resume act on the project's current run, not on this one; where this page shows them, "
+                   f"they are what was recorded for this run.")
     version = ctx.state.get(C.STATE_SCHEMA_VERSION_KEY)
     known = ", ".join(str(v) for v in C.STATE_SCHEMA_VERSIONS_KNOWN)
     is_number = isinstance(version, int) and not isinstance(version, bool)

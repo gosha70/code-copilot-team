@@ -182,7 +182,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   spec directory: a symlink anywhere below it, or a file with more than one
   hard link, reads as absent, and a phase key that is not a number reaches
   no path. The record's `notices`, shown as a banner, say when `state.json`
-  has a version the view does not know or phase keys it did not read. See
+  has a version the view does not know or phase keys it did not read, and
+  when the run is archived: the page still lists the commands recorded for
+  it, which act on the project's current run. See
   `docs/auto-build.md`, "The Review View".
 - **A VS Code companion for the review page.**
   `packages/vscode-review-companion/` is a VS Code extension with six
@@ -197,7 +199,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   in the workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` and
   takes everything else from `GET /api/runs/{key}/review`. An archived run
   can be read but is offered no command, since the commands act on the
-  project's current run. It writes no
+  project's current run; the page marks it as archived and still lists the
+  commands recorded for it. It writes no
   file, runs no command and decides nothing: gates, caps and decisions
   stay the driver's. Its two settings accept only a
   loopback `http` URL, with machine scope, and its only requests are the

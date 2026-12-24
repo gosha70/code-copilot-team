@@ -272,7 +272,8 @@ On this branch (master `3c1c0d8`), with no evaluation run:
   measurement; the tool reports no variance; the replies are not kept. When
   an invocation has no known cost, the report gives the total as "at least"
   the known part and says that the cost of one invocation is unknown. When
-  every case is a target, it says that no regression case was run.
+  every case in the table is a target, it says that no regression case was
+  run.
 - **FR-26** `record.json` is this script's own file. It is not the patch
   schema of epic #552 and is not offered as one (the design's D4).
 

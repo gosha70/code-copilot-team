@@ -167,9 +167,9 @@ signal, the cases, what each invocation was given and spent, and a table
 with each case's score under the base and the candidate, their difference
 and the number of runs without an error on each side (the counted runs:
 those whose `error` is null). A score is the tool's mean over all of the
-case's runs, not over the counted ones only. When every case is a target,
-the report says that no regression case was run: `improved` then says
-nothing about other behaviour.
+case's runs, not over the counted ones only. When every case in the table
+is a target, the report says that no regression case was run: `improved`
+then says nothing about other behaviour.
 
 The verdict is one of:
 
