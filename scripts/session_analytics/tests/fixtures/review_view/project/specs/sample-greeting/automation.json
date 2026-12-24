@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "feature/sample-greeting",
+    "base": "main",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 0,
+    "max_phases": 3
+  },
+  "test": {
+    "command": "python -m pytest -q",
+    "timeout_sec": 600
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 2
+  }
+}

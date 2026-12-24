@@ -339,10 +339,13 @@ class AutoBuildConfig:
     """auto_build.* (#190 §12): where the auto-build driver's ledgers are
     read from — ``ledger_root`` resolved against the repository root when
     relative, with ``auto-build/`` and ``auto-build-archive/`` beneath it —
-    and how recent a ``state.json`` write still counts as a live run."""
+    and how recent a ``state.json`` write still counts as a live run.
+    ``evidence_max_bytes`` caps the text one evidence request returns
+    (the review view of a run, #532)."""
 
     ledger_root: str
     active_window_seconds: int
+    evidence_max_bytes: int
 
 
 @dataclass(frozen=True)
@@ -702,7 +705,11 @@ def _load_auto_build(data: Mapping[str, Any], env) -> AutoBuildConfig:
             f"{C.CFG_AUTO_BUILD}.{C.CFG_AUTO_BUILD_ACTIVE_WINDOW} must be an integer, got {raw_window!r}") from None
     if window <= 0:
         raise ConfigError(f"{C.CFG_AUTO_BUILD}.{C.CFG_AUTO_BUILD_ACTIVE_WINDOW} must be positive, got {window}")
-    return AutoBuildConfig(ledger_root=root, active_window_seconds=window)
+    raw_max = block.get(C.CFG_AUTO_BUILD_EVIDENCE_MAX_BYTES)
+    if isinstance(raw_max, bool) or not isinstance(raw_max, int) or raw_max <= 0:
+        raise ConfigError(
+            f"{C.CFG_AUTO_BUILD}.{C.CFG_AUTO_BUILD_EVIDENCE_MAX_BYTES} must be a positive integer, got {raw_max!r}")
+    return AutoBuildConfig(ledger_root=root, active_window_seconds=window, evidence_max_bytes=raw_max)
 
 
 def _load_team(data: Mapping[str, Any], env) -> TeamConfig:

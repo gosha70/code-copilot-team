@@ -130,7 +130,8 @@
   },
   "auto_build": {
     "ledger_root": ".cct",
-    "active_window_seconds": 900
+    "active_window_seconds": 900,
+    "evidence_max_bytes": 262144
   },
   "similarity": {
     "threshold": 0.55,

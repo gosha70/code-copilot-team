@@ -1,0 +1,19 @@
+{
+  "id": "esc-2",
+  "reason": "test_failure",
+  "detail": "tests still failing after 1 fix sessions (phase 3, log: .cct/auto-build/sample-greeting/phase-3/test-2.log)",
+  "phase": 3,
+  "status_at_escalation": "testing",
+  "created": "2026-12-20T11:52:05Z",
+  "history": {
+    "last_log": ".cct/auto-build/sample-greeting/phase-3/test-2.log",
+    "fix_sessions": 1
+  },
+  "resolved": false,
+  "notified": false,
+  "resumable": true,
+  "human_actions": [
+    "Inspect the history refs above, resolve the blocker (e.g. /review-decide, origin A/B/C, manual fix + commit)",
+    "Then rerun: scripts/auto-build-loop.sh sample-greeting --resume"
+  ]
+}

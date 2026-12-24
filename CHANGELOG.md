@@ -95,6 +95,26 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   finished page after the tag. The 2.1.0 and 2.2.0 maps stay as they were
   built. `docs/releasing.md` gives the notes format and when to run it
   (#576).
+- **A review page for one auto-build run.** Each card of the Studio's Runs
+  tab links to `/runs/<key>`, which shows where the run stands (both
+  staleness rules: a quiet driver is not called running, and commits made
+  after the last recorded review mark the gates `stale` and are listed),
+  what it waits for (the recorded human actions, the `/review-decide`
+  choices and what each does, the sign-off line, the resume command, as
+  text to copy), what changed since the last human checkpoint (the start or
+  a `--resume`: changed files by name from git and the reviewer's findings,
+  labelled as the reviewer model's), and every gate of every phase and of
+  the run in one of seven states: passed, failed, parked, bypassed,
+  inconclusive, missing or stale. Every item links to the file it stands
+  on, from a closed list. The page reads the ledger, the spec directory and
+  git on each request, stores nothing, enforces nothing and has no control
+  that makes a decision. Two read-only routes back it,
+  `GET /api/runs/{key}/review` and `GET /api/runs/{key}/evidence/{id}`, and
+  one setting, `auto_build.evidence_max_bytes`, caps the text one evidence
+  request returns. This is the first step of issue #532; the VS Code
+  companion extension it also asks for is not part of it, and the view is
+  not in the HTML snapshot export. See `docs/auto-build.md`, "The Review
+  View".
 
 ### Fixed
 
@@ -230,6 +250,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Changed
 
+- **The Runs list says `bypassed` for a phase a person accepted without a
+  passing review.** A phase accepted through `/review-decide approve` (the
+  state has `bypass_approved`, or its review summary has `bypass: true`)
+  reported the summary's verdict as `review_verdict`; it now reports the
+  word `bypassed`, in the Runs tab, `session-analytics runs show` and the
+  HTML snapshot, so a bypass never reads as a reviewer's verdict.
 - **The wiki commands behave as wiki-studio 0.11.0 does.** The schema
   fingerprint is now `4313b339…`; it was `db33e494…`.
   `citation-rules.md`, `ingest-rules.md` and `page-types.md` in

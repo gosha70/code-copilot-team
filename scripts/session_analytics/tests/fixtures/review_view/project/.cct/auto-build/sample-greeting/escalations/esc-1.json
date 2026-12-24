@@ -1,0 +1,22 @@
+{
+  "id": "esc-1",
+  "reason": "review_breaker",
+  "detail": "review loop reached its round limit (2) with 1 blocking finding open (phase 2)",
+  "phase": 2,
+  "status_at_escalation": "in-review",
+  "created": "2026-12-20T10:05:00Z",
+  "history": {
+    "breaker_type": "max_rounds",
+    "rounds": 2
+  },
+  "resolved": true,
+  "notified": false,
+  "resumable": true,
+  "human_actions": [
+    "Inspect the history refs above, resolve the blocker (e.g. /review-decide, origin A/B/C, manual fix + commit)",
+    "Then rerun: scripts/auto-build-loop.sh sample-greeting --resume"
+  ],
+  "resolved_at": "2026-12-20T11:30:00Z",
+  "resolution": "review breaker approved for phase 2 (human bypass)",
+  "resolved_by": "person"
+}

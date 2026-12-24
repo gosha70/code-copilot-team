@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "feature_id": "sample-greeting",
+  "profile": "advisory",
+  "attempt_id": "41001-532000001",
+  "status": "parked",
+  "current_phase": 3,
+  "branch": "feature/sample-greeting",
+  "branch_base_ref": "1f0c3a9e5b7d2f4a6c8e0b1d3f5a7c9e2b4d6f80",
+  "phases": {
+    "1": {
+      "title": "US1: Greet a person by name",
+      "status": "done",
+      "phase_base_ref": "1f0c3a9e5b7d2f4a6c8e0b1d3f5a7c9e2b4d6f80",
+      "commits": [
+        "2a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+      ],
+      "build_commit": "2a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+      "fix_sessions": 0,
+      "test_rc": 0,
+      "test_log": ".cct/auto-build/sample-greeting/phase-1/test-1.log",
+      "task_check": "skipped",
+      "last_reviewed_ref": "3b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+      "started": {
+        "epoch": 1797757210,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "finished": {
+        "epoch": 1797758760,
+        "cost_usd": 1.1,
+        "cost_estimated_usd": 0
+      }
+    },
+    "2": {
+      "title": "US2: Greet in two languages",
+      "status": "done",
+      "phase_base_ref": "3b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e",
+      "commits": [
+        "4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f"
+      ],
+      "build_commit": "4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f",
+      "fix_sessions": 0,
+      "test_rc": 0,
+      "test_log": ".cct/auto-build/sample-greeting/phase-2/test-1.log",
+      "task_check": "noted",
+      "task_gaps": {
+        "untouched": [
+          "README.md"
+        ],
+        "session_note": ""
+      },
+      "bypass_approved": "esc-1",
+      "last_reviewed_ref": "5d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70",
+      "started": {
+        "epoch": 1797758765,
+        "cost_usd": 1.1,
+        "cost_estimated_usd": 0
+      },
+      "finished": {
+        "epoch": 1797766260,
+        "cost_usd": 2.4,
+        "cost_estimated_usd": 0
+      }
+    },
+    "3": {
+      "title": "US3: Greet from the command line",
+      "status": "building",
+      "phase_base_ref": "5d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70",
+      "commits": [],
+      "fix_sessions": 1,
+      "test_rc": 1,
+      "test_log": ".cct/auto-build/sample-greeting/phase-3/test-2.log",
+      "started": {
+        "epoch": 1797766265,
+        "cost_usd": 2.4,
+        "cost_estimated_usd": 0
+      }
+    }
+  },
+  "caps": {
+    "max_phases": 3,
+    "max_fix_sessions_per_phase": 1,
+    "max_wall_clock_sec": 14400,
+    "max_cost_usd": 20
+  },
+  "outcome": null,
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 3.25,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1797757200
+  },
+  "escalations": [
+    "esc-1",
+    "esc-2"
+  ],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "updated": "2026-12-20T11:52:05Z",
+  "preflight": {
+    "contract": {
+      "verifiers": {
+        "timeout_sec": 600,
+        "set": [
+          {
+            "fr": "FR-1",
+            "statement_sha": "9a8b7c6d",
+            "test": "tests/test_greeting.py::test_greets_by_name",
+            "metric": null
+          },
+          {
+            "fr": "FR-2",
+            "statement_sha": "8b7c6d5e",
+            "test": "tests/test_greeting.py::test_two_languages",
+            "metric": null
+          }
+        ]
+      }
+    }
+  }
+}
