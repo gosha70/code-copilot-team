@@ -660,6 +660,19 @@ assert_eq "...and the record has the row and the cost too" "failed|base|1" "$(re
 dead_jq refusal-signal h-safety 'reason: $r' yes
 assert_eq "TERM while a refusal is noted: the run is recorded, nothing was started" "4 0 failed" "$RC $(calls) $(rec refusal-signal .status 2>&1)"
 
+# A jq that fails where refusals are counted or listed: they still hold.
+mkdir -p "$T/blind-jq"
+cat > "$T/blind-jq/jq" <<EOF
+#!/bin/sh
+case "\$*" in length|*'if .path then .path'*) exit 1 ;; esac
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$T/blind-jq/jq"
+RC=0; (PATH="$T/blind-jq:$PATH" run_exit --candidate h-other --run-id refusal-blind) >/dev/null 2>&1 || RC=$?
+assert_eq "a refused candidate is refused when jq cannot list why, and nothing is started" "3 0 refused" "$RC $(calls) $(rec refusal-blind .status 2>&1)"
+RC=0; (cd "$REPO" && PATH="$T/blind-jq:$PATH" bash "$PROBE" check --candidate h-other) >/dev/null 2>&1 || RC=$?
+assert_eq "...and check refuses it too" 3 "$RC"
+
 # A jq that writes nothing, and says it succeeded, where a record is made.
 mkdir -p "$T/bad-jq"
 cat > "$T/bad-jq/jq" <<EOF

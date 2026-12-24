@@ -194,7 +194,8 @@ add_refusal() {
   REFUSALS_JSON="$updated"
 }
 
-refusal_count() { jq 'length' <<< "$REFUSALS_JSON"; }
+# Asked without jq: a refusal must hold also when jq cannot run.
+refused() { [[ "$REFUSALS_JSON" != "[]" ]]; }
 
 resolve_commit() {
   git rev-parse --verify --quiet "$1^{commit}" 2>/dev/null || true
@@ -299,9 +300,9 @@ cmd_check() {
 
   resolve_refs
   inspect_candidate
-  if [[ "$(refusal_count)" -gt 0 ]]; then
+  if refused; then
     echo "check: the candidate is refused; nothing was built or started" >&2
-    jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2
+    jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2 || true
     exit "$EXIT_REFUSED"
   fi
   if [[ "$SAME_TREE" == "true" ]]; then
@@ -936,7 +937,7 @@ cmd_run() {
   inspect_candidate
   inspect_cases
   inspect_targets
-  if [[ "$(refusal_count)" -gt 0 ]]; then
+  if refused; then
     jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2 || true
     finish "$STATUS_REFUSED" "$EXIT_REFUSED" "the candidate or an input is refused; nothing was built or started"
   fi
