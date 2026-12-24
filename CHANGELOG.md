@@ -107,8 +107,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   that is behind its sources, on every pull request and in
   `scripts/check-doc-accuracy.sh`; `frozen: true` in the notes marks a
   finished page after the tag. The 2.1.0 and 2.2.0 maps stay as they were
-  built. `docs/releasing.md` gives the notes format and when to run it
-  (#576).
+  built. A fenced block that is not closed, and a second `### Highlights`
+  or upgrade notes group, stop the command with the file and the line
+  instead of writing a page that lost them. `docs/releasing.md` gives the
+  notes format and when to run it (#576).
 - **A review page for one auto-build run.** Each card of the Studio's Runs
   tab links to `/runs/<key>`, which shows where the run stands (both
   staleness rules: a quiet driver is not called running, and commits made
@@ -127,8 +129,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   one setting, `auto_build.evidence_max_bytes`, caps the text one evidence
   request returns. This is the first step of issue #532; the VS Code
   companion extension it also asks for is not part of it, and the view is
-  not in the HTML snapshot export. See `docs/auto-build.md`, "The Review
-  View".
+  not in the HTML snapshot export. Every file the page reads, evidence
+  included, is opened one path component at a time below the ledger or the
+  spec directory: a symlink anywhere below it, or a file with more than one
+  hard link, reads as absent, and a phase key that is not a number reaches
+  no path. The record's `notices`, shown as a banner, say when `state.json`
+  has a version the view does not know or phase keys it did not read. See
+  `docs/auto-build.md`, "The Review View".
 
 ### Fixed
 

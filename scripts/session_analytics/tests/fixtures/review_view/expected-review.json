@@ -664,5 +664,6 @@
       "path": ".cct/auto-build/sample-greeting/phase-3/test-2.log",
       "exists": true
     }
-  ]
+  ],
+  "notices": []
 }
