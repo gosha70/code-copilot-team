@@ -155,10 +155,10 @@ as today; the review covers the commits by hand and the session's work
     when the branch is already pushed (`pr` and `merge`). When the phase start
     is not an ancestor of HEAD (the branch was rebased, amended or reset), the
     driver does not move it, because the review starts from it: the detail
-    names the branch's last commit that has it, from the branch's reflog, or
-    says to find that commit with `git reflog`, and says how to put that
-    history back and carry later commits over. It says so with no commit by
-    hand too;
+    names the branch's last commit that has it, with no merge between, from
+    the branch's reflog, or says to find that commit with `git reflog`, and
+    says how to put that history back and carry later commits over. It says so
+    with no commit by hand too;
   - a file an uncut task row names is unchanged since the phase start and
     only the task check's allowance for an earlier attempt would count it:
     the phase's review would not show it. The detail names those files and
@@ -186,13 +186,14 @@ as today; the review covers the commits by hand and the session's work
   name starting `test`, and does not overwrite a log an earlier stop names.
 - **FR-15** When commits by hand exist and a build session's own phase
   commit follows them (FR-7), `hand_commits` is recorded too. With a merge
-  since the phase start it is not, because the merged commits cannot be told
-  from the ones made here; `hand_commits_merged` is `true` instead. No
-  message lists commits by hand in that case, or when the phase start is not
-  an ancestor of HEAD.
+  since the phase start, or a phase start that is not an ancestor of HEAD, it
+  is not, because other people's commits cannot be told from the ones made
+  here; `hand_commits_merged` is `true` instead. No message lists commits by
+  hand in either case.
 - **FR-16** The phase's entry in `automation-summary.md` has one line naming
   the commits by hand when `hand_commits` is not empty, or saying that a
-  merge keeps them from being listed when `hand_commits_merged` is set.
+  merge or a rewritten history keeps them from being listed when
+  `hand_commits_merged` is set.
 
 ### Documentation
 
@@ -293,7 +294,8 @@ the suite's mock sessions and reviewers, except SC-13.
   with a commit made after the rebase carried over, lands the run with no
   session run and nothing of the upstream's in the review request. The same
   for work amended into the driver's commit the phase started at. With part
-  of the phase by hand and a rebase, a session that builds the rest lands.
+  of the phase by hand and a rebase, a session that builds the rest lands,
+  and no commit is recorded or listed as made by hand.
 
 ## Decisions taken without the owner
 

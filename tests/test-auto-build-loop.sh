@@ -12842,7 +12842,7 @@ assert_contains "#629 US1 FR-5: ...the work was not taken on the resume" "$(s629
 assert_contains "#629 US1 FR-5: ...nor at the empty phase commit, whose stop gives the reason" "$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)" "are not taken as its work: the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"
 assert_eq "#629 US1 FR-5: ...nothing was taken" "" "$(s629_event "$P" hand_work_taken)"
 assert_contains "#629 US1 FR-10: ...with no reflog of the branch the way on starts at the phase start" "$(jq -r '.detail' "$(s629_last_esc "$P")" 2>/dev/null)" \
-    "'git checkout -B feature/demo-feat <commit>' (the branch's last commit that has the phase start, which 'git reflog' shows; ${S629_BASE:0:12} itself when nothing was committed after it)"
+    "'git checkout -B feature/demo-feat <commit>' (the branch's last commit that has the phase start, with no merge between, which 'git reflog' shows; ${S629_BASE:0:12} itself when nothing was committed after it)"
 git -C "$P" checkout -q -B feature/demo-feat "$S629_BASE" && git -C "$P" cherry-pick "$S629_NEW" >/dev/null 2>&1
 S629_MODE=none s629_run "$P" --resume
 assert_exit "#629 US1 FR-10: ...and followed from there, --resume lands the run" 0 "$RC"
@@ -12872,7 +12872,7 @@ for S629_PROF in advisory pr; do
     echo "echo a-line-made-after-the-rebase" >> "$P/extra.sh"; git -C "$P" commit -qam "owner: one more line"
     S629_MODE=none s629_run "$P" --resume
     S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
-    S629_WAY="(2) 'git checkout -B feature/demo-feat ${S629_HC:0:12}' (the branch's last commit that has the phase start); (3) 'git cherry-pick' each commit of this phase that only the rewritten branch has; (4) --resume"
+    S629_WAY="(2) 'git checkout -B feature/demo-feat ${S629_HC:0:12}' (the branch's last commit that has the phase start, with no merge between); (3) 'git cherry-pick' each commit of this phase that only the rewritten branch has, not its copies of commits the old history already has; (4) --resume"
     assert_exit "#629 US1 SC-14 ($S629_PROF): --resume on the rebased branch stops again" 4 "$RC"
     assert_contains "#629 US1 SC-14 ($S629_PROF): ...the stop names the branch's last commit before the rebase, and what to do with it" "$S629_D" "$S629_WAY"
     assert_contains "#629 US1 SC-14 ($S629_PROF): ...it lists no commit by hand, because the upstream's are among them" "$S629_D" "git_anomaly: phase 1 build session produced no changes; the commits by hand since the phase start are not taken as its work: the phase start"
@@ -12903,6 +12903,31 @@ git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 1 and the tests"
 s629_rebase "$P"
 S629_MODE=rest s629_run "$P" --resume
 assert_exit "#629 US1 SC-14: the resume is not refused and lands the run" 0 "$RC"
+S629_UP=$(git -C "$P" rev-parse --short=12 main-dev)
+assert_eq "#629 US1 SC-14: ...and no record lists commits by hand, because the upstream's are among them" "null true 0" \
+    "$(s629_state "$P" '.phases["1"] | "\(.hand_commits) \(.hand_commits_merged)"') $(cat "$P/specs/demo-feat/automation-summary.md" <(s629_event "$P" phase_commit) | grep -cF -- "$S629_UP" | tr -d ' ')"
+assert_contains "#629 US1 SC-14: ...the summary says that the rewritten history is why" "$(cat "$P/specs/demo-feat/automation-summary.md" 2>/dev/null)" "Commits by hand: not listed, because a merge since the phase start, or a rewritten branch history, keeps them"
+s629_done "$P"
+
+echo "--- issue #629 US1: a merge before the rebase, and a session that commits on the rebased branch (SC-14)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u); s629_own_start "$P"
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 SC-14: (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+S629_HC=$(git -C "$P" rev-parse --short=12 HEAD)
+git -C "$P" checkout -q -b s629-side HEAD^
+echo other > "$P/other.txt"; git -C "$P" add other.txt && git -C "$P" commit -q -m "another branch"
+git -C "$P" checkout -q feature/demo-feat && git -C "$P" merge -q --no-ff --no-edit s629-side
+echo "echo after-the-merge" >> "$P/demo.sh"; git -C "$P" commit -qam "owner: one more line"
+s629_rebase "$P"
+S629_MODE=commits-rest s629_run "$P" --resume
+S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+assert_contains "#629 US1 SC-14: the stop gives the lost phase start as the reason, not the HEAD the session moved" "$S629_D" "are not taken as its work: the phase start"
+assert_contains "#629 US1 SC-14: ...and names the branch's last commit before the merge" "$S629_D" "'git checkout -B feature/demo-feat $S629_HC'"
+git -C "$P" branch s629-rewritten && git -C "$P" checkout -q -B feature/demo-feat "$S629_HC" && git -C "$P" cherry-pick s629-rewritten~2..s629-rewritten >/dev/null 2>&1
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 SC-14: ...from which the later commits, carried over, land the run" 0 "$RC"
 s629_done "$P"
 
 echo "--- issue #629 US1: the work amended into the driver's commit the phase started at (SC-14)"

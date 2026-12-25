@@ -5730,7 +5730,7 @@ phase_start_lost() {  # <base>: rc 0 when <base> is not an ancestor of HEAD
 lost_start_problem() {  # <base> -> why, and the way on, when phase_start_lost (rc 0), else nothing (rc 1)
     # The phase start is not moved to the new history: the review's range
     # hangs on it. The branch's reflog names its last commit with the phase
-    # start in it (and no merge after that, which would stop the run again).
+    # start in it and no merge between: a merge would stop the run again.
     local base="$1" c old="" found push=""
     phase_start_lost "$base" || return 1
     while IFS= read -r c; do
@@ -5739,14 +5739,14 @@ lost_start_problem() {  # <base> -> why, and the way on, when phase_start_lost (
         old="${c:0:12}"
         break
     done < <(git -C "$PROJECT_DIR" log -g --format=%H "refs/heads/$BRANCH_NAME" -- 2>/dev/null || true)
-    found="the branch's last commit that has the phase start"
+    found="the branch's last commit that has the phase start, with no merge between"
     if [[ -z "$old" ]]; then
         old="<commit>"
         found="$found, which 'git reflog' shows; ${base:0:12} itself when nothing was committed after it"
     fi
     [[ "${CAN_PUSH:-false}" != "true" ]] \
         || push=" If the rewritten branch is already pushed, force-push the old history yourself before (4): the driver never force-pushes."
-    printf '%s' "the phase start ${base:0:12} is not an ancestor of HEAD: $BRANCH_NAME was rebased, amended or reset after the phase started, and the phase's review starts from that commit. To go on, put the old history back: (1) 'git branch <name>' keeps the rewritten branch; (2) 'git checkout -B $BRANCH_NAME $old' ($found); (3) 'git cherry-pick' each commit of this phase that only the rewritten branch has; (4) --resume (attended profiles). Work amended into a commit whose subject has [auto-build] needs 'git cherry-pick -n' and a commit under your own subject in (3): that subject never counts as by hand.$push"
+    printf '%s' "the phase start ${base:0:12} is not an ancestor of HEAD: $BRANCH_NAME was rebased, amended or reset after the phase started, and the phase's review starts from that commit. To go on, put the old history back: (1) 'git branch <name>' keeps the rewritten branch; (2) 'git checkout -B $BRANCH_NAME $old' ($found); (3) 'git cherry-pick' each commit of this phase that only the rewritten branch has, not its copies of commits the old history already has; (4) --resume (attended profiles). Work amended into a commit whose subject has [auto-build] needs 'git cherry-pick -n' and a commit under your own subject in (3): that subject never counts as by hand.$push"
 }
 
 hand_range_problem() {  # <base> -> why <base>..HEAD cannot be the phase's work (rc 0), else nothing (rc 1)
@@ -5795,7 +5795,8 @@ hand_work_gaps() {  # <n> <base> -> why the commits since <base> are not the pha
 # left nothing to commit (rc 0, with the way on), else nothing (rc 1).
 hand_commit_problem() {
     local n="$1" base="$2" started="$3" head why earlier
-    # First: with the phase start gone, a commit on top of HEAD helps nothing.
+    # First, also when HEAD moved: with the phase start gone, a commit on top
+    # of HEAD helps nothing.
     ! lost_start_problem "$base" || return 0
     head=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
     if [[ "$head" != "$started" ]]; then
@@ -6879,7 +6880,7 @@ phase_gate() {
         _hand_list=$(state_get ".phases[\"$n\"].hand_commits // [] | map(.[0:12]) | join(\", \")" 2>/dev/null)
         [[ -z "$_hand_list" ]] || echo "Commits by hand: $_hand_list (reviewed as part of the phase)."
         [[ "$(state_get ".phases[\"$n\"].hand_commits_merged // empty" 2>/dev/null)" != "true" ]] \
-            || echo "Commits by hand: not listed, because a merge since the phase start keeps them from being told apart from the merged ones (all reviewed as part of the phase)."
+            || echo "Commits by hand: not listed, because a merge since the phase start, or a rewritten branch history, keeps them from being told apart from other commits (all reviewed as part of the phase)."
     } >> "$SUMMARY_MD"
     # rc 1 (no diff) is tolerable on an idempotent re-entry; rc 2 is a real
     # git failure and the review artifact is REQUIRED — a run that pushes
@@ -7035,9 +7036,9 @@ run_phase() {
                 --arg p "$n" --arg sha "$COMMIT_SHA"
             # Commits by hand before the build session's own (FR-15).
             _hand=$(hand_commits_since "$base_ref")
-            if [[ -n "$_hand" && -n "$(hand_range_merges "$base_ref")" ]]; then
+            if [[ -n "$_hand" ]] && { phase_start_lost "$base_ref" || [[ -n "$(hand_range_merges "$base_ref")" ]]; }; then
                 state_set '.phases[$p].hand_commits_merged = true' --arg p "$n"
-                journal "phase_commit" "phase $n: $COMMIT_SHA (a merge since the phase start keeps the commits by hand from being told apart from the merged ones; the review covers them all)"
+                journal "phase_commit" "phase $n: $COMMIT_SHA (a merge since the phase start, or a rewritten branch history, keeps the commits by hand from being told apart from other commits; the review covers them all)"
             elif [[ -n "$_hand" ]]; then
                 state_set '.phases[$p].hand_commits = ($hc | split("\n") | map(select(length > 0)))' \
                     --arg p "$n" --arg hc "$_hand"

@@ -794,9 +794,10 @@ chart scopes are held. Without the line the ordinary task check runs.
   work committed by hand. When a build session's own phase commit follows
   commits by hand, `hand_commits` is recorded too. The phase's entry in
   `automation-summary.md` then has a line `Commits by hand:` naming them. With
-  a merge since the phase's start they cannot be told from the merged commits:
-  the phase has `hand_commits_merged` instead of `hand_commits`, and the line
-  says why none is listed.
+  a merge since the phase's start, or a phase's start that a rebase, an amend
+  or a reset took out of the branch's history, they cannot be told from other
+  people's commits: the phase has `hand_commits_merged` instead of
+  `hand_commits`, and the line says why none is listed.
 - Not covered: "whole work" is a check of changed files, not of content; a
   file touched but half done passes it, and the tests and the reviewer judge
   the content. The driver cannot tell an unrelated commit, a cherry-pick or a
@@ -820,17 +821,20 @@ history. The phase's review starts from that commit, so the driver does not
 move it: work committed by hand is not taken, and a build session that changes
 nothing ends in `git_anomaly`, on every `--resume`, until the old history is
 back. The stop's detail says how, with the branch's last commit that still has
-the phase's start, read from the branch's reflog (without one, find it with
-`git reflog`; it is the phase's start itself when nothing was committed after
-it):
+the phase's start and no merge between, read from the branch's reflog (without
+one, find it with `git reflog`; it is the phase's start itself when nothing was
+committed after it):
 
 1. `git branch <name>` keeps the rewritten branch under another name.
 2. `git checkout -B <the run's branch> <that commit>` puts the old history
    back.
 3. `git cherry-pick` each commit of the phase that only the rewritten branch
-   has, such as one made after the rebase. Work amended into a commit whose
-   subject has `[auto-build]` never counts as by hand under that subject: use
-   `git cherry-pick -n` and commit it under your own.
+   has, such as one made after the rebase. Leave out its copies of commits the
+   old history already has: such a pick stops because it is empty, or with a
+   conflict when the rebase had one (`git cherry-pick --skip` leaves it out).
+   Work amended into a commit whose subject has `[auto-build]` never counts as
+   by hand under that subject: use `git cherry-pick -n` and commit it under
+   your own.
 4. `--resume`.
 
 Under `pr` and `merge` the driver pushed the old history at the stop, so its
