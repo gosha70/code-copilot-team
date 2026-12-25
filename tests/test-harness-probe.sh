@@ -239,6 +239,13 @@ done
 assert_contains "run --help calls the budget a launch budget runs in flight can pass" "$(bash "$PROBE" run --help)" "runs in flight can pass it"
 assert_contains "...and says that fewer than 3 runs can only be inconclusive" "$(bash "$PROBE" run --help | tr -s ' \n' ' ')" "with fewer than 3 the verdict can only be inconclusive"
 
+echo "=== jq 1.6 ==="
+# jq 1.6 (Debian 12) reads a variable named after a keyword as a syntax error,
+# and the run then has no record. A newer jq accepts it, so the names are read:
+# the shell's too, because the script holds its jq programs as text.
+JQ_KEYWORDS='__loc__|and|as|catch|def|elif|else|end|foreach|if|import|include|label|module|or|reduce|then|try'
+assert_eq "no variable of the script has the name of a jq keyword" "" "$(grep -noE "[$]($JQ_KEYWORDS)([^A-Za-z0-9_]|\$)" "$PROBE")"
+
 echo "=== SC-1: an edit to one allowed skill passes check ==="
 probe "$REPO" check --candidate good
 assert_eq "check exits 0" 0 "$RC"

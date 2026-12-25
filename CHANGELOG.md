@@ -246,6 +246,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **`scripts/harness-probe.sh` writes its record with jq 1.6 too** (Debian
+  12); that jq rejected a variable name, and a paid run left no record (#550).
 - **auto-build: two more stops that needed a person's hands (issue #629).**
   A build session that ends with an `AUTO-BUILD-INCOMPLETE:` line and leaves
   `test.command` failing now stops the phase at once as `incomplete_phase`,
