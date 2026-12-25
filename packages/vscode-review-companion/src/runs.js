@@ -4,7 +4,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { LEDGER_DIRS, STATE_FILE } = require("./constants");
+const { ARCHIVE_LEDGER_DIR, LEDGER_DIRS, STATE_FILE } = require("./constants");
 const { isPlainName, resolveInside } = require("./paths");
 
 /**
@@ -86,4 +86,12 @@ function readRun(folder, ledger) {
   };
 }
 
-module.exports = { findRuns };
+/**
+ * Whether a person moved the run's ledger to the archive.
+ * @param {WorkspaceRun} run
+ */
+function isArchived(run) {
+  return run.ledger.startsWith(`${ARCHIVE_LEDGER_DIR}/`);
+}
+
+module.exports = { findRuns, isArchived };

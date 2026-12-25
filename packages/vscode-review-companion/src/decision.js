@@ -6,6 +6,7 @@
 const {
   ENFORCEMENT_LINE,
   DECISION_SECTION_LINE,
+  ARCHIVED_RUN_LINES,
   REVIEW_DECIDE_COMMAND,
   REVIEW_DECIDE_CHOICES,
   RESUME_COMMAND_SCRIPT,
@@ -41,14 +42,18 @@ function yesNo(value) {
 /**
  * @param {any} record the review record
  * @param {string} readAt when the record was read (ISO)
+ * @param {boolean} [archived] leave out what would act on the project's current run
  * @returns {string[]}
  */
-function decisionLines(record, readAt) {
+function decisionLines(record, readAt, archived = false) {
   const lines = [ENFORCEMENT_LINE, ""];
   addField(lines, "Feature", record.feature_id);
   addField(lines, "Run", record.key);
   lines.push(`Read at: ${readAt} (this document is not refreshed)`);
   lines.push("");
+  if (archived) {
+    lines.push(...ARCHIVED_RUN_LINES, "");
+  }
   const decision = record.decision;
   if (!decision || typeof decision !== "object") {
     const status =
@@ -88,6 +93,9 @@ function decisionLines(record, readAt) {
         lines.push(`    ${action}`);
       }
     }
+    if (archived) {
+      continue;
+    }
     const resumable = yesNo(esc.resumable);
     if (resumable) {
       lines.push(
@@ -98,6 +106,9 @@ function decisionLines(record, readAt) {
     if (choices.length > 0) {
       lines.push(`  ${REVIEW_DECIDE_COMMAND} choices: ${choices.join(", ")}`);
     }
+  }
+  if (archived) {
+    return lines;
   }
   const signoff = decision.signoff;
   if (

@@ -80,7 +80,13 @@ const vscode = {
     },
   },
   QuickPickItemKind: { Separator: -1, Default: 0 },
-  Uri: { file: (/** @type {string} */ fsPath) => ({ fsPath }) },
+  Uri: {
+    file: (/** @type {string} */ fsPath) => ({ fsPath }),
+    from: (/** @type {{ path: string }} */ parts) => ({
+      ...parts,
+      fsPath: parts.path,
+    }),
+  },
 };
 
 /**

@@ -23,9 +23,10 @@ const COMMANDS = Object.freeze([
 ]);
 
 const CCT_DIR = ".cct";
+const ARCHIVE_LEDGER_DIR = `${CCT_DIR}/auto-build-archive`;
 const LEDGER_DIRS = Object.freeze([
   `${CCT_DIR}/auto-build`,
-  `${CCT_DIR}/auto-build-archive`,
+  ARCHIVE_LEDGER_DIR,
 ]);
 const STATE_FILE = "state.json";
 const SPECS_DIR = "specs";
@@ -59,6 +60,13 @@ const ENFORCEMENT_LINE =
 const DECISION_SECTION_LINE =
   'What each choice does is on the review page, section "What needs a decision".';
 
+// /review-decide reads .cct/review/, --resume reads .cct/auto-build/ and a
+// sign-off line goes in the feature's one summary: none reaches the archive.
+const ARCHIVED_RUN_LINES = Object.freeze([
+  `This run is archived: its ledger is under ${ARCHIVE_LEDGER_DIR}/.`,
+  `${REVIEW_DECIDE_COMMAND}, ${RESUME_FLAG} and a sign-off line act on the project's current run, not on this one, so this document offers none of them. Any recorded action below is history.`,
+]);
+
 // FR-11: the closed list of reasons a command result can carry.
 const REASONS = Object.freeze({
   NO_WORKSPACE: "no_workspace",
@@ -91,6 +99,7 @@ module.exports = {
   COMMAND_PLACE_COMMAND,
   COMMANDS,
   CCT_DIR,
+  ARCHIVE_LEDGER_DIR,
   LEDGER_DIRS,
   STATE_FILE,
   SPECS_DIR,
@@ -113,6 +122,7 @@ module.exports = {
   RESUME_FLAG,
   ENFORCEMENT_LINE,
   DECISION_SECTION_LINE,
+  ARCHIVED_RUN_LINES,
   REASONS,
   SERVE_COMMAND,
   AUTO_BUILD_ROOT_ENV,

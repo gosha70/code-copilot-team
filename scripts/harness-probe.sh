@@ -189,10 +189,13 @@ SAME_TREE="null"
 
 add_refusal() {
   # add_refusal <path or empty> <reason>
-  REFUSALS_JSON=$(jq -c --arg p "$1" --arg r "$2" '. + [{path: (if $p == "" then null else $p end), reason: $r}]' <<< "$REFUSALS_JSON")
+  local updated
+  updated=$(jq -c --arg p "$1" --arg r "$2" '. + [{path: (if $p == "" then null else $p end), reason: $r}]' <<< "$REFUSALS_JSON") && [[ -n "$updated" ]] || return 1
+  REFUSALS_JSON="$updated"
 }
 
-refusal_count() { jq 'length' <<< "$REFUSALS_JSON"; }
+# Asked without jq: a refusal must hold also when jq cannot run.
+refused() { [[ "$REFUSALS_JSON" != "[]" ]]; }
 
 resolve_commit() {
   git rev-parse --verify --quiet "$1^{commit}" 2>/dev/null || true
@@ -297,9 +300,9 @@ cmd_check() {
 
   resolve_refs
   inspect_candidate
-  if [[ "$(refusal_count)" -gt 0 ]]; then
+  if refused; then
     echo "check: the candidate is refused; nothing was built or started" >&2
-    jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2
+    jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2 || true
     exit "$EXIT_REFUSED"
   fi
   if [[ "$SAME_TREE" == "true" ]]; then
@@ -321,7 +324,7 @@ CLAUDE_BIN=""
 STATUS="" STOP_REASON=""
 INVOCATIONS_JSON="[]"
 RECORD_WRITTEN=0
-IN_FLIGHT_SIDE="" IN_FLIGHT_BUDGET=""
+IN_FLIGHT_SIDE="" IN_FLIGHT_BUDGET="" IN_FLIGHT_RC="null"
 
 usd_from_micros() {
   # usd_from_micros <micros> — a decimal string with at most six decimals.
@@ -372,10 +375,11 @@ remaining_micros() {
 }
 
 add_invocation() {
-  # add_invocation <side> <budget> <exit, or null> <result file>
-  local side="$1" budget="$2" rc="$3" file="$4" readable="false"
+  # add_invocation <side> <budget> <exit, or null> <result file> — returns
+  # non-zero, with the rows as they were, when the new one could not be made.
+  local side="$1" budget="$2" rc="$3" file="$4" readable="false" updated
   result_readable "$file" && readable="true"
-  INVOCATIONS_JSON=$(jq -c --arg side "$side" --argjson budget "$budget" --argjson rc "$rc" \
+  updated=$(jq -c --arg side "$side" --argjson budget "$budget" --argjson rc "$rc" \
     --argjson readable "$readable" --slurpfile r "$( [[ "$readable" == true ]] && echo "$file" || echo /dev/null )" '
     ($r[0] // null) as $res |
     . + [{
@@ -386,7 +390,9 @@ add_invocation() {
       cost_usd: (if $res != null and ($res.costUsd | type) == "number" then $res.costUsd else null end),
       partial: (if $res != null and ($res.partial | type) == "boolean" then $res.partial else null end),
       partial_reason: (if $res != null then ($res.partialReason // null) else null end)
-    }]' <<< "$INVOCATIONS_JSON")
+    }]' <<< "$INVOCATIONS_JSON") && [[ -n "$updated" ]] || return 1
+  # One command: no signal can land between the row and the end of the flight.
+  INVOCATIONS_JSON="$updated" IN_FLIGHT_SIDE=""
 }
 
 read -r -d '' COMPARE_PROGRAM <<'JQ' || true
@@ -426,6 +432,7 @@ def by_case($r):
       value: {
         score: ((.aggregates.score? | numbers) // null),
         counted: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.error == null)] | length else null end),
+        errored: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.error != null)] | length else 0 end),
         skipped: (if (.arms.with? | type) == "array" then [.arms.with[] | objects | select(.skippedPaidGraders == true)] | length else 0 end)
       }
     }] | from_entries
@@ -455,6 +462,8 @@ by_case($base) as $bc | by_case($cand) as $cc |
      ($targets[] as $t | if ($bc | has($t)) and ($cc | has($t)) then empty else "the target case \($t) is not among the results' case names" end),
      ($rows[] | select(((.base_counted_runs // 0) < $min_counted) or ((.candidate_counted_runs // 0) < $min_counted))
        | "the case \(.name) has fewer than \($min_counted) counted runs (base \(.base_counted_runs // 0), candidate \(.candidate_counted_runs // 0))"),
+     ($names[] | select((($bc[.].errored // 0) + ($cc[.].errored // 0)) > 0)
+       | "the case \(.) has runs that ended with an error (base \($bc[.].errored // 0), candidate \($cc[.].errored // 0)), and its scores are means over those runs too, so they are not comparable"),
      ($names[] | select((($bc[.].skipped // 0) + ($cc[.].skipped // 0)) > 0)
        | "the case \(.) has runs whose judge graders the cost ceiling skipped (base \($bc[.].skipped // 0), candidate \($cc[.].skipped // 0)), so its scores are not comparable"),
      (if ($targets | length) > 0 and all($targets[]; ($bc[.].score // null) == 1)
@@ -524,8 +533,12 @@ def kind: if .target then "target" else "regression" end;
   "- The \(.side) invocation was given \(.budget_usd | usd), \(if .exit_code == null then "was interrupted" else "exited \(.exit_code)" end) and spent \(.cost_usd | usd)"
   + (if .partial == true then "; it reported a partial result (\(.partial_reason // "no reason given"))" else "" end)
   + (if .result_readable then "" else "; it wrote no readable result" end) + "."),
-"- Spent in all: \(.total_spent_usd | usd)"
-  + (if .passed_budget then ", \(.passed_budget_by_usd | usd) more than the launch budget (runs already in flight passed it)" else "" end) + ".",
+# At most one invocation has no cost: the candidate starts only after a base
+# that reported one.
+(any(.invocations[]; (.cost_usd | type) != "number" or .cost_usd < 0) as $unknown |
+  "- Spent in all: " + (if $unknown then "at least " else "" end) + (.total_spent_usd | usd)
+  + (if .passed_budget then ", \(.passed_budget_by_usd | usd) more than the launch budget (runs already in flight passed it)" else "" end)
+  + (if $unknown then "; the cost of one invocation is unknown" else "" end) + "."),
 "- CLI version the results report: base \(.claude_version.base // "unknown"), candidate \(.claude_version.candidate // "unknown")",
 "",
 "## Verdict",
@@ -538,6 +551,9 @@ def kind: if .target then "target" else "regression" end;
    "Improved: these target cases score higher under the candidate, and no case scores lower: \(.comparison.improved_target_cases | join(", "))."
  else "No change: no case scores lower and no target case scores higher." end),
 "",
+(if (.comparison.cases | length) > 0 and all(.comparison.cases[]; .target) then
+  "No regression case was run: every case in the table is a target.", ""
+ else empty end),
 (if (.comparison.cases | length) > 0 then
   "| Case | Kind | Base score | Candidate score | Difference | Runs without an error (base / candidate) |",
   "|---|---|---|---|---|---|",
@@ -693,7 +709,7 @@ on_exit() {
     STATUS="$STATUS_FAILED"
     [[ -n "$STOP_REASON" ]] || STOP_REASON="the script stopped before the run finished (exit $rc)"
     # An invocation cut off in flight may have spent money: keep what it left.
-    [[ -n "$IN_FLIGHT_SIDE" ]] && add_invocation "$IN_FLIGHT_SIDE" "$IN_FLIGHT_BUDGET" null "$WORK/$IN_FLIGHT_SIDE/result.json"
+    [[ -n "$IN_FLIGHT_SIDE" ]] && add_invocation "$IN_FLIGHT_SIDE" "$IN_FLIGHT_BUDGET" "$IN_FLIGHT_RC" "$WORK/$IN_FLIGHT_SIDE/result.json"
     save_run_files
     if write_record; then
       message="$STOP_REASON; record: $RUN_DIR/record.json"
@@ -830,7 +846,7 @@ evaluate_side() {
   # evaluate_side <side> <budget string> — runs one invocation; returns its exit code.
   local side="$1" budget="$2" dir="$WORK/$1" rc=0
   say "run $RUN_ID: evaluating the $side copy with a launch budget of \$$budget" >&2
-  IN_FLIGHT_SIDE="$side" IN_FLIGHT_BUDGET="$budget"
+  IN_FLIGHT_SIDE="$side" IN_FLIGHT_BUDGET="$budget" IN_FLIGHT_RC="null"
   (
     cd "$dir"
     "$CLAUDE_BIN" plugin eval "$dir/plugin" \
@@ -839,8 +855,9 @@ evaluate_side() {
       --no-publish --trust-plugin --threshold 0 \
       --json "$dir/result.json" --report "$dir/report.html" --output-dir "$dir/results"
   ) >&2 || rc=$?
-  add_invocation "$side" "$budget" "$rc" "$dir/result.json"
-  IN_FLIGHT_SIDE=""
+  IN_FLIGHT_RC="$rc"
+  # The side stays in flight when its row could not be made: on_exit adds it.
+  add_invocation "$side" "$budget" "$rc" "$dir/result.json" || exit "$EXIT_INCOMPLETE"
   return "$rc"
 }
 
@@ -920,7 +937,7 @@ cmd_run() {
   inspect_candidate
   inspect_cases
   inspect_targets
-  if [[ "$(refusal_count)" -gt 0 ]]; then
+  if refused; then
     jq -r '.[] | "  " + (if .path then .path + ": " else "" end) + .reason' <<< "$REFUSALS_JSON" >&2 || true
     finish "$STATUS_REFUSED" "$EXIT_REFUSED" "the candidate or an input is refused; nothing was built or started"
   fi

@@ -149,7 +149,9 @@ repeated, and a run starts at most two.
 It is a launch budget, not a limit on spend. `claude plugin eval` checks it
 before each run starts, so runs already in flight can pass it. When the two
 invocations together spend more than the budget, the record and the report
-say so and by how much.
+say so and by how much. When an invocation's cost is not known (it was
+interrupted before it wrote a result, for example), the report gives the total as "at least"
+the part that is known.
 
 The candidate invocation is not started when the base invocation exited
 non-zero, wrote no readable result, reported a partial result, reported no
@@ -165,7 +167,9 @@ signal, the cases, what each invocation was given and spent, and a table
 with each case's score under the base and the candidate, their difference
 and the number of runs without an error on each side (the counted runs:
 those whose `error` is null). A score is the tool's mean over all of the
-case's runs, not over the counted ones only.
+case's runs, not over the counted ones only. When every case in the table
+is a target, the report says that no regression case was run: `improved`
+then says nothing about other behaviour.
 
 The verdict is one of:
 
@@ -181,7 +185,9 @@ when a result is not in the documented shape (`schemaVersion` is not 1, or
 one of the fields the comparison reads is missing or of the wrong type);
 when the two results do not have the same case names; when a target is not
 among the results' case names (a case file can set another name); when a
-case has fewer than three counted runs on either side; when the cost
+case has fewer than three counted runs on either side; when any run of a
+case ended with an error on either side, because the score is a mean over
+that run too; when the cost
 ceiling skipped the judge graders of any run of a case on either side, so
 that the case's score is not comparable; when the base scores 1 on every
 target case, so there is no observed weakness to fix; and when the candidate

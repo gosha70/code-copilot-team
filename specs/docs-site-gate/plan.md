@@ -77,8 +77,9 @@ variable that the last line prints. `CI` is tested as
 
 `tests/test-doc-gates.sh` already plants guides, runs the gate and removes
 them on exit. A guide planted in `adapters/pi/docs/` is covered by a registry
-glob, so it is staged at `site/src/content/docs/pi/<name>.md`, where the test
-reads it. While it is there the README's generated blocks are stale, so tests
+glob, so the content step reads it. The gate writes nothing, so the test runs
+the real step in a temporary tree of links to this one, with its own `site/`,
+and reads the staged copy there. While it is there the README's generated blocks are stale, so tests
 with a planted guide look at the content step's own lines and not at the exit
 code being 0. The node cases put a stub `node` first on `PATH`, in a temporary
 directory; it answers any arguments, one with an old version and one with a
@@ -92,7 +93,7 @@ in CI.
 | FR-1 to FR-5 | `site/build-content.mjs` |
 | FR-6 to FR-9 | `scripts/check-doc-accuracy.sh` |
 | FR-10 | `.github/workflows/doc-accuracy.yml` |
-| FR-11 | the script headers, `tests/test-release-map.sh` (comment only), `docs/auto-build.md`, `CHANGELOG.md` |
+| FR-11 | the script headers, `docs/auto-build.md`, `CHANGELOG.md` |
 | SC-1 to SC-7 | `tests/test-doc-gates.sh` |
 | SC-8, SC-9 | `test.command` |
 
@@ -102,7 +103,8 @@ It runs the docs-gate, release-map and README-insert suites, the workflow
 validator, the content step on its own, the full gate, and the comparison of
 SC-8. The comparison builds two directories of links to this tree, each with
 its own `site/`, one holding the content step of `3c1c0d8` and one the
-branch's, runs both and compares what they wrote.
+branch's, runs both and compares what they wrote: only the home page may
+differ, and only by the line FR-5 names.
 
 ## Risks
 
