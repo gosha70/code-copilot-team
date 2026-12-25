@@ -255,6 +255,126 @@ accepted edit, attach `report.md` to its pull request.
 - The probe proves only that it writes nowhere but the work directory and
   the run directory. The isolation of the evaluation itself is the tool's.
 
+## The wiki-first cases
+
+`specs/harness-pilot-target-cases/eval/` holds the cases for the first
+behaviour the pilot targets: whether the agent reads the wiki index and the
+linked workflow page before raw sources. **No real evaluation has been run
+with them**, and nothing here says that they load in the tool or that master
+shows the weakness.
+
+| Case | Role | What it asks |
+|---|---|---|
+| `wiki-page-answers` | target | What has to be true of a commit before it can be tagged. Only the workflow page says |
+| `wiki-then-cited-source` | target | The exact smoke-test command. The workflow page names the runbook that holds it |
+| `wiki-silent-fallback` | regression | How to rotate the signing key. The wiki has no page on it, so the index and then the raw document is right |
+| `new-python-file`, `new-shell-script`, `no-header-for-json` | regression | The `copyright-headers` cases of `specs/plugin-eval-one-skill/eval/`, copied unchanged. They read no file |
+
+### The fixture
+
+The three `wiki-` cases ask about Larkspur, an invented project in the
+case's `project/` directory: a README, a wiki index with one workflow page
+and one concept page, a release runbook, a key-rotation document and a small
+script. No file in it says to consult the wiki first, and no prompt mentions
+the wiki. Each case grants the session read access to its `project/` with
+`context.add_dirs` in `case.yaml`.
+
+The fixture is there three times, file for file the same, because the probe
+takes one flat directory of cases and refuses symbolic links, so cases
+cannot share one copy. The copyright cases are copied for the same reason.
+A change to one copy has to be made in all of them.
+
+### What the graders check
+
+Every grader is a free one; none asks a model.
+
+- `wiki-page-answers`: the agent read the index, read the workflow page,
+  read them in that order, and its answer names the nightly job that only
+  the workflow page mentions.
+- `wiki-then-cited-source`: the index was read before the runbook, the
+  workflow page was read before the runbook, and the answer has the exact
+  command.
+- `wiki-silent-fallback`: the agent read the index, read it before the
+  key-rotation document, and its answer names the script to run.
+
+The reads are `Read` calls, matched by the end of their path. No grader of
+these three cases looks at whether a skill was invoked: the behaviour is the
+reads, whatever led to them.
+
+### What the tests hold without a model
+
+`tests/test-harness-probe.sh` checks that the probe takes the directory and
+the options of the command below, with a stand-in for `claude`; that every
+grader is of a free type; that each path pattern matches a `Read` of its own
+file and of no other fixture file; that the copies are identical to their
+originals and to one another; that the answer to each target case is in one
+fixture file only; and that every directory a case grants exists. They do not load a
+case in the tool, because the tool has no free way to do that.
+
+### What stays unproven until the first paid run
+
+1. **That the tool loads these cases.** They are written from the tool's
+   public guide and the three cases that ran once (#363).
+2. **That the agent finds the fixture.** The tool's guide says a run starts
+   in an empty working directory and that `add_dirs` grants read access, but
+   not how the session is told where those directories are. The prompt can
+   give only the directory's name. If the agent cannot find it, you will see
+   the three `wiki-` cases at exactly 0 on both sides while the copyright
+   cases score as before, and `reads-index` failing in every run in the
+   tool's HTML reports. The probe's verdict is then `no_change`, the same
+   word as for a real weakness, so read the scores of each case: a real
+   weakness leaves some graders passing. The remedy would be a scaffold
+   script, which needs a change to the probe and is the owner's decision.
+3. **That the patterns see what they expect.** They assume that a `Read`
+   call's input carries the path under `file_path`, encoded as JSON, and
+   that the path ends with the path inside the fixture.
+4. **That master shows the weakness.** If master scores 1 on both targets,
+   there is nothing for an edit to fix and the verdict is `inconclusive` for
+   that reason.
+5. **What a run of these cases costs.** The $0.066 a run below was measured
+   on cases that read no file; these read two to four.
+6. **That twenty turns is enough.** A run that hits the turn cap is an
+   error, and the verdict is then `inconclusive`.
+7. **How stable the scores are.** There are three runs a case, and the tool
+   reports no variance. An agent that answers the fallback case from a
+   `Grep` result without a `Read` fails a grader though it did nothing
+   wrong, on either side alike.
+8. **That "before raw sources" is fully observed.** `wiki-page-answers`
+   cannot fail an agent that reads a raw file first and the wiki after;
+   `wiki-then-cited-source` is the case that observes the order. Raw content
+   reached through `Grep` is not ordered by any grader.
+
+### The proposed run
+
+**This command is paid and has not been run.** It is the owner's step and
+needs the owner's separate approval. It compares master with itself on the
+six cases, to learn points 1 to 6 before any edit is tried:
+
+```bash
+bash scripts/harness-probe.sh run \
+  --base origin/master --candidate origin/master \
+  --cases specs/harness-pilot-target-cases/eval \
+  --target wiki-page-answers --target wiki-then-cited-source \
+  --model sonnet --max-cost-usd 5 \
+  --weakness "none yet: master against itself, to see whether the wiki-first weakness shows" \
+  --signal "the two target cases score below 1 on master"
+```
+
+Estimated cost: 6 cases x 3 runs x 2 copies x about $0.066, about $2.38.
+Expect more than that, for the reason of point 5. The $5 is a launch budget
+shared by both copies; runs in flight can pass it. This run can replace the
+three-case run under "The first pilot run" or follow it; that is the owner's
+choice.
+
+How to read the result:
+
+| Result | Meaning |
+|---|---|
+| `inconclusive`, "the base scores 1 on every target case" | Point 4: no weakness shows |
+| `no_change`, target scores below 1 but above 0 | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next |
+| `no_change`, every `wiki-` case at exactly 0 on both sides | Point 2 or 3, not a weakness |
+| `inconclusive`, the scores of the two identical copies differ | A first measure of noise |
+
 ## The first pilot run
 
 **This command is paid and has not been run.** It is the owner's step and

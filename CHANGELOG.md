@@ -51,6 +51,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   been run with it: its tests use a stand-in for `claude`, and the first
   paid run is left to the owner, with its command and estimated cost in the
   new guide, `docs/harness-refinement.md` (#550).
+- **The evaluation cases for the refinement pilot's first behaviour.**
+  `specs/harness-pilot-target-cases/eval/` holds six cases for
+  `scripts/harness-probe.sh run`. Two targets ask whether the agent reads
+  the wiki index and the linked workflow page before raw sources; a fallback
+  case, where the wiki is silent, and the three existing `copyright-headers`
+  cases guard against regressions. All graders are free ones. No real
+  evaluation has been run with these cases: whether they load in the tool,
+  and whether master shows the weakness, stays open until the owner's first
+  paid run. `docs/harness-refinement.md` lists what is unproven and gives
+  the proposed command and its estimated cost (#550).
 - **A wiki page from an accepted skill edit.**
   `knowledge/wiki/workflows/auto-build-session-builds-every-task.md` records
   the change PR #614 made to the `auto-build-loop` skill: a build session
