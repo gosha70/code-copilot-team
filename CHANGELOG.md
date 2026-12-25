@@ -246,6 +246,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **`scripts/harness-probe.sh` writes its record with jq 1.6 too** (Debian
+  12); that jq rejected a variable name, and a paid run left no record (#550).
 - **auto-build: two more stops that needed a person's hands (issue #629).**
   A build session that ends with an `AUTO-BUILD-INCOMPLETE:` line and leaves
   `test.command` failing now stops the phase at once as `incomplete_phase`,
@@ -264,7 +266,11 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   builds the rest; a build session that changes nothing after commits by hand
   takes them instead of stopping as `git_anomaly`, unless HEAD moved
   during the attempt or a named file was changed only by an earlier attempt,
-  which the review would not show. See `docs/auto-build.md`,
+  which the review would not show. After a rebase or an amend that takes the
+  phase start out of the branch's history, the stop and the resume name the
+  branch's last commit that has it and say how to put that history back. A
+  task row also matches a changed file whose name git quotes (a non-ASCII
+  character, a quote or a backslash). See `docs/auto-build.md`,
   "Sessions, Resumes and Review Stops". The other open items of issue #629
   stay open there.
 - **The docs gate runs the site's content step, and that step leaves code

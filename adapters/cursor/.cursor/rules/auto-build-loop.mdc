@@ -168,7 +168,10 @@ gating reviewer + N advisory (non-gating) reviewers**:
    between: they become the phase's commit (`hand_work_taken`,
    `hand_commits`), and the review covers every commit since the phase start.
    It still parks, with the reason, when HEAD moved during the
-   attempt or a task row's file was changed only by an earlier attempt.
+   attempt, a task row's file was changed only by an earlier attempt, or a
+   rebase or amend took the phase start out of the branch's history (the
+   detail says how to put the old history back; never rebase or amend the
+   branch of a stopped run).
    **Task check** (#609): before review, the phase's changed files are
    compared with the File(s) column of its group's task rows. A file never
    changed, or the session's `AUTO-BUILD-INCOMPLETE:` line, stops the phase

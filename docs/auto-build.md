@@ -773,7 +773,8 @@ chart scopes are held. Without the line the ordinary task check runs.
   - Condition 2 or 3 fails. For a merge, take the merge out of the branch
     before `--resume`. Under `pr` and `merge` the driver has already pushed
     the branch at the stop and never force-pushes, so that needs your own
-    force push first.
+    force push first. For a phase start that is no longer in the branch's
+    history, see "A branch rewritten while the run is stopped" below.
   - A file a task row names was changed only by an earlier attempt, before the
     phase's start (a rerun on a fresh ledger): the phase's review would not
     show it. The detail names the files. To have them built again and reviewed
@@ -793,9 +794,10 @@ chart scopes are held. Without the line the ordinary task check runs.
   work committed by hand. When a build session's own phase commit follows
   commits by hand, `hand_commits` is recorded too. The phase's entry in
   `automation-summary.md` then has a line `Commits by hand:` naming them. With
-  a merge since the phase's start they cannot be told from the merged commits:
-  the phase has `hand_commits_merged` instead of `hand_commits`, and the line
-  says why none is listed.
+  a merge since the phase's start, or a phase's start that a rebase, an amend
+  or a reset took out of the branch's history, they cannot be told from other
+  people's commits: the phase has `hand_commits_merged` instead of
+  `hand_commits`, and the line says why none is listed.
 - Not covered: "whole work" is a check of changed files, not of content; a
   file touched but half done passes it, and the tests and the reviewer judge
   the content. The driver cannot tell an unrelated commit, a cherry-pick or a
@@ -812,6 +814,35 @@ chart scopes are held. Without the line the ordinary task check runs.
   it has happened, commit by hand a change to every file the later phase's
   task rows name and `--resume`: the later phase takes that commit, and its
   review shows that change only.
+
+**A branch rewritten while the run is stopped.** A rebase, `git commit --amend`
+or a reset can leave the phase's start (`phase_base_ref`) outside the branch's
+history. The phase's review starts from that commit, so the driver does not
+move it: work committed by hand is not taken, and a build session that changes
+nothing ends in `git_anomaly`, on every `--resume`, until the old history is
+back. The stop's detail says how, with the branch's last commit that still has
+the phase's start and no merge between, read from the branch's reflog (without
+one, find it with `git reflog`; it is the phase's start itself when nothing was
+committed after it):
+
+1. `git branch <name>` keeps the rewritten branch under another name.
+2. `git checkout -B <the run's branch> <that commit>` puts the old history
+   back.
+3. `git cherry-pick` each commit of the phase that only the rewritten branch
+   has, such as one made after the rebase. Leave out its copies of commits the
+   old history already has: such a pick stops because it is empty, or with a
+   conflict when the rebase had one (`git cherry-pick --skip` leaves it out).
+   Work amended into a commit whose subject has `[auto-build]` never counts as
+   by hand under that subject: use `git cherry-pick -n` and commit it under
+   your own.
+4. `--resume`.
+
+Under `pr` and `merge` the driver pushed the old history at the stop, so its
+next push goes through. If you have pushed the rewritten branch since,
+force-push the old history yourself before step 4. The resume gives the same
+way on before it runs the phase's build session again; it does not refuse,
+because a session that still has something to build lands the run, with the
+upstream's commits in the reviewed diff. Rebase after the run has landed.
 
 **What `test.command` has to cover.** `test.command` is the only project
 check the driver runs. A check that CI runs and `test.command` does not, such

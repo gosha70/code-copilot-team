@@ -5508,6 +5508,13 @@ task_cell_files() {
     done <<< "$(tr ',' '\n' <<< "$cell")"
 }
 
+changed_names() {  # <git diff|show|diff-tree> <its arguments> -> the changed paths as they are, one per line
+    # Without -z git quotes a name that has a non-ASCII character, a quote or
+    # a backslash, and the quoted name matches no task row.
+    local cmd="$1"; shift
+    git -C "$PROJECT_DIR" "$cmd" --name-only --no-renames -z "$@" 2>/dev/null | LC_ALL=C tr '\0' '\n'
+}
+
 path_touched() {  # <entry> <changed paths, one per line> [basename]: a file, a directory or a glob
     local e="${1%/}" bn="${3:-}" p
     while IFS= read -r p; do
@@ -5545,14 +5552,14 @@ phase_task_gaps() {
         printf 'skip\tthe US%s group of %s has no task table with a File(s) column\n' "$n" "$SPEC_REL/tasks.md"
         return 0
     fi
-    changed=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$base" HEAD 2>/dev/null || true)
+    changed=$(changed_names diff "$base" HEAD || true)
     if [[ "$only" == "by-hand" ]]; then
-        changed=$(comm -12 <(printf '%s\n' "$changed" | sort -u) <(files_by_hand_since "$base" | sort -u))
+        changed=$(LC_ALL=C comm -12 <(printf '%s\n' "$changed" | LC_ALL=C sort -u) <(files_by_hand_since "$base" | LC_ALL=C sort -u))
     fi
     hb=""
     [[ -n "$only" ]] || hb=$(phase_history_base)
     if [[ -n "$hb" ]]; then
-        live=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$hb" HEAD 2>/dev/null || true)
+        live=$(changed_names diff "$hb" HEAD || true)
         while IFS=$'\t' read -r c subj; do
             [[ "$subj" == "feat($FEATURE_ID): phase $n "*"[auto-build]"* ]] || continue
             while IFS= read -r f; do
@@ -5564,7 +5571,7 @@ phase_task_gaps() {
                 # is not implementation.
                 [[ -n "$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" HEAD -- "$f" 2>/dev/null)" ]] \
                     && changed="$changed"$'\n'"$f"
-            done < <(git -C "$PROJECT_DIR" diff --name-only --no-renames "$c^" "$c" 2>/dev/null || true)
+            done < <(changed_names diff "$c^" "$c" || true)
         done < <(git -C "$PROJECT_DIR" log --format='%H%x09%s' "$hb..$base" 2>/dev/null || true)
     fi
     cuts=" $(phase_cut_tasks "$n" | tr '\n' ' ') "
@@ -5699,7 +5706,7 @@ files_by_hand_since() {  # <base> -> the files that commits neither the driver n
     # The spec directory included: a task row can name a file there.
     local c
     commits_since "$1" hand | while IFS= read -r c; do
-        git -C "$PROJECT_DIR" show --format= --name-only --no-renames "$c" 2>/dev/null
+        changed_names show --format= "$c"
     done
 }
 
@@ -5711,17 +5718,40 @@ hand_range_merges() {  # <base> -> the merge commits after <base>
     git -C "$PROJECT_DIR" rev-list --merges "$1..HEAD" 2>/dev/null
 }
 
-hand_commit_names() {  # <base> <commits> -> " (<list>)"; nothing when a merge lies after <base>
-    # A merge brings in other people's commits: none can be named as made here.
-    [[ -n "$(hand_range_merges "$1")" ]] || printf ' (%s)' "$(hand_commit_list "$2")"
+hand_commit_names() {  # <base> <commits> -> " (<list>)"; nothing when a merge lies after <base>, or <base> is not in HEAD's history
+    # Either brings in other people's commits: none can be named as made here.
+    [[ -n "$(hand_range_merges "$1")" ]] || phase_start_lost "$1" || printf ' (%s)' "$(hand_commit_list "$2")"
+}
+
+phase_start_lost() {  # <base>: rc 0 when <base> is not an ancestor of HEAD
+    ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$1" HEAD 2>/dev/null
+}
+
+lost_start_problem() {  # <base> -> why, and the way on, when phase_start_lost (rc 0), else nothing (rc 1)
+    # The phase start is not moved to the new history: the review's range
+    # hangs on it. The branch's reflog names its last commit with the phase
+    # start in it and no merge between: a merge would stop the run again.
+    local base="$1" c old="" found push=""
+    phase_start_lost "$base" || return 1
+    while IFS= read -r c; do
+        git -C "$PROJECT_DIR" merge-base --is-ancestor "$base" "$c" 2>/dev/null || continue
+        [[ -z "$(git -C "$PROJECT_DIR" rev-list --merges "$base..$c" 2>/dev/null)" ]] || continue
+        old="${c:0:12}"
+        break
+    done < <(git -C "$PROJECT_DIR" log -g --format=%H "refs/heads/$BRANCH_NAME" -- 2>/dev/null || true)
+    found="the branch's last commit that has the phase start, with no merge between"
+    if [[ -z "$old" ]]; then
+        old="<commit>"
+        found="$found, which 'git reflog' shows; ${base:0:12} itself when nothing was committed after it"
+    fi
+    [[ "${CAN_PUSH:-false}" != "true" ]] \
+        || push=" If the rewritten branch is already pushed, force-push the old history yourself before (4): the driver never force-pushes."
+    printf '%s' "the phase start ${base:0:12} is not an ancestor of HEAD: $BRANCH_NAME was rebased, amended or reset after the phase started, and the phase's review starts from that commit. To go on, put the old history back: (1) 'git branch <name>' keeps the rewritten branch; (2) 'git checkout -B $BRANCH_NAME $old' ($found); (3) 'git cherry-pick' each commit of this phase that only the rewritten branch has, not its copies of commits the old history already has; (4) --resume (attended profiles). Work amended into a commit whose subject has [auto-build] needs 'git cherry-pick -n' and a commit under your own subject in (3): that subject never counts as by hand.$push"
 }
 
 hand_range_problem() {  # <base> -> why <base>..HEAD cannot be the phase's work (rc 0), else nothing (rc 1)
     local base="$1" merges
-    if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
-        printf 'the phase start %s is not an ancestor of HEAD' "${base:0:12}"
-        return 0
-    fi
+    ! lost_start_problem "$base" || return 0
     merges=$(hand_range_merges "$base")
     if [[ -n "$merges" ]]; then
         printf 'a merge commit lies between the phase start %s and HEAD (%s), so the phase'"'"'s commits cannot be told from the merged ones' \
@@ -5765,6 +5795,9 @@ hand_work_gaps() {  # <n> <base> -> why the commits since <base> are not the pha
 # left nothing to commit (rc 0, with the way on), else nothing (rc 1).
 hand_commit_problem() {
     local n="$1" base="$2" started="$3" head why earlier
+    # First, also when HEAD moved: with the phase start gone, a commit on top
+    # of HEAD helps nothing.
+    ! lost_start_problem "$base" || return 0
     head=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
     if [[ "$head" != "$started" ]]; then
         printf 'HEAD moved from %s to %s while this attempt ran. Look at what was committed; to change it, commit on top of it. Then --resume: the review covers every commit since the phase start' \
@@ -5814,9 +5847,13 @@ resume_hand_work() {
     base=$(state_get ".phases[\"$n\"].phase_base_ref // empty" 2>/dev/null)
     [[ -n "$base" && "$base" != "null" ]] || return 0
     hand=$(hand_commits_since "$base")
-    [[ -n "$hand" ]] || return 0
+    if [[ -z "$hand" ]]; then
+        ! why=$(lost_start_problem "$base") \
+            || echo "[auto-build] phase $n: the phase's build session runs again, and the run stops again when it changes nothing: $why" >&2
+        return 0
+    fi
     if why=$(hand_range_problem "$base") || why=$(hand_work_gaps "$n" "$base"); then
-        echo "[auto-build] phase $n: the work committed by hand$(hand_commit_names "$base" "$hand") is not taken as the phase's: $why; the phase's build session runs again" >&2
+        echo "[auto-build] phase $n: the work committed by hand$(hand_commit_names "$base" "$hand") is not taken as the phase's, so the phase's build session runs again: $why" >&2
         journal "hand_work_not_taken" "phase $n: $why"
         return 0
     fi
@@ -6843,7 +6880,7 @@ phase_gate() {
         _hand_list=$(state_get ".phases[\"$n\"].hand_commits // [] | map(.[0:12]) | join(\", \")" 2>/dev/null)
         [[ -z "$_hand_list" ]] || echo "Commits by hand: $_hand_list (reviewed as part of the phase)."
         [[ "$(state_get ".phases[\"$n\"].hand_commits_merged // empty" 2>/dev/null)" != "true" ]] \
-            || echo "Commits by hand: not listed, because a merge since the phase start keeps them from being told apart from the merged ones (all reviewed as part of the phase)."
+            || echo "Commits by hand: not listed, because a merge since the phase start, or a rewritten branch history, keeps them from being told apart from other commits (all reviewed as part of the phase)."
     } >> "$SUMMARY_MD"
     # rc 1 (no diff) is tolerable on an idempotent re-entry; rc 2 is a real
     # git failure and the review artifact is REQUIRED — a run that pushes
@@ -6989,6 +7026,9 @@ run_phase() {
                 fi
                 record_hand_work "$n" "$_hand" "the build session changed nothing, so they are the phase's commit; the review covers every commit since the phase start ${base_ref:0:12}"
             else
+                if [[ $_pc_rc -eq 1 ]] && _ga_why=$(lost_start_problem "$base_ref"); then
+                    _ga_detail="$_ga_detail; $_ga_why"
+                fi
                 dispose "git_anomaly" "$_ga_detail" "null"
             fi
         else
@@ -6996,9 +7036,9 @@ run_phase() {
                 --arg p "$n" --arg sha "$COMMIT_SHA"
             # Commits by hand before the build session's own (FR-15).
             _hand=$(hand_commits_since "$base_ref")
-            if [[ -n "$_hand" && -n "$(hand_range_merges "$base_ref")" ]]; then
+            if [[ -n "$_hand" ]] && { phase_start_lost "$base_ref" || [[ -n "$(hand_range_merges "$base_ref")" ]]; }; then
                 state_set '.phases[$p].hand_commits_merged = true' --arg p "$n"
-                journal "phase_commit" "phase $n: $COMMIT_SHA (a merge since the phase start keeps the commits by hand from being told apart from the merged ones; the review covers them all)"
+                journal "phase_commit" "phase $n: $COMMIT_SHA (a merge since the phase start, or a rewritten branch history, keeps the commits by hand from being told apart from other commits; the review covers them all)"
             elif [[ -n "$_hand" ]]; then
                 state_set '.phases[$p].hand_commits = ($hc | split("\n") | map(select(length > 0)))' \
                     --arg p "$n" --arg hc "$_hand"
@@ -7427,7 +7467,7 @@ commit_parked_review_record() {
                 [[ -n "$path" ]] || continue
                 held="${held:+$held and }$path"
                 [[ "$path" == "$rec" ]] && found=1
-            done < <(git -C "$PROJECT_DIR" diff-tree --no-commit-id --name-only -r "$COMMIT_SHA" 2>/dev/null)
+            done < <(changed_names diff-tree --no-commit-id -r "$COMMIT_SHA")
             [[ $found -eq 1 || -e "$PROJECT_DIR/$rec" ]] \
                 || absent="; the named record $rec was not there to commit"
             [[ -n "$held" ]] || held="(the commit's paths could not be read)"

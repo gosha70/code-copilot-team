@@ -396,32 +396,32 @@ add_invocation() {
 }
 
 read -r -d '' COMPARE_PROGRAM <<'JQ' || true
-def shape($r; $label):
-  if $r == null then ["the \($label) result is missing or not readable"]
+def shape($r; $side):
+  if $r == null then ["the \($side) result is missing or not readable"]
   else [
-    (if $r.schemaVersion != 1 then "the \($label) result is not in the documented shape: schemaVersion is \($r.schemaVersion | tojson), not 1" else empty end),
-    (if ($r.partial | type) != "boolean" then "the \($label) result is not in the documented shape: partial is not a boolean" else empty end),
-    (if ($r.partialReason != null) and (($r.partialReason | type) != "string") then "the \($label) result is not in the documented shape: partialReason is not a string" else empty end),
-    (if ($r.costUsd | type) != "number" then "the \($label) result is not in the documented shape: costUsd is not a number" else empty end),
-    (if ($r.claudeVersion | type) != "string" then "the \($label) result is not in the documented shape: claudeVersion is not a string" else empty end),
-    (if ($r.cases | type) != "array" then "the \($label) result is not in the documented shape: cases is not an array"
+    (if $r.schemaVersion != 1 then "the \($side) result is not in the documented shape: schemaVersion is \($r.schemaVersion | tojson), not 1" else empty end),
+    (if ($r.partial | type) != "boolean" then "the \($side) result is not in the documented shape: partial is not a boolean" else empty end),
+    (if ($r.partialReason != null) and (($r.partialReason | type) != "string") then "the \($side) result is not in the documented shape: partialReason is not a string" else empty end),
+    (if ($r.costUsd | type) != "number" then "the \($side) result is not in the documented shape: costUsd is not a number" else empty end),
+    (if ($r.claudeVersion | type) != "string" then "the \($side) result is not in the documented shape: claudeVersion is not a string" else empty end),
+    (if ($r.cases | type) != "array" then "the \($side) result is not in the documented shape: cases is not an array"
      else
        ($r.cases | to_entries[] | .key as $i | .value as $c |
-         if ($c | type) != "object" then "the \($label) result is not in the documented shape: cases[\($i)] is not an object"
+         if ($c | type) != "object" then "the \($side) result is not in the documented shape: cases[\($i)] is not an object"
          else
-           (if ($c.name | type) != "string" then "the \($label) result is not in the documented shape: cases[\($i)].name is not a string" else empty end),
+           (if ($c.name | type) != "string" then "the \($side) result is not in the documented shape: cases[\($i)].name is not a string" else empty end),
            (if ($c.aggregates | type) != "object" or ($c.aggregates.score | type) != "number"
-            then "the \($label) result is not in the documented shape: cases[\($i)].aggregates.score is not a number" else empty end),
+            then "the \($side) result is not in the documented shape: cases[\($i)].aggregates.score is not a number" else empty end),
            (if ($c.arms | type) != "object" or ($c.arms.with | type) != "array"
-            then "the \($label) result is not in the documented shape: cases[\($i)].arms.with is not an array"
+            then "the \($side) result is not in the documented shape: cases[\($i)].arms.with is not an array"
             elif any($c.arms.with[]; (type != "object") or (has("error") | not))
-            then "the \($label) result is not in the documented shape: an entry of cases[\($i)].arms.with has no error field"
+            then "the \($side) result is not in the documented shape: an entry of cases[\($i)].arms.with has no error field"
             elif any($c.arms.with[]; .skippedPaidGraders != null and (.skippedPaidGraders | type) != "boolean")
-            then "the \($label) result is not in the documented shape: a skippedPaidGraders of cases[\($i)].arms.with is not a boolean"
+            then "the \($side) result is not in the documented shape: a skippedPaidGraders of cases[\($i)].arms.with is not a boolean"
             else empty end)
          end),
        (if ([$r.cases[] | objects | .name | strings] | length) != ([$r.cases[] | objects | .name | strings] | unique | length)
-        then "the \($label) result names a case more than once" else empty end)
+        then "the \($side) result names a case more than once" else empty end)
      end)
   ] end;
 
@@ -725,6 +725,8 @@ on_exit() {
 }
 
 on_signal() {
+  # A second signal would end the script before on_exit writes the record.
+  trap '' INT TERM HUP
   STOP_REASON="interrupted by a signal"
   exit "$EXIT_INCOMPLETE"
 }
