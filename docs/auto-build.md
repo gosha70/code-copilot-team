@@ -841,8 +841,22 @@ Under `pr` and `merge` the driver pushed the old history at the stop, so its
 next push goes through. If you have pushed the rewritten branch since,
 force-push the old history yourself before step 4. The resume gives the same
 way on before it runs the phase's build session again; it does not refuse,
-because a session that still has something to build lands the run, with the
-upstream's commits in the reviewed diff. Rebase after the run has landed.
+because a session that still has something to build completes the phase, with
+the upstream's commits in the reviewed diff. Under `advisory` the run then
+lands. Under `pr` and `merge` the driver's push is rejected, because the remote
+still has the old history, and the run stops as `git_anomaly` until you
+force-push the rewritten branch yourself
+(`git push --force-with-lease <remote> <branch>`, which refuses when the remote
+has moved since your fetch). Fetch and look first at the commits
+the remote has and the branch does not: they can also be someone else's. A
+commit you bring over from there lands without the run's review. Do not follow
+the four steps above at that stop: the phase is complete on the rewritten
+branch, and the old history does not have it. If the branch was reset instead,
+check that it still has every phase the run completed: the driver skips a
+completed phase and does not look for it. The stop says what to do when the
+remote branch, as last pushed or fetched, has commits the branch does not; a
+push that fails for another reason says only that it failed. Rebase after the
+run has landed.
 
 **What `test.command` has to cover.** `test.command` is the only project
 check the driver runs. A check that CI runs and `test.command` does not, such

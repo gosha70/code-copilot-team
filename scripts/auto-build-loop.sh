@@ -5854,6 +5854,8 @@ resume_hand_work() {
     fi
     if why=$(hand_range_problem "$base") || why=$(hand_work_gaps "$n" "$base"); then
         echo "[auto-build] phase $n: the work committed by hand$(hand_commit_names "$base" "$hand") is not taken as the phase's, so the phase's build session runs again: $why" >&2
+        ! phase_start_lost "$base" \
+            || echo "[auto-build] phase $n: put the old history back only if the run stops because that session changes nothing; when it builds the rest, the phase is complete on the rewritten branch" >&2
         journal "hand_work_not_taken" "phase $n: $why"
         return 0
     fi
@@ -6232,6 +6234,15 @@ driver_commit() {
 
 # ── Branch push (FR-2, pr/merge only) ────────────────────────
 
+push_way_on() {  # <remote>/<branch> -> the way on when it holds commits HEAD does not have, else nothing
+    # The remote-tracking ref, as the last push or fetch left it: a rejected
+    # push does not move it, so the owner fetches before looking. Its commits
+    # may be the branch's history before a rewrite or someone else's work.
+    git -C "$PROJECT_DIR" rev-parse -q --verify "refs/remotes/$1" >/dev/null 2>&1 || return 0
+    ! git -C "$PROJECT_DIR" merge-base --is-ancestor "refs/remotes/$1" HEAD 2>/dev/null || return 0
+    printf '%s' ": $1 has commits that $BRANCH_NAME does not. Either $BRANCH_NAME was rewritten (rebased, amended or reset) after it was pushed, or someone else pushed. See what the remote has now: 'git fetch $BRANCH_REMOTE', then 'git log $BRANCH_NAME..$1'. Check that $BRANCH_NAME has every phase this run completed: an older history of it may not. When it does, and nothing the remote has is still needed, force-push $BRANCH_NAME yourself, with a lease so that a newer push is not overwritten (the driver never force-pushes), then --resume (attended profiles)"
+}
+
 # Plain push only — the driver never force-pushes (no force or lease flags
 # anywhere). Hard-refuses to push the base branch or master/main. In normal
 # flow a refusal or push failure is fatal; WIP-push-on-escalation passes
@@ -6256,7 +6267,7 @@ push_branch() {
         journal "wip_push_failed" "$BRANCH_REMOTE/$branch"
         return 1
     fi
-    dispose "git_anomaly" "git push to $BRANCH_REMOTE/$branch failed" "null"
+    dispose "git_anomaly" "git push to $BRANCH_REMOTE/$branch failed$(push_way_on "$BRANCH_REMOTE/$branch")" "null"
     return 1
 }
 
