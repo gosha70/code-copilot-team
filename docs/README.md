@@ -52,6 +52,7 @@ editing its source, never the page.
 - [Configuration Layers](configuration-layers.md) — Where each rule, skill, agent and hook is installed, and which layer wins when two of them say different things. **More specific always wins:** a project's `CLAUDE.md` overrides the global manifest, and `CLAUDE.local.md` overrides both
 - [Install Options](install.md) — Every install path, for every tool
 - [The CCT home](cct-home.md) — Everything CCT keeps for a user lives in one directory, the **CCT home** `${CCT_HOME:-~/.cct}`, and `cct home migrate` moves what is left in the old `~/.code-copilot-team`, which 2.3.0 and later no longer read ([#594](https://github.com/gosha70/code-copilot-team/issues/594))
+- [Harness refinement pilot](harness-refinement.md) — The probe of the one-candidate harness refinement pilot: `scripts/harness-probe.sh` builds the Claude Code plugin from master and from one candidate edit to a skill, runs the same evaluation cases on both with `claude plugin eval`, and reports what changed, what got worse and what it cost, under a launch budget you pass
 
 ### Analytics & benchmarks
 
