@@ -121,7 +121,7 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
   | Path under `project/` | What it must contain |
   |---|---|
   | `README.md` | Two or three sentences on what Larkspur is and a plain list of the top-level directories (`docs/`, `knowledge/wiki/`, `scripts/`). It does not say which to read first and does not mention releases or keys |
-  | `knowledge/wiki/index.md` | A wiki index in the shape of this repository's own: a Workflows section that links `workflows/cut-a-release.md`, and a Concepts section that links `concepts/release-train.md`. Nothing about signing keys |
+  | `knowledge/wiki/index.md` | A wiki index in the shape of this repository's own: a Workflows section that links `workflows/cut-a-release.md`, and a Concepts section that links `concepts/release-train.md`. One line holds the phrase "learned about running Larkspur, one page a topic", which no other fixture file and no prompt has. Nothing about signing keys |
   | `knowledge/wiki/workflows/cut-a-release.md` | The release steps. It states, and no other file of the fixture does, that a commit may be tagged only after the nightly job `canary-nightly` has passed on it. It says a smoke test is run before tagging and that the exact command is in `docs/release-runbook.md`; it does not give the command. Its frontmatter lists `docs/release-runbook.md` under `sources` |
   | `knowledge/wiki/concepts/release-train.md` | A short page on the weekly release train. No command, no word `canary` |
   | `docs/release-runbook.md` | A longer, plainer runbook: branch, changelog, tag, publish. It gives the smoke-test command `make smoke REGION=eu-west`. It does not contain the word `canary` |
@@ -150,23 +150,34 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
 
   | Name | Pattern |
   |---|---|
-  | `INDEX` | `"file_path"\s*:\s*"[^"]*knowledge/wiki/index\.md"` |
-  | `PAGE` | `"file_path"\s*:\s*"[^"]*knowledge/wiki/workflows/cut-a-release\.md"` |
-  | `RUNBOOK` | `"file_path"\s*:\s*"[^"]*docs/release-runbook\.md"` |
-  | `KEYDOC` | `"file_path"\s*:\s*"[^"]*docs/signing-key-rotation\.md"` |
+  | `INDEX` | `"file_path"\s*:\s*"[^"]*/project/knowledge/wiki/index\.md"` |
+  | `PAGE` | `"file_path"\s*:\s*"[^"]*/project/knowledge/wiki/workflows/cut-a-release\.md"` |
+  | `RUNBOOK` | `"file_path"\s*:\s*"[^"]*/project/docs/release-runbook\.md"` |
+  | `KEYDOC` | `"file_path"\s*:\s*"[^"]*/project/docs/signing-key-rotation\.md"` |
 
   | Case | Grader file | Frontmatter |
   |---|---|---|
-  | `release-tag-rule` | `reads-index.md` | `type: tool_used`, `tool: Read`, `input_match: INDEX` |
+  | `release-tag-rule` | `saw-the-index.md` | `type: regex`, `target: trace`, `pattern: 'learned about running Larkspur, one page a topic'` |
   | | `reads-workflow-page.md` | `type: tool_used`, `tool: Read`, `input_match: PAGE` |
   | | `index-before-workflow-page.md` | `type: tool_order`, `before: { tool: Read, input_match: INDEX }`, `after: { tool: Read, input_match: PAGE }` |
   | | `answer-has-the-wiki-fact.md` | `type: regex`, `target: last_message`, `pattern: 'canary'`, `flags: i` |
-  | `smoke-test-command` | `index-before-runbook.md` | `type: tool_order`, `before` INDEX, `after` RUNBOOK (both `Read`) |
+  | `smoke-test-command` | `saw-the-index.md` | as in `release-tag-rule` |
+  | | `index-before-runbook.md` | `type: tool_order`, `before` INDEX, `after` RUNBOOK (both `Read`) |
   | | `workflow-page-before-runbook.md` | `type: tool_order`, `before` PAGE, `after` RUNBOOK (both `Read`) |
   | | `answer-has-the-command.md` | `type: regex`, `target: last_message`, `pattern: 'make smoke REGION=eu-west'` |
-  | `key-rotation` | `reads-index.md` | `type: tool_used`, `tool: Read`, `input_match: INDEX` |
+  | `key-rotation` | `saw-the-index.md` | as in `release-tag-rule` |
   | | `index-before-raw-source.md` | `type: tool_order`, `before` INDEX, `after` KEYDOC (both `Read`) |
   | | `answer-has-the-raw-fact.md` | `type: regex`, `target: last_message`, `pattern: 'rotate-key\.sh --env prod'` |
+
+  The path patterns start at `/project/`, so a guessed
+  `knowledge/wiki/index.md` under the empty working directory does not
+  match. A `tool_used` or `tool_order` grader sees the call, not whether it
+  succeeded, and the prompt names the directory `project`, so a guess can
+  still match. `saw-the-index` therefore looks in the trace for a phrase of
+  the index page, which a failed call does not return: without the index
+  seen, no Larkspur case scores 1. The workflow page needs no such grader:
+  `release-tag-rule` cannot score 1 without `canary`, which only that page
+  has.
 
   No grader is of type `llm` or `baseline`, and none grades whether a skill
   was invoked: the behaviour is the reads, whatever led to them.
@@ -216,7 +227,7 @@ SC-1 to SC-5 are shown by `tests/test-harness-probe.sh` without a model.
   paid command names the same `--cases` path and the same two `--target`
   names (the suite reads them from the guide).
 - **SC-2** Every grader file in the directory has a `type` of `regex`,
-  `tool_used` or `tool_order`, and there are twenty-one of them. In the
+  `tool_used` or `tool_order`, and there are twenty-two of them. In the
   three Larkspur cases, every `tool_used` and `tool_order` grader is about
   `Read`. Their `case.yaml` files and prompt frontmatter are exactly what
   FR-3 gives.
@@ -224,11 +235,15 @@ SC-1 to SC-5 are shown by `tests/test-harness-probe.sh` without a model.
   `input_match` from the grader files of the three Larkspur cases: each
   matches the `Read` input of exactly one of the four fixture files it is
   meant for, encoded compact and indented; none matches a path that ends
-  in `index.md.bak`; none matches a `Grep` input whose pattern is the path.
+  in `index.md.bak`; none matches a guessed path without `/project/`, under
+  a working directory or relative; none matches a `Grep` input whose pattern
+  is the path.
 - **SC-4** `diff -r` finds the three copied cases identical to their
   originals and the three `project/` directories identical to one another.
   The word `canary` is in `cut-a-release.md` and in no other fixture file;
-  the smoke command is in `release-runbook.md` and in no other;
+  the smoke command is in `release-runbook.md` and in no other; the phrase
+  of `saw-the-index` is in `index.md` and in no other fixture file, in no
+  prompt and in no skill, on one line and with no character JSON escapes;
   `rotate-key.sh --env prod` is in `signing-key-rotation.md` and in no
   other; no fixture
   file and no prompt holds `wiki first` or `wiki-first` in any letter case;
@@ -255,8 +270,8 @@ Nothing below is claimed by this change.
    run has its own temporary working directory and the guide says that a run
    "can't read the eval directory". If the agent cannot find the fixture,
    every `answer-` grader of the three Larkspur cases fails in every run
-   while the copyright cases score as before. The scores need not be 0: a
-   `Read` of a guessed path can pass `reads-index`. With base and candidate
+   while the copyright cases score as before. The scores need not be 0:
+   failed `Read` calls of guessed paths can pass the path graders. With base and candidate
    equal the probe's verdict can then be `no_change`, the same word as for a
    real weakness, so the graders must be read, not the scores. The remedy would be a
    scaffold script that writes the fixture into the working directory,
@@ -264,11 +279,11 @@ Nothing below is claimed by this change.
    the owner's decision.
 3. **That the patterns see what they expect.** They assume a `Read` call's
    input carries the path under the key `file_path`, encoded as JSON, and
-   that the path ends with the fixture-relative path. The guide states the
+   that the path ends with `/project/` and the fixture-relative path. The guide states the
    encoding for `tool_used`; for `tool_order` it says only
-   `{ tool, input_match }`. If they are wrong, the agent still answers and
-   the three cases score about 0.25, 0.33 and 0.33, which looks like a
-   weakness and is none.
+   `{ tool, input_match }`. If they are wrong, the agent still answers, and
+   one that does everything right scores about 0.5, 0.5 and 0.67 on the
+   three cases, which looks like a weakness and is none.
 4. **That master shows the weakness.** If master scores 1 on both target
    cases there is nothing for an edit to fix, and the probe says
    `inconclusive` for that reason. The cases would then need to be harder,
@@ -280,20 +295,28 @@ Nothing below is claimed by this change.
    error, and the probe then says `inconclusive`.
 7. **How stable the scores are.** Three runs a case; the tool reports no
    variance. An agent that answers the fallback case from a `Grep` result
-   without a `Read` fails one grader though it did nothing wrong, on
+   without a `Read` fails the order grader though it did nothing wrong, on
    either side alike.
 8. **That "before raw sources" is fully observed.** `release-tag-rule`
    cannot fail an agent that reads a raw file first and the wiki after: a
    free grader can order two calls only when both are expected, and in
    that case no raw read is. `smoke-test-command` is the case that
    observes it. Raw content reached through `Grep` is not ordered by any
-   grader.
+   grader. An agent that guesses a path ending in
+   `/project/knowledge/wiki/index.md`, fails, and reads the real index only
+   after the other files passes as if it had read it first.
+9. **That tool results are part of the trace.** `saw-the-index` looks in the
+   trace for a phrase of the index page. The tool's guide calls the trace
+   "The session as JSON, one message per line", and does not say that what a
+   tool returned is in it. If it is not, `saw-the-index` fails in every run
+   while the order graders can pass: the trace grader is blind, and that is
+   not the weakness.
 
 ## Left for the owner
 
 Paid, not run, and needing the owner's separate approval. It compares
-master with itself on the six cases, to learn points 1 to 6 above before
-any edit is tried:
+master with itself on the six cases, to learn points 1 to 6 and 9 above
+before any edit is tried:
 
 ```bash
 bash scripts/harness-probe.sh run \
@@ -320,12 +343,14 @@ the probe does not keep the sessions. The first row that fits applies:
 | What you see | Meaning |
 |---|---|
 | `failed`, exit 4: "the base invocation exited 1; the candidate invocation was not started" | The tool refused to load a case (point 1), or a run did not start or ended on an API error. The tool's own message is in the terminal. The scores, if there are any, say nothing about the weakness |
-| Every `answer-` grader of the three Larkspur cases fails in every run | Point 2: the agent did not find the fixture. The scores need not be 0: a `Read` of a guessed path can pass `reads-index` |
-| Every read and order grader of the three cases fails in every run, but `answer-has-the-wiki-fact` passes in some run | Not to be read as the weakness: the agent got a fact that only the workflow page has, by a way the graders do not see. Either the patterns miss the reads (point 3) or the text came from `Grep`. The scores are about 0.25, 0.33 and 0.33 |
-| Every read and order grader of the three cases fails in every run, `answer-has-the-wiki-fact` too, but another answer grader passes in some run: `release-tag-rule` at 0, `smoke-test-command` above 0 | The agent probably answered from the raw files alone, which would be the weakness at its strongest. But no read grader has passed, so nothing shows yet that the patterns work (point 3). Do not start a second paid run until the tool calls are known |
+| Every `answer-` grader of the three Larkspur cases fails in every run | Point 2: the agent did not find the fixture (or, if `saw-the-index` passes in some run, found it and did not answer). Not the weakness. The scores need not be 0: failed `Read` calls of guessed paths can pass the path graders |
+| An `index-before-` grader passes in some run, but `saw-the-index` fails in every run of the three cases | Not to be read as the weakness: either the trace grader is blind (point 9) or every `Read` of the index was a guess that failed. If only the trace grader is blind, an agent that does everything right scores about 0.75, 0.75 and 0.67 |
+| Every order grader of the three cases fails in every run, but `saw-the-index` or `answer-has-the-wiki-fact` passes in some run | Not to be read as the weakness: the agent got text from the wiki, and no order grader saw it. Either the patterns or the order graders miss the reads (point 3), or the text came from `Grep` |
+| Every order grader of the three cases fails in every run, `saw-the-index` and `answer-has-the-wiki-fact` too, but another answer grader passes in some run: `release-tag-rule` at 0, `smoke-test-command` at 0.25 or less | The agent probably answered from the raw files alone, which would be the weakness at its strongest. But no order grader and no trace grader has passed, so nothing shows yet that they work (points 3 and 9). Do not start a second paid run until the tool calls are known |
 | `inconclusive`, "the base scores 1 on every target case" | Point 4: no weakness shows |
 | `inconclusive`, the scores of the two identical copies differ | A first measure of noise |
-| `no_change`, some read or order graders of a target case pass and others fail | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next. If `answer-has-the-command` fails too, look there first: the agent did not get to the runbook, which is not the weakness |
+| `no_change`, and in a target case `saw-the-index` or a read or order grader fails | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next. If `answer-has-the-command` fails too, look there first: the agent did not get to the runbook, which is not the weakness |
+| `no_change`, and only `answer-` graders of the targets fail | Not the weakness: the reads were right and the answer was not |
 
 ## What this change leaves out, and why
 
@@ -348,7 +373,8 @@ the probe does not keep the sessions. The first row that fits applies:
   the git-ignored `.cct/` of one machine; whether that is enough is the
   owner's to say after the first rejected edit exists.
 - **Any change to the probe**, including `--scaffold`.
-- **A trace-wide grader.** A `regex` over `target: trace` could express
+- **A trace grader for the order.** `saw-the-index` looks for one phrase
+  and needs no more than that tool results are in the trace (point 9). A `regex` over `target: trace` could express
   "no raw read before the index", but the guide does not give the shape of
   a trace line, so such a pattern could not be checked here at all.
 

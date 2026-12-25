@@ -291,16 +291,21 @@ A change to one copy has to be made in all of them.
 
 Every grader is a free one; none asks a model.
 
-- `release-tag-rule`: the agent read the index, read the workflow page,
-  read them in that order, and its answer names the nightly job that only
-  the workflow page mentions.
-- `smoke-test-command`: the index was read before the runbook, the
-  workflow page was read before the runbook, and the answer has the exact
+- `release-tag-rule`: the agent saw the index, read the workflow page,
+  called for the index before that page, and its answer names the nightly
+  job that only the workflow page mentions.
+- `smoke-test-command`: the agent saw the index, called for the index and
+  for the workflow page before the runbook, and its answer has the exact
   command.
-- `key-rotation`: the agent read the index, read it before the
+- `key-rotation`: the agent saw the index, called for it before the
   key-rotation document, and its answer has the command to run.
 
-The reads are `Read` calls, matched by the end of their path. No grader of
+The reads are `Read` calls, matched by the end of their path from `/project/`
+on. Such a grader sees the call and not whether it succeeded, so a guessed
+path that does not exist can pass it. `saw-the-index` closes that gap: it
+looks in the session's trace for a phrase that only the index page has. The
+workflow page needs no such grader, because the answer to `release-tag-rule`
+is in that page alone. No grader of
 these three cases looks at whether a skill was invoked: the behaviour is the
 reads, whatever led to them.
 
@@ -310,10 +315,12 @@ reads, whatever led to them.
 the options of the command below, with a stand-in for `claude`; that the
 Larkspur cases have the settings above; that every grader is of a free type,
 and every read and order grader is about `Read`; that each path pattern
-matches a `Read` of its own file and of no other fixture file; that the copies are identical to their
-originals and to one another; that the answer to each target case is in one
-fixture file only; and that every directory a case grants exists. They do not load a
-case in the tool, because the tool has no free way to do that.
+matches a `Read` of its own file, and neither one of another fixture file
+nor of a guessed path outside `project/`; that the copies are identical to
+their originals and to one another; that the phrase of `saw-the-index` and
+the answer to each target case are in one fixture file only; and that every
+directory a case grants exists. They do not load a case in the tool, because
+the tool has no free way to do that.
 
 ### What stays unproven until the first paid run
 
@@ -334,9 +341,10 @@ case in the tool, because the tool has no free way to do that.
    script, which needs a change to the probe and is the owner's decision.
 3. **That the patterns see what they expect.** They assume that a `Read`
    call's input carries the path under `file_path`, encoded as JSON, and
-   that the path ends with the path inside the fixture. If they are wrong,
-   the agent still answers, and the scores are about 0.25, 0.33 and 0.33:
-   they look like a weakness and are none.
+   that the path ends with `/project/` and the path inside the fixture. If
+   they are wrong, the agent still answers, and an agent that does everything
+   right scores about 0.5, 0.5 and 0.67: it looks like a weakness and is
+   none.
 4. **That master shows the weakness.** If master scores 1 on both targets,
    there is nothing for an edit to fix and the verdict is `inconclusive` for
    that reason.
@@ -346,18 +354,26 @@ case in the tool, because the tool has no free way to do that.
    error, and the verdict is then `inconclusive`.
 7. **How stable the scores are.** There are three runs a case, and the tool
    reports no variance. An agent that answers the fallback case from a
-   `Grep` result without a `Read` fails a grader though it did nothing
+   `Grep` result without a `Read` fails the order grader though it did nothing
    wrong, on either side alike.
 8. **That "before raw sources" is fully observed.** `release-tag-rule`
    cannot fail an agent that reads a raw file first and the wiki after;
    `smoke-test-command` is the case that observes the order. Raw content
-   reached through `Grep` is not ordered by any grader.
+   reached through `Grep` is not ordered by any grader. An agent that guesses
+   a path ending in `/project/knowledge/wiki/index.md`, fails, and reads the
+   real index only after the other files passes as if it had read it first.
+9. **That tool results are part of the trace.** `saw-the-index` looks in the
+   trace for a phrase of the index page. The tool's guide calls the trace
+   "The session as JSON, one message per line", and does not say that what a
+   tool returned is in it. If it is not, `saw-the-index` fails in every run
+   while the order graders can pass: the trace grader is blind, and that is
+   not the weakness.
 
 ### The proposed run
 
 **This command is paid and has not been run.** It is the owner's step and
 needs the owner's separate approval. It compares master with itself on the
-six cases, to learn points 1 to 6 before any edit is tried:
+six cases, to learn points 1 to 6 and 9 before any edit is tried:
 
 ```bash
 bash scripts/harness-probe.sh run \
@@ -391,12 +407,14 @@ Read the table from the top; the first row that fits applies.
 | What you see | Meaning |
 |---|---|
 | `failed`, exit 4: "the base invocation exited 1; the candidate invocation was not started" | The tool refused to load a case (point 1), or a run did not start or ended on an API error. The tool's own message is in the terminal. The scores, if there are any, say nothing about the weakness |
-| Every `answer-` grader of the three Larkspur cases fails in every run | Point 2: the agent did not find the fixture. The scores need not be 0: a `Read` of a guessed path can pass `reads-index` |
-| Every read and order grader of the three cases fails in every run, but `answer-has-the-wiki-fact` passes in some run | Not to be read as the weakness: the agent got a fact that only the workflow page has, by a way the graders do not see. Either the patterns miss the reads (point 3) or the text came from `Grep`. The scores are about 0.25, 0.33 and 0.33 |
-| Every read and order grader of the three cases fails in every run, `answer-has-the-wiki-fact` too, but another answer grader passes in some run: `release-tag-rule` at 0, `smoke-test-command` above 0 | The agent probably answered from the raw files alone, which would be the weakness at its strongest. But no read grader has passed, so nothing shows yet that the patterns work (point 3). Do not start a second paid run until the tool calls are known |
+| Every `answer-` grader of the three Larkspur cases fails in every run | Point 2: the agent did not find the fixture (or, if `saw-the-index` passes in some run, found it and did not answer). Not the weakness. The scores need not be 0: failed `Read` calls of guessed paths can pass the path graders |
+| An `index-before-` grader passes in some run, but `saw-the-index` fails in every run of the three cases | Not to be read as the weakness: either the trace grader is blind (point 9) or every `Read` of the index was a guess that failed. If only the trace grader is blind, an agent that does everything right scores about 0.75, 0.75 and 0.67 |
+| Every order grader of the three cases fails in every run, but `saw-the-index` or `answer-has-the-wiki-fact` passes in some run | Not to be read as the weakness: the agent got text from the wiki, and no order grader saw it. Either the patterns or the order graders miss the reads (point 3), or the text came from `Grep` |
+| Every order grader of the three cases fails in every run, `saw-the-index` and `answer-has-the-wiki-fact` too, but another answer grader passes in some run: `release-tag-rule` at 0, `smoke-test-command` at 0.25 or less | The agent probably answered from the raw files alone, which would be the weakness at its strongest. But no order grader and no trace grader has passed, so nothing shows yet that they work (points 3 and 9). Do not start a second paid run until the tool calls are known |
 | `inconclusive`, "the base scores 1 on every target case" | Point 4: no weakness shows |
 | `inconclusive`, the scores of the two identical copies differ | A first measure of noise |
-| `no_change`, some read or order graders of a target case pass and others fail | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next. If `answer-has-the-command` fails too, look there first: the agent did not get to the runbook, which is not the weakness |
+| `no_change`, and in a target case `saw-the-index` or a read or order grader fails | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next. If `answer-has-the-command` fails too, look there first: the agent did not get to the runbook, which is not the weakness |
+| `no_change`, and only `answer-` graders of the targets fail | Not the weakness: the reads were right and the answer was not |
 
 ## The first pilot run
 

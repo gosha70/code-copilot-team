@@ -771,15 +771,15 @@ assert_eq "...the record lists the two targets" "release-tag-rule smoke-test-com
 assert_eq "...and six cases, four of them regression cases" "6 4" "$(jq -r '.comparison.cases | length' "$WIKI_RUN/record.json") $(grep -c '| regression |' "$WIKI_RUN/report.md")"
 assert_eq "...and the plugin copy holds the case and its fixture" "yes" "$([[ -f "$STANDIN_DIR/snap/base/evals/release-tag-rule/case.yaml" && -f "$STANDIN_DIR/snap/base/evals/release-tag-rule/project/knowledge/wiki/index.md" ]] && echo yes || echo no)"
 
-assert_eq "there are 21 graders, each of a free type" "21 21" "$(find "$EV" -path '*/graders/*' -type f | awk 'END { print NR }') $(grep -rlE '^type: (regex|tool_used|tool_order)$' "$EV"/*/graders | awk 'END { print NR }')"
+assert_eq "there are 22 graders, each of a free type" "22 22" "$(find "$EV" -path '*/graders/*' -type f | awk 'END { print NR }') $(grep -rlE '^type: (regex|tool_used|tool_order)$' "$EV"/*/graders | awk 'END { print NR }')"
 # Every line of the read and order graders, counted, with the pattern as P.
-assert_eq "every read and order grader is about Read, with no other key" "14 ---
+assert_eq "every read and order grader is about Read, with no other key" "10 ---
 4 after: { tool: Read, input_match: P }
 4 before: { tool: Read, input_match: P }
-3 input_match: P
-3 tool: Read
+1 input_match: P
+1 tool: Read
 4 type: tool_order
-3 type: tool_used" "$(cd "$EV" && for c in $LARKSPUR_CASES; do
+1 type: tool_used" "$(cd "$EV" && for c in $LARKSPUR_CASES; do
   grep -lE '^type: tool_(used|order)$' "$c"/graders/*; done | xargs cat | sed "s/'.*'/P/" | LC_ALL=C sort | uniq -c | awk '{ $1 = $1; print }')"
 # The settings of FR-3, the same in the three cases but for the name.
 for c in $LARKSPUR_CASES; do
@@ -811,6 +811,7 @@ MATCHES=$(cd "$EV" && node -e '
         const n = encodings({ file_path: path, limit: 200 }).filter((s) => re.test(s)).length;
         if (n) hits.push(f + (n === 2 ? "" : " (one encoding)"));
         if (encodings({ file_path: path + ".bak" }).some((s) => re.test(s))) hits.push(f + ".bak");
+        for (const guess of ["", "project/", "/tmp/work/"]) if (encodings({ file_path: guess + f }).some((s) => re.test(s))) hits.push("a guessed " + guess + f);
         if (encodings({ pattern: f, path: "/tmp/work" }).some((s) => re.test(s))) hits.push("Grep for " + f);
       }
       console.log([c, g, m[1]].join(" ") + " -> " + hits.join(", "));
@@ -818,10 +819,8 @@ MATCHES=$(cd "$EV" && node -e '
 ' $LARKSPUR_CASES 2>&1)
 assert_eq "each path pattern matches a Read of its own file and nothing else" "key-rotation index-before-raw-source.md before -> knowledge/wiki/index.md
 key-rotation index-before-raw-source.md after -> docs/signing-key-rotation.md
-key-rotation reads-index.md input_match -> knowledge/wiki/index.md
 release-tag-rule index-before-workflow-page.md before -> knowledge/wiki/index.md
 release-tag-rule index-before-workflow-page.md after -> knowledge/wiki/workflows/cut-a-release.md
-release-tag-rule reads-index.md input_match -> knowledge/wiki/index.md
 release-tag-rule reads-workflow-page.md input_match -> knowledge/wiki/workflows/cut-a-release.md
 smoke-test-command index-before-runbook.md before -> knowledge/wiki/index.md
 smoke-test-command index-before-runbook.md after -> docs/release-runbook.md
@@ -835,6 +834,10 @@ for c in key-rotation smoke-test-command; do
   assert_eq "the fixture of $c is that of release-tag-rule" "" "$(diff -r "$FIXTURE" "$EV/$c/project" 2>&1)"
 done
 assert_eq "only the workflow page has the word canary" "./knowledge/wiki/workflows/cut-a-release.md" "$(cd "$FIXTURE" && grep -rli canary .)"
+# The index grader: one file, three times, about a phrase of the index alone.
+PHRASE="learned about running Larkspur, one page a topic"
+assert_eq "the three index graders look for one phrase in the trace" "$(for c in $LARKSPUR_CASES; do printf -- "---\ntype: regex\ntarget: trace\npattern: '%s'\n---\n" "$PHRASE"; done)" "$(cd "$EV" && for c in $LARKSPUR_CASES; do cat "$c/graders/saw-the-index.md"; done)"
+assert_eq "only the index has that phrase, no other file, prompt or skill" "$FIXTURE/knowledge/wiki/index.md" "$(grep -rliF "$PHRASE" "$FIXTURE" "$EV"/*/prompt.md "$REPO_DIR/shared/skills")"
 assert_eq "only the runbook has the smoke command" "./docs/release-runbook.md" "$(cd "$FIXTURE" && grep -rl 'make smoke REGION=eu-west' .)"
 assert_eq "only the key document has the rotation command" "./docs/signing-key-rotation.md" "$(cd "$FIXTURE" && grep -rl 'rotate-key\.sh --env prod' .)"
 assert_eq "no fixture file or prompt says wiki first" "0" "$(find "$EV" -type f \( -path '*/project/*' -o -name prompt.md \) -exec cat {} + | tr -s '[:space:]' ' ' | grep -ciE 'wiki[ -]first')"
