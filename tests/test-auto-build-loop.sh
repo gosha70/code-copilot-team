@@ -12246,6 +12246,76 @@ for S629_CASE in nophase nodir rodir; do
     [[ "$S629_CASE" == "rodir" ]] && chmod 700 "$P/.cct/auto-build/demo-feat/phase-1"
     rm -rf "$P"; rm -f "$S629_J"
 done
+
+# The put-back alone, on the states `git diff HEAD` does not show whole: what
+# the session wrote is in the kept diff, or the journal does not say it is.
+S629_KEPT="$S629_KPD/discarded-plan.md-1.diff"
+for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep directory config nul lock increment-directory; do
+    P=$(setup_project); S629_J=$(mktemp); S629_F="$P/specs/demo-feat/plan.md"
+    S629_HEADPLAN=$(cat "$S629_F")
+    case "$S629_CASE" in
+        staged-reverted)
+            echo "The staged line." >> "$S629_F"; git -C "$P" add -A; printf '%s\n' "$S629_HEADPLAN" > "$S629_F" ;;
+        untracked) echo "The session's line." >> "$S629_F"; git -C "$P" rm -q --cached specs/demo-feat/plan.md ;;
+        staged-replaced)
+            echo "The staged line." >> "$S629_F"; git -C "$P" add -A
+            printf '%s\nThe later line.\n' "$S629_HEADPLAN" > "$S629_F" ;;
+        nothing-to-keep) git -C "$P" rm -q --cached specs/demo-feat/plan.md ;;
+        directory) rm -f "$S629_F"; mkdir "$S629_F"; echo "An untracked file." > "$S629_F/notes.txt" ;;
+        config)
+            # The owner's git settings must not reach the kept diff.
+            printf '*.md diff=shout\n' >> "$P/.git/info/attributes"
+            git -C "$P" config color.ui always
+            git -C "$P" config diff.external false
+            git -C "$P" config diff.shout.textconv 'tr a-z A-Z <'
+            echo "The session's line." >> "$S629_F" ;;
+        nul) printf 'before\0The session'"'"'s line.\n' >> "$S629_F" ;;
+        lock) echo "The session's line." >> "$S629_F"; : > "$P/.git/index.lock" ;;
+        increment-directory)
+            mkdir "$P/specs/demo-feat/s2-plan.md"; echo "One." > "$P/specs/demo-feat/s2-plan.md/notes.txt"
+            git -C "$P" add -A; git -C "$P" commit -qm "fixture: a directory with an increment plan's name"
+            echo "Two." >> "$P/specs/demo-feat/s2-plan.md/notes.txt" ;;
+    esac
+    (
+        PROJECT_DIR="$P"; SPEC_REL=specs/demo-feat; LEDGER_DIR="$P/.cct/auto-build/demo-feat"; CURRENT_PHASE=1
+        journal() { printf '%s %s\n' "$1" "$2" >> "$S629_J"; }
+        # shellcheck disable=SC1090
+        source "$S629_FN"
+        session_discard_spec_edits
+    ) 2>/dev/null
+    S629_D=$(cat "$P/$S629_KEPT" 2>/dev/null | tr -d '\0')
+    case "$S629_CASE" in
+        staged-reverted)
+            assert_contains "#629 follow-up SC-14: a staged edit whose old text is back in the working tree is in the kept diff" "$S629_D" "+The staged line." ;;
+        untracked)
+            assert_contains "#629 follow-up SC-14: an edit to a file taken out of the index is in the kept diff" "$S629_D" "+The session's line."
+            assert_eq "#629 follow-up SC-14: ...which does not show the file as deleted" "0" "$(grep -c '^deleted file' <<< "$S629_D" | tr -d ' ')" ;;
+        staged-replaced)
+            assert_contains "#629 follow-up SC-14: a staged edit replaced in the working tree leaves the later edit in the kept diff" "$S629_D" "+The later line."
+            assert_contains "#629 follow-up SC-14: ...and the staged one" "$S629_D" "+The staged line." ;;
+        nothing-to-keep)
+            assert_contains "#629 follow-up SC-14: a change with an empty diff is not reported as kept" "$(cat "$S629_J")" "the discarded change could not be kept"
+            assert_eq "#629 follow-up SC-14: ...and leaves no empty file" "absent" "$([[ -e "$P/$S629_KEPT" ]] || echo absent)" ;;
+        directory)
+            assert_eq "#629 follow-up SC-15: an untracked file in a directory in plan.md's place is not deleted" "An untracked file." "$(cat "$S629_F/notes.txt" 2>/dev/null)"
+            assert_contains "#629 follow-up SC-15: ...and the journal says plan.md was not put back" "$(cat "$S629_J")" "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md: it is a directory now" ;;
+        config)
+            assert_eq "#629 follow-up SC-14: a colour setting, an external diff and a textconv do not change the kept line" "1" "$(grep -cxF "+The session's line." <<< "$S629_D" | tr -d ' ')" ;;
+        nul)
+            assert_contains "#629 follow-up SC-14: a line git takes for binary is in the kept diff" "$S629_D" "+beforeThe session's line." ;;
+        lock)
+            assert_eq "#629 follow-up SC-16: a put-back that fails is journaled with the diff that was kept" \
+                "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md; its diff is kept in $S629_KEPT" "$(cat "$S629_J")"
+            assert_eq "#629 follow-up SC-14: an edit that was never staged is kept once, with no staged part" "0" "$(grep -c '^Staged' <<< "$S629_D" | tr -d ' ')" ;;
+        increment-directory)
+            assert_eq "#629 follow-up FR-1: a directory with an increment plan's name is not a spec file: nothing is journaled" "" "$(cat "$S629_J")" ;;
+    esac
+    case "$S629_CASE" in
+        staged-reverted|untracked|staged-replaced|nothing-to-keep)
+            assert_eq "#629 follow-up SC-14 ($S629_CASE): plan.md is put back" "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)" ;;
+    esac
+    rm -rf "$P"; rm -f "$S629_J"
+done
 rm -f "$S629_FN"
 
 echo "--- a committed plan.md edit still stops at the origin gate; --resume commits the review record (SC-7, SC-8)"

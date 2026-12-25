@@ -491,6 +491,16 @@ expect_exit_msg "inc-issue-inline" 5 "inc-issue-inline: s2-plan.md origin: must 
   "increment: inline origin with an issue → exit 5, the first line as before"
 expect_second_line yes "increment: inline origin with an issue → the second line says why"
 
+DIR="$FIXTURE_ROOT/inc-comment-block"
+inc_base "$DIR"; inc_valid "$DIR" s2
+write_inc_plan "$DIR" s2 "feature_id: inc
+origin:   # why
+  type: internal"
+write_alignment "$DIR" "aligned" "high"
+expect_exit_msg "inc-comment-block" 5 "inc-comment-block: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: block-form origin with a comment on its line, no identifier → exit 5, the first line"
+expect_second_line no "increment: a comment on the origin: line is not the inline form: the first line only"
+
 # 5. An increment spec without its plan.
 DIR="$FIXTURE_ROOT/inc-orphan-spec"
 inc_base "$DIR"; write_inc_spec "$DIR" s2

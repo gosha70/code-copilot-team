@@ -186,7 +186,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   and stops the run at the origin gate; an edit the session commits itself
   still does, and the three prompts say not to edit these files. The
   session's change is first kept as a diff in the phase's ledger directory
-  (`discarded-<file name>-<k>.diff`, never overwritten), named in the journal.
+  (`discarded-<file name>-<k>.diff`, never overwritten, with what was only
+  staged as well), named in the journal; a spec file replaced by a directory
+  with files in it is left, so none of them is deleted.
   `--resume` after an `origin_gate` stop commits the stopped phase's review
   record itself, two named files on the run's branch
   (`review_record_committed`, which names the paths the commit holds and says

@@ -46,7 +46,7 @@ to no issue.
 | `scripts/auto-build-loop.sh` | the set of files `session_discard_spec_edits` puts back; the kept diff and the journal and stderr lines that name it; `spec_files_rule`; the journal and stderr lines of `commit_parked_review_record`; the comment of FR-5 | FR-1 to FR-11 |
 | `scripts/check-origin-alignment.sh` | one more stderr line in the increment origin check; the comment of FR-5 | FR-5, FR-13 |
 | `scripts/validate-spec.sh` | the comment of FR-5 at `increment_prefixes`, nothing else | FR-5, FR-14 |
-| `tests/test-auto-build-loop.sh` | scenarios for SC-1 to SC-10 in the "#629" section | SC-1 to SC-11 |
+| `tests/test-auto-build-loop.sh` | scenarios for SC-1 to SC-10 and SC-14 to SC-16 in the "#629" section | SC-1 to SC-11, SC-14 to SC-16 |
 | `tests/test-counts.env`, `docs/repo-structure.md` | the driver suite's pinned count, the same number in both | SC-13 |
 | `tests/test-origin-alignment.sh` | assertions for SC-12 | SC-12 |
 | `docs/auto-build.md` | "Sessions, Resumes and Review Stops": the files put back, the kept diff, the resume line, the two cases left alone; the sentence on a session that ends in an error | FR-12, FR-15 |
@@ -82,9 +82,13 @@ comment on this).
 One step before the restore, inside the same function, so every caller gets
 it: the phase directory is `$LEDGER_DIR/phase-$CURRENT_PHASE`; the file name
 is `discarded-<basename>-<k>.diff` with the first free `<k>` from 1; the
-content is git's diff of that one path against HEAD. If there is no current
-phase, or the directory or the file cannot be written, the step reports
-failure and the restore goes on. The journal detail keeps its present
+content is git's diff of that one path against HEAD (against HEAD's blob when
+the path is no longer in the index), followed by the index's diff against HEAD
+when the staged text is neither HEAD's nor the working tree's. If there is no
+current phase, the directory or the file cannot be written, or the content is
+empty, the step reports failure and the restore goes on. A spec file replaced
+by a directory that is not empty is not restored: the checkout would delete
+what is in it. The journal detail keeps its present
 beginning (the path, a colon, the present sentence), so existing readers and
 assertions that look for the path still match, and then either names the
 diff file relative to the project or says the change could not be kept.
