@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "feature/532-vscode-companion",
+    "base": "master",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 20,
+    "max_phases": 6
+  },
+  "build": {
+    "max_turns": 200,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "set -e; export LC_ALL=en_US.UTF-8; N=/Users/gosha/.nvm/versions/node/v24.11.1/bin; if [ -d \"$N\" ]; then PATH=\"$N:$PATH\"; fi; P=packages/vscode-review-companion; if [ -f \"$P/package.json\" ]; then (cd \"$P\" && npm ci --no-audit --no-fund --prefer-offline && npm run check && npm test && npm run package && CCT_VSCODE_REQUIRED=1 npm run test:editor); fi; bash scripts/validate-workflows.sh; bash scripts/check-doc-accuracy.sh; bash scripts/generate-readme-inserts.sh --check; (cd site && node build-content.mjs)",
+    "timeout_sec": 2400
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 4,
+    "loop_timeout_sec": 7200,
+    "diff_max_lines": 4000
+  },
+  "caps": {
+    "wall_clock_sec": 28800,
+    "cost_usd": 120
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": [
+      532
+    ],
+    "title": "feat(vscode): a review companion extension for VS Code (issue #532, second step)"
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}

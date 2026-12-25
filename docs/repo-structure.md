@@ -32,7 +32,8 @@ code-copilot-team/
 │   ├── aider/                           CONVENTIONS.md, setup.sh
 │   └── pi/                              bin/pi-code, runtime/, resources/, docs/, setup.sh
 ├── packages/
-│   └── agentic-records/                 Versioned record contract (#583): records, protocols, vocabularies, schemas, conformance kit, a worked example; its own tests; stdlib only
+│   ├── agentic-records/                 Versioned record contract (#583): records, protocols, vocabularies, schemas, conformance kit, a worked example; its own tests; stdlib only
+│   └── vscode-review-companion/         VS Code extension (#532): opens a run's review page, spec, evidence and changed files from the editor; plain JavaScript, no runtime dependency; unit tests and an in-editor test
 ├── scripts/
 │   ├── cct                              The `cct` CLI: start, init, templates, sync, build, permissions, playwright, features, list, routing, refresh, doctor, config, home, llm, harness
 │   ├── generate.sh                      Builds adapter configs from shared/
@@ -43,6 +44,7 @@ code-copilot-team/
 │   ├── wiki-ingest                      Alias: wiki ingest --legacy-single-source
 │   ├── validate-spec.sh                 SDD spec validator (CI + local)
 │   ├── pre-pr-check.sh                  Pre-PR close-keyword audit gate
+│   ├── harness-probe.sh                 The harness refinement pilot's probe: `check`, `run` and `decide` one candidate skill edit against master with `claude plugin eval` (#550)
 │   ├── peer-review-runner.sh            Peer review execution engine
 │   ├── auto-build-loop.sh               Autonomous build driver (advisory|pr|merge; unattended policy core)
 │   ├── auto-build-note.sh               `cct run note`: one note into a running build's guidance inbox (#575)
@@ -89,6 +91,7 @@ code-copilot-team/
 │   ├── test-routing-delegation.sh     186 route-class + packet execution + reconciliation tests (#254 C T3-T5), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-recovery.sh       426 probe-state + timing + probe + tick-wake tests (#257 D)
 │   ├── test-pre-pr-check.sh           46 close-keyword audit + base resolution tests (#408, #608)
+│   ├── test-harness-probe.sh          261 harness refinement pilot tests (#550)
 │   ├── test-github-hardening.sh       14 hardening audit tests (classic + ruleset sources)
 │   ├── test-cct-home.sh               371 home resolver + `cct home` tests (#411)
 │   ├── test-llm-catalog.sh            153 LLM catalog, project policy + `cct llm` tests (#479, #400)
@@ -110,6 +113,7 @@ code-copilot-team/
 ├── .github/workflows/codeql.yml         CI: CodeQL advanced setup — runs on fork PRs, one `CodeQL` check
 ├── .github/workflows/review-gate.yml    `reviewed` label → required status `External review on record` on the PR head
 ├── .github/workflows/publish-agentic-records.yml  an `agentic-records-v*` GitHub release → its wheel uploaded to PyPI unchanged
+├── .github/workflows/vscode-companion.yml  CI: the VS Code extension's type check, unit tests and package; the in-editor test is skipped there (no VS Code on the runner)
 ├── README.md
 ├── CONTRIBUTING.md
 └── LICENSE

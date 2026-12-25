@@ -34,6 +34,42 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **The probe of the one-candidate harness refinement pilot.**
+  `scripts/harness-probe.sh check` says whether a candidate commit edits
+  only allowed skill files (an existing `shared/skills/<name>/SKILL.md`, not
+  a guardrail skill, not rewritten whole) and names every path it refuses.
+  `run` exports the base and the candidate with `git archive` into a
+  temporary directory, builds a plugin copy from each with its own
+  `scripts/generate.sh`, checks that the copies differ only in the edited
+  skills, runs `claude plugin eval` on both under one launch budget passed
+  on the command line (runs in flight can pass it), and writes a record and
+  a report with a verdict (`improved`, `regression`, `no_change` or
+  `inconclusive`) under `.cct/harness-refinement/<run-id>/`. `decide`
+  records a person's decision; `accepted` needs a complete `improved` run,
+  and an accepted edit lands only as a pull request. No real evaluation has
+  been run with it: its tests use a stand-in for `claude`, and the first
+  paid run is left to the owner, with its command and estimated cost in the
+  new guide, `docs/harness-refinement.md` (#550).
+- **A wiki page from an accepted skill edit.**
+  `knowledge/wiki/workflows/auto-build-session-builds-every-task.md` records
+  the change PR #614 made to the `auto-build-loop` skill: a build session
+  builds every task of its group, and only the owner cuts. It is the first
+  page landed with `./scripts/wiki propose --harness-edit` and
+  `./scripts/wiki promote`, so it comes with the promote's audit archive
+  under `knowledge/wiki/.audit/proposals/`. It was a trial of wiki-studio's
+  accepted-edit record (gosha70/wiki-studio issue 203).
+- **`/cooldown`, the cooldown report and the cycle retro read a `cut` scope
+  as cut by decision (issue #630).** `/cooldown` sets the cut scopes aside
+  before it suggests an outcome, names only `uphill` and `downhill` scopes as
+  unfinished, and its bet log line names each cut scope as cut by decision.
+  The `cooldown-report` agent now reads `hill.json` of the closed cycle's
+  pitches and lists every cut scope, with its note, under a new
+  `## Scopes cut by decision` section, never as carryover. The `cycle-retro`
+  agent shows a cut scope with its note, lists it under the circuit breaker
+  section as cut by decision, and does not call a pitch `partial` for its
+  cuts alone. `docs/auto-build.md` explains how the `cut` status differs from
+  the cut line of `tasks.md`. The status itself came with #609; a new
+  `tests/test-hill-cut-readers.sh` pins every reader to it.
 - **Capped, scheduled refresh of calibration and benchmark evidence.**
   `cct refresh` runs the jobs in `~/.cct/refresh.json` whose cadence has
   elapsed: a routing-evaluation preset publishes a new evidence set (with
@@ -147,13 +183,39 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `GET /api/runs/{key}/review` and `GET /api/runs/{key}/evidence/{id}`, and
   one setting, `auto_build.evidence_max_bytes`, caps the text one evidence
   request returns. This is the first step of issue #532; the VS Code
-  companion extension it also asks for is not part of it, and the view is
-  not in the HTML snapshot export. Every file the page reads, evidence
+  companion extension of its second step is the entry below, and the view
+  is not in the HTML snapshot export. Every file the page reads, evidence
   included, is opened one path component at a time below the ledger or the
   spec directory: a symlink anywhere below it, or a file with more than one
   hard link, reads as absent, and a phase key that is not a number reaches
   no path. The record's `notices`, shown as a banner, say when `state.json`
   has a version the view does not know or phase keys it did not read. See
+  `docs/auto-build.md`, "The Review View".
+- **A VS Code companion for the review page.**
+  `packages/vscode-review-companion/` is a VS Code extension with six
+  commands: open the review page of the workspace's auto-build run in an
+  editor tab, open the run's `spec.md`, open one of its evidence files,
+  open one of the files it changed (listed by phase, from the record),
+  show what the run waits for as read-only text (the recorded reason and
+  human actions word for word, the `/review-decide` choices, the sign-off
+  line, the resume command), and type `/review-decide approve|reject|retry`
+  or `scripts/auto-build-loop.sh <feature-id> --resume`, when the record
+  carries it, into its own terminal without a line end. It finds the run
+  in the workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` and
+  takes everything else from `GET /api/runs/{key}/review`. It writes no
+  file, runs no command and decides nothing: gates, caps and decisions
+  stay the driver's. Its two settings accept only a
+  loopback `http` URL, with machine scope, and its only requests are the
+  two `GET`s for the record and the page. Names and paths from the ledger
+  or the record are used only when they stay inside the workspace. It is
+  installed from a checkout with `code --install-extension`, not from a
+  marketplace. Unit tests run under Node's own test runner, a source scan
+  fails on a file write, a process start or another request, and an
+  in-editor test installs the packaged `.vsix` into a separate VS Code
+  with a throwaway profile and checks the commands inside it. It was run
+  on VS Code 1.151.1 on macOS only; the new CI workflow runs the type
+  check, the unit tests and the packaging, and does not run it in an
+  editor. This is the second step of issue #532. See
   `docs/auto-build.md`, "The Review View".
 - **Both spec gates read a feature's increment files.** A later increment
   sits beside the base files as `s<N>-plan.md`, `s<N>-spec.md` and
@@ -199,6 +261,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   which the review would not show. See `docs/auto-build.md`,
   "Sessions, Resumes and Review Stops". The other open items of issue #629
   stay open there.
+- **The docs gate runs the site's content step, and that step leaves code
+  alone (issue #629, item 5).** `site/build-content.mjs` read link syntax
+  shown as an example inside a code span as a real link, and failed the site
+  build on its target; nothing before the pull request ran that step. It now
+  stages a link target or an `<img>` source inside a code span or a fenced
+  block exactly as written, and links outside code as before (the staged
+  site is byte for byte the same for every published document). A few rare
+  shapes, such as a fence line inside an HTML comment, can still be taken for
+  code; the spec lists them as known limits.
+  `scripts/check-doc-accuracy.sh` runs the step in every mode,
+  `--counts-only` included: an `ok:` line with the number of staged
+  documents, or the step's output and a `DRIFT:` line. It needs node 16 or
+  later; without one the step is a printed `SKIPPED`, repeated on the last
+  line, and with `CI` set that is a tooling error (exit 2). The
+  `doc-accuracy` workflow sets up node 22. The other items of issue #629
+  stay open.
 - **auto-build: four rough edges of an unattended run's stops are fixed
   (issue #629).** A build, test-fix or review-fix session's uncommitted edit
   to the feature's `spec.md`, `plan.md` or an increment's `s<N>-plan.md` or

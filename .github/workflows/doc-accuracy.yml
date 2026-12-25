@@ -11,6 +11,8 @@ on:
       - 'adapters/claude-code/setup.sh'
       - 'adapters/codex/**'
       - 'scripts/check-doc-accuracy.sh'
+      - 'site/build-content.mjs'
+      - 'tests/test-doc-gates.sh'
       - '.github/workflows/doc-accuracy.yml'
   push:
     branches: [master]
@@ -35,6 +37,11 @@ jobs:
           mv "$RUNNER_TEMP/lychee-x86_64-unknown-linux-gnu/lychee" "$RUNNER_TEMP/bin/lychee"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/lychee" --version
+      # The gate runs the docs site's content step, which needs node; the
+      # site build uses 22, so this job does too.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Doc accuracy drift gate
         run: bash scripts/check-doc-accuracy.sh
 

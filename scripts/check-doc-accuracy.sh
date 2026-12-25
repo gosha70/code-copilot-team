@@ -9,14 +9,23 @@
 #      - installed on-demand  = shared - always
 #      - installed agents     = adapters/claude-code/.claude/agents/*.md
 #      - codex skills         = find adapters/codex -name SKILL.md
-#   2. Lychee link check over README.md + docs/ (linkedin.com and
+#   2. The docs site's content step (site/build-content.mjs), which stages
+#      the published documents and fails on a link it cannot resolve. It
+#      runs in every mode, needs node 16 or later and nothing else, and
+#      writes only into the site's git-ignored staging paths. Without a
+#      usable node it is a printed SKIPPED, repeated on the last line;
+#      with CI set, that is a tooling error instead.
+#   3. Lychee link check over README.md + docs/ (linkedin.com and
 #      openai.com excluded: both block non-browser clients, so they can
 #      only false-positive here).
 #
 # Usage: scripts/check-doc-accuracy.sh [--counts-only]
-#   --counts-only  skip the link check (explicit; lychee otherwise REQUIRED)
+#   --counts-only  skip the link check (explicit; lychee otherwise REQUIRED);
+#                  the site content step still runs
 #
-# Exit codes: 0 clean; 1 drift or broken links; 2 usage/tooling error.
+# Exit codes: 0 clean; 1 drift, broken links or a failed site content step;
+# 2 usage/tooling error (no lychee without --counts-only; no usable node
+# with CI set).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -180,6 +189,35 @@ for doc in adapters/claude-code/docs/*.md shared/docs/*.md; do
     fi
 done
 
+# ── The docs site's content step ──
+# A guide that showed link syntax in a code span passed every local gate and
+# broke the site build on the pull request (#629). The step is what CI runs:
+# no packages and no network, about a tenth of a second, so it runs under
+# --counts-only too. It restages the site's git-ignored content.
+SITE_NODE_MIN=16
+SITE_SKIPPED=""
+echo "check-doc-accuracy: site content step"
+if ! node_version=$(node --version 2>/dev/null); then node_version=""; fi
+node_major=$(sed -n 's/^v\([0-9][0-9]*\).*/\1/p' <<< "$node_version" | head -1)
+if [[ -z "$node_major" || "$node_major" -lt "$SITE_NODE_MIN" ]]; then
+    if [[ -z "$node_major" ]]; then
+        node_reason="no usable node on PATH"
+    else
+        node_reason="node $node_version is too old"
+    fi
+    if [[ -n "${CI:-}" ]]; then
+        echo "the site content step needs node $SITE_NODE_MIN or later ($node_reason), and CI is set" >&2
+        exit 2
+    fi
+    SITE_SKIPPED="site content step SKIPPED ($node_reason; it needs node $SITE_NODE_MIN or later)"
+    echo "check-doc-accuracy: $SITE_SKIPPED"
+elif site_out=$(cd "$ROOT/site" && node build-content.mjs 2>&1); then
+    ok "site content step: $(sed -n 's/^\[OK\] //p' <<< "$site_out")"
+else
+    sed 's/^/    /' <<< "$site_out" >&2
+    fail "site content step (site/build-content.mjs) failed — see its output above"
+fi
+
 if [[ "$COUNTS_ONLY" -eq 1 ]]; then
     echo "check-doc-accuracy: link check SKIPPED (--counts-only)"
 elif ! command -v lychee >/dev/null 2>&1; then
@@ -200,7 +238,7 @@ else
 fi
 
 if [[ "$FAILURES" -gt 0 ]]; then
-    echo "check-doc-accuracy: FAILED ($FAILURES)" >&2
+    echo "check-doc-accuracy: FAILED ($FAILURES)${SITE_SKIPPED:+; $SITE_SKIPPED}" >&2
     exit 1
 fi
-echo "check-doc-accuracy: clean"
+echo "check-doc-accuracy: clean${SITE_SKIPPED:+; $SITE_SKIPPED}"
