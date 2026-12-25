@@ -9,12 +9,12 @@
 #      - installed on-demand  = shared - always
 #      - installed agents     = adapters/claude-code/.claude/agents/*.md
 #      - codex skills         = find adapters/codex -name SKILL.md
-#   2. The docs site's content step (site/build-content.mjs), which stages
-#      the published documents and fails on a link it cannot resolve. It
+#   2. The docs site's content step (site/build-content.mjs --check), which
+#      fails on a link in a published document that it cannot resolve. It
 #      runs in every mode, needs node 16 or later and nothing else, and
-#      writes only into the site's git-ignored staging paths. Without a
-#      usable node it is a printed SKIPPED, repeated on the last line;
-#      with CI set, that is a tooling error instead.
+#      with --check deletes and writes nothing. Without a usable node it
+#      is a printed SKIPPED, repeated on the last line; with CI set, that
+#      is a tooling error instead.
 #   3. Lychee link check over README.md + docs/ (linkedin.com and
 #      openai.com excluded: both block non-browser clients, so they can
 #      only false-positive here).
@@ -191,9 +191,10 @@ done
 
 # ── The docs site's content step ──
 # A guide that showed link syntax in a code span passed every local gate and
-# broke the site build on the pull request (#629). The step is what CI runs:
-# no packages and no network, about a tenth of a second, so it runs under
-# --counts-only too. It restages the site's git-ignored content.
+# broke the site build on the pull request (#629). The step is what CI runs,
+# less its writes (--check), so gates in one checkout do not disturb each
+# other: no packages and no network, about a tenth of a second, so it runs
+# under --counts-only too.
 SITE_NODE_MIN=16
 SITE_SKIPPED=""
 echo "check-doc-accuracy: site content step"
@@ -211,7 +212,7 @@ if [[ -z "$node_major" || "$node_major" -lt "$SITE_NODE_MIN" ]]; then
     fi
     SITE_SKIPPED="site content step SKIPPED ($node_reason; it needs node $SITE_NODE_MIN or later)"
     echo "check-doc-accuracy: $SITE_SKIPPED"
-elif site_out=$(cd "$ROOT/site" && node build-content.mjs 2>&1); then
+elif site_out=$(cd "$ROOT/site" && node build-content.mjs --check 2>&1); then
     ok "site content step: $(sed -n 's/^\[OK\] //p' <<< "$site_out")"
 else
     sed 's/^/    /' <<< "$site_out" >&2

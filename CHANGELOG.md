@@ -249,15 +249,19 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   shown as an example inside a code span as a real link, and failed the site
   build on its target; nothing before the pull request ran that step. It now
   stages a link target or an `<img>` source inside a code span or a fenced
-  block exactly as written, and links outside code as before (the staged
-  site is byte for byte the same for every published document). A few rare
+  block exactly as written, and links outside code as before. A `# ` comment
+  in a code block is no longer removed as if it were the page's title, so the
+  site's home page shows step 1 of the install example again; every other
+  published document is staged byte for byte the same. A few rare
   shapes, such as a fence line inside an HTML comment, can still be taken for
   code; the spec lists them as known limits.
   `scripts/check-doc-accuracy.sh` runs the step in every mode,
-  `--counts-only` included: an `ok:` line with the number of staged
-  documents, or the step's output and a `DRIFT:` line. It needs node 16 or
-  later; without one the step is a printed `SKIPPED`, repeated on the last
-  line, and with `CI` set that is a tooling error (exit 2). The
+  `--counts-only` included: an `ok:` line with the number of documents
+  checked, or the step's output and a `DRIFT:` line. It uses the step's new
+  `--check` flag, which reports the same errors but deletes and writes
+  nothing, so two runs in one checkout do not disturb each other. It needs
+  node 16 or later; without one the step is a printed `SKIPPED`, repeated on
+  the last line, and with `CI` set that is a tooling error (exit 2). The
   `doc-accuracy` workflow sets up node 22. The other items of issue #629
   stay open.
 - **auto-build: four rough edges of an unattended run's stops are fixed

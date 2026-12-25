@@ -9,11 +9,13 @@
 # names it, then removing it.
 #
 # The gate also runs the docs site's content step (#629). Guides planted in
-# adapters/pi/docs/, which a registry glob covers, are staged by it under
-# site/src/content/docs/pi/, where their staged copies are read. While one is
-# planted the README's generated blocks may be stale, so those cases look at
-# the content step's own lines, not at a clean exit. The cases with no usable
-# node put a stub first on PATH. The rest need node 16 or later.
+# adapters/pi/docs/, which a registry glob covers, are among the documents it
+# reads. While one is planted the README's generated blocks may be stale, so
+# those cases look at the content step's own lines, not at a clean exit. The
+# gate writes nothing; staged copies are read from a temporary tree of links
+# to this one with its own site/, so the suite does not touch site/ here. The
+# cases with no usable node put a stub first on PATH. The rest need node 16 or
+# later.
 #
 # Run from the repo root:
 #   bash tests/test-doc-gates.sh
@@ -23,26 +25,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 GATE="$REPO_DIR/scripts/check-doc-accuracy.sh"
-STAGED="$REPO_DIR/site/src/content/docs"
 PASS=0
 FAIL=0
 PLANTED=()
 TMP=$(mktemp -d)
+TREE="$TMP/tree"
+STAGED="$TREE/site/src/content/docs"
 
-# Planted guides go, also when an assertion fails; a staged copy of one goes
-# with it, and the site is restaged so no planted page stays under site/.
+# Planted guides go, also when an assertion fails.
 cleanup() {
-  local f restage=0
-  for f in "${PLANTED[@]:-}"; do
-    [[ -n "$f" ]] || continue
-    rm -f "$f"
-    case "$f" in
-      "$REPO_DIR"/adapters/pi/docs/*) rm -f "$STAGED/pi/${f##*/}"; restage=1 ;;
-    esac
-  done
-  if [[ $restage -eq 1 ]] && command -v node >/dev/null 2>&1; then
-    (cd "$REPO_DIR/site" && node build-content.mjs >/dev/null 2>&1) || true
-  fi
+  local f
+  for f in "${PLANTED[@]:-}"; do [[ -n "$f" ]] && rm -f "$f"; done
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -66,16 +59,50 @@ plant_guide() {  # <path> — a guide, its text on stdin
   cat > "$REPO_DIR/$1"
 }
 
+content_step() { (cd "$TREE/site" && node build-content.mjs "$@" 2>&1); }
+
+site_files() { (cd "$TREE/site" && find . -type d -print -o -type f -exec cksum {} + | sort); }
+
 echo "=== documentation gates ==="
 
 cd "$REPO_DIR"
+mkdir -p "$TREE/site"
+for entry in "$REPO_DIR"/* "$REPO_DIR"/.[!.]*; do
+  [[ "${entry##*/}" == site ]] || ln -s "$entry" "$TREE/"
+done
+cp site/build-content.mjs "$TREE/site/"
+
 STATUS_BEFORE=$(git status --porcelain)
 CLEAN_OUT=$(bash "$GATE" --counts-only 2>&1) || true
 STATUS_AFTER=$(git status --porcelain)
 assert "the tree as committed passes the gates" "grep -q 'check-doc-accuracy: clean' <<<\"\$CLEAN_OUT\""
-assert "the site content step runs under --counts-only and stages the documents" \
-  "grep -qE '^  ok: site content step: staged [0-9]+ documents' <<<\"\$CLEAN_OUT\""
+assert "the site content step runs under --counts-only and checks the documents" \
+  "grep -qE '^  ok: site content step: checked [0-9]+ documents' <<<\"\$CLEAN_OUT\""
 assert "the gate leaves git status as it found it" "[[ \"\$STATUS_BEFORE\" == \"\$STATUS_AFTER\" ]]"
+
+# ── the gate's content step writes nothing ───────────────────
+SITE_BEFORE=$(site_files)
+RC=0; content_step --check >/dev/null || RC=$?
+assert "the check mode passes where nothing is staged, and creates nothing" \
+  "[[ $RC -eq 0 && ! -e '$STAGED' && \"\$SITE_BEFORE\" == \"\$(site_files)\" ]]"
+content_step >/dev/null || true
+echo "a page the real step would delete" > "$STAGED/zz-left.md"
+SITE_BEFORE=$(site_files)
+PIDS=()
+for i in 1 2 3 4 5 6; do
+  bash "$TREE/scripts/check-doc-accuracy.sh" --counts-only > "$TMP/gate.$i" 2>&1 &
+  PIDS+=("$!")
+done
+for pid in "${PIDS[@]}"; do wait "$pid" || true; done
+assert "the content step passes in six gates started together in one checkout" \
+  "[[ \$(cat '$TMP'/gate.? | grep -cE '^  ok: site content step: checked') -eq 6 ]]"
+assert "  and they leave the staged site byte for byte as it was" \
+  "[[ \"\$SITE_BEFORE\" == \"\$(site_files)\" ]]"
+
+# ── the home page keeps the comments of its install example ──
+COMMENT=$(grep -m1 '^# ' README.md)
+assert "the home page keeps the first shell comment of the README's install example" \
+  "grep -qxF \"\$COMMENT\" '$STAGED/index.md'"
 
 # ── a guide directly under docs/ ─────────────────────────────
 plant "docs/zz-unregistered-guide.md"
@@ -121,8 +148,13 @@ chmod +x "$TMP/lychee/lychee"
 plant_guide "adapters/pi/docs/zz-dead-link.md" <<'EOF'
 # Dead link
 
-Planted by tests/test-doc-gates.sh: [a dead link](zz-missing-target.md).
+Planted by tests/test-doc-gates.sh: [a dead link](zz-missing-target.md), and
+[a page an earlier run staged](../../../site/src/content/docs/zz-left.md).
 EOF
+CHECK_RC=0; CHECK_OUT=$(content_step --check) || CHECK_RC=$?
+REAL_RC=0; REAL_OUT=$(content_step) || REAL_RC=$?
+assert "the check mode fails on the same dead links as the real step, with the same output" \
+  "[[ $CHECK_RC -eq 1 && $REAL_RC -eq 1 && \"\$CHECK_OUT\" == \"\$REAL_OUT\" ]] && grep -q '2 unresolved' <<<\"\$REAL_OUT\""
 for mode in --counts-only full; do
   RC=0
   if [[ "$mode" == full ]]; then
@@ -266,9 +298,21 @@ Under it [l](../../../docs/install.md#sc3-setext) and a later ` backtick.
 Outside the item [m](../../../docs/install.md#sc3-left-list)
 ```
 EOF
+# The first "# " line is a comment in a code block, and the title is below it.
+plant_guide "adapters/pi/docs/zz-late-title.md" <<'EOF'
+```bash
+# a comment, not the title
+```
+
+# The late title
+EOF
 OUT=$(bash "$GATE" --counts-only 2>&1) || true
 assert "dead links inside code leave the site content step ok" \
-  "grep -qE '^  ok: site content step: staged' <<<\"\$OUT\""
+  "grep -qE '^  ok: site content step: checked' <<<\"\$OUT\""
+content_step >/dev/null || true
+LATE="$STAGED/pi/zz-late-title.md"
+assert "a comment in a code block is neither removed nor taken as the title; the title below it is" \
+  "grep -qxF '# a comment, not the title' '$LATE' && grep -qxF 'title: \"The late title\"' '$LATE' && ! grep -qxF '# The late title' '$LATE'"
 EXAMPLES="$STAGED/pi/zz-code-examples.md"
 for n in 1 2 3 4 5 6 7 8 10 11; do
   assert "  the example link $n is staged as written" "grep -qF '](zz-missing-$n.md)' '$EXAMPLES'"
@@ -285,7 +329,8 @@ for anchor in beside code-text after-stray list row cell paragraph escaped after
   assert "the real link sc3-$anchor is rewritten" \
     "grep -qF 'install/#sc3-$anchor)' '$REAL' && ! grep -qF 'docs/install.md#sc3-$anchor' '$REAL'"
 done
-rm -f "$REPO_DIR/adapters/pi/docs/zz-code-examples.md" "$REPO_DIR/adapters/pi/docs/zz-real-links.md"
+rm -f "$REPO_DIR/adapters/pi/docs/zz-code-examples.md" "$REPO_DIR/adapters/pi/docs/zz-real-links.md" \
+  "$REPO_DIR/adapters/pi/docs/zz-late-title.md"
 
 # ── no usable node ───────────────────────────────────────────
 # A node that reports version 14, and one that cannot run. Locally that is a
