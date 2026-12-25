@@ -84,10 +84,11 @@ inline; and the guide records what is known and left alone.
   file HEAD does not have is left as it is; a change the session committed
   itself is not undone and the origin gate judges it; each file put back is
   journaled as `session_spec_edit_discarded` and reported on stderr; a file
-  that cannot be put back is journaled as `artifact_error`. That includes a
-  spec file a session replaced with a directory that has anything in it:
-  putting the file back would delete what is in the directory, so neither is
-  touched, and the origin gate and the phase's reviewer judge what is there.
+  that cannot be put back is journaled as `artifact_error` and reported on
+  stderr. A spec file a session replaced with a directory is put back too: a
+  directory that has anything in it is first moved to the phase directory
+  (FR-6), because putting the file back would delete what is in it. If it
+  cannot be moved, it stays as it is and the file is not put back.
 - **FR-3 What is not put back.** `<prefix>-tasks.md` is never put back, when
   a session returns or at a stop: neither gate compares it with the record,
   and the driver does not read it (it builds the base `tasks.md` only), so an
@@ -123,6 +124,9 @@ inline; and the guide records what is known and left alone.
   exists. An existing file is never overwritten, so several sessions of one
   phase that each edit `plan.md` leave `discarded-plan.md-1.diff`,
   `discarded-plan.md-2.diff`, and so on, in the order they were discarded.
+  A directory found in the file's place goes, whole, to
+  `discarded-<file name>-<k>.dir` in the same phase directory, `<k>` chosen
+  the same way.
 - **FR-7 What the file holds.** Everything the session wrote in that file:
   the working tree's difference from HEAD, also when the session took the file
   out of the index (`git rm --cached`), and, when what is staged is neither
@@ -140,8 +144,12 @@ inline; and the guide records what is known and left alone.
   left, the spec file is put back all the same, and the detail says the
   discarded change could not be kept. Keeping the diff never decides whether
   the file is put back. If the put-back itself fails, the `artifact_error`
-  detail names the diff that was kept.
-- **FR-9 Never committed, not listed as evidence.** The diff file lives in
+  detail and the stderr line name the diff that was kept, or say that the
+  change could not be kept; when a directory that could not be moved is the
+  reason, they say so and that the file is missing. When a directory was
+  moved, both lines name where it went.
+- **FR-9 Never committed, not listed as evidence.** The diff file (and a
+  moved directory) lives in
   the ledger, which is outside every path the driver commits by name and is
   git-ignored like the rest of the ledger (`.cct/`); it has the same standing
   as the build prompt and the session results beside it. It is not added to
@@ -293,11 +301,17 @@ project:
   the kept diff; the owner's git settings (colour, an external diff, a
   textconv) do not change it; an empty diff is not reported as kept and leaves
   no file.
-- **SC-15** A spec file replaced by a directory with an untracked file in it:
-  the untracked file is still there, and an `artifact_error` says the spec
-  file was not put back.
+- **SC-15** A build session replaces `s2-spec.md` with a directory that has an
+  untracked file in it: the run completes, HEAD still has `s2-spec.md` as it
+  was and no commit of the run touches it, the untracked file is in
+  `phase-1/discarded-s2-spec.md-1.dir/` in the ledger, git ignores it, and the
+  journal names that directory. On the put-back alone: an edit staged before
+  the directory took the file's place is in the kept diff; when the directory
+  cannot be moved it is left as it is, and an `artifact_error` and stderr say
+  that the file is missing; a symlink to a directory is put back as a file is.
 - **SC-16** A put-back that fails is journaled as `artifact_error` with the
-  path of the diff that was kept.
+  path of the diff that was kept, or with the words that the change could not
+  be kept.
 
 In `tests/test-origin-alignment.sh`:
 

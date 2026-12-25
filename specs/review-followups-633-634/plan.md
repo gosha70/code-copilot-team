@@ -86,9 +86,10 @@ content is git's diff of that one path against HEAD (against HEAD's blob when
 the path is no longer in the index), followed by the index's diff against HEAD
 when the staged text is neither HEAD's nor the working tree's. If there is no
 current phase, the directory or the file cannot be written, or the content is
-empty, the step reports failure and the restore goes on. A spec file replaced
-by a directory that is not empty is not restored: the checkout would delete
-what is in it. The journal detail keeps its present
+empty, the step reports failure and the restore goes on. A directory that is
+not empty and stands in the file's place is moved to the phase directory
+before that, as `discarded-<basename>-<k>.dir`, because the checkout would
+delete what is in it; if it cannot be moved, the file is not restored. The journal detail keeps its present
 beginning (the path, a colon, the present sentence), so existing readers and
 assertions that look for the path still match, and then either names the
 diff file relative to the project or says the change could not be kept.

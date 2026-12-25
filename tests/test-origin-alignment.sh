@@ -500,6 +500,14 @@ write_alignment "$DIR" "aligned" "high"
 expect_exit_msg "inc-comment-block" 5 "inc-comment-block: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
   "increment: block-form origin with a comment on its line, no identifier → exit 5, the first line"
 expect_second_line no "increment: a comment on the origin: line is not the inline form: the first line only"
+DIR="$FIXTURE_ROOT/inc-quoted-hash"
+inc_base "$DIR"; inc_valid "$DIR" s2
+write_inc_plan "$DIR" s2 "feature_id: inc
+origin: \"#631\""
+write_alignment "$DIR" "aligned" "high"
+expect_exit_msg "inc-quoted-hash" 5 "inc-quoted-hash: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: a quoted inline value that starts with # → exit 5, the first line"
+expect_second_line yes "increment: a quoted inline value that starts with # is no comment: the second line says why"
 
 # 5. An increment spec without its plan.
 DIR="$FIXTURE_ROOT/inc-orphan-spec"

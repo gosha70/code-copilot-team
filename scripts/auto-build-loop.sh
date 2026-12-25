@@ -486,24 +486,31 @@ spec_files_owned() {
     done < <(git -C "$PROJECT_DIR" ls-tree -z HEAD -- "$SPEC_REL/" 2>/dev/null || true)
 }
 
+# discarded_path <rel> <extension>: prints the first free path of the form
+# discarded-<file name>-<k>.<extension>, <k> from 1, in the current phase's
+# directory. Non-zero when there is no such directory and none can be made.
+discarded_path() {
+    local dir base k=1
+    [[ -n "${CURRENT_PHASE:-}" && -n "${LEDGER_DIR:-}" ]] || return 1
+    dir="$LEDGER_DIR/phase-$CURRENT_PHASE"
+    mkdir -p "$dir" 2>/dev/null || return 1
+    base="$dir/discarded-${1##*/}"
+    while [[ -e "$base-$k.$2" || -L "$base-$k.$2" ]]; do
+        k=$((k + 1))
+    done
+    echo "$base-$k.$2"
+}
+
 # keep_discarded_diff <rel>: writes <rel>'s difference from HEAD as plain
-# patch text to the current phase's directory under
-# discarded-<file name>-<k>.diff, the lowest <k> from 1 not yet used, and
-# prints its path relative to the project. The working tree's difference
-# comes first; the index's follows, under a line of its own, when what is
+# patch text to the path discarded_path gives for .diff, and prints that path
+# relative to the project. The working tree's difference comes first; the index's follows, under a line of its own, when what is
 # staged is neither HEAD's nor the working tree's. Non-zero, with nothing
 # printed and no file left, when it cannot be written or would be empty; the
 # caller puts the file back all the same.
 keep_discarded_diff() {
-    local rel="$1" dir out k=1 against=HEAD
+    local rel="$1" out against=HEAD
     local gd=(git -C "$PROJECT_DIR" diff --no-color --no-ext-diff --no-textconv --text)
-    [[ -n "${CURRENT_PHASE:-}" && -n "${LEDGER_DIR:-}" ]] || return 1
-    dir="$LEDGER_DIR/phase-$CURRENT_PHASE"
-    mkdir -p "$dir" 2>/dev/null || return 1
-    while [[ -e "$dir/discarded-${rel##*/}-$k.diff" || -L "$dir/discarded-${rel##*/}-$k.diff" ]]; do
-        k=$((k + 1))
-    done
-    out="$dir/discarded-${rel##*/}-$k.diff"
+    out=$(discarded_path "$rel" diff) || return 1
     # A file taken out of the index (git rm --cached) counts as deleted for
     # `git diff HEAD`; compared with HEAD's blob, its content is shown.
     if [[ -f "$PROJECT_DIR/$rel" || -L "$PROJECT_DIR/$rel" ]] \
@@ -523,25 +530,35 @@ keep_discarded_diff() {
 }
 
 session_discard_spec_edits() {
-    local f rel kept note
+    local f rel kept note dir moved blocked
     while IFS= read -r f; do
         rel="$SPEC_REL/$f"
         git -C "$PROJECT_DIR" cat-file -e "HEAD:$rel" 2>/dev/null || continue
         [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]] || continue
-        # A directory in the file's place: the checkout would delete the files
-        # in it, and no diff holds an untracked one.
+        # A directory in the file's place is moved to the phase directory
+        # first: the checkout would delete the files in it, and no diff holds
+        # an untracked one.
+        moved="" blocked=""
         if [[ -d "$PROJECT_DIR/$rel" && ! -L "$PROJECT_DIR/$rel" && -n "$(ls -A "$PROJECT_DIR/$rel" 2>/dev/null)" ]]; then
-            journal "artifact_error" "could not put back a session's uncommitted edit to $rel: it is a directory now, and putting the file back would delete the files in it"
-            continue
+            if dir=$(discarded_path "$rel" dir) && mv "$PROJECT_DIR/$rel" "$dir" 2>/dev/null; then
+                moved="; the directory found in its place was moved to ${dir#"$PROJECT_DIR"/}"
+            else
+                blocked=": the file is missing, a directory is in its place and could not be moved"
+            fi
         fi
         kept=$(keep_discarded_diff "$rel") || kept=""
-        note="the discarded change could not be kept"
-        [[ -z "$kept" ]] || note="the discarded change is kept in $kept"
-        if git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+        if [[ -z "$blocked" ]] && git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+            note="the discarded change could not be kept"
+            [[ -z "$kept" ]] || note="the discarded change is kept in $kept"
+            note="$note$moved"
             echo "[auto-build] discarded a session's uncommitted edit to $rel: the spec files are the owner's; $note" >&2
             journal "session_spec_edit_discarded" "$rel: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit; $note"
         else
-            journal "artifact_error" "could not put back a session's uncommitted edit to $rel${kept:+; its diff is kept in $kept}"
+            note="the change could not be kept"
+            [[ -z "$kept" ]] || note="its diff is kept in $kept"
+            note="could not put back a session's uncommitted edit to $rel$blocked; $note$moved"
+            echo "[auto-build] ERROR: $note" >&2
+            journal "artifact_error" "$note"
         fi
     done < <(spec_files_owned)
 }

@@ -12217,12 +12217,34 @@ assert_contains "#629 follow-up SC-8: ...the first journal line names the first 
 assert_contains "#629 follow-up SC-8: ...the second journal line names the second" "$(sed -n 2p <<< "$S629_DISC")" "$S629_KPD/discarded-plan.md-2.diff"
 rm -rf "$P"; rm -f "$S629_SCRIPT"
 
+echo "--- review follow-up: a directory in an increment spec's place is moved to the ledger, the file put back (SC-15)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"; s629_increments "$P" s2
+S629_HEADSPEC=$(git -C "$P" show HEAD:specs/demo-feat/s2-spec.md)
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    rm -f specs/demo-feat/s2-spec.md
+    mkdir specs/demo-feat/s2-spec.md
+    echo "A note of the session." > specs/demo-feat/s2-spec.md/notes.txt
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 follow-up SC-15: a session that replaces s2-spec.md with a directory does not stop the run" 0 "$RC"
+assert_eq "#629 follow-up SC-15: ...HEAD still has s2-spec.md as it was" "$S629_HEADSPEC" "$(git -C "$P" show HEAD:specs/demo-feat/s2-spec.md 2>/dev/null)"
+assert_eq "#629 follow-up SC-15: ...no commit of the run touches that path" "0" "$(s629_run_paths "$P" specs/demo-feat/s2-spec.md)"
+assert_eq "#629 follow-up SC-15: ...the directory's file is in the ledger" "A note of the session." "$(cat "$P/$S629_KPD/discarded-s2-spec.md-1.dir/notes.txt" 2>/dev/null)"
+assert_eq "#629 follow-up SC-15: ...where git ignores it" "ignored" "$(git -C "$P" check-ignore -q "$S629_KPD/discarded-s2-spec.md-1.dir/notes.txt" && echo ignored)"
+assert_contains "#629 follow-up SC-15: ...and the journal names where it went" \
+    "$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')" "the directory found in its place was moved to $S629_KPD/discarded-s2-spec.md-1.dir"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
 # A diff that cannot be written never keeps a file from being put back (SC-9):
 # the put-back alone, with no current phase, with a ledger path that is a
 # file, so the phase directory cannot be created, and with a phase directory
 # that exists but is read-only, so the diff file cannot be created in it.
 S629_FN=$(mktemp)
-sed -n '/^SPEC_FILES_OWNED=/p; /^spec_files_owned() {/,/^}/p; /^keep_discarded_diff() {/,/^}/p; /^session_discard_spec_edits() {/,/^}/p' "$DRIVER" > "$S629_FN"
+sed -n '/^SPEC_FILES_OWNED=/p; /^spec_files_owned() {/,/^}/p; /^discarded_path() {/,/^}/p; /^keep_discarded_diff() {/,/^}/p; /^session_discard_spec_edits() {/,/^}/p' "$DRIVER" > "$S629_FN"
 for S629_CASE in nophase nodir rodir; do
     P=$(setup_project)
     printf '\nA sentence the session added.\n' >> "$P/specs/demo-feat/plan.md"
@@ -12250,7 +12272,7 @@ done
 # The put-back alone, on the states `git diff HEAD` does not show whole: what
 # the session wrote is in the kept diff, or the journal does not say it is.
 S629_KEPT="$S629_KPD/discarded-plan.md-1.diff"
-for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep directory config nul lock increment-directory; do
+for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep directory directory-stuck link config nul lock lock-nodiff increment-directory; do
     P=$(setup_project); S629_J=$(mktemp); S629_F="$P/specs/demo-feat/plan.md"
     S629_HEADPLAN=$(cat "$S629_F")
     case "$S629_CASE" in
@@ -12261,7 +12283,10 @@ for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep direc
             echo "The staged line." >> "$S629_F"; git -C "$P" add -A
             printf '%s\nThe later line.\n' "$S629_HEADPLAN" > "$S629_F" ;;
         nothing-to-keep) git -C "$P" rm -q --cached specs/demo-feat/plan.md ;;
-        directory) rm -f "$S629_F"; mkdir "$S629_F"; echo "An untracked file." > "$S629_F/notes.txt" ;;
+        directory|directory-stuck)
+            echo "The staged line." >> "$S629_F"; git -C "$P" add -A
+            rm -f "$S629_F"; mkdir "$S629_F"; echo "An untracked file." > "$S629_F/notes.txt" ;;
+        link) rm -f "$S629_F"; mkdir "$P/notes"; echo "Linked." > "$P/notes/n.txt"; ln -s ../../notes "$S629_F" ;;
         config)
             # The owner's git settings must not reach the kept diff.
             printf '*.md diff=shout\n' >> "$P/.git/info/attributes"
@@ -12270,19 +12295,22 @@ for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep direc
             git -C "$P" config diff.shout.textconv 'tr a-z A-Z <'
             echo "The session's line." >> "$S629_F" ;;
         nul) printf 'before\0The session'"'"'s line.\n' >> "$S629_F" ;;
-        lock) echo "The session's line." >> "$S629_F"; : > "$P/.git/index.lock" ;;
+        lock|lock-nodiff) echo "The session's line." >> "$S629_F"; : > "$P/.git/index.lock" ;;
         increment-directory)
             mkdir "$P/specs/demo-feat/s2-plan.md"; echo "One." > "$P/specs/demo-feat/s2-plan.md/notes.txt"
             git -C "$P" add -A; git -C "$P" commit -qm "fixture: a directory with an increment plan's name"
             echo "Two." >> "$P/specs/demo-feat/s2-plan.md/notes.txt" ;;
     esac
-    (
+    mkdir -p "$P/$S629_KPD"
+    case "$S629_CASE" in directory-stuck|lock-nodiff) chmod 500 "$P/$S629_KPD" ;; esac
+    S629_E=$( (
         PROJECT_DIR="$P"; SPEC_REL=specs/demo-feat; LEDGER_DIR="$P/.cct/auto-build/demo-feat"; CURRENT_PHASE=1
         journal() { printf '%s %s\n' "$1" "$2" >> "$S629_J"; }
         # shellcheck disable=SC1090
         source "$S629_FN"
         session_discard_spec_edits
-    ) 2>/dev/null
+    ) 2>&1 )
+    chmod 700 "$P/$S629_KPD"
     S629_D=$(cat "$P/$S629_KEPT" 2>/dev/null | tr -d '\0')
     case "$S629_CASE" in
         staged-reverted)
@@ -12297,8 +12325,15 @@ for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep direc
             assert_contains "#629 follow-up SC-14: a change with an empty diff is not reported as kept" "$(cat "$S629_J")" "the discarded change could not be kept"
             assert_eq "#629 follow-up SC-14: ...and leaves no empty file" "absent" "$([[ -e "$P/$S629_KEPT" ]] || echo absent)" ;;
         directory)
-            assert_eq "#629 follow-up SC-15: an untracked file in a directory in plan.md's place is not deleted" "An untracked file." "$(cat "$S629_F/notes.txt" 2>/dev/null)"
-            assert_contains "#629 follow-up SC-15: ...and the journal says plan.md was not put back" "$(cat "$S629_J")" "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md: it is a directory now" ;;
+            assert_contains "#629 follow-up SC-15: an edit staged before a directory took plan.md's place is in the kept diff" "$S629_D" "+The staged line." ;;
+        directory-stuck)
+            assert_eq "#629 follow-up SC-15: a directory that cannot be moved is left as it is" "An untracked file." "$(cat "$S629_F/notes.txt" 2>/dev/null)"
+            assert_eq "#629 follow-up SC-15: ...the journal says that plan.md is missing" \
+                "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md: the file is missing, a directory is in its place and could not be moved; the change could not be kept" "$(cat "$S629_J")"
+            assert_contains "#629 follow-up SC-15: ...and so does stderr" "$S629_E" "specs/demo-feat/plan.md: the file is missing" ;;
+        link)
+            assert_eq "#629 follow-up SC-15: a symlink to a directory is put back as a file is, its target untouched" "Linked." "$([[ -L "$S629_F" ]] || cat "$P/notes/n.txt" 2>/dev/null)"
+            assert_eq "#629 follow-up SC-15: ...and nothing is moved" "0" "$(ls "$P/$S629_KPD" | grep -c '\.dir$' | tr -d ' ')" ;;
         config)
             assert_eq "#629 follow-up SC-14: a colour setting, an external diff and a textconv do not change the kept line" "1" "$(grep -cxF "+The session's line." <<< "$S629_D" | tr -d ' ')" ;;
         nul)
@@ -12307,11 +12342,14 @@ for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep direc
             assert_eq "#629 follow-up SC-16: a put-back that fails is journaled with the diff that was kept" \
                 "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md; its diff is kept in $S629_KEPT" "$(cat "$S629_J")"
             assert_eq "#629 follow-up SC-14: an edit that was never staged is kept once, with no staged part" "0" "$(grep -c '^Staged' <<< "$S629_D" | tr -d ' ')" ;;
+        lock-nodiff)
+            assert_eq "#629 follow-up SC-16: ...and with no diff kept, it says so" \
+                "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md; the change could not be kept" "$(cat "$S629_J")" ;;
         increment-directory)
             assert_eq "#629 follow-up FR-1: a directory with an increment plan's name is not a spec file: nothing is journaled" "" "$(cat "$S629_J")" ;;
     esac
     case "$S629_CASE" in
-        staged-reverted|untracked|staged-replaced|nothing-to-keep)
+        staged-reverted|untracked|staged-replaced|nothing-to-keep|directory)
             assert_eq "#629 follow-up SC-14 ($S629_CASE): plan.md is put back" "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)" ;;
     esac
     rm -rf "$P"; rm -f "$S629_J"
