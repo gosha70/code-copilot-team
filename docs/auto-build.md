@@ -407,8 +407,10 @@ commit already exists. An `unattended` run terminates, and like every
 `build_session_error` termination it needs a fresh run.
 
 Under `scripts/cooldown-supervisor.sh` with an attended `--profile`, the
-park's detail matches the usage-limit pattern, so the supervisor cools down
-and relaunches with `--resume`. That continues without anyone when the
+supervisor reads the park's record: for a `build_session_error` whose detail
+opens with the driver's own limit words ("the session ended on a usage limit"
+or "the session hit the usage limit") it cools down and relaunches with
+`--resume`. That continues without anyone when the
 session left a clean tree and passing tests, as a build or review-fix session
 refused on its first request does, and stops at the same refusal otherwise. Under the
 supervisor's default `unattended` profile the driver exits 6, which the
@@ -418,6 +420,58 @@ The mid-session rule needs the claude backend's array result, which the CLI
 prints only with `--verbose`, so the driver passes it. The pi backend carries
 no `rate_limit_event`, so only an error result stops a session there. Codex results are read by their own rule:
 any error event already fails the session.
+
+## Under the Cooldown Supervisor
+
+`scripts/cooldown-supervisor.sh <feature-id>` keeps a run alive over
+usage-limit pauses. It launches the driver, reads each exit, and waits and
+launches again, stops for a person, or ends (issue #629).
+
+**It can start the run.** Before each launch it looks for the driver's ledger,
+`.cct/auto-build/<feature-id>/state.json` in the worktree (or under
+`CCT_AUTOBUILD_DIR`). With a ledger it launches the driver with `--resume`;
+without one it launches it without, with the supervisor's `--profile` and
+`--backend` either way. A first launch that ends before the driver wrote a
+ledger is repeated the same way when the supervisor runs again. The supervisor
+does not pass `--start-phase`, `--config` or `--max-phases`: if you need one,
+start the driver yourself, and the supervisor then resumes that run.
+
+**A ledger that is gone is not started over.** When the supervisor has found
+the driver's ledger once and no longer finds it, it launches nothing and parks
+(exit 4), naming the path. It resumes the run once the ledger is back: restore
+it, or start the driver yourself to make one.
+
+**What each driver exit does.** A stop is read from the driver's record of that
+launch (`escalations/esc-N.json` in its ledger), not from words in its output,
+so a stop that quotes a session saying "quota" or "rate limit" still waits for
+you:
+
+| The driver | The supervisor |
+|---|---|
+| exits 6, a policy termination | ends `terminated_policy`, exit 6; it never relaunches |
+| exits 3, a milestone pause | parks |
+| exits 4, a session ended on the usage limit | cools down, then resumes |
+| exits 4 with `provider_unavailable`, and the provider's error matches the usage-limit pattern | cools down, then resumes |
+| exits 4 for any other reason, or with no record of this launch | parks |
+| exits 0, and its ledger reads `done` | takes it as a clean exit |
+| exits with another error, and its ledger reads `parked`, `milestone-paused` or `terminated_policy` | parks |
+| exits any other way | searches the whole output for the usage-limit pattern: a match cools down; otherwise exit 0 is a clean exit and anything else parks |
+
+A park says what decided it: the driver's reason and escalation, the milestone
+pause, the status the ledger reads, or that no record of the launch was found.
+`--max-attempts`, `--max-cooldowns` and `--max-wall-sec` bound every launch, a
+first one included.
+
+Three things to know:
+
+- A Codex or Pi session that ends on a limit can stop without the driver
+  naming the limit (`build session subtype=error`). The supervisor parks.
+- With `--routing`, a failed launch is read by the routing rules instead of
+  this table, and those do search the driver's whole output. The first launch
+  and the ledger that is gone work as above.
+- After a clean exit the supervisor counts unchecked boxes in `tasks.md`. A
+  run that landed still ends the supervisor `parked` when the file keeps some,
+  a checkpoint list for example.
 
 ## A Phase That Skips Its Tasks
 

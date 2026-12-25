@@ -246,6 +246,20 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The cooldown supervisor can start a run, and leaves a person's stop to the
+  person (issue #629).** `scripts/cooldown-supervisor.sh` passed `--resume` on
+  every launch, which the driver refuses when the feature has no ledger; it now
+  launches the driver without it until there is one. A driver ledger it found
+  earlier and no longer finds parks the supervisor instead of starting the
+  feature over. And it reads a stop from the driver's escalation record, not
+  from words in the output: a stop that quoted a session saying "quota" was
+  waited out and the driver launched again. A session that ended on the usage
+  limit, and a reviewer whose provider error matches the usage-limit pattern,
+  are still waited out and resumed; a milestone pause and every other park stop
+  at once and say what decided it, and a landed run whose output mentions a
+  rate limit is no longer relaunched. With `--routing`, a failed launch is read
+  by the routing rules as before. See `docs/auto-build.md`, "Under the Cooldown
+  Supervisor". The other open items of issue #629 stay open there.
 - **`scripts/harness-probe.sh` writes its record with jq 1.6 too** (Debian
   12); that jq rejected a variable name, and a paid run left no record (#550).
 - **auto-build: two more stops that needed a person's hands (issue #629).**
