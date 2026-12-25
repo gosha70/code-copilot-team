@@ -5535,15 +5535,22 @@ phase_task_gaps() {
     # "feat(<id>): phase <n> — ... [auto-build]") counts too: the files it
     # changed are done (wiki-studio cycles 14 and 15), as long as they still
     # differ from the history base at HEAD: an attempt the owner reverted
-    # counts for nothing.
-    local n="$1" base="$2" rows changed cuts id cell f bn any=0 hb c subj live
+    # counts for nothing. A third argument leaves the earlier attempts out
+    # (issue #629: work committed by hand): "since-base" counts only what
+    # changed since <base_ref>, the diff the phase's review gets; "by-hand"
+    # counts of that only the files some commit by hand changed.
+    local n="$1" base="$2" only="${3:-}" rows changed cuts id cell f bn any=0 hb c subj live
     rows=$(phase_owner_rows "$n")
     if [[ -z "$rows" ]]; then
         printf 'skip\tthe US%s group of %s has no task table with a File(s) column\n' "$n" "$SPEC_REL/tasks.md"
         return 0
     fi
     changed=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$base" HEAD 2>/dev/null || true)
-    hb=$(phase_history_base)
+    if [[ "$only" == "by-hand" ]]; then
+        changed=$(comm -12 <(printf '%s\n' "$changed" | sort -u) <(files_by_hand_since "$base" | sort -u))
+    fi
+    hb=""
+    [[ -n "$only" ]] || hb=$(phase_history_base)
     if [[ -n "$hb" ]]; then
         live=$(git -C "$PROJECT_DIR" diff --name-only --no-renames "$hb" HEAD 2>/dev/null || true)
         while IFS=$'\t' read -r c subj; do
@@ -5661,6 +5668,177 @@ phase_task_line() {  # <n> -> the summary line for phase n's task check
             said=$(state_get ".phases[\"$1\"].task_gaps.session_note // empty")
             echo "Tasks: stopped as incomplete_phase and resumed by the owner (owner-stated cuts: $(phase_accepted_cuts "$1" | grep . || echo none)${said:+; the build session had said: $said}); the hill chart scope is held." ;;
     esac
+}
+
+# ── Work committed by hand (issue #629) ──────────────────────
+# A phase stopped before its phase commit, and a person (or another agent)
+# who committed the work on the run's branch: the driver knows who
+# committed, not who wrote the content, so a commit by hand may hold a
+# session's uncommitted work too.
+
+commits_since() {  # <base> <hand|session> [pathspec...] -> oldest first, the commits after <base> that are not a merge
+    # "session": the driver's or a session's (is_session_commit).
+    local base="$1" want="$2" who c subj
+    shift 2
+    [[ -n "$base" ]] || return 0
+    git -C "$PROJECT_DIR" log --reverse --no-merges --format='%H%x09%s' "$base..HEAD" -- "${@:-.}" 2>/dev/null \
+        | while IFS=$'\t' read -r c subj; do
+            [[ -n "$c" ]] || continue
+            who=hand
+            ! is_session_commit "$c" "$subj" || who=session
+            [[ "$who" != "$want" ]] || echo "$c"
+        done
+}
+
+hand_commits_since() {  # <base> -> oldest first, the commits by hand after <base>
+    # Changing a path outside the spec directory: a cut line alone is not.
+    commits_since "$1" hand . ":(exclude)$SPEC_REL"
+}
+
+files_by_hand_since() {  # <base> -> the files that commits neither the driver nor a session made changed after <base>
+    # The spec directory included: a task row can name a file there.
+    local c
+    commits_since "$1" hand | while IFS= read -r c; do
+        git -C "$PROJECT_DIR" show --format= --name-only --no-renames "$c" 2>/dev/null
+    done
+}
+
+hand_commit_list() {  # <commits, one per line> -> "abc123def456, 0123456789ab"
+    printf '%s\n' "$1" | sed '/^$/d' | cut -c1-12 | paste -sd, - | sed 's/,/, /g'
+}
+
+hand_range_merges() {  # <base> -> the merge commits after <base>
+    git -C "$PROJECT_DIR" rev-list --merges "$1..HEAD" 2>/dev/null
+}
+
+hand_commit_names() {  # <base> <commits> -> " (<list>)"; nothing when a merge lies after <base>
+    # A merge brings in other people's commits: none can be named as made here.
+    [[ -n "$(hand_range_merges "$1")" ]] || printf ' (%s)' "$(hand_commit_list "$2")"
+}
+
+hand_range_problem() {  # <base> -> why <base>..HEAD cannot be the phase's work (rc 0), else nothing (rc 1)
+    local base="$1" merges
+    if ! git -C "$PROJECT_DIR" merge-base --is-ancestor "$base" HEAD 2>/dev/null; then
+        printf 'the phase start %s is not an ancestor of HEAD' "${base:0:12}"
+        return 0
+    fi
+    merges=$(hand_range_merges "$base")
+    if [[ -n "$merges" ]]; then
+        printf 'a merge commit lies between the phase start %s and HEAD (%s), so the phase'"'"'s commits cannot be told from the merged ones' \
+            "${base:0:12}" "$(hand_commit_list "$merges")"
+        return 0
+    fi
+    if git -C "$PROJECT_DIR" diff --quiet "$base" HEAD -- . ":(exclude)$SPEC_REL" 2>/dev/null; then
+        printf 'the tree outside %s is the same at the phase start %s and at HEAD' "$SPEC_REL" "${base:0:12}"
+        return 0
+    fi
+    return 1
+}
+
+gap_lines() {  # phase_task_gaps on stdin -> "task <id>: <file>" per gap
+    awk -F'\t' '$1 == "gap" { printf "task %s: %s\n", $2, $3 }'
+}
+
+gaps_only_in() {  # <gap lines> <other gap lines> -> those only in the first, on one line
+    comm -23 <(printf '%s\n' "$1" | sort -u) <(printf '%s\n' "$2" | sort -u) | sed '/^$/d' | paste -sd ';' - | sed 's/;/; /g'
+}
+
+hand_work_gaps() {  # <n> <base> -> why the commits since <base> are not the phase's whole work (rc 0), else nothing (rc 1)
+    local out gaps unchanged session_only why=""
+    out=$(phase_task_gaps "$1" "$2" by-hand)
+    if [[ "$out" == skip* ]]; then
+        printf 'whether they are the whole phase cannot be told: %s' "${out#skip$'\t'}"
+        return 0
+    fi
+    gaps=$(gap_lines <<< "$out")
+    [[ -n "$gaps" ]] || return 1
+    unchanged=$(phase_task_gaps "$1" "$2" since-base | gap_lines)
+    session_only=$(gaps_only_in "$gaps" "$unchanged")
+    [[ -z "$unchanged" ]] || why="files its task rows name are unchanged since the phase start: $(gaps_only_in "$unchanged" "")"
+    [[ -z "$session_only" ]] || why="${why:+$why; }files its task rows name were changed since the phase start only by commits a session made: $session_only"
+    printf '%s' "$why"
+    return 0
+}
+
+# hand_commit_problem <n> <base> <HEAD when the attempt's build session started>:
+# why the commits by hand cannot be the commit of a phase whose build session
+# left nothing to commit (rc 0, with the way on), else nothing (rc 1).
+hand_commit_problem() {
+    local n="$1" base="$2" started="$3" head why earlier
+    head=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
+    if [[ "$head" != "$started" ]]; then
+        printf 'HEAD moved from %s to %s while this attempt ran. Look at what was committed; to change it, commit on top of it. Then --resume: the review covers every commit since the phase start' \
+            "${started:0:12}" "${head:0:12}"
+        return 0
+    fi
+    if why=$(hand_range_problem "$base"); then
+        printf '%s' "$why"
+        [[ "$why" != "a merge commit"* ]] \
+            || printf '. Take the merge out of %s (keep the phase'"'"'s own commits), then --resume; when the branch is already pushed (profiles pr and merge), that needs your own force push before --resume, because the driver never force-pushes' "$BRANCH_NAME"
+        return 0
+    fi
+    earlier=$(gaps_only_in "$(phase_task_gaps "$n" "$base" since-base | gap_lines)" "$(phase_task_gaps "$n" "$base" | gap_lines)")
+    if [[ -n "$earlier" ]]; then
+        printf 'files its task rows name were changed only by an earlier attempt, before the phase start %s, so the phase'"'"'s review would not show them: %s. To have them built again and reviewed, revert that attempt'"'"'s commits on %s and start the phase on a fresh ledger (move %s away, then --start-phase %s); or change each of these files in a commit by hand, then --resume, and the review shows that change only' \
+            "${base:0:12}" "$earlier" "$BRANCH_NAME" "${LEDGER_DIR#"$PROJECT_DIR"/}" "$n"
+        return 0
+    fi
+    return 1
+}
+
+record_hand_work() {  # <n> <commits by hand, one per line> <how>: HEAD becomes the phase's commit
+    local n="$1" hand="$2" how="$3" head own
+    head=$(git -C "$PROJECT_DIR" rev-parse HEAD)
+    own=$(commits_since "$(state_get ".phases[\"$n\"].phase_base_ref // empty")" session)
+    [[ -z "$own" ]] || how="$how; also in it, made by a session or the driver: $(hand_commit_list "$own")"
+    state_set '.phases[$p].build_commit = $h
+               | .phases[$p].hand_commits = ($hc | split("\n") | map(select(length > 0)))
+               | .phases[$p].commits = (((.phases[$p].commits // []) + .phases[$p].hand_commits
+                                         | map(select(. != $h))
+                                         | reduce .[] as $c ([]; if any(.[]; . == $c) then . else . + [$c] end))
+                                        + [$h])' \
+        --arg p "$n" --arg h "$head" --arg hc "$hand"
+    journal "hand_work_taken" "phase $n: the commits by hand $(printf '%s\n' "$hand" | sed '/^$/d' | paste -sd, - | sed 's/,/, /g') are taken as the phase's work, HEAD $head as its commit; $how"
+    echo "[auto-build] phase $n: work committed by hand ($(hand_commit_list "$hand")) taken as the phase's work, HEAD ${head:0:12} as its commit; $how" >&2
+}
+
+# resume_hand_work <n> <escalation id> [log of a green run]: on --resume of a
+# stop before the phase commit, the work committed by hand is the phase's
+# when it is the whole phase and the tests pass (FR-5): HEAD is recorded as
+# the phase's commit, so run_phase skips the build session and goes on to the
+# task check and a review from the phase start. Otherwise it says why and the
+# build session runs as before; failing tests refuse the resume.
+resume_hand_work() {
+    local n="$1" esc="$2" glog="${3:-}" base hand why note log
+    [[ -z "$(state_get ".phases[\"$n\"].build_commit // empty" 2>/dev/null)" ]] || return 0
+    base=$(state_get ".phases[\"$n\"].phase_base_ref // empty" 2>/dev/null)
+    [[ -n "$base" && "$base" != "null" ]] || return 0
+    hand=$(hand_commits_since "$base")
+    [[ -n "$hand" ]] || return 0
+    if why=$(hand_range_problem "$base") || why=$(hand_work_gaps "$n" "$base"); then
+        echo "[auto-build] phase $n: the work committed by hand$(hand_commit_names "$base" "$hand") is not taken as the phase's: $why; the phase's build session runs again" >&2
+        journal "hand_work_not_taken" "phase $n: $why"
+        return 0
+    fi
+    if [[ -z "$glog" ]]; then
+        glog=$(mktemp)
+        run_tests "$glog" || refuse_resume "test.command failing on the work committed by hand (log: $glog) — fix, commit, then --resume"
+    fi
+    note=$(session_incomplete_note "$LEDGER_DIR/phase-$n/build-result-1.json" "$LEDGER_DIR/phase-$n/build-result-2.json") || note=""
+    if [[ -n "$note" ]]; then
+        # The owner's resume is the decision on what the session said, as
+        # when the phase commit exists.
+        state_set '.phases[$p].task_check = "owner_resolved"
+                   | .phases[$p].task_gaps = ((.phases[$p].task_gaps // {untouched: []}) | .session_note = $s)' \
+            --arg p "$n" --arg s "$note"
+        freeze_accepted_cuts "$n"
+    fi
+    mkdir -p "$LEDGER_DIR/phase-$n"
+    log=$(unique_sibling "$LEDGER_DIR/phase-$n/test-by-hand-$esc.log")
+    cp "$glog" "$log" 2>/dev/null || log="$glog"
+    state_set '.phases[$p].test_rc = 0 | .phases[$p].test_log = $log' --arg p "$n" --arg log "$log"
+    journal "phase_tests" "phase $n after work committed by hand rc=0 (log: $log)"
+    record_hand_work "$n" "$hand" "no build session runs; the review covers every commit since the phase start ${base:0:12}"
 }
 
 write_review_context() {  # <n> -> path of the phase's review context (nothing when there is no task group and no guidance)
@@ -6661,6 +6839,11 @@ phase_gate() {
         echo "### Phase $n complete — $title ($(now_iso))"
         echo "$review_line"
         phase_task_line "$n"
+        local _hand_list
+        _hand_list=$(state_get ".phases[\"$n\"].hand_commits // [] | map(.[0:12]) | join(\", \")" 2>/dev/null)
+        [[ -z "$_hand_list" ]] || echo "Commits by hand: $_hand_list (reviewed as part of the phase)."
+        [[ "$(state_get ".phases[\"$n\"].hand_commits_merged // empty" 2>/dev/null)" != "true" ]] \
+            || echo "Commits by hand: not listed, because a merge since the phase start keeps them from being told apart from the merged ones (all reviewed as part of the phase)."
     } >> "$SUMMARY_MD"
     # rc 1 (no diff) is tolerable on an idempotent re-entry; rc 2 is a real
     # git failure and the review artifact is REQUIRED — a run that pushes
@@ -6732,6 +6915,8 @@ run_phase() {
         hill_phase_start "$n"
         guidance_intake "$n"
         compose_build_prompt "$n" "$title" "$prompt"
+        local attempt_head
+        attempt_head=$(git -C "$PROJECT_DIR" rev-parse HEAD)
         run_session "$prompt" "$result"
         if [[ "$SESSION_SUBTYPE" == "error_max_turns" ]]; then
             journal "max_turns_continuation" "phase $n session $SESSION_ID"
@@ -6755,6 +6940,17 @@ run_phase() {
                 --arg p "$n" --arg rc "$rc" --arg log "$tlog"
             journal "phase_tests" "phase $n attempt $((attempt + 1)) rc=$rc (log: $tlog)"
             [[ $rc -eq 0 ]] && break
+            # Issue #629: a build session that said it could not do a task,
+            # and tests that fail after it, stop the phase before any
+            # test-fix session is paid for (read once, after the first run).
+            local _fail_note
+            if [[ $attempt -eq 0 ]] \
+                && _fail_note=$(session_incomplete_note "$phase_dir/build-result-1.json" "$phase_dir/build-result-2.json"); then
+                dispose "incomplete_phase" \
+                    "phase $n: the build session said: $_fail_note; test.command then failed (rc $rc, log: $tlog), so no test-fix session was run. The session's work is uncommitted in the working tree. A cut is the owner's decision alone: finish the work, or state the cut in $SPEC_REL/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->', commit it all on $BRANCH_NAME, then --resume (attended profiles); or remove what stopped the session, discard the uncommitted work, then --resume to run the phase's build session again" \
+                    "$(jq -n --arg s "$_fail_note" --arg log "$tlog" --arg rc "$rc" \
+                        '{untouched: [], session_note: $s, last_log: $log, test_rc: ($rc | tonumber), fix_sessions: 0}')"
+            fi
             attempt=$((attempt + 1))
             if [[ $attempt -gt $MAX_FIX_SESSIONS ]]; then
                 dispose "test_failure" "tests still failing after $MAX_FIX_SESSIONS fix sessions (phase $n, log: $tlog)" \
@@ -6770,7 +6966,9 @@ run_phase() {
 
         # Driver-owned phase commit
         set_status "committing"
-        if ! driver_commit "feat($FEATURE_ID): phase $n — $title [auto-build]"; then
+        local _pc_rc=0 _hand
+        driver_commit "feat($FEATURE_ID): phase $n — $title [auto-build]" || _pc_rc=$?
+        if [[ $_pc_rc -ne 0 ]]; then
             # #609: a session that said it would not build its tasks and
             # changed nothing is an incomplete phase, not a git problem.
             local _no_build_note
@@ -6779,11 +6977,36 @@ run_phase() {
                     "phase $n changed nothing; the build session said: $_no_build_note. A cut is the owner's decision alone: state it in $SPEC_REL/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->' and commit, or resolve what the session named; then --resume (attended profiles) runs the phase's build session again" \
                     "$(jq -n --arg s "$_no_build_note" '{untouched: [], session_note: $s}')"
             fi
-            dispose "git_anomaly" "phase $n build session produced no changes" "null"
+            # Issue #629: nothing left to commit, but commits by hand since
+            # the phase start: they are the phase's commit, and the task
+            # check judges them. A git failure (rc 2) is never replaced.
+            local _ga_detail="phase $n build session produced no changes" _ga_why
+            _hand=""
+            [[ $_pc_rc -eq 1 ]] && _hand=$(hand_commits_since "$base_ref")
+            if [[ -n "$_hand" ]]; then
+                if _ga_why=$(hand_commit_problem "$n" "$base_ref" "$attempt_head"); then
+                    dispose "git_anomaly" "$_ga_detail; the commits by hand since the phase start$(hand_commit_names "$base_ref" "$_hand") are not taken as its work: $_ga_why" "null"
+                fi
+                record_hand_work "$n" "$_hand" "the build session changed nothing, so they are the phase's commit; the review covers every commit since the phase start ${base_ref:0:12}"
+            else
+                dispose "git_anomaly" "$_ga_detail" "null"
+            fi
+        else
+            state_set '.phases[$p].build_commit = $sha | .phases[$p].commits += [$sha]' \
+                --arg p "$n" --arg sha "$COMMIT_SHA"
+            # Commits by hand before the build session's own (FR-15).
+            _hand=$(hand_commits_since "$base_ref")
+            if [[ -n "$_hand" && -n "$(hand_range_merges "$base_ref")" ]]; then
+                state_set '.phases[$p].hand_commits_merged = true' --arg p "$n"
+                journal "phase_commit" "phase $n: $COMMIT_SHA (a merge since the phase start keeps the commits by hand from being told apart from the merged ones; the review covers them all)"
+            elif [[ -n "$_hand" ]]; then
+                state_set '.phases[$p].hand_commits = ($hc | split("\n") | map(select(length > 0)))' \
+                    --arg p "$n" --arg hc "$_hand"
+                journal "phase_commit" "phase $n: $COMMIT_SHA (after the commits by hand $(hand_commit_list "$_hand"), which the review covers too)"
+            else
+                journal "phase_commit" "phase $n: $COMMIT_SHA"
+            fi
         fi
-        state_set '.phases[$p].build_commit = $sha | .phases[$p].commits += [$sha]' \
-            --arg p "$n" --arg sha "$COMMIT_SHA"
-        journal "phase_commit" "phase $n: $COMMIT_SHA"
     else
         echo "[auto-build] phase $n build commit exists ($build_commit) — resuming at review" >&2
     fi
@@ -7563,6 +7786,12 @@ resume_parked() {
                     journal "artifact_recovery_reviewed" "delta ${ga_parked:0:8}..${ga_cur:0:8} passed review"
                 fi
             fi
+            # Issue #629: a stop before the phase commit, and the phase's
+            # work committed by hand: the phase goes on from that commit
+            # (recorded before the stop is resolved). A build session that
+            # did not finish runs again.
+            [[ "$reason" == "build_session_error" ]] \
+                || resume_hand_work "$phase" "$(basename "$esc_file" .json)" "$probe_log"
             resolve_escalation "$esc_file" "$reason cleared: tests green after manual fix"
             ;;
         incomplete_phase)
@@ -7571,8 +7800,10 @@ resume_parked() {
             # committed, the file half of the check runs again against the
             # cut lines that count (the owner's resume is the decision on
             # anything the session said); the phase then resumes at its
-            # review, which covers the owner's commits too. With nothing
-            # committed, the phase's build session runs again.
+            # review, which covers the owner's commits too. With no phase
+            # commit, the work committed by hand is taken when it is the
+            # whole phase (issue #629); otherwise the phase's build session
+            # runs again.
             [[ -z "$(git -C "$PROJECT_DIR" status --porcelain | grep -v '^?? \.cct/')" ]] \
                 || refuse_resume "worktree is dirty — commit the missing tasks or the owner's cut line first, then --resume"
             if [[ -n "$(state_get ".phases[\"$phase\"].build_commit // empty")" ]]; then
@@ -7588,6 +7819,8 @@ resume_parked() {
                 [[ -z "$ip_gaps" ]] \
                     || refuse_resume "phase $phase still leaves files its task rows name unchanged (${ip_gaps%; }) — build them and commit, or state the owner's cut in $SPEC_REL/tasks.md ('<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->') and commit, then --resume${ip_said:+. The build session had also said: $ip_said}"
                 state_set '.phases[$p].task_check = "owner_resolved"' --arg p "$phase"
+            else
+                resume_hand_work "$phase" "$(basename "$esc_file" .json)"
             fi
             # Frozen on every resume (the check freezes again after a rerun
             # build session; DeepSeek round 3).

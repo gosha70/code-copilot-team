@@ -12641,6 +12641,410 @@ assert_eq "#629 FR-18: a finding with no repeat key in the state gives null" "nu
     "$(s629_rounds '{"findings":[{"id":"zz","severity":"note","file":"z.sh"}]}')"
 rm -f "$S629_FN"
 
+# An incomplete phase stops at once, and work committed by hand carries it on
+# (specs/driver-incomplete-and-manual-commit).
+#
+# s629_two <project> [profile]: one phase of two tasks (demo.sh, extra.sh),
+# with tests that pass once extra.sh exists and broken.flag does not.
+s629_two() {
+    local p="$1" profile="${2:-advisory}" filter
+    cat > "$p/specs/demo-feat/tasks.md" << 'TASKS'
+# Tasks: demo
+
+## US1: Print ok and more
+
+| # | Task | File(s) |
+|---|------|---------|
+| 1 | Create demo.sh printing ok | demo.sh |
+| 2 | Create extra.sh printing more | extra.sh |
+
+**Checkpoint US1**
+- [ ] tests pass
+TASKS
+    printf '#!/usr/bin/env bash\n[ -f extra.sh ] && [ ! -f broken.flag ]\n' > "$p/project-test.sh"
+    filter=".profile = \"$profile\" | .phases.milestone_every = 0"
+    [[ "$profile" == "pr" ]] && filter="$filter | .pr = {closes: [99], title: \"\"}"
+    cfg_set "$p" "$filter"
+    S629_BARE=""
+    if [[ "$profile" == "pr" ]]; then S629_BARE=$(add_remote "$p"); fi
+}
+# s629_run <project> [args...]: run_driver with the gh stub; S629_N is the
+# number of sessions the run started.
+s629_run() {
+    local argv; argv=$(mktemp)
+    CCT_GH_BIN="$GH_STUB" GH_PR_STATE="$S629_GH" MOCK_CLAUDE_ARGV_LOG="$argv" run_driver "$@"
+    S629_N=$(grep -c '^ARGV' "$argv" | tr -d ' ')
+    rm -f "$argv"
+}
+s629_state() { jq -r "$2" "$1/.cct/auto-build/demo-feat/state.json" 2>/dev/null; }
+s629_event() { s629_events "$1" | jq -r --arg e "$2" 'select(.event == $e) | .detail'; }
+s629_last_esc() { ls "$1"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | sort | tail -1; }
+s629_done() { rm -rf "$1"; [[ -z "${S629_BARE:-}" ]] || rm -rf "$S629_BARE"; rm -f "$S629_GH"*; }
+# The session: S629_MODE says what a build or test-fix session writes.
+S629_HAND_SCRIPT=$(mktemp)
+cat > "$S629_HAND_SCRIPT" << 'SCRIPTLET'
+latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
+if [[ -z "$latest" ]]; then
+    case "${S629_MODE:-}" in
+        first) printf '#!/usr/bin/env bash\necho ok\n' > demo.sh ;;
+        rest) printf '#!/usr/bin/env bash\necho session-made\n' > extra.sh ;;
+        all) printf '#!/usr/bin/env bash\necho ok\n' > demo.sh; printf '#!/usr/bin/env bash\necho more\n' > extra.sh ;;
+        commits) printf '#!/usr/bin/env bash\necho ok\n' > demo.sh; printf '#!/usr/bin/env bash\necho more\n' > extra.sh
+                 { git add demo.sh extra.sh && git commit -q -m "session: demo"; } >/dev/null 2>&1 || true ;;
+        commits-rest) printf '#!/usr/bin/env bash\necho session-made\n' > extra.sh
+                      { git add extra.sh && git commit -q -m "session: task 2"; } >/dev/null 2>&1 || true ;;
+    esac
+fi
+SCRIPTLET
+S629_LINE='Built task 1.\n\nAUTO-BUILD-INCOMPLETE: task 2 needs the owner: extra.sh is not specified.'
+S629_REQ=$(mktemp)
+S629_CAP=$(mktemp)
+cat > "$S629_CAP" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cp {review_request} $S629_REQ && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+export MOCK_CLAUDE_SCRIPT="$S629_HAND_SCRIPT"
+
+echo "--- issue #629 US1: the incomplete line and failing tests stop the phase at once; the work committed by hand lands it (SC-1, SC-3)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u)
+    S629_MODE=first MOCK_CLAUDE_RESULT="$S629_LINE" s629_run "$P"
+    S629_ESC="$P/.cct/auto-build/demo-feat/escalations/esc-1.json"
+    S629_D=$(jq -r '.detail' "$S629_ESC" 2>/dev/null)
+    assert_exit "#629 US1 SC-1 ($S629_PROF): the incomplete line and failing tests stop the run" 4 "$RC"
+    assert_eq "#629 US1 SC-1 ($S629_PROF): ...as incomplete_phase" "incomplete_phase" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)"
+    assert_eq "#629 US1 SC-1 ($S629_PROF): ...after exactly one session" "1" "$S629_N"
+    assert_contains "#629 US1 SC-1 ($S629_PROF): ...the detail has the session's words" "$S629_D" "the build session said: AUTO-BUILD-INCOMPLETE: task 2 needs the owner"
+    assert_contains "#629 US1 SC-1 ($S629_PROF): ...says the work is uncommitted" "$S629_D" "The session's work is uncommitted in the working tree"
+    assert_contains "#629 US1 SC-1 ($S629_PROF): ...and that no test-fix session ran" "$S629_D" "so no test-fix session was run"
+    assert_eq "#629 US1 SC-1 ($S629_PROF): ...the history has the test run and no fix session" '{"fix_sessions":0,"test_rc":1,"untouched":[]}' \
+        "$(jq -c '.history | {fix_sessions, test_rc, untouched}' "$S629_ESC" 2>/dev/null)"
+    assert_eq "#629 US1 SC-1 ($S629_PROF): ...the session's file is still uncommitted" "?? demo.sh" "$(git -C "$P" status --porcelain -- demo.sh)"
+    printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+    git -C "$P" add -A && git -C "$P" commit -q -m "owner: finish task 2"
+    S629_MODE=first s629_run "$P" --resume
+    assert_exit "#629 US1 SC-3 ($S629_PROF): --resume after the commit by hand lands the run" 0 "$RC"
+    assert_eq "#629 US1 SC-3 ($S629_PROF): ...with no session run" "0" "$S629_N"
+    assert_eq "#629 US1 SC-3 ($S629_PROF): ...the owner's resume is the decision on the line" "owner_resolved" "$(s629_state "$P" '.phases["1"].task_check')"
+    assert_contains "#629 US1 SC-3 ($S629_PROF): ...which is kept in task_gaps" "$(s629_state "$P" '.phases["1"].task_gaps.session_note')" "AUTO-BUILD-INCOMPLETE: task 2 needs the owner"
+    s629_done "$P"
+done
+
+echo "--- issue #629 US1: failing tests without the line run the test-fix sessions; the work committed by hand carries the phase on (SC-2, SC-4)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u)
+    S629_MODE=first s629_run "$P"
+    assert_exit "#629 US1 SC-2 ($S629_PROF): failing tests without the line stop the run" 4 "$RC"
+    assert_eq "#629 US1 SC-2 ($S629_PROF): ...as test_failure" "test_failure" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+    assert_eq "#629 US1 SC-2 ($S629_PROF): ...after the build session and both test-fix sessions" "3" "$S629_N"
+    printf '#!/usr/bin/env bash\necho a-line-only-the-hand-commit-added\n' > "$P/extra.sh"
+    git -C "$P" add -A && git -C "$P" commit -q -m "owner: build task 2"
+    S629_HC=$(git -C "$P" rev-parse HEAD)
+    : > "$S629_REQ"
+    REVIEW_PROFILE="$S629_CAP" S629_MODE=first s629_run "$P" --resume
+    assert_exit "#629 US1 SC-4 ($S629_PROF): --resume after the commit by hand lands the run" 0 "$RC"
+    assert_eq "#629 US1 SC-4 ($S629_PROF): ...with no session run" "0" "$S629_N"
+    assert_contains "#629 US1 SC-4 ($S629_PROF): ...hand_work_taken names the commit" "$(s629_event "$P" hand_work_taken)" "$S629_HC"
+    assert_eq "#629 US1 SC-4 ($S629_PROF): ...hand_commits holds it" "[\"$S629_HC\"]" "$(s629_state "$P" '.phases["1"].hand_commits | tojson')"
+    # The phase gate's review-artifact commit follows it in commits.
+    assert_eq "#629 US1 SC-4 ($S629_PROF): ...it is the phase's commit, first in commits and there once" "$S629_HC $S629_HC 1" \
+        "$(jq -r --arg h "$S629_HC" '.phases["1"] | "\(.build_commit) \(.commits[0]) \(.commits | map(select(. == $h)) | length)"' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+    assert_eq "#629 US1 SC-4 ($S629_PROF): ...test_rc is 0" "0" "$(s629_state "$P" '.phases["1"].test_rc')"
+    assert_eq "#629 US1 SC-4 ($S629_PROF): ...its log is in the phase's ledger directory" "test-by-hand-esc-1.log" "$(basename "$(s629_state "$P" '.phases["1"].test_log')")"
+    assert_contains "#629 US1 SC-4 ($S629_PROF): ...phase_tests says the run followed work committed by hand" "$(s629_event "$P" phase_tests)" "after work committed by hand rc=0"
+    assert_eq "#629 US1 SC-4 ($S629_PROF): ...the ordinary task check runs" "passed" "$(s629_state "$P" '.phases["1"].task_check')"
+    assert_contains "#629 US1 SC-4 ($S629_PROF): ...the summary names the commit" "$(cat "$P/specs/demo-feat/automation-summary.md" 2>/dev/null)" "Commits by hand: ${S629_HC:0:12}"
+    assert_contains "#629 US1 SC-4 ($S629_PROF): ...and the reviewer gets the line only the commit by hand added" "$(cat "$S629_REQ")" "+echo a-line-only-the-hand-commit-added"
+    s629_done "$P"
+done
+
+echo "--- issue #629 US1: a commit by hand that leaves a task's file unchanged; the build session builds the rest (SC-5)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+printf '#!/usr/bin/env bash\n[ -f tested.ok ]\n' > "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: tests pass once tested.ok exists"
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 SC-5: (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\necho hand-made\n' > "$P/demo.sh"; touch "$P/tested.ok"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 1 and the tests"
+S629_HC=$(git -C "$P" rev-parse HEAD)
+: > "$S629_REQ"
+REVIEW_PROFILE="$S629_CAP" S629_MODE=rest s629_run "$P" --resume
+assert_exit "#629 US1 SC-5: the resume lands the run" 0 "$RC"
+assert_contains "#629 US1 SC-5: ...hand_work_not_taken names the file" "$(s629_event "$P" hand_work_not_taken)" "task 2: extra.sh"
+assert_eq "#629 US1 SC-5: ...one build session ran" "1" "$S629_N"
+assert_eq "#629 US1 SC-5: ...nothing was taken" "" "$(s629_event "$P" hand_work_taken)"
+assert_contains "#629 US1 SC-5: ...the reviewer gets the content made by hand" "$(cat "$S629_REQ")" "+echo hand-made"
+assert_contains "#629 US1 SC-5: ...and the session's" "$(cat "$S629_REQ")" "+echo session-made"
+assert_eq "#629 US1 SC-5: ...hand_commits is recorded" "[\"$S629_HC\"]" "$(s629_state "$P" '.phases["1"].hand_commits | tojson')"
+s629_done "$P"
+
+echo "--- issue #629 US1: the whole phase committed by hand with a merge is not taken (SC-6)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 SC-6: (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+S629_BASE=$(s629_state "$P" '.phases["1"].phase_base_ref')
+git -C "$P" checkout -q -b s629-side "$S629_BASE"
+echo other > "$P/other.txt"; git -C "$P" add other.txt && git -C "$P" commit -q -m "another branch"
+git -C "$P" checkout -q feature/demo-feat && git -C "$P" merge -q --no-ff --no-edit s629-side
+S629_MODE=none s629_run "$P" --resume
+S629_ESC=$(s629_last_esc "$P")
+assert_exit "#629 US1 SC-6: the resume stops again" 4 "$RC"
+assert_eq "#629 US1 SC-6: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$S629_ESC" 2>/dev/null)"
+assert_contains "#629 US1 SC-6: ...the detail gives the merge as the reason" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" "a merge commit lies between the phase start"
+assert_contains "#629 US1 SC-6: ...and says to take it out" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" "Take the merge out of feature/demo-feat"
+assert_contains "#629 US1 SC-6: ...which needs the owner's own force push once the branch is pushed" "$(jq -r '.detail' "$S629_ESC" 2>/dev/null)" "that needs your own force push before --resume"
+assert_contains "#629 US1 SC-6: ...the work was not taken on the resume" "$(s629_event "$P" hand_work_not_taken)" "a merge commit"
+assert_eq "#629 US1 SC-6: ...nor at the empty phase commit" "" "$(s629_event "$P" hand_work_taken)"
+git -C "$P" checkout -q -B feature/demo-feat HEAD^1
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 SC-6: with the merge taken out of the unpushed branch, --resume lands the run" 0 "$RC"
+s629_done "$P"
+
+echo "--- issue #629 US1: part of the phase and a merge, and the build session builds the rest: no commit is named as made by hand (SC-6)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 SC-6: (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\n[ -f demo.sh ]\n' > "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 1 and the tests"
+git -C "$P" checkout -q -b s629-side "$(s629_state "$P" '.phases["1"].phase_base_ref')"
+echo other > "$P/other.txt"; git -C "$P" add other.txt && git -C "$P" commit -q -m "another branch"
+S629_SIDE=$(git -C "$P" rev-parse --short=12 HEAD)
+git -C "$P" checkout -q feature/demo-feat && git -C "$P" merge -q --no-ff --no-edit s629-side
+S629_MODE=rest s629_run "$P" --resume
+S629_SUM=$(cat "$P/specs/demo-feat/automation-summary.md" 2>/dev/null)
+assert_exit "#629 US1 SC-6: the build session's own phase commit lands the run" 0 "$RC"
+assert_eq "#629 US1 SC-6: ...hand_commits is not recorded" "null" "$(s629_state "$P" '.phases["1"].hand_commits')"
+assert_contains "#629 US1 SC-6: ...the summary says the merge is why" "$S629_SUM" "Commits by hand: not listed, because a merge since the phase start"
+assert_eq "#629 US1 SC-6: ...and neither it nor the output names the merged commit" "0" "$(grep -cF -- "$S629_SIDE" <<< "$S629_SUM$OUTPUT" | tr -d ' ')"
+s629_done "$P"
+
+echo "--- issue #629 US1: the phase start is no longer in the branch's history: the work is not taken (FR-5)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 FR-5: (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+# The same trees on a reworded phase start.
+S629_BASE=$(s629_state "$P" '.phases["1"].phase_base_ref')
+S629_NEW=$(git -C "$P" commit-tree "$S629_BASE^{tree}" -p "$S629_BASE^" -m "reworded")
+S629_NEW=$(git -C "$P" commit-tree "HEAD^{tree}" -p "$S629_NEW" -m "owner: the whole phase")
+git -C "$P" reset -q --soft "$S629_NEW"
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 FR-5: the resume stops again" 4 "$RC"
+assert_contains "#629 US1 FR-5: ...the work was not taken on the resume" "$(s629_event "$P" hand_work_not_taken)" "the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"
+assert_contains "#629 US1 FR-5: ...nor at the empty phase commit, whose stop gives the reason" "$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)" "are not taken as its work: the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"
+assert_eq "#629 US1 FR-5: ...nothing was taken" "" "$(s629_event "$P" hand_work_taken)"
+s629_done "$P"
+
+echo "--- issue #629 US1: a commit by hand and its revert leave nothing to take (FR-5)"
+P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u); S629_BARE=""
+S629_MODE=none s629_run "$P"
+assert_exit "#629 US1 FR-5: (setup) a session that changes nothing stops the run" 4 "$RC"
+printf '#!/usr/bin/env bash\necho ok\n' > "$P/demo.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: demo.sh" && git -C "$P" revert --no-edit HEAD >/dev/null 2>&1
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 FR-5: the resume stops again" 4 "$RC"
+assert_contains "#629 US1 FR-5: ...the work was not taken on the resume" "$(s629_event "$P" hand_work_not_taken)" "is the same at the phase start"
+assert_contains "#629 US1 FR-5: ...nor at the empty phase commit, whose stop gives the reason" "$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)" "git_anomaly: phase 1 build session produced no changes; the commits by hand since the phase start"
+assert_eq "#629 US1 FR-5: ...nothing was taken" "" "$(s629_event "$P" hand_work_taken)"
+s629_done "$P"
+
+echo "--- issue #629 US1: a phase commit that fails for a git error is not replaced by commits by hand (FR-10)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 FR-10: (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\n[ -f demo.sh ]\n' > "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 1 and the tests"
+mkdir -p "$P/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$P/.git/hooks/pre-commit"; chmod +x "$P/.git/hooks/pre-commit"
+S629_MODE=rest s629_run "$P" --resume
+assert_exit "#629 US1 FR-10: the failing pre-commit hook stops the run" 4 "$RC"
+assert_contains "#629 US1 FR-10: ...at the driver's own commit" "$OUTPUT" "ERROR: git commit failed"
+assert_eq "#629 US1 FR-10: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null)"
+assert_eq "#629 US1 FR-10: ...the commits by hand are not taken in its place" "" "$(s629_event "$P" hand_work_taken)"
+assert_eq "#629 US1 FR-10: ...and the phase has no commit" "" "$(s629_state "$P" '.phases["1"].build_commit // empty')"
+s629_done "$P"
+
+echo "--- issue #629 US1: a build session that did not finish runs again, whatever was committed by hand (FR-11)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=first MOCK_CLAUDE_SUBTYPE=error_during_execution s629_run "$P"
+assert_eq "#629 US1 FR-11: (setup) the run stops as build_session_error" "build_session_error" "$(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null)"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+S629_HC=$(git -C "$P" rev-parse HEAD)
+S629_MODE=none s629_run "$P" --resume
+assert_eq "#629 US1 FR-11: --resume runs the build session" "1" "$S629_N"
+assert_exit "#629 US1 FR-11: ...and lands the run" 0 "$RC"
+assert_contains "#629 US1 FR-11: ...the commits by hand are taken only after it changed nothing" "$(s629_event "$P" hand_work_taken)" "$S629_HC as its commit; the build session changed nothing"
+s629_done "$P"
+
+echo "--- issue #629 US1: a task group with no File(s) column: the commits by hand are taken at the empty phase commit (SC-7)"
+P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u); S629_BARE=""
+sed -i.bak 's/^| # | Task | File(s) |$/| # | Task | Notes |/' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+git -C "$P" commit -qam "fixture: no File(s) column"
+S629_MODE=none s629_run "$P"
+assert_exit "#629 US1 SC-7: (setup) a session that changes nothing stops the run" 4 "$RC"
+printf '#!/usr/bin/env bash\necho ok\n' > "$P/demo.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: demo.sh"
+S629_HC=$(git -C "$P" rev-parse HEAD)
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 SC-7: the resume lands the run" 0 "$RC"
+assert_eq "#629 US1 SC-7: ...after one build session" "1" "$S629_N"
+assert_contains "#629 US1 SC-7: ...the resume could not tell the whole phase" "$(s629_event "$P" hand_work_not_taken)" "cannot be told"
+assert_contains "#629 US1 SC-7: ...the empty phase commit took the commit by hand" "$(s629_event "$P" hand_work_taken)" "$S629_HC"
+assert_eq "#629 US1 SC-7: ...as the phase's commit" "$S629_HC" "$(s629_state "$P" '.phases["1"].build_commit')"
+s629_done "$P"
+
+echo "--- issue #629 US1: the partial work discarded and only a cut line committed: the build session runs again (SC-8)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=first MOCK_CLAUDE_RESULT="$S629_LINE" s629_run "$P"
+assert_exit "#629 US1 SC-8: (setup) the line and failing tests stop the run" 4 "$RC"
+rm -f "$P/demo.sh"
+echo '<!-- cut: tasks 2 (owner, 2026-12-24) -->' >> "$P/specs/demo-feat/tasks.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: cut task 2"
+S629_MODE=all s629_run "$P" --resume
+assert_exit "#629 US1 SC-8: the resume lands the run" 0 "$RC"
+assert_eq "#629 US1 SC-8: ...after the build session ran again" "1" "$S629_N"
+assert_eq "#629 US1 SC-8: ...with no work by hand to weigh" "" "$(s629_event "$P" hand_work_not_taken)$(s629_event "$P" hand_work_taken)"
+s629_done "$P"
+
+echo "--- issue #629 US1: everything committed by hand but the tests still fail: the resume refuses (SC-9)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=first MOCK_CLAUDE_RESULT="$S629_LINE" s629_run "$P"
+assert_exit "#629 US1 SC-9: (setup) the line and failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"; touch "$P/broken.flag"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: everything, tests still failing"
+S629_MODE=all s629_run "$P" --resume
+assert_exit "#629 US1 SC-9: --resume refuses" 1 "$RC"
+assert_contains "#629 US1 SC-9: ...naming the failing tests and their log" "$OUTPUT" "test.command failing on the work committed by hand (log: "
+assert_eq "#629 US1 SC-9: ...no session ran" "0" "$S629_N"
+assert_eq "#629 US1 SC-9: ...the stop stays unresolved" "false" "$(jq -c '.resolved' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+assert_eq "#629 US1 SC-9: ...and the phase has no commit" "" "$(s629_state "$P" '.phases["1"].build_commit // empty')"
+s629_done "$P"
+
+echo "--- issue #629 US1: a git_anomaly stop, then the phase committed by hand (SC-10)"
+for S629_CASE in hand none; do
+    P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u); S629_BARE=""
+    if [[ "$S629_CASE" == "hand" ]]; then
+        sed -i.bak 's#| Create demo.sh printing ok | .* |#| Create demo.sh printing ok | demo.sh, specs/demo-feat/notes.md |#' "$P/specs/demo-feat/tasks.md" && rm -f "$P/specs/demo-feat/tasks.md.bak"
+        git -C "$P" commit -qam "fixture: the row names a file in the spec directory too"
+    fi
+    S629_MODE=none s629_run "$P"
+    assert_eq "#629 US1 SC-10 ($S629_CASE): a session that changes nothing stops as today" "phase 1 build session produced no changes" \
+        "$(jq -r '.detail' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+    if [[ "$S629_CASE" == "hand" ]]; then
+        printf '#!/usr/bin/env bash\necho ok\n' > "$P/demo.sh"
+        git -C "$P" add -A && git -C "$P" commit -q -m "owner: demo.sh"
+        S629_HC=$(git -C "$P" rev-parse HEAD)
+        echo notes > "$P/specs/demo-feat/notes.md"
+        git -C "$P" add -A && git -C "$P" commit -q -m "owner: the notes"
+        S629_MODE=none s629_run "$P" --resume
+        assert_exit "#629 US1 SC-10: --resume after the commit by hand lands the run" 0 "$RC"
+        assert_eq "#629 US1 SC-10: ...with no session run" "0" "$S629_N"
+        assert_eq "#629 US1 SC-10: ...a spec directory file its row names counts, though a commit of it alone is not work by hand" "[\"$S629_HC\"] " \
+            "$(s629_state "$P" '.phases["1"].hand_commits | tojson') $(s629_event "$P" hand_work_not_taken)"
+    else
+        S629_MODE=none s629_run "$P" --resume
+        S629_ESC=$(s629_last_esc "$P")
+        assert_exit "#629 US1 SC-10: with no commit by hand the resume stops again" 4 "$RC"
+        assert_eq "#629 US1 SC-10: ...after the build session ran again" "1" "$S629_N"
+        assert_eq "#629 US1 SC-10: ...with the same detail" "git_anomaly: phase 1 build session produced no changes" \
+            "$(jq -r '.reason + ": " + .detail' "$S629_ESC" 2>/dev/null)"
+    fi
+    s629_done "$P"
+done
+
+echo "--- issue #629 US1: a build session that commits its own work is still git_anomaly (SC-11)"
+P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u); S629_BARE=""
+S629_MODE=commits s629_run "$P"
+assert_exit "#629 US1 SC-11: a session that commits its work itself stops the run" 4 "$RC"
+assert_eq "#629 US1 SC-11: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+S629_MODE=commits s629_run "$P" --resume
+assert_exit "#629 US1 SC-11: ...and again after --resume" 4 "$RC"
+assert_eq "#629 US1 SC-11: ...as git_anomaly" "git_anomaly" "$(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null)"
+assert_eq "#629 US1 SC-11: ...the session's commit is never taken as work by hand" "" "$(s629_event "$P" hand_work_taken)"
+s629_done "$P"
+
+echo "--- issue #629 US1: part of the phase by hand, and a build session that commits the rest itself; both ways on under pr (SC-11)"
+for S629_CASE in as-is on-top; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u)
+    S629_MODE=first s629_run "$P"
+    assert_exit "#629 US1 SC-11 ($S629_CASE): (setup) failing tests stop the run" 4 "$RC"
+    printf '#!/usr/bin/env bash\n[ -f demo.sh ]\n' > "$P/project-test.sh"
+    git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 1 and the tests"
+    S629_HC=$(git -C "$P" rev-parse HEAD)
+    S629_MODE=commits-rest s629_run "$P" --resume
+    S629_SC=$(git -C "$P" rev-parse --short=12 HEAD)
+    S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+    assert_exit "#629 US1 SC-11 ($S629_CASE): the session's own commit is not the phase's: the resume stops again" 4 "$RC"
+    assert_contains "#629 US1 SC-11 ($S629_CASE): ...as git_anomaly, saying HEAD moved during the attempt" "$S629_D" "git_anomaly: phase 1 build session produced no changes; the commits by hand since the phase start (${S629_HC:0:12}) are not taken as its work: HEAD moved from ${S629_HC:0:12} to $S629_SC while this attempt ran."
+    assert_eq "#629 US1 SC-11 ($S629_CASE): ...nothing was taken" "" "$(s629_event "$P" hand_work_taken)"
+    if [[ "$S629_CASE" == "on-top" ]]; then
+        echo 'echo by-hand' >> "$P/extra.sh"; git -C "$P" commit -q -am "owner: a change on top"
+    fi
+    S629_MODE=none s629_run "$P" --resume
+    assert_exit "#629 US1 SC-11 ($S629_CASE): --resume lands and publishes the run" 0 "$RC"
+    assert_contains "#629 US1 SC-11 ($S629_CASE): ...the record names the session's commit" "$(s629_event "$P" hand_work_taken)" "also in it, made by a session or the driver: $S629_SC"
+    s629_done "$P"
+done
+
+echo "--- issue #629 US1: a session's own commit is not the person's work, whatever small commit follows it (SC-11)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=commits s629_run "$P"
+S629_SC=$(git -C "$P" rev-parse --short=12 HEAD)
+assert_exit "#629 US1 SC-11: (setup) a session that commits everything itself stops the run" 4 "$RC"
+echo hi > "$P/README.txt"; git -C "$P" add -A && git -C "$P" commit -q -m "owner: a readme line"
+S629_MODE=none s629_run "$P" --resume
+assert_contains "#629 US1 SC-11: the files only a session's commit changed are named" "$(s629_event "$P" hand_work_not_taken)" "only by commits a session made: task 1: demo.sh; task 2: extra.sh"
+assert_eq "#629 US1 SC-11: ...and the build session runs again" "1" "$S629_N"
+assert_exit "#629 US1 SC-11: ...it leaves the work as it is, and the run lands" 0 "$RC"
+assert_contains "#629 US1 SC-11: ...the record names the session's commit as not made by hand" "$(s629_event "$P" hand_work_taken)" "also in it, made by a session or the driver: $S629_SC"
+s629_done "$P"
+
+echo "--- issue #629 US1: a person who works on over a session's own commit is taken (SC-11)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u)
+S629_MODE=commits s629_run "$P"
+assert_exit "#629 US1 SC-11: (setup) a session that commits everything itself stops the run" 4 "$RC"
+echo 'echo by-hand' >> "$P/demo.sh"; echo 'echo by-hand' >> "$P/extra.sh"
+git -C "$P" commit -q -am "owner: both files again"
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 SC-11: --resume lands the run" 0 "$RC"
+assert_eq "#629 US1 SC-11: ...with no session run" "0" "$S629_N"
+s629_done "$P"
+
+echo "--- issue #629 US1: an earlier attempt's files are not counted for work committed by hand (SC-12)"
+P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u)
+S629_MODE=all MOCK_CLAUDE_RESULT="$S629_LINE" s629_run "$P"
+assert_exit "#629 US1 SC-12: (setup) the first attempt commits every file and stops" 4 "$RC"
+rm -rf "$P/.cct/auto-build/demo-feat"
+S629_MODE=none s629_run "$P" --start-phase 1
+assert_exit "#629 US1 SC-12: (setup) the rerun on a fresh ledger changes nothing and stops" 4 "$RC"
+printf 'echo small\n' >> "$P/demo.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: a small fix"
+S629_MODE=none s629_run "$P" --resume
+S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+assert_contains "#629 US1 SC-12: the small commit by hand is not the whole phase" "$(s629_event "$P" hand_work_not_taken)" "task 2: extra.sh"
+assert_eq "#629 US1 SC-12: ...so the build session runs" "1" "$S629_N"
+assert_exit "#629 US1 SC-12: ...and with nothing changed the run stops" 4 "$RC"
+assert_contains "#629 US1 SC-12: ...as git_anomaly, naming the file no review of this run would show" "$S629_D" "git_anomaly: phase 1 build session produced no changes; the commits by hand"
+assert_contains "#629 US1 SC-12: ...and only that file" "$S629_D" "so the phase's review would not show them: task 2: extra.sh. To have them"
+assert_eq "#629 US1 SC-12: ...the small commit is not taken as the phase's work" "" "$(s629_event "$P" hand_work_taken)"
+printf 'echo looked-at-by-hand\n' >> "$P/extra.sh"
+git -C "$P" commit -q -am "owner: the other file too"
+: > "$S629_REQ"
+REVIEW_PROFILE="$S629_CAP" S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 SC-12: once a commit by hand changes that file too, --resume lands the run" 0 "$RC"
+assert_contains "#629 US1 SC-12: ...and the reviewer gets it" "$(cat "$S629_REQ")" "+echo looked-at-by-hand"
+s629_done "$P"
+rm -f "$S629_HAND_SCRIPT" "$S629_REQ" "$S629_CAP"
+export MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT"
+
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"
 echo "========================================="

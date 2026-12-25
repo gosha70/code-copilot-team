@@ -155,11 +155,20 @@ gating reviewer + N advisory (non-gating) reviewers**:
    session committed itself still reaches the origin gate. An increment's
    `s<N>-tasks.md` is not put back.
 3. **Test**: driver runs `test.command`; failures get bounded fix sessions
-   (`build.max_fix_sessions_per_phase`), then park. After the last phase a
+   (`build.max_fix_sessions_per_phase`), then park. A build session whose
+   result has the `AUTO-BUILD-INCOMPLETE:` line and failing tests stop the
+   phase at once as `incomplete_phase`, under every profile, before any
+   test-fix session; its work stays uncommitted. After the last phase a
    landing test gate runs `test.command` once more on the final head before
    any push or PR; a failure parks `test_failure` with `parked_head` (#403).
 4. **Commit**: the DRIVER commits (`feat(<id>): phase N — <title>
-   [auto-build]`); sessions never commit. Empty diff parks (`git_anomaly`).
+   [auto-build]`); sessions never commit. Empty diff parks (`git_anomaly`),
+   unless commits by hand since the phase start (not a merge, not the
+   driver's or a session's, outside the spec directory) exist with no merge
+   between: they become the phase's commit (`hand_work_taken`,
+   `hand_commits`), and the review covers every commit since the phase start.
+   It still parks, with the reason, when HEAD moved during the
+   attempt or a task row's file was changed only by an earlier attempt.
    **Task check** (#609): before review, the phase's changed files are
    compared with the File(s) column of its group's task rows. A file never
    changed, or the session's `AUTO-BUILD-INCOMPLETE:` line, stops the phase
@@ -238,11 +247,11 @@ re-derives resolution from human-produced artifacts, per reason:
 |---|---|---|
 | `review_breaker` | `/review-decide approve\|reject\|retry` in a session (works for runner breakers AND driver fix-exhaustion — the driver writes `breaker-tripped.json` for its own breakers) | `decision.json`: approve → single-use, phase-scoped bypass accepted by the PASS gate; reject → run `aborted`; retry → review loop re-entered on the live state (attempt/round numbering preserved) |
 | `origin_gate` | rescope / restart / document divergence — the driver NEVER picks for you | `check-origin-alignment.sh` exit <= 1 (fresh aligned record or committed `origin-divergence.md`); a stop after the phase's review passed: the driver commits that phase's review record itself, on the run's branch (`review_record_committed`) |
-| `test_failure` / `build_session_error` / `git_anomaly` | fix manually, commit | clean worktree AND `test.command` green |
+| `test_failure` / `build_session_error` / `git_anomaly` | fix manually, commit | clean worktree AND `test.command` green; before the phase commit (not `build_session_error`), work committed by hand that changes every file of the uncut task rows (a file only a session's own commit changed does not count), with no merge since the phase start, is the phase's commit: no build session runs, the review covers everything since the phase start (`hand_work_taken`); otherwise the reason is journaled (`hand_work_not_taken`) and the build session reruns |
 | `provider_unavailable` | fix providers.toml or the provider service | targeted health (`--provider` chain) passes |
 | `cap_exceeded` | raise `caps.*` / `phases.max_phases` in `automation.json` | refreshed caps no longer exceeded (wall-clock guard restarts on resume) |
 | `hill_chart_error` | repair `hill.json` (restore it from git or re-add the scope), commit | the phase re-enters at the hill gate |
-| `incomplete_phase` | build the missing tasks, or commit the owner's `<!-- cut: tasks N,M (owner, date) -->` line in tasks.md | clean worktree, `test.command` green, every file of the uncut task rows changed; the phase goes on to review (no commit yet: its build session reruns) |
+| `incomplete_phase` | build the missing tasks, or commit the owner's `<!-- cut: tasks N,M (owner, date) -->` line in tasks.md | clean worktree, `test.command` green, every file of the uncut task rows changed; the phase goes on to review. No commit yet: work committed by hand that is the whole phase, with tests green, is taken as above (the resume is the owner's decision on the session's line, `owner_resolved`); a partial commit, or only a cut line, reruns the build session; failing tests refuse |
 | `pr_config` | set `pr.closes` in `automation.json` (commit it) or add an `issue:` to `plan.md` | a close target is derivable |
 | `pr_precheck` / `pr_error` | fix what the log names (a stray close keyword, a closed or merged PR, linked issues that differ from the targets) | the PR step re-runs at finalize and re-gates |
 | `merge_blocked` | enable branch protection on the base, or change `merge.*` | the snapshot's merge block is refreshed and auto-merge re-armed |

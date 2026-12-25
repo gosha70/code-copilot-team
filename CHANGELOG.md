@@ -246,6 +246,27 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **auto-build: two more stops that needed a person's hands (issue #629).**
+  A build session that ends with an `AUTO-BUILD-INCOMPLETE:` line and leaves
+  `test.command` failing now stops the phase at once as `incomplete_phase`,
+  under every profile, with the session's words, the test log and no test-fix
+  session spent; it used to run every test-fix session and stop as
+  `test_failure` without mentioning the line. And `--resume` after a
+  `test_failure`, `git_anomaly` or `incomplete_phase` stop before the phase
+  commit takes work committed by hand as the phase's when it changes every
+  file the phase's uncut task rows name, has no merge since the phase start
+  and passes the tests (a file only a session's own commit changed does not
+  count): no build session runs, and the review covers every commit since the
+  phase start (`hand_work_taken`, `hand_commits`, a
+  `Commits by hand:` line in the summary). The rerun build session used to
+  find nothing to change and stop as `git_anomaly` every time. A partial
+  commit says what is missing (`hand_work_not_taken`) and the build session
+  builds the rest; a build session that changes nothing after commits by hand
+  takes them instead of stopping as `git_anomaly`, unless HEAD moved
+  during the attempt or a named file was changed only by an earlier attempt,
+  which the review would not show. See `docs/auto-build.md`,
+  "Sessions, Resumes and Review Stops". The other open items of issue #629
+  stay open there.
 - **The docs gate runs the site's content step, and that step leaves code
   alone (issue #629, item 5).** `site/build-content.mjs` read link syntax
   shown as an example inside a code span as a real link, and failed the site
