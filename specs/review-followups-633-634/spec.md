@@ -84,7 +84,11 @@ inline; and the guide records what is known and left alone.
   file HEAD does not have is left as it is; a change the session committed
   itself is not undone and the origin gate judges it; each file put back is
   journaled as `session_spec_edit_discarded` and reported on stderr; a file
-  that cannot be put back is journaled as `artifact_error`.
+  that cannot be put back is journaled as `artifact_error` and reported on
+  stderr. A spec file a session replaced with a directory is put back too: a
+  directory that has anything in it is first moved to the phase directory
+  (FR-6), because putting the file back would delete what is in it. If it
+  cannot be moved, it stays as it is and the file is not put back.
 - **FR-3 What is not put back.** `<prefix>-tasks.md` is never put back, when
   a session returns or at a stop: neither gate compares it with the record,
   and the driver does not read it (it builds the base `tasks.md` only), so an
@@ -113,27 +117,39 @@ inline; and the guide records what is known and left alone.
 
 - **FR-6 The session's change is written to the phase directory first.**
   Before the driver puts a file back, it writes that file's difference from
-  HEAD, staged and unstaged together, as plain patch text (no colour, no
-  external diff tool) to
+  HEAD as plain patch text (no colour, no external diff tool) to
   `<ledger>/phase-<n>/discarded-<file name>-<k>.diff`, where `<n>` is the
   current phase, `<file name>` is the file's own name (`plan.md`,
   `s2-spec.md`) and `<k>` is the lowest number from 1 for which no such file
   exists. An existing file is never overwritten, so several sessions of one
   phase that each edit `plan.md` leave `discarded-plan.md-1.diff`,
   `discarded-plan.md-2.diff`, and so on, in the order they were discarded.
-- **FR-7 What the file holds.** Whatever git prints for that difference: for
-  a deleted file, the deletion of every line; for content git treats as
-  binary, git's one-line notice and not the bytes. There is no size limit:
-  the file is no larger than the two versions together, both already on the
-  same disk, and the ledger is local to the machine.
+  A directory found in the file's place goes, whole, to
+  `discarded-<file name>-<k>.dir` in the same phase directory, `<k>` chosen
+  the same way.
+- **FR-7 What the file holds.** Everything the session wrote in that file:
+  the working tree's difference from HEAD, also when the session took the file
+  out of the index (`git rm --cached`), and, when what is staged is neither
+  HEAD's text nor the working tree's, the index's difference from HEAD after
+  it, under the line `Staged, and not what the working tree held:`. For a
+  deleted file it is the deletion of every line; content git treats as binary
+  is written as text. There is no size limit: the file is no larger than the
+  versions it compares, all already on the same disk, and the ledger is local
+  to the machine.
 - **FR-8 The journal names it.** The `session_spec_edit_discarded` detail
   still starts with the spec file's path and its present sentence, and then
   names the diff file by its path relative to the project. The stderr line
   names it too. If the diff cannot be written (the phase directory cannot be
-  created or written, or no phase is current), the file is put back all the
-  same, and the detail says the discarded change could not be kept. Keeping
-  the diff never decides whether the file is put back.
-- **FR-9 Never committed, not listed as evidence.** The diff file lives in
+  created or written, or no phase is current) or would be empty, no file is
+  left, the spec file is put back all the same, and the detail says the
+  discarded change could not be kept. Keeping the diff never decides whether
+  the file is put back. If the put-back itself fails, the `artifact_error`
+  detail and the stderr line name the diff that was kept, or say that the
+  change could not be kept; when a directory that could not be moved is the
+  reason, they say so and that the file is missing. When a directory was
+  moved, both lines name where it went.
+- **FR-9 Never committed, not listed as evidence.** The diff file (and a
+  moved directory) lives in
   the ledger, which is outside every path the driver commits by name and is
   git-ignored like the rest of the ledger (`.cct/`); it has the same standing
   as the build prompt and the session results beside it. It is not added to
@@ -172,7 +188,8 @@ inline; and the guide records what is known and left alone.
   "`<prefix>-plan.md` origin: must include at least one of issue, urls,
   transcripts" and that plan's `origin:` is written inline (a value on the
   `origin:` line itself, such as `origin: { issue: 631 }` or
-  `origin: { type: internal, reason: x }`), it prints a second line on
+  `origin: { type: internal, reason: x }`; a comment there is not a value),
+  it prints a second line on
   stderr, indented like the script's other second lines:
   `an increment's origin must be the block form with an issue, urls or transcripts; type: internal is not accepted for an increment`.
   The first line, the exit code (5) and every other message and exit code of
@@ -278,13 +295,31 @@ project:
   commit. With `build-review.md` deleted instead, the detail names the
   record only.
 - **SC-11** The existing "#629" scenarios pass with no assertion loosened.
+- **SC-14** On the put-back alone: a staged edit whose old text is back in the
+  working tree, an edit to a file taken out of the index, a staged edit
+  replaced by another one (both), and a line git takes for binary are each in
+  the kept diff; the owner's git settings (colour, an external diff, a
+  textconv) do not change it; an empty diff is not reported as kept and leaves
+  no file.
+- **SC-15** A build session replaces `s2-spec.md` with a directory that has an
+  untracked file in it: the run completes, HEAD still has `s2-spec.md` as it
+  was and no commit of the run touches it, the untracked file is in
+  `phase-1/discarded-s2-spec.md-1.dir/` in the ledger, git ignores it, and the
+  journal names that directory. On the put-back alone: an edit staged before
+  the directory took the file's place is in the kept diff; when the directory
+  cannot be moved it is left as it is, and an `artifact_error` and stderr say
+  that the file is missing; a symlink to a directory is put back as a file is.
+- **SC-16** A put-back that fails is journaled as `artifact_error` with the
+  path of the diff that was kept, or with the words that the change could not
+  be kept.
 
 In `tests/test-origin-alignment.sh`:
 
 - **SC-12** An increment with `origin: { issue: 631 }` and one with
   `origin: { type: internal, reason: x }`: exit 5, the first line as today,
   and the second line of FR-13. An increment whose block-form origin has no
-  identifier: exit 5 and no second line.
+  identifier, with or without a comment on the `origin:` line: exit 5 and no
+  second line.
 
 And:
 
@@ -319,8 +354,7 @@ And:
    README, the page and its tests would have to be run, and it would put
    text a session wrote into a served page. Left for a later change if the
    owner wants it.
-5. **No size cap on a kept diff, and a binary change keeps only git's notice
-   (FR-7).**
+5. **No size cap on a kept diff (FR-7).**
 6. **The second line of FR-13 is printed for the inline form only**, as the
    comment asks. A block-form `type: internal` on an increment still gets
    the first line alone.

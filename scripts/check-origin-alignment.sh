@@ -312,7 +312,8 @@ for P in $INCREMENTS; do
      && ! fm_sub_list_nonempty "$INC_PLAN" "origin" "urls" \
      && ! fm_sub_list_nonempty "$INC_PLAN" "origin" "transcripts"; then
     echo "  ✗ $FEATURE_ID: $P-plan.md origin: must include at least one of issue, urls, transcripts" >&2
-    if [[ -n "$(fm_top_field "$INC_PLAN" "origin")" ]]; then
+    # A value on the origin: line; "origin:   # why" carries a comment only.
+    if extract_frontmatter "$INC_PLAN" | grep -E '^origin:[[:space:]]+[^[:space:]#]' >/dev/null; then
       echo "    an increment's origin must be the block form with an issue, urls or transcripts; type: internal is not accepted for an increment" >&2
     fi
     exit 5

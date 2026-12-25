@@ -561,8 +561,9 @@ same at every stop where it discards a session's uncommitted `tasks.md` edit: a 
 during a phase, a signal that ends a session, and a session whose commits
 could not be recorded. Each file put back is journaled as
 `session_spec_edit_discarded` and reported on stderr; a file that cannot be
-put back is journaled as `artifact_error`, and the origin gate decides as
-before.
+put back is journaled as `artifact_error` and reported on stderr, with the diff
+that was kept (below) or the words that the change could not be kept, and the
+origin gate decides as before.
 
 - The increment files put back are the ones HEAD has directly in the spec
   directory whose prefix is a lower-case `s` and digits only, the rule both
@@ -572,19 +573,29 @@ before.
   increment file a session deleted is put back too. An increment's
   `s<N>-tasks.md` is never put back: no gate dates it and the driver does not
   read it, so it is treated as any other file a session changed.
-- Before a file is put back, the session's change to it, staged and unstaged,
-  is written as plain patch text to the phase's ledger directory as
+- Before a file is put back, the session's change to it is written as plain
+  patch text to the phase's ledger directory as
   `discarded-<file name>-<k>.diff` (`discarded-plan.md-1.diff`,
   `discarded-s2-spec.md-1.diff`), `<k>` being the lowest number from 1 not yet
   used, so a file is never overwritten and several sessions of one phase that
-  each edit `plan.md` leave `-1`, `-2` and so on, in order. For a deleted file
-  it holds the deletion of every line, and for binary content git's one-line
-  notice. The journal detail and the stderr line name the file by its path
+  each edit `plan.md` leave `-1`, `-2` and so on, in order. It holds the
+  working tree's difference from HEAD, also for a file the session took out of
+  the index, and, when the session had staged another text than the one in the
+  working tree, that text's difference after it, under the line "Staged, and
+  not what the working tree held:". For a deleted file it holds the deletion of
+  every line. The journal detail and the stderr line name the file by its path
   relative to the project. If it cannot be written (no current phase, or a
-  phase directory that cannot be written), the file is put back all the same
+  phase directory that cannot be written) or would be empty (the session only
+  took the file out of the index), the file is put back all the same
   and the detail says the discarded change could not be kept. The diff lives
   in the ledger, which is git-ignored and never committed, beside the phase's
   prompts and session results; it is not in the review view's evidence list.
+- When a session replaced a spec file with a directory that has anything in
+  it, the directory is first moved, whole, to the phase's ledger directory as
+  `discarded-<file name>-<k>.dir`, because putting the file back would delete
+  what is in it. The journal and stderr lines name where it went. If it cannot
+  be moved, it stays as it is, the file is not put back, and the
+  `artifact_error` line says that the file is missing.
 - A spec file HEAD does not have is left as it is, staged or not, and a
   change the session committed itself is not undone. The origin gate judges both, and still
   stops a session's committed edit.

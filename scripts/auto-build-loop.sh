@@ -486,24 +486,43 @@ spec_files_owned() {
     done < <(git -C "$PROJECT_DIR" ls-tree -z HEAD -- "$SPEC_REL/" 2>/dev/null || true)
 }
 
-# keep_discarded_diff <rel>: writes <rel>'s difference from HEAD, staged and
-# unstaged, as plain patch text to the current phase's directory under
-# discarded-<file name>-<k>.diff, the lowest <k> from 1 not yet used, and
-# prints its path relative to the project. Non-zero, with nothing printed,
-# when it cannot; the caller puts the file back all the same.
-keep_discarded_diff() {
-    local rel="$1" dir out k=1
+# discarded_path <rel> <extension>: prints the first free path of the form
+# discarded-<file name>-<k>.<extension>, <k> from 1, in the current phase's
+# directory. Non-zero when there is no such directory and none can be made.
+discarded_path() {
+    local dir base k=1
     [[ -n "${CURRENT_PHASE:-}" && -n "${LEDGER_DIR:-}" ]] || return 1
     dir="$LEDGER_DIR/phase-$CURRENT_PHASE"
     mkdir -p "$dir" 2>/dev/null || return 1
-    while [[ -e "$dir/discarded-${rel##*/}-$k.diff" || -L "$dir/discarded-${rel##*/}-$k.diff" ]]; do
+    base="$dir/discarded-${1##*/}"
+    while [[ -e "$base-$k.$2" || -L "$base-$k.$2" ]]; do
         k=$((k + 1))
     done
-    out="$dir/discarded-${rel##*/}-$k.diff"
-    # Created empty under noclobber first, so a path that exists by now is
-    # never written or removed; only a file this call created is removed.
-    (set -C; : > "$out") 2>/dev/null || return 1
-    if ! git -C "$PROJECT_DIR" diff --no-color --no-ext-diff --no-textconv HEAD -- "$rel" > "$out" 2>/dev/null; then
+    echo "$base-$k.$2"
+}
+
+# keep_discarded_diff <rel>: writes <rel>'s difference from HEAD as plain
+# patch text to the path discarded_path gives for .diff, and prints that path
+# relative to the project. The working tree's difference comes first; the index's follows, under a line of its own, when what is
+# staged is neither HEAD's nor the working tree's. Non-zero, with nothing
+# printed and no file left, when it cannot be written or would be empty; the
+# caller puts the file back all the same.
+keep_discarded_diff() {
+    local rel="$1" out against=HEAD
+    local gd=(git -C "$PROJECT_DIR" diff --no-color --no-ext-diff --no-textconv --text)
+    out=$(discarded_path "$rel" diff) || return 1
+    # A file taken out of the index (git rm --cached) counts as deleted for
+    # `git diff HEAD`; compared with HEAD's blob, its content is shown.
+    if [[ -f "$PROJECT_DIR/$rel" || -L "$PROJECT_DIR/$rel" ]] \
+        && [[ -z "$(git -C "$PROJECT_DIR" ls-files -- "$rel" 2>/dev/null)" ]]; then
+        against="HEAD:$rel"
+    fi
+    if ! {
+        "${gd[@]}" "$against" -- "$rel" \
+            && if ! "${gd[@]}" --quiet -- "$rel" && ! "${gd[@]}" --cached --quiet HEAD -- "$rel"; then
+                echo "Staged, and not what the working tree held:" && "${gd[@]}" --cached HEAD -- "$rel"
+            fi
+    } 2>/dev/null > "$out" || [[ ! -s "$out" ]]; then
         rm -f "$out" 2>/dev/null
         return 1
     fi
@@ -511,29 +530,43 @@ keep_discarded_diff() {
 }
 
 session_discard_spec_edits() {
-    local f rel kept note
+    local f rel kept note dir moved blocked
     while IFS= read -r f; do
         rel="$SPEC_REL/$f"
         git -C "$PROJECT_DIR" cat-file -e "HEAD:$rel" 2>/dev/null || continue
         [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]] || continue
-        if kept=$(keep_discarded_diff "$rel") && [[ -n "$kept" ]]; then
-            note="the discarded change is kept in $kept"
-        else
-            note="the discarded change could not be kept"
+        # A directory in the file's place is moved to the phase directory
+        # first: the checkout would delete the files in it, and no diff holds
+        # an untracked one.
+        moved="" blocked=""
+        if [[ -d "$PROJECT_DIR/$rel" && ! -L "$PROJECT_DIR/$rel" && -n "$(ls -A "$PROJECT_DIR/$rel" 2>/dev/null)" ]]; then
+            if dir=$(discarded_path "$rel" dir) && mv "$PROJECT_DIR/$rel" "$dir" 2>/dev/null; then
+                moved="; the directory found in its place was moved to ${dir#"$PROJECT_DIR"/}"
+            else
+                blocked=": the file is missing, a directory is in its place and could not be moved"
+            fi
         fi
-        if git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+        kept=$(keep_discarded_diff "$rel") || kept=""
+        if [[ -z "$blocked" ]] && git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+            note="the discarded change could not be kept"
+            [[ -z "$kept" ]] || note="the discarded change is kept in $kept"
+            note="$note$moved"
             echo "[auto-build] discarded a session's uncommitted edit to $rel: the spec files are the owner's; $note" >&2
             journal "session_spec_edit_discarded" "$rel: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit; $note"
         else
-            journal "artifact_error" "could not put back a session's uncommitted edit to $rel"
+            note="the change could not be kept"
+            [[ -z "$kept" ]] || note="its diff is kept in $kept"
+            note="could not put back a session's uncommitted edit to $rel$blocked; $note$moved"
+            echo "[auto-build] ERROR: $note" >&2
+            journal "artifact_error" "$note"
         fi
     done < <(spec_files_owned)
 }
 
 # On TERM/INT/HUP the foreground session process has exited by the time the
-# shell runs this trap; record its commits and discard an uncommitted
-# tasks.md, spec.md or plan.md edit so only a SIGKILL/crash leaves
-# session_open_head behind.
+# shell runs this trap; record its commits and discard an uncommitted edit to
+# tasks.md or to a spec file of spec_files_owned, so only a SIGKILL/crash
+# leaves session_open_head behind.
 signal_session_cleanup() {
     local _open=""
     if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
@@ -595,10 +628,10 @@ dispose() {
         RS_OPEN_HEAD=""
         record_session_commits "$_rs_open" && session_open_head_clear
     fi
-    # The driver starts from a clean tree, so an uncommitted tasks.md,
-    # spec.md or plan.md edit at any phase park (including after a
-    # review-fix session, past the build commit) is the session's, not an
-    # owner fix to commit on resume.
+    # The driver starts from a clean tree, so an uncommitted edit to
+    # tasks.md or to a spec file of spec_files_owned at any phase park
+    # (including after a review-fix session, past the build commit) is the
+    # session's, not an owner fix to commit on resume.
     if [[ -n "${CURRENT_PHASE:-}" && -f "${STATE:-}" ]]; then
         session_discard_tasks_edits
         session_discard_spec_edits
