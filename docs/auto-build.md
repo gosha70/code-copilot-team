@@ -778,8 +778,8 @@ that ran the build: nothing under `.cct/` is committed.
 Harness Studio has a page for one run, `/runs/<key>`, opened from the
 "Review →" link on each card of the Runs tab (`./scripts/session-analytics
 serve`, then `http://127.0.0.1:3000/runs/<key>`). It is the first step of
-issue #532; the editor extension that issue also asks for is not built. The
-page answers three questions from what the driver recorded: where the run
+issue #532; the second is a VS Code extension that opens it from the editor
+(see "The VS Code review companion" below). The page answers three questions from what the driver recorded: where the run
 stands, what changed since a person last looked, and what it is waiting for.
 Its sections, in order:
 
@@ -929,8 +929,34 @@ file. A hard link whose other name was removed has one link and is served
 like any other ledger file: it is not detected. A listed file someone
 hard-linked on purpose is no longer served.
 
-**Identifiers for a later editor extension.** These are stable and are what
-the extension of issue #532 is to use:
+**The VS Code review companion.** `packages/vscode-review-companion/` is a
+VS Code extension with six commands: open this page for the workspace's
+run in an editor tab, open the run's `spec.md`, open one of its evidence
+files, open one of the files a phase changed (as it is now, when the record
+lists them), show what the run waits for as read-only text, and type one of two
+existing commands (`/review-decide approve|reject|retry`, or
+`scripts/auto-build-loop.sh <feature-id> --resume`) into its own terminal
+without a line end, so a person runs it or not. It finds the run in the
+workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` (each
+`state.json`), and takes everything else from
+`GET /api/runs/<key>/review`, the same record the page shows; it computes
+no state of its own. Like the page it enforces nothing and decides
+nothing: it writes no file, runs no command, presses no Enter, and talks
+only to a loopback API and Studio (`cctReview.apiUrl` and
+`cctReview.studioUrl`, `http://127.0.0.1:8765` and `http://127.0.0.1:3000`
+by default). The API must read this workspace's ledgers: for a project
+other than the CCT checkout, start it with `CCT_SA_AUTO_BUILD_ROOT` set to
+that project's `.cct` directory. It is installed from a checkout, not a
+marketplace: in that directory `npm ci`, `npm run package`, then
+`code --install-extension cct-review-companion.vsix`. It was run on VS Code
+1.151.1 on macOS only, by its in-editor test (`npm run test:editor`), which
+starts a separate VS Code with a throwaway profile; CI runs the package's
+type check, unit tests and packaging, and not the in-editor test. The
+package's `README.md` (`packages/vscode-review-companion/README.md`) has
+the commands, the settings, the messages and what the test touches.
+
+**Identifiers for the editor extension.** These are stable and are what
+the extension of issue #532 uses:
 
 | What | Identifier |
 |---|---|
@@ -1049,3 +1075,21 @@ text; `/cooldown` reads the chart as usual and still asks about a
 partial cycle. The driver's gates are the verification that lets it
 mark `done`; the `scope-executor` agent's rule that a human marks
 `done` applies to session-driven cycles.
+
+**Two records of a cut.** The `cut` status of a scope in `hill.json` is
+the owner's record that a whole scope was cut; the owner sets it with
+`/hill <scope> cut`, and `/cooldown`, the cooldown report and the cycle
+retro read it as cut by decision, not as unfinished work. The cut line
+in `tasks.md` (see "A Phase That Skips Its Tasks") is the owner's
+statement that named tasks are not built; the driver's task check and
+the phase reviewer read it. The driver and its build sessions write
+neither. The driver decides what to build from `tasks.md` (its phase
+list is `phases.phases` in `automation.json` when that is set), never
+from a scope's status: a listed phase is built even when every scope it
+names is `cut`, and those scopes stay `cut`. A cut line that covers all
+of a phase's tasks does not skip the phase either: its session still
+starts, and the run stops if that session changes nothing. To leave out
+a phase that is not built yet, before the run remove its `## US<n>:`
+group from `tasks.md` and renumber the groups after it, since phase
+`<n>` takes its tasks from the group `## US<n>:`. If `phases.phases` is
+set, take the phase out of that list as well.
