@@ -167,6 +167,8 @@ gating reviewer + N advisory (non-gating) reviewers**:
    driver's or a session's, outside the spec directory) exist with no merge
    between: they become the phase's commit (`hand_work_taken`,
    `hand_commits`), and the review covers every commit since the phase start.
+   It still parks, with the reason, when a session committed during the
+   attempt or a task row's file was changed only by an earlier attempt.
    **Task check** (#609): before review, the phase's changed files are
    compared with the File(s) column of its group's task rows. A file never
    changed, or the session's `AUTO-BUILD-INCOMPLETE:` line, stops the phase
@@ -245,7 +247,7 @@ re-derives resolution from human-produced artifacts, per reason:
 |---|---|---|
 | `review_breaker` | `/review-decide approve\|reject\|retry` in a session (works for runner breakers AND driver fix-exhaustion — the driver writes `breaker-tripped.json` for its own breakers) | `decision.json`: approve → single-use, phase-scoped bypass accepted by the PASS gate; reject → run `aborted`; retry → review loop re-entered on the live state (attempt/round numbering preserved) |
 | `origin_gate` | rescope / restart / document divergence — the driver NEVER picks for you | `check-origin-alignment.sh` exit <= 1 (fresh aligned record or committed `origin-divergence.md`); a stop after the phase's review passed: the driver commits that phase's review record itself, on the run's branch (`review_record_committed`) |
-| `test_failure` / `build_session_error` / `git_anomaly` | fix manually, commit | clean worktree AND `test.command` green; before the phase commit (not `build_session_error`), work committed by hand that changes every file of the uncut task rows, with no merge since the phase start, is the phase's commit: no build session runs, the review covers everything since the phase start (`hand_work_taken`); otherwise the reason is journaled (`hand_work_not_taken`) and the build session reruns |
+| `test_failure` / `build_session_error` / `git_anomaly` | fix manually, commit | clean worktree AND `test.command` green; before the phase commit (not `build_session_error`), work committed by hand that changes every file of the uncut task rows (a file only a session's own commit changed does not count), with no merge since the phase start, is the phase's commit: no build session runs, the review covers everything since the phase start (`hand_work_taken`); otherwise the reason is journaled (`hand_work_not_taken`) and the build session reruns |
 | `provider_unavailable` | fix providers.toml or the provider service | targeted health (`--provider` chain) passes |
 | `cap_exceeded` | raise `caps.*` / `phases.max_phases` in `automation.json` | refreshed caps no longer exceeded (wall-clock guard restarts on resume) |
 | `hill_chart_error` | repair `hill.json` (restore it from git or re-add the scope), commit | the phase re-enters at the hill gate |

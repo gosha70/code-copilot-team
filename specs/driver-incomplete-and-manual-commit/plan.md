@@ -72,8 +72,10 @@ directory.
 
 **Whole work.** `phase_task_gaps` gets an optional third argument that leaves
 out its "earlier attempt" part, which counts files changed before the phase
-start. Those files are not in the review's diff, so a resume must not lean on
-them (SC-12). Existing callers are unchanged. Its `skip` answer counts as
+start. Those files are not in the review's diff, so neither a resume nor an
+empty phase commit may lean on them (SC-12). The resume's measure also leaves
+out files that only a session's own commit changed (SC-11). Existing callers
+are unchanged. Its `skip` answer counts as
 "cannot be told", not as whole.
 
 **On resume.** One function, given the phase, the escalation's name and the
@@ -100,11 +102,15 @@ skips the build session and goes to the task check, then to the review with
 to commit" and 2 for a git failure; today both reach the same stop. Keep the
 return code. The incomplete-line stop stays first. Then, only for 1 and only
 with commits by hand, take them or add the reason to the `git_anomaly`
-detail. With none, the detail stays exactly as it is. When the driver's own
-commit succeeds and commits by hand exist, record `hand_commits` (FR-15).
+detail: HEAD is not where it was before the attempt's build session, the range
+cannot be used, or a file counts only through the "earlier attempt" part. With
+none, the detail stays exactly as it is. When the driver's own commit succeeds
+and commits by hand exist, record `hand_commits`, or `hand_commits_merged`
+when the range has a merge (FR-15).
 The journal line must not say that no build session ran in this case.
 
-**Records.** `build_commit`, `commits`, `hand_commits`, `test_rc`,
+**Records.** `build_commit`, `commits`, `hand_commits` (or
+`hand_commits_merged`), `test_rc`,
 `test_log`, `task_check` and `task_gaps` under `.phases[n]`. The log name
 `test-by-hand-<escalation>.log` matches the evidence list's `test*.log`, so
 the review view shows it without a change there.

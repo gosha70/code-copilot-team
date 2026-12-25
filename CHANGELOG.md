@@ -187,13 +187,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `test_failure`, `git_anomaly` or `incomplete_phase` stop before the phase
   commit takes work committed by hand as the phase's when it changes every
   file the phase's uncut task rows name, has no merge since the phase start
-  and passes the tests: no build session runs, and the review covers every
-  commit since the phase start (`hand_work_taken`, `hand_commits`, a
+  and passes the tests (a file only a session's own commit changed does not
+  count): no build session runs, and the review covers every commit since the
+  phase start (`hand_work_taken`, `hand_commits`, a
   `Commits by hand:` line in the summary). The rerun build session used to
   find nothing to change and stop as `git_anomaly` every time. A partial
   commit says what is missing (`hand_work_not_taken`) and the build session
   builds the rest; a build session that changes nothing after commits by hand
-  takes them instead of stopping as `git_anomaly`. See `docs/auto-build.md`,
+  takes them instead of stopping as `git_anomaly`, unless a session committed
+  during the attempt or a named file was changed only by an earlier attempt,
+  which the review would not show. See `docs/auto-build.md`,
   "Sessions, Resumes and Review Stops". The other open items of issue #629
   stay open there.
 - **auto-build: four rough edges of an unattended run's stops are fixed

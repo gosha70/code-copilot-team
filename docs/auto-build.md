@@ -722,10 +722,13 @@ committed by hand is the phase's when all of these hold:
 1. there is at least one commit by hand since the phase's start;
 2. the phase's start is an ancestor of HEAD, with no merge commit between;
 3. the tree outside the spec directory differs between the two;
-4. every file the uncut task rows of the phase name was changed between the
+4. every file the uncut task rows of the phase name differs between the
    phase's start and HEAD (the task check's measure, without its allowance
    for an earlier attempt's commits before the phase's start, which are not
-   in the review's diff);
+   in the review's diff), and a commit that neither the driver nor a session
+   made changed it. A file that only a session's own commit changed does not
+   count. It does once a person changes it too, or amends that commit or makes
+   it again as their own;
 5. `test.command` passes on HEAD.
 
 Then no build session runs for the phase. HEAD becomes the phase's commit,
@@ -738,9 +741,10 @@ chart scopes are held. Without the line the ordinary task check runs.
 
 - When there are commits by hand but condition 2, 3 or 4 does not hold, the
   driver says why on stderr, journals `hand_work_not_taken` with the reason
-  (for a partial commit, the files still unchanged), and the phase's build
-  session runs again as before. A group whose rows name no file cannot meet
-  condition 4 and takes this path.
+  (for a partial commit, the files still unchanged, and those only a
+  session's own commit changed), and the phase's build session runs again as
+  before. A group whose rows name no file cannot meet condition 4 and takes
+  this path.
 - When only the tests fail, `--resume` refuses with the log named and the
   stop unresolved. The tests run once per resume.
 - With nothing committed, or only files in the spec directory (a cut line),
@@ -749,19 +753,37 @@ chart scopes are held. Without the line the ordinary task check runs.
 - When a build session finishes with passing tests, changes nothing and has
   no `AUTO-BUILD-INCOMPLETE:` line, and commits by hand meeting conditions 1
   to 3 exist, they become the phase's commit instead of a `git_anomaly` stop,
-  and the task check judges missing files as it always does. When condition 2
-  or 3 fails, the stop is `git_anomaly` as before and the detail adds the
-  reason; for a merge it also says to take the merge out of the branch before
-  `--resume`. A phase commit that fails for a git error is never replaced.
+  and the task check judges missing files as it always does. A commit
+  that a session made itself before the resume, after the phase's start, can
+  land this way, reviewed with the rest. The stop is still `git_anomaly`, with
+  the reason in the detail, in three cases:
+  - HEAD moved while this attempt's sessions ran, because a session committed
+    its own work. To take that commit as your own, look at it, put it back in
+    the working tree with the `git reset --soft` the detail gives, commit it
+    and `--resume`.
+  - Condition 2 or 3 fails. For a merge, take the merge out of the branch
+    before `--resume`.
+  - A file a task row names was changed only by an earlier attempt, before the
+    phase's start (a rerun on a fresh ledger): the phase's review would not
+    show it. The detail names the files. To have them built again and reviewed
+    whole, revert the earlier attempt's commits, move the ledger away and
+    start the phase again with `--start-phase`. Or change each of them in a
+    commit by hand and `--resume`; the review then shows that change only.
+
+  A phase commit that fails for a git error is never replaced.
 - Taking the work is journaled as `hand_work_taken`, naming the phase, each
-  commit by hand and the HEAD taken. The phase in `state.json` has
+  commit by hand, the HEAD taken, and any commit a session made itself in the
+  same range. The phase in `state.json` has
   `hand_commits`, and `commits` has them and the HEAD taken, that HEAD last.
   On a resume the passing run is the phase's `test_rc` and `test_log`, the
   log kept in the phase's ledger directory as
   `test-by-hand-<escalation>.log`, and a `phase_tests` event says it followed
   work committed by hand. When a build session's own phase commit follows
   commits by hand, `hand_commits` is recorded too. The phase's entry in
-  `automation-summary.md` then has a line `Commits by hand:` naming them.
+  `automation-summary.md` then has a line `Commits by hand:` naming them. With
+  a merge since the phase's start they cannot be told from the merged commits:
+  the phase has `hand_commits_merged` instead of `hand_commits`, and the line
+  says why none is listed.
 - Not covered: "whole work" is a check of changed files, not of content; a
   file touched but half done passes it, and the tests and the reviewer judge
   the content. The driver cannot tell an unrelated commit, a cherry-pick or a
@@ -771,6 +793,13 @@ chart scopes are held. Without the line the ordinary task check runs.
   is never a commit by hand. A test-fix session is not asked for the
   `AUTO-BUILD-INCOMPLETE:` line. `unattended` runs end on these stops and are
   not resumable, as before.
+- Not covered: work for a later phase, committed at an earlier phase's stop.
+  The earlier phase lands with it, and its review covers it. The later phase
+  then starts with nothing left to build and stops as `git_anomaly` ("produced
+  no changes") on every `--resume`. Commit only the stopped phase's work. If
+  it has happened, commit by hand a change to every file the later phase's
+  task rows name and `--resume`: the later phase takes that commit, and its
+  review shows that change only.
 
 **What `test.command` has to cover.** `test.command` is the only project
 check the driver runs. A check that CI runs and `test.command` does not, such

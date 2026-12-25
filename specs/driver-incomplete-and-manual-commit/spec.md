@@ -61,9 +61,13 @@ Only the last row changes.
   knows who committed, not who wrote the content: such a commit may hold a
   session's uncommitted work too, and the committer may be another agent.
 - **The phase's whole work**: every file the uncut task rows of the phase
-  name was changed between the phase start and HEAD. This is the task
-  check's own measure, without its allowance for an earlier attempt's
-  commits before the phase start.
+  name differs between the phase start and HEAD, and at least one commit
+  after the phase start that neither the driver nor a recorded session made
+  changed it. A file that only a session's own commit changed does not count;
+  one that a person changed too, or that is in a session's commit a person
+  amended or made again, does. The first half is the task check's own
+  measure, without its allowance for an earlier attempt's commits before the
+  phase start.
 
 ## User Scenarios
 
@@ -140,10 +144,19 @@ as today; the review covers the commits by hand and the session's work
   nothing, it did not write the incomplete line, and commits by hand meeting
   conditions 1 to 3 exist, those commits become the phase's commit as in
   FR-6 instead of a `git_anomaly` stop. The task check then judges missing
-  files as it always does. When condition 2 or 3 fails, the run stops as
-  `git_anomaly` as today and the detail adds the reason; for a merge it also
-  says to take the merge out of the branch before `--resume`. A phase commit
-  that fails for a git error is never replaced this way.
+  files as it always does. The run stops as `git_anomaly` as today, with the
+  reason added to the detail, when:
+  - HEAD moved while this attempt's sessions ran (a session committed its own
+    work): that commit is not a person's, and the detail says how to make it
+    one's own;
+  - condition 2 or 3 fails; for a merge the detail says to take the merge out
+    of the branch before `--resume`;
+  - a file an uncut task row names is unchanged since the phase start and
+    only the task check's allowance for an earlier attempt would count it:
+    the phase's review would not show it. The detail names those files and
+    what can be done about them.
+
+  A phase commit that fails for a git error is never replaced this way.
 - **FR-11** `build_session_error` stays as documented: the session did not
   finish, so its resume runs the build session again (FR-10 may then apply).
 - **FR-12** When FR-5 applies and the phase's last build session had written
@@ -155,7 +168,8 @@ as today; the review covers the commits by hand and the session's work
 ### What the records say
 
 - **FR-13** Taking the work is journaled as `hand_work_taken`, naming the
-  phase, each commit by hand and the HEAD taken. The phase in `state.json`
+  phase, each commit by hand, the HEAD taken, and any commit a session made
+  itself that lies in the same range. The phase in `state.json`
   has `hand_commits`, the list of those commits, and `commits` has them and
   the HEAD taken, with that HEAD last and none twice.
 - **FR-14** On an FR-5 resume the phase's `test_rc` and `test_log`, and a
@@ -163,9 +177,13 @@ as today; the review covers the commits by hand and the session's work
   give the passing run. Its log is in the phase's ledger directory under a
   name starting `test`, and does not overwrite a log an earlier stop names.
 - **FR-15** When commits by hand exist and a build session's own phase
-  commit follows them (FR-7), `hand_commits` is recorded too.
+  commit follows them (FR-7), `hand_commits` is recorded too. With a merge
+  since the phase start it is not, because the merged commits cannot be told
+  from the ones made here; `hand_commits_merged` is `true` instead. No
+  message lists commits by hand in that case.
 - **FR-16** The phase's entry in `automation-summary.md` has one line naming
-  the commits by hand when `hand_commits` is not empty.
+  the commits by hand when `hand_commits` is not empty, or saying that a
+  merge keeps them from being listed when `hand_commits_merged` is set.
 
 ### Documentation
 
@@ -231,7 +249,9 @@ the suite's mock sessions and reviewers, except SC-13.
   content; `hand_commits` is recorded.
 - **SC-6** A commit by hand of the whole phase plus a merge of another
   branch: the work is not taken, and the `git_anomaly` detail gives the merge
-  as the reason.
+  as the reason. When part of the phase is committed by hand with a merge and
+  the build session builds the rest, the run lands, `hand_commits` is not
+  recorded and the summary says why.
 - **SC-7** A task group with no File(s) column: the build session runs once,
   changes nothing, and the commits by hand are taken; the run lands.
 - **SC-8** From SC-1's stop, the partial work discarded and only a cut line
@@ -242,11 +262,19 @@ the suite's mock sessions and reviewers, except SC-13.
   built and committed by hand: `--resume` lands with no session run. With no
   commit by hand, the stop and its detail are as today.
 - **SC-11** A build session that commits its own work, with nothing left to
-  commit: still `git_anomaly`, also after `--resume`.
+  commit: still `git_anomaly`, also after `--resume`, and also when part of
+  the phase was committed by hand before it. An unrelated small commit by
+  hand after it does not make its files the person's work: the build session
+  runs again, and only when it changes nothing are the commits taken (FR-10),
+  with the session's commit named in `hand_work_taken`. A person who makes its commit again as their own, or changes
+  its files in a further commit, is taken with no session run.
 - **SC-12** On a fresh ledger started with `--start-phase` over an earlier
   attempt whose commits already hold every file, a stop and a small commit
   by hand: the work is not taken as whole (the earlier files are outside the
-  review's diff) and the build session runs.
+  review's diff), the build session runs, and when it changes nothing the run
+  stops as `git_anomaly` naming the earlier file. Once a commit by hand
+  changes that file too, `--resume` lands the run and the file is in the
+  review request.
 - **SC-13** The existing suite passes with no assertion loosened,
   `bash scripts/generate.sh` leaves nothing to commit, and the docs gate and
   site content step pass.
