@@ -434,7 +434,9 @@ without one it launches it without, with the supervisor's `--profile` and
 `--backend` either way. A first launch that ends before the driver wrote a
 ledger is repeated the same way when the supervisor runs again. The supervisor
 does not pass `--start-phase`, `--config` or `--max-phases`: if you need one,
-start the driver yourself, and the supervisor then resumes that run.
+start the driver yourself, and the supervisor then resumes that run. Its
+default `--profile` is `unattended`, which the driver refuses for a feature
+whose `automation.json` declares another profile: give the one it declares.
 
 **A ledger that is gone is not started over.** When the supervisor has found
 the driver's ledger once and no longer finds it, it launches nothing and parks
