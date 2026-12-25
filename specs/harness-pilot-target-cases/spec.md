@@ -349,8 +349,11 @@ the probe does not keep the sessions. The first row that fits applies:
 | Every order grader of the three cases fails in every run, `saw-the-index` and `answer-has-the-wiki-fact` too, but another answer grader passes in some run: `release-tag-rule` at 0, `smoke-test-command` at 0.25 or less | The agent probably answered from the raw files alone, which would be the weakness at its strongest. But no order grader and no trace grader has passed, so nothing shows yet that they work (points 3 and 9). Do not start a second paid run until the tool calls are known |
 | `inconclusive`, "the base scores 1 on every target case" | Point 4: no weakness shows |
 | `inconclusive`, the scores of the two identical copies differ | A first measure of noise |
-| `no_change`, and in a target case `saw-the-index` or a read or order grader fails | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next. If `answer-has-the-command` fails too, look there first: the agent did not get to the runbook, which is not the weakness |
+| `no_change`, `saw-the-index` passes in some run, and in a target case it or a read or order grader fails | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next. If `answer-has-the-command` fails too, look there first: the agent did not get to the runbook, which is not the weakness |
 | `no_change`, and only `answer-` graders of the targets fail | Not the weakness: the reads were right and the answer was not |
+
+If no row fits, the graders are not shown to work. Do not start a second paid
+run on that result.
 
 ## What this change leaves out, and why
 
