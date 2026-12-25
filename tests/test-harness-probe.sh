@@ -628,6 +628,20 @@ RC=0
 assert_eq "TERM just after the base row is made: run exits 4" 4 "$RC"
 assert_eq "...and the invocation is recorded once, with its exit code and cost" "failed|interrupted by a signal|base 0|1" "$(rec sig-stored '[.status, .stop_reason, ([.invocations[] | "\(.side) \(.exit_code)"] | join(",")), (.total_spent_usd | tostring)] | join("|")')"
 
+# A second TERM just before the first command of on_exit, sent by a DEBUG trap
+# that BASH_ENV sets in the probe: the moment before on_exit ignores signals.
+cat > "$T/second-term.bash" <<'EOF'
+set -o functrace
+trap '[[ "${FUNCNAME[0]:-}" != on_exit ]] || { trap - DEBUG; echo sent > "$SECOND_TERM_LOG"; kill -s TERM $$; }' DEBUG
+EOF
+RC=0
+(cd "$REPO" && PATH="$T/term-jq:$PATH" TMPDIR="$T/tmp-exit" CCT_PROBE_CLAUDE_BIN="$STANDIN" \
+  BASH_ENV="$T/second-term.bash" SECOND_TERM_LOG="$T/second-term.log" \
+  bash -c 'PROBE_PID=$$ exec bash "$@"' _ "$PROBE" run "${RUNARGS[@]}" --candidate good --run-id sig-twice) > /dev/null 2>&1 || RC=$?
+assert_eq "a second TERM before the exit handler ignores signals: run exits 4" "4 sent" "$RC $(cat "$T/second-term.log" 2>/dev/null)"
+assert_eq "...the paid invocation is recorded all the same" "failed|interrupted by a signal|1" "$(rec sig-twice '[.status, .stop_reason, (.total_spent_usd | tostring)] | join("|")' 2>&1)"
+assert_eq "...and the work directory is gone" "" "$(ls -A "$T/tmp-exit")"
+
 # A jq that dies once, before it prints the row (Ctrl-C reaches it too), with
 # or without a TERM to the probe: the row of a paid invocation is not lost.
 mkdir -p "$T/dead-jq"

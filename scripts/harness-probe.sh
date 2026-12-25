@@ -725,6 +725,8 @@ on_exit() {
 }
 
 on_signal() {
+  # A second signal would end the script before on_exit writes the record.
+  trap '' INT TERM HUP
   STOP_REASON="interrupted by a signal"
   exit "$EXIT_INCOMPLETE"
 }

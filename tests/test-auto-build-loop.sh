@@ -12242,7 +12242,8 @@ rm -rf "$P"; rm -f "$S629_SCRIPT"
 # A diff that cannot be written never keeps a file from being put back (SC-9):
 # the put-back alone, with no current phase, with a ledger path that is a
 # file, so the phase directory cannot be created, and with a phase directory
-# that exists but is read-only, so the diff file cannot be created in it.
+# that exists but takes no new file. That one is a link to /dev/fd: a
+# read-only directory would stop nobody as root.
 S629_FN=$(mktemp)
 sed -n '/^SPEC_FILES_OWNED=/p; /^spec_files_owned() {/,/^}/p; /^discarded_path() {/,/^}/p; /^keep_discarded_diff() {/,/^}/p; /^session_discard_spec_edits() {/,/^}/p' "$DRIVER" > "$S629_FN"
 for S629_CASE in nophase nodir rodir; do
@@ -12254,7 +12255,7 @@ for S629_CASE in nophase nodir rodir; do
         case "$S629_CASE" in
             nophase) CURRENT_PHASE="" ;;
             nodir) mkdir -p "$P/.cct/auto-build" && : > "$LEDGER_DIR" ;;
-            rodir) mkdir -p "$LEDGER_DIR/phase-1" && chmod 500 "$LEDGER_DIR/phase-1" ;;
+            rodir) mkdir -p "$LEDGER_DIR" && ln -s /dev/fd "$LEDGER_DIR/phase-1" ;;
         esac
         journal() { printf '%s %s\n' "$1" "$2" >> "$S629_J"; }
         # shellcheck disable=SC1090
@@ -12265,7 +12266,6 @@ for S629_CASE in nophase nodir rodir; do
         "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)"
     assert_contains "#629 follow-up SC-9 ($S629_CASE): ...the journal says the change could not be kept" \
         "$(cat "$S629_J")" "session_spec_edit_discarded specs/demo-feat/plan.md: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit; the discarded change could not be kept"
-    [[ "$S629_CASE" == "rodir" ]] && chmod 700 "$P/.cct/auto-build/demo-feat/phase-1"
     rm -rf "$P"; rm -f "$S629_J"
 done
 
@@ -12302,7 +12302,7 @@ for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep direc
             echo "Two." >> "$P/specs/demo-feat/s2-plan.md/notes.txt" ;;
     esac
     mkdir -p "$P/$S629_KPD"
-    case "$S629_CASE" in directory-stuck|lock-nodiff) chmod 500 "$P/$S629_KPD" ;; esac
+    case "$S629_CASE" in directory-stuck|lock-nodiff) rmdir "$P/$S629_KPD" && ln -s /dev/fd "$P/$S629_KPD" ;; esac
     S629_E=$( (
         PROJECT_DIR="$P"; SPEC_REL=specs/demo-feat; LEDGER_DIR="$P/.cct/auto-build/demo-feat"; CURRENT_PHASE=1
         journal() { printf '%s %s\n' "$1" "$2" >> "$S629_J"; }
@@ -12310,7 +12310,6 @@ for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep direc
         source "$S629_FN"
         session_discard_spec_edits
     ) 2>&1 )
-    chmod 700 "$P/$S629_KPD"
     S629_D=$(cat "$P/$S629_KEPT" 2>/dev/null | tr -d '\0')
     case "$S629_CASE" in
         staged-reverted)
@@ -12836,11 +12835,111 @@ S629_BASE=$(s629_state "$P" '.phases["1"].phase_base_ref')
 S629_NEW=$(git -C "$P" commit-tree "$S629_BASE^{tree}" -p "$S629_BASE^" -m "reworded")
 S629_NEW=$(git -C "$P" commit-tree "HEAD^{tree}" -p "$S629_NEW" -m "owner: the whole phase")
 git -C "$P" reset -q --soft "$S629_NEW"
+rm -f "$P/.git/logs/refs/heads/feature/demo-feat"
 S629_MODE=none s629_run "$P" --resume
 assert_exit "#629 US1 FR-5: the resume stops again" 4 "$RC"
 assert_contains "#629 US1 FR-5: ...the work was not taken on the resume" "$(s629_event "$P" hand_work_not_taken)" "the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"
 assert_contains "#629 US1 FR-5: ...nor at the empty phase commit, whose stop gives the reason" "$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)" "are not taken as its work: the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"
 assert_eq "#629 US1 FR-5: ...nothing was taken" "" "$(s629_event "$P" hand_work_taken)"
+assert_contains "#629 US1 FR-10: ...with no reflog of the branch the way on starts at the phase start" "$(jq -r '.detail' "$(s629_last_esc "$P")" 2>/dev/null)" \
+    "'git checkout -B feature/demo-feat <commit>' (the branch's last commit that has the phase start, which 'git reflog' shows; ${S629_BASE:0:12} itself when nothing was committed after it)"
+git -C "$P" checkout -q -B feature/demo-feat "$S629_BASE" && git -C "$P" cherry-pick "$S629_NEW" >/dev/null 2>&1
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 FR-10: ...and followed from there, --resume lands the run" 0 "$RC"
+s629_done "$P"
+
+# s629_own_start <project>: an owner's commit on the run's branch before the
+# run, so that the phase start is not in the base branch's history.
+s629_own_start() {
+    git -C "$1" checkout -q -b feature/demo-feat
+    echo notes > "$1/notes.txt"; git -C "$1" add notes.txt; git -C "$1" commit -q -m "owner: notes"
+}
+# s629_rebase <project>: the base branch gets a commit, the run's branch is rebased on it.
+s629_rebase() {
+    git -C "$1" checkout -q main-dev
+    echo upstream > "$1/upstream.txt"; git -C "$1" add upstream.txt; git -C "$1" commit -q -m "upstream: other work"
+    git -C "$1" checkout -q feature/demo-feat; git -C "$1" rebase -q main-dev >/dev/null 2>&1
+}
+echo "--- issue #629 US1: the branch rebased while the run is stopped: the stop says how to put the old history back, and that lands the run (SC-14)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u); s629_own_start "$P"
+    S629_MODE=first s629_run "$P"
+    assert_exit "#629 US1 SC-14 ($S629_PROF): (setup) failing tests stop the run" 4 "$RC"
+    printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+    git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+    S629_HC=$(git -C "$P" rev-parse HEAD)
+    s629_rebase "$P"
+    echo "echo a-line-made-after-the-rebase" >> "$P/extra.sh"; git -C "$P" commit -qam "owner: one more line"
+    S629_MODE=none s629_run "$P" --resume
+    S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+    S629_WAY="(2) 'git checkout -B feature/demo-feat ${S629_HC:0:12}' (the branch's last commit that has the phase start); (3) 'git cherry-pick' each commit of this phase that only the rewritten branch has; (4) --resume"
+    assert_exit "#629 US1 SC-14 ($S629_PROF): --resume on the rebased branch stops again" 4 "$RC"
+    assert_contains "#629 US1 SC-14 ($S629_PROF): ...the stop names the branch's last commit before the rebase, and what to do with it" "$S629_D" "$S629_WAY"
+    assert_contains "#629 US1 SC-14 ($S629_PROF): ...it lists no commit by hand, because the upstream's are among them" "$S629_D" "git_anomaly: phase 1 build session produced no changes; the commits by hand since the phase start are not taken as its work: the phase start"
+    assert_contains "#629 US1 SC-14 ($S629_PROF): ...the resume said it before the build session ran" "${OUTPUT%%PARK: git_anomaly*}" "is not taken as the phase's, so the phase's build session runs again: the phase start"
+    assert_contains "#629 US1 SC-14 ($S629_PROF): ...with the same way on" "${OUTPUT%%PARK: git_anomaly*}" "$S629_WAY"
+    assert_eq "#629 US1 SC-14 ($S629_PROF): ...the owner's own force push is named only where the driver pushes" "$([[ "$S629_PROF" == "pr" ]] && echo 1 || echo 0)" \
+        "$(grep -c 'force-push the old history yourself' <<< "$S629_D" | tr -d ' ')"
+    git -C "$P" branch s629-rewritten && git -C "$P" checkout -q -B feature/demo-feat "${S629_HC:0:12}" && git -C "$P" cherry-pick s629-rewritten >/dev/null 2>&1
+    S629_C=$(git -C "$P" rev-parse HEAD)
+    : > "$S629_REQ"
+    REVIEW_PROFILE="$S629_CAP" S629_MODE=none s629_run "$P" --resume
+    assert_exit "#629 US1 SC-14 ($S629_PROF): the way on lands the run" 0 "$RC"
+    assert_eq "#629 US1 SC-14 ($S629_PROF): ...with no session run" "0" "$S629_N"
+    assert_eq "#629 US1 SC-14 ($S629_PROF): ...both commits of the phase taken" "[\"$S629_HC\",\"$S629_C\"]" "$(s629_state "$P" '.phases["1"].hand_commits | tojson')"
+    assert_contains "#629 US1 SC-14 ($S629_PROF): ...the reviewer gets the line made after the rebase" "$(cat "$S629_REQ")" "+echo a-line-made-after-the-rebase"
+    assert_eq "#629 US1 SC-14 ($S629_PROF): ...and nothing of the upstream's" "0" "$(grep -c 'upstream' "$S629_REQ" | tr -d ' ')"
+    [[ "$S629_PROF" != "pr" ]] || assert_eq "#629 US1 SC-14 (pr): ...and the plain push reached the remote" \
+        "$(git -C "$P" rev-parse HEAD)" "$(git -C "$S629_BARE" rev-parse feature/demo-feat 2>/dev/null)"
+    s629_done "$P"
+done
+
+echo "--- issue #629 US1: part of the phase by hand and a rebase: a build session that builds the rest still lands (SC-14)"
+P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u); s629_own_start "$P"
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 SC-14: (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\n[ -f demo.sh ]\n' > "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 1 and the tests"
+s629_rebase "$P"
+S629_MODE=rest s629_run "$P" --resume
+assert_exit "#629 US1 SC-14: the resume is not refused and lands the run" 0 "$RC"
+s629_done "$P"
+
+echo "--- issue #629 US1: the work amended into the driver's commit the phase started at (SC-14)"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""
+printf '#!/usr/bin/env bash\n[ ! -d .cct/auto-build/demo-feat/phase-2 ] || [ -f extra.sh ]\n' > "$P/project-test.sh"
+cfg_set "$P" '.phases.milestone_every = 0'
+S629_MODE=first s629_run "$P"
+assert_eq "#629 US1 SC-14: (setup) failing tests stop phase 2" "4 2" "$RC $(jq -r '.phase' "$(s629_last_esc "$P")" 2>/dev/null)"
+S629_BASE=$(git -C "$P" rev-parse HEAD)
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q --amend --no-edit
+S629_MODE=none s629_run "$P" --resume
+S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+assert_exit "#629 US1 SC-14: the resume stops again" 4 "$RC"
+assert_contains "#629 US1 SC-14: ...with the reason, though no commit counts as made by hand" "$S629_D" "git_anomaly: phase 2 build session produced no changes; the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"
+assert_contains "#629 US1 SC-14: ...which the resume gave before the session too" "${OUTPUT%%PARK: git_anomaly*}" "phase 2: the phase's build session runs again, and the run stops again when it changes nothing: the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"
+assert_contains "#629 US1 SC-14: ...and what to do with work amended into a driver's commit" "$S629_D" "needs 'git cherry-pick -n' and a commit under your own subject"
+git -C "$P" branch s629-rewritten && git -C "$P" checkout -q -B feature/demo-feat "${S629_BASE:0:12}" \
+    && git -C "$P" cherry-pick -n s629-rewritten >/dev/null 2>&1 && git -C "$P" commit -q -m "owner: task 2"
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 SC-14: ...and that lands the run" 0 "$RC"
+assert_eq "#629 US1 SC-14: ...with no session run" "0" "$S629_N"
+s629_done "$P"
+
+echo "--- issue #629 US1: task rows whose files have names git quotes (FR-5)"
+P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u)
+awk '/^\| 2 \|/ { print "| 2 | Write the notes | notes/, na\303\257ve.sh |"; next } {print}' "$P/specs/demo-feat/tasks.md" > "$P/tasks.tmp" && mv "$P/tasks.tmp" "$P/specs/demo-feat/tasks.md"
+printf '#!/usr/bin/env bash\n[ -d notes ]\n' > "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: a directory and a non-ASCII name in a task row"
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 FR-5: (setup) failing tests stop the run" 4 "$RC"
+mkdir "$P/notes"; echo n > "$P/notes/r\"sum\".md"; echo "echo n" > "$P/na"$'\303\257'"ve.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+S629_MODE=none s629_run "$P" --resume
+assert_exit "#629 US1 FR-5: a directory row and a file row match such names, so --resume lands the run" 0 "$RC"
+assert_eq "#629 US1 FR-5: ...with no session run" "0" "$S629_N"
+assert_eq "#629 US1 FR-5: ...and the task check passed" "passed" "$(s629_state "$P" '.phases["1"].task_check')"
 s629_done "$P"
 
 echo "--- issue #629 US1: a commit by hand and its revert leave nothing to take (FR-5)"
