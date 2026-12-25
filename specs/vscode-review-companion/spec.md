@@ -150,7 +150,13 @@ opens, and nothing is shown from memory or guessed from the ledger
   record does not carry is left out, never filled in. When the record has no
   decision the document says that the record names nothing that waits for a
   person, with the status word as recorded. The document cannot be edited
-  or saved in place, and it is not refreshed: it says when it was read.
+  or saved in place, and it is not refreshed: it says when it was read. For
+  an archived run (its ledger is under `.cct/auto-build-archive/`) the
+  document says that the run is archived and that `/review-decide`,
+  `--resume` and a sign-off line act on the project's current run; it leaves
+  out the choices, the sign-off, both `--resume` lines, the resume command
+  and the line about the review page, and keeps the recorded
+  `human_actions`.
 - **FR-9 Put an existing command in a terminal, not run.** "CCT Review: Put
   a Run Command in the Terminal" offers only texts the record carries and
   that have one of two exact shapes: `/review-decide ` followed by
@@ -163,7 +169,9 @@ opens, and nothing is shown from memory or guessed from the ledger
   the run's workspace folder (created when there is none or it was closed,
   reused otherwise), never into a terminal of the person's, **without a
   line end**, and a message names the terminal and says the text was not
-  run. When the record offers none, the command says so. The extension never
+  run. When the record offers none, the command says so. For an archived run it
+  offers none, whatever the record carries, and says that the run is archived
+  and that the commands act on the project's current run. The extension never
   presses Enter.
 - **FR-10 No decision path, no write, no command run.** The extension's own
   source (everything the package ships) calls no function that writes,
@@ -190,7 +198,7 @@ opens, and nothing is shown from memory or guessed from the ledger
   | `file_not_text` | the editor cannot open the file as text | its project-relative path |
   | `no_changed_files` | the record lists no changed file (FR-18) | that, with each phase's recorded reason when the list is not known |
   | `path_refused` | FR-3 refused a name or path | that it was refused, not the hostile text |
-  | `nothing_to_place` | FR-9 has no text to offer | that the record carries no command |
+  | `nothing_to_place` | FR-9 has no text to offer | that the record carries no command, or that the run is archived and the commands act on the project's current run |
 
   The extension keeps no copy of a record between commands. With the API
   down, FR-6 still works and FR-5, FR-7, FR-8, FR-9 and FR-18 stop with the

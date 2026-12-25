@@ -236,6 +236,19 @@ jobs:
       - name: Harness probe tests
         run: bash tests/test-harness-probe.sh
 
+      # The Shape-Up contract: every reader of the hill chart treats a `cut`
+      # scope as cut by decision (#630), the cooldown surfaces recommend the
+      # next bet (#25), and validate-pitch.sh accepts and refuses what it
+      # says. Text checks and temporary fixtures; no model is called.
+      - name: Hill-chart cut reader tests
+        run: bash tests/test-hill-cut-readers.sh
+
+      - name: Cooldown recommendation tests
+        run: bash tests/test-cooldown-recommendation.sh
+
+      - name: Pitch validator tests
+        run: bash tests/test-validate-pitch.sh
+
       # The hardening audit reads rulesets as well as classic protection;
       # a gh stub serves both sources so the reading is pinned.
       - name: GitHub hardening audit tests

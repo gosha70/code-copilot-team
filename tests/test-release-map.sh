@@ -13,10 +13,9 @@
 #   CCT_RELEASE_MAP_CATALOG=$F/catalog.yaml CCT_RELEASE_MAP_OUT_DIR=$F \
 #     scripts/generate-release-map.sh 9.9.0
 #
-# No network. Its own writes run on a copy of the fixture in its temporary
-# directory, and the hand-built pages are compared with git at the end. The
-# gate it runs, scripts/check-doc-accuracy.sh, also restages the docs site's
-# content under site/, which git ignores.
+# No network, and no writes outside its temporary directory: every write runs
+# on a copy of the fixture, and the hand-built pages are compared with git at
+# the end.
 
 set -euo pipefail
 

@@ -235,6 +235,8 @@ On this branch (master `3c1c0d8`), with no evaluation run:
     wrong type; only `skippedPaidGraders` may be missing); the two results
     do not have the same case names; a target name is not among them (a
     case file can set another name); a case has fewer than three counted runs on either side; any run of a case on
+    either side ended with an error (the case's score is the mean over all
+    of its runs, that one included); any run of a case on
     either side has `skippedPaidGraders` true; the base scores 1 on
     every target case (there is no observed weakness to fix); the
     candidate is identical to the base and any case's scores differ (the
@@ -267,7 +269,11 @@ On this branch (master `3c1c0d8`), with no evaluation run:
 - **FR-25** `report.md` says the same in words and one table, starts with
   the verdict and the status, and always carries these limits: the two
   sides are whole plugin copies; three runs a case is a signal and not a
-  measurement; the tool reports no variance; the replies are not kept.
+  measurement; the tool reports no variance; the replies are not kept. When
+  an invocation has no known cost, the report gives the total as "at least"
+  the known part and says that the cost of one invocation is unknown. When
+  every case in the table is a target, it says that no regression case was
+  run.
 - **FR-26** `record.json` is this script's own file. It is not the patch
   schema of epic #552 and is not offered as one (the design's D4).
 
@@ -354,7 +360,8 @@ Each is shown by `tests/test-harness-probe.sh` without a model.
   shape (FR-20, FR-21): `improved`; `regression` on a regression case;
   `regression` on a target case; `no_change`; and `inconclusive` for each
   reason of FR-21, including a result with `schemaVersion` 2, a result
-  missing `cases[].aggregates.score`, and a case with two counted runs.
+  missing `cases[].aggregates.score`, a case with two counted runs, and a
+  case with three counted runs and two that ended with an error.
 - **SC-9** The record: every field of FR-24 is present after a complete
   run, a partial run and a refused candidate; `candidate.diff` is the diff
   of the two commits; the result files are copied.

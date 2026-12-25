@@ -7,7 +7,7 @@
 const vscode = require("vscode");
 const path = require("path");
 const C = require("./constants");
-const { findRuns } = require("./runs");
+const { findRuns, isArchived } = require("./runs");
 const { resolveInside } = require("./paths");
 const { checkLoopbackUrl, fetchRecord, checkPage } = require("./api");
 const { decisionLines, placeableCommands } = require("./decision");
@@ -385,7 +385,11 @@ async function showWaitsFor() {
     return record;
   }
   const text =
-    decisionLines(record.record, new Date().toISOString()).join("\n") + "\n";
+    decisionLines(
+      record.record,
+      new Date().toISOString(),
+      isArchived(run),
+    ).join("\n") + "\n";
   documentCount += 1;
   const uri = vscode.Uri.from({
     scheme: C.WAITS_FOR_SCHEME,
@@ -438,6 +442,9 @@ async function placeCommand(arg) {
     return picked;
   }
   const { run } = picked;
+  if (isArchived(run)) {
+    return fail(C.REASONS.NOTHING_TO_PLACE, { archived: true, offered: [] });
+  }
   const record = await getRecord(run);
   if (!record.ok) {
     return record;

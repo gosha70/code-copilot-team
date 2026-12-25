@@ -76,17 +76,20 @@ and the last line says so too; in CI the same situation is an error
     does not cross an unescaped pipe.
 - **FR-4** Everything outside code is treated as today: a real link beside a
   span, a link whose text is a code span, images, anchors, the exit code and
-  the wording of the error for a dead link. Removal of the page's own H1 is
-  unchanged.
+  the wording of the error for a dead link. The page's own H1, which the step
+  removes because the site shows the title itself, is the first line that
+  starts with `# ` outside code; such a line inside code stays.
 - **FR-5** The staged output for every document the repository publishes is
   byte for byte what the content step at commit `3c1c0d8` writes for the same
-  documents.
+  documents, except one line of the home page: the first `# ` line of
+  `README.md`, a shell comment in its install example, is staged, where the
+  old step left an empty line.
 
 ### The gate
 
 - **FR-6** The gate runs the content step in every mode, `--counts-only`
   included: the step needs no network and takes about a tenth of a second.
-  Success prints an `ok:` line with the number of staged documents. Failure
+  Success prints an `ok:` line with the number of documents checked. Failure
   prints the step's own output, then one `DRIFT:` line that names the site
   content step; the remaining checks still run and the gate exits 1.
 - **FR-7** The step needs `node` 16 or later, read from `node --version`. A
@@ -98,8 +101,10 @@ and the last line says so too; in CI the same situation is an error
 - **FR-8** The same situation with `CI` set to anything non-empty is a
   tooling error: the message names node, and the gate exits 2, as it does
   for a missing `lychee`.
-- **FR-9** The gate leaves `git status` as it found it. The step writes only
-  into the site's staging paths, which `.gitignore` already lists.
+- **FR-9** The gate runs the step with `--check`, which reports what the real
+  step reports, except a failure of the writing itself, and deletes and writes
+  nothing. Gates started together in one checkout do not disturb each other or
+  a site preview.
 
 ### Around them
 
@@ -107,11 +112,11 @@ and the last line says so too; in CI the same situation is an error
   site build does, and also runs when `site/build-content.mjs` or
   `tests/test-doc-gates.sh` changes, because that job runs the tests of both.
 - **FR-11** What is written about these scripts is true afterwards: the
-  headers of the content step and the gate, the header of
-  `tests/test-release-map.sh` (it says the suite writes nothing outside its
-  temporary directory, and the gate it runs now stages the site), the
-  paragraph "What `test.command` has to cover" in `docs/auto-build.md`, and
-  an entry under `[Unreleased]` in `CHANGELOG.md`.
+  headers of the content step and the gate, the paragraph "What
+  `test.command` has to cover" in `docs/auto-build.md`, and an entry under
+  `[Unreleased]` in `CHANGELOG.md`. The header of `tests/test-release-map.sh`
+  (it says the suite writes nothing outside its temporary directory) stays
+  true, because the gate it runs writes nothing.
 
 ## Constraints
 
@@ -119,7 +124,7 @@ and the last line says so too; in CI the same situation is an error
 
 - No Markdown parser and no new dependency: the gate runs where the site's
   packages are not installed.
-- No new flag for the content step or the gate.
+- No new flag for the gate, and none for the content step but `--check`.
 - No change to `scripts/auto-build-loop.sh`, its suite, the auto-build skill,
   or any other item of issue #629.
 - No change to which documents are staged, to titles, slugs or the sidebar.
@@ -163,7 +168,9 @@ SC-1 to SC-7 are assertions in `tests/test-doc-gates.sh`.
   backtick, a span over a line break, a backtick fence, a tilde fence, a fence
   indented in a list item, a fence in a block quote, and a longer fence that
   contains a shorter one. An `<img>` with a `/docs/images/` source in a span
-  is staged as written too.
+  is staged as written too. A `# ` line in a fence above the guide's H1 stays,
+  and the H1 is the title. The staged home page has the first `# ` line of
+  `README.md`.
 - **SC-3** In a planted guide, a real link to an existing document is
   rewritten in the staged copy in each of these places: beside a code span on
   the same line; with a code span as its text; after an unmatched backtick; in
@@ -182,9 +189,14 @@ SC-1 to SC-7 are assertions in `tests/test-doc-gates.sh`.
 - **SC-5** The same two with `CI=true`: exit 2, and the message names node.
 - **SC-6** The gate on the tree as committed prints the `ok:` line of the
   content step under `--counts-only`.
-- **SC-7** `git status --porcelain` is the same before and after the gate.
+- **SC-7** `git status --porcelain` is the same before and after the gate. In
+  six gates started together in one checkout the content step passes, and the
+  staged site is byte for byte as it was. With nothing staged, `--check`
+  passes and creates nothing. On a planted dead link it fails with the same
+  output as the real step.
 - **SC-8** `test.command` stages the same tree with the content step of commit
-  `3c1c0d8` and with the branch's, and the two outputs do not differ (FR-5).
+  `3c1c0d8` and with the branch's, and the two outputs differ in exactly the
+  one line of the home page that FR-5 names.
 - **SC-9** `bash tests/test-release-map.sh`, `bash tests/test-readme-inserts.sh`,
   `bash scripts/validate-workflows.sh` and the full gate pass.
 
@@ -198,9 +210,9 @@ SC-1 to SC-7 are assertions in `tests/test-doc-gates.sh`.
    it, and callers that work today without node keep working.
 3. **The minimum is node 16**, the oldest version checked here (16.13.1
    stages all 59 documents), not the 22 the site build needs.
-4. **The gate runs the real step, which restages the git-ignored site
-   content**, rather than a new check-only mode. It is the command CI runs.
-   The cost: running the gate while the site's development server is up
-   restages the pages under it.
+4. **The gate runs the real step in a check mode** (`--check`), changed after
+   the external review of the pull request: restaging the site made two gates
+   in one checkout break each other. It is the same code CI runs, with only
+   the calls that delete and write replaced.
 5. **Doubt is resolved toward "not code"** for an unclosed fence, so a
    mistake shows as a failure and not as a hidden dead link.

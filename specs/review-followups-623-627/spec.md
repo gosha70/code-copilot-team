@@ -125,7 +125,10 @@ know says so at the top of the page.
   the Runs list, such a key reads no file: the row stays, with no rounds, no
   review verdict and no session.
 - **FR-10 Notices.** The record gains `notices`, a list of strings, empty
-  when there is nothing to say. Two things add one: a `schema_version` in
+  when there is nothing to say. Three things add one: a ledger in the
+  archive directory, saying that the run is archived and that
+  `/review-decide`, a sign-off line and `--resume` act on the project's
+  current run; a `schema_version` in
   `state.json` that is absent or not in the versions the view knows (a
   constant, today only `1`), saying which version was found, which the view
   knows, and that states shown as missing may be the view not understanding
