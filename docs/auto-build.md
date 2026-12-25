@@ -648,7 +648,9 @@ computed.
 check the driver runs. A check that CI runs and `test.command` does not, such
 as a documentation build, a link check or a generated-file check, is first
 seen on the pull request, after the run has landed. It belongs in
-`test.command`.
+`test.command`. In this repository `scripts/check-doc-accuracy.sh` includes
+the docs site's content step when a usable `node` is on `PATH`, so a
+`test.command` that runs it needs no separate one.
 
 ## The Run Report
 

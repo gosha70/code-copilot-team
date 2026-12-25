@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "fix/629-docs-site-gate",
+    "base": "master",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 20,
+    "max_phases": 6
+  },
+  "build": {
+    "max_turns": 200,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "set -e; export LC_ALL=en_US.UTF-8; N=/Users/gosha/.nvm/versions/node/v24.11.1/bin; if [ -d \"$N\" ]; then PATH=\"$N:$PATH\"; export PATH; fi; bash tests/test-doc-gates.sh; bash tests/test-release-map.sh; bash tests/test-readme-inserts.sh; bash scripts/validate-workflows.sh; (cd site && node build-content.mjs); d=$(mktemp -d); git show 3c1c0d8:site/build-content.mjs > \"$d/old.mjs\"; cp site/build-content.mjs \"$d/new.mjs\"; for v in old new; do mkdir -p \"$d/$v/site\"; for e in \"$PWD\"/* \"$PWD\"/.[!.]*; do case \"${e##*/}\" in site) ;; *) ln -s \"$e\" \"$d/$v/\";; esac; done; mv \"$d/$v.mjs\" \"$d/$v/site/build-content.mjs\"; (cd \"$d/$v/site\" && node build-content.mjs); done; diff -r -x build-content.mjs \"$d/old/site\" \"$d/new/site\" || { echo \"the staged site differs from what the content step of 3c1c0d8 writes (spec FR-5)\" >&2; exit 1; }; bash scripts/check-doc-accuracy.sh",
+    "timeout_sec": 1200
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 4,
+    "loop_timeout_sec": 7200,
+    "diff_max_lines": 4000
+  },
+  "caps": {
+    "wall_clock_sec": 28800,
+    "cost_usd": 120
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": "none",
+    "title": "fix(docs): run the site content step in the docs gate, and skip code in it"
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}

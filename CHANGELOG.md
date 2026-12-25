@@ -238,6 +238,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The docs gate runs the site's content step, and that step leaves code
+  alone (issue #629, item 5).** `site/build-content.mjs` read link syntax
+  shown as an example inside a code span as a real link, and failed the site
+  build on its target; nothing before the pull request ran that step. It now
+  stages a link target or an `<img>` source inside a code span or a fenced
+  block exactly as written, and links outside code as before (the staged
+  site is byte for byte the same for every published document). A few rare
+  shapes, such as a fence line inside an HTML comment, can still be taken for
+  code; the spec lists them as known limits.
+  `scripts/check-doc-accuracy.sh` runs the step in every mode,
+  `--counts-only` included: an `ok:` line with the number of staged
+  documents, or the step's output and a `DRIFT:` line. It needs node 16 or
+  later; without one the step is a printed `SKIPPED`, repeated on the last
+  line, and with `CI` set that is a tooling error (exit 2). The
+  `doc-accuracy` workflow sets up node 22. The other items of issue #629
+  stay open.
 - **auto-build: four rough edges of an unattended run's stops are fixed
   (issue #629).** A build, test-fix or review-fix session's uncommitted edit
   to the feature's `spec.md` or `plan.md` is put back when the session returns
