@@ -63,9 +63,8 @@ Only the last row changes.
 - **The phase's whole work**: every file the uncut task rows of the phase
   name differs between the phase start and HEAD, and at least one commit
   after the phase start that neither the driver nor a recorded session made
-  changed it. A file that only a session's own commit changed does not count;
-  one that a person changed too, or that is in a session's commit a person
-  amended or made again, does. The first half is the task check's own
+  changed it. A file that only a session's own commit changed does not count
+  until a commit by hand changes it too. The first half is the task check's own
   measure, without its allowance for an earlier attempt's commits before the
   phase start.
 
@@ -146,11 +145,11 @@ as today; the review covers the commits by hand and the session's work
   FR-6 instead of a `git_anomaly` stop. The task check then judges missing
   files as it always does. The run stops as `git_anomaly` as today, with the
   reason added to the detail, when:
-  - HEAD moved while this attempt's sessions ran (a session committed its own
-    work): that commit is not a person's, and the detail says how to make it
-    one's own;
+  - HEAD moved while this attempt ran: the detail says to look at what was
+    committed, to commit on top of it to change it, and to run `--resume`;
   - condition 2 or 3 fails; for a merge the detail says to take the merge out
-    of the branch before `--resume`;
+    of the branch before `--resume`, which needs the owner's own force push
+    when the branch is already pushed (`pr` and `merge`);
   - a file an uncut task row names is unchanged since the phase start and
     only the task check's allowance for an earlier attempt would count it:
     the phase's review would not show it. The detail names those files and
@@ -266,8 +265,8 @@ the suite's mock sessions and reviewers, except SC-13.
   the phase was committed by hand before it. An unrelated small commit by
   hand after it does not make its files the person's work: the build session
   runs again, and only when it changes nothing are the commits taken (FR-10),
-  with the session's commit named in `hand_work_taken`. A person who makes its commit again as their own, or changes
-  its files in a further commit, is taken with no session run.
+  with the session's commit named in `hand_work_taken`. A person who changes
+  its files in a further commit is taken with no session run.
 - **SC-12** On a fresh ledger started with `--start-phase` over an earlier
   attempt whose commits already hold every file, a stop and a small commit
   by hand: the work is not taken as whole (the earlier files are outside the

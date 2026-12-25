@@ -194,7 +194,7 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   find nothing to change and stop as `git_anomaly` every time. A partial
   commit says what is missing (`hand_work_not_taken`) and the build session
   builds the rest; a build session that changes nothing after commits by hand
-  takes them instead of stopping as `git_anomaly`, unless a session committed
+  takes them instead of stopping as `git_anomaly`, unless HEAD moved
   during the attempt or a named file was changed only by an earlier attempt,
   which the review would not show. See `docs/auto-build.md`,
   "Sessions, Resumes and Review Stops". The other open items of issue #629

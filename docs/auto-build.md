@@ -727,8 +727,7 @@ committed by hand is the phase's when all of these hold:
    for an earlier attempt's commits before the phase's start, which are not
    in the review's diff), and a commit that neither the driver nor a session
    made changed it. A file that only a session's own commit changed does not
-   count. It does once a person changes it too, or amends that commit or makes
-   it again as their own;
+   count until a commit by hand changes it too;
 5. `test.command` passes on HEAD.
 
 Then no build session runs for the phase. HEAD becomes the phase's commit,
@@ -757,17 +756,19 @@ chart scopes are held. Without the line the ordinary task check runs.
   that a session made itself before the resume, after the phase's start, can
   land this way, reviewed with the rest. The stop is still `git_anomaly`, with
   the reason in the detail, in three cases:
-  - HEAD moved while this attempt's sessions ran, because a session committed
-    its own work. To take that commit as your own, look at it, put it back in
-    the working tree with the `git reset --soft` the detail gives, commit it
-    and `--resume`.
+  - HEAD moved while this attempt ran: a session committed its own work, or
+    someone else committed meanwhile. Look at what was committed and, to
+    change it, commit on top of it; then `--resume`.
   - Condition 2 or 3 fails. For a merge, take the merge out of the branch
-    before `--resume`.
+    before `--resume`. Under `pr` and `merge` the driver has already pushed
+    the branch at the stop and never force-pushes, so that needs your own
+    force push first.
   - A file a task row names was changed only by an earlier attempt, before the
     phase's start (a rerun on a fresh ledger): the phase's review would not
     show it. The detail names the files. To have them built again and reviewed
-    whole, revert the earlier attempt's commits, move the ledger away and
-    start the phase again with `--start-phase`. Or change each of them in a
+    whole, revert the earlier attempt's commits (in a conflict over a file
+    that attempt created, remove the file), move the ledger away and start the
+    phase again with `--start-phase`. Or change each of them in a
     commit by hand and `--resume`; the review then shows that change only.
 
   A phase commit that fails for a git error is never replaced.

@@ -166,7 +166,7 @@ gating reviewer + N advisory (non-gating) reviewers**:
    driver's or a session's, outside the spec directory) exist with no merge
    between: they become the phase's commit (`hand_work_taken`,
    `hand_commits`), and the review covers every commit since the phase start.
-   It still parks, with the reason, when a session committed during the
+   It still parks, with the reason, when HEAD moved during the
    attempt or a task row's file was changed only by an earlier attempt.
    **Task check** (#609): before review, the phase's changed files are
    compared with the File(s) column of its group's task rows. A file never

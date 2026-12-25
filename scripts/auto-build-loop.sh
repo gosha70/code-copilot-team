@@ -5734,14 +5734,14 @@ hand_commit_problem() {
     local n="$1" base="$2" started="$3" head why earlier
     head=$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || true)
     if [[ "$head" != "$started" ]]; then
-        printf 'HEAD moved from %s to %s while this attempt ran, so it is not a commit by hand. To take that commit as your own, look at it, put it back in the working tree (git reset --soft %s) and commit it, then --resume' \
-            "${started:0:12}" "${head:0:12}" "${started:0:12}"
+        printf 'HEAD moved from %s to %s while this attempt ran. Look at what was committed; to change it, commit on top of it. Then --resume: the review covers every commit since the phase start' \
+            "${started:0:12}" "${head:0:12}"
         return 0
     fi
     if why=$(hand_range_problem "$base"); then
         printf '%s' "$why"
         [[ "$why" != "a merge commit"* ]] \
-            || printf '. Take the merge out of %s (keep the phase'"'"'s own commits), then --resume' "$BRANCH_NAME"
+            || printf '. Take the merge out of %s (keep the phase'"'"'s own commits), then --resume; when the branch is already pushed (profiles pr and merge), that needs your own force push before --resume, because the driver never force-pushes' "$BRANCH_NAME"
         return 0
     fi
     earlier=$(gaps_only_in "$(phase_task_gaps "$n" "$base" since-base | gap_lines)" "$(phase_task_gaps "$n" "$base" | gap_lines)")
