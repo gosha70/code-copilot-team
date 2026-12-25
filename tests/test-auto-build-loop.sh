@@ -11947,6 +11947,14 @@ assert_eq "#629 SC-1: ...no commit of the run contains plan.md" "0" "$(s629_run_
 assert_eq "#629 SC-1: ...plan.md at HEAD is what it was before the run" "$S629_PLAN" "$(git -C "$P" show HEAD:specs/demo-feat/plan.md)"
 assert_contains "#629 SC-1: ...session_spec_edit_discarded is journaled naming plan.md" \
     "$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')" "specs/demo-feat/plan.md"
+S629_KEPT=.cct/auto-build/demo-feat/phase-1/discarded-plan.md-1.diff
+assert_contains "#629 follow-up SC-7: ...the discarded edit is kept as a diff in the phase directory" \
+    "$(cat "$P/$S629_KEPT" 2>/dev/null)" "+A sentence the build session added."
+assert_contains "#629 follow-up SC-7: ...the journal names the diff by its project-relative path" \
+    "$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')" "the discarded change is kept in $S629_KEPT"
+assert_eq "#629 follow-up SC-7: ...git ignores the diff" "ignored" "$(git -C "$P" check-ignore -q "$S629_KEPT" && echo ignored)"
+assert_eq "#629 follow-up SC-7: ...and no commit of the run contains a .diff" "0" \
+    "$(git -C "$P" log --format= --name-only main-dev..feature/demo-feat | grep -c '\.diff$' | tr -d ' ')"
 rm -rf "$P"; rm -f "$S629_SCRIPT"
 
 echo "--- a task row that names plan.md: the edit is put back, and what happens next depends on the profile (FR-1)"
@@ -12020,6 +12028,8 @@ for S629_F in build-prompt.md fix-prompt-tests-1.md fix-prompt-1.md; do
     assert_contains "#629 SC-6: $S629_F names spec.md" "$S629_T" "specs/demo-feat/spec.md"
     assert_contains "#629 SC-6: $S629_F names plan.md" "$S629_T" "specs/demo-feat/plan.md"
     assert_contains "#629 SC-6: $S629_F says the driver discards the edit" "$S629_T" "discards such an edit"
+    assert_contains "#629 follow-up SC-6: $S629_F names an increment's s<N>-plan.md" "$S629_T" "s<N>-plan.md"
+    assert_contains "#629 follow-up SC-6: $S629_F names an increment's s<N>-spec.md" "$S629_T" "s<N>-spec.md"
 done
 S629_T=$(cat "$S629_PD/fix-prompt-1.md" 2>/dev/null)
 assert_contains "#629 SC-6: the review-fix prompt asks for a deferred disposition" "$S629_T" "dispose the finding 'deferred'"
@@ -12066,6 +12076,285 @@ assert_exit "#629 SC-5: a session that creates spec.md lands" 0 "$RC"
 assert_eq "#629 SC-5: ...the file it created is still there" "# Spec: written by the session" "$(cat "$P/specs/demo-feat/spec.md" 2>/dev/null)"
 assert_eq "#629 SC-5: ...nothing was put back" "0" "$(s629_events "$P" | grep -c '"session_spec_edit_discarded"' | tr -d ' ')"
 rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+# The review follow-ups of PR #633 and PR #634: an increment's plan and spec
+# are put back like plan.md, and every file put back leaves its diff.
+#
+# s629_increments <project> <prefix>...: valid lightweight increments with an
+# origin issue, then an alignment record committed after them, so the origin
+# gate passes until one of their files changes in a commit. Call it after
+# s629_origin, whose record it supersedes.
+s629_increments() {
+    local p="$1" x; shift
+    for x in "$@"; do
+        printf -- '---\nspec_mode: lightweight\nfeature_id: demo-feat\nstatus: approved\norigin:\n  issue: gosha70/demo#1\n---\n# Plan: increment %s\n' "$x" > "$p/specs/demo-feat/$x-plan.md"
+        printf '# Spec: increment %s\n\n## User Scenarios\n\nText.\n\n## Requirements\n\nText.\n\n## Constraints\n\nText.\n' "$x" > "$p/specs/demo-feat/$x-spec.md"
+    done
+    git -C "$p" add -A && git -C "$p" commit -q -m "fixture: increments $*"
+    printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$p/specs/demo-feat/origin-alignment-2026-07-13-1300.md"
+    git -C "$p" add -A && git -C "$p" commit -q -m "fixture: a record after the increments"
+}
+s629_disc_for() {  # <project> <file in the spec directory>: the session_spec_edit_discarded lines for it
+    s629_events "$1" | jq -r --arg p "specs/demo-feat/$2:" 'select(.event == "session_spec_edit_discarded" and (.detail | startswith($p))) | .detail' | grep -c . | tr -d ' '
+}
+S629_KPD=.cct/auto-build/demo-feat/phase-1
+
+echo "--- review follow-up: a build session's uncommitted edit to an increment plan is put back (SC-1)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"; s629_increments "$P" s2
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    printf '\nA sentence the build session added.\n' >> specs/demo-feat/s2-plan.md
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 follow-up SC-1: a build session's edit to s2-plan.md does not stop the run" 0 "$RC"
+assert_eq "#629 follow-up SC-1: ...no stop is recorded" "0" "$(s629_escs "$P")"
+assert_eq "#629 follow-up SC-1: ...no commit of the run contains s2-plan.md" "0" "$(s629_run_paths "$P" specs/demo-feat/s2-plan.md)"
+assert_eq "#629 follow-up SC-1: ...session_spec_edit_discarded names it" "1" "$(s629_disc_for "$P" s2-plan.md)"
+assert_contains "#629 follow-up SC-1: ...and its diff is kept" "$(cat "$P/$S629_KPD/discarded-s2-plan.md-1.diff" 2>/dev/null)" "+A sentence the build session added."
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- review follow-up: the driver puts back exactly the files the real origin gate dates (SC-2)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"
+for S629_F in s2a-plan.md s2-draft-plan.md s2.1-plan.md; do echo "# Not an increment file" > "$P/specs/demo-feat/$S629_F"; done
+echo "# Tasks: increment s2" > "$P/specs/demo-feat/s2-tasks.md"
+s629_increments "$P" s2 s10
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    for f in s2-spec.md s10-plan.md s2-tasks.md s2a-plan.md s2-draft-plan.md s2.1-plan.md; do
+        printf '\nA line the session added.\n' >> "specs/demo-feat/$f"
+    done
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 follow-up SC-2: edits to six spec-directory files do not stop the run at the origin gate" 0 "$RC"
+assert_eq "#629 follow-up SC-2: ...no stop is recorded" "0" "$(s629_escs "$P")"
+for S629_F in s2-spec.md s10-plan.md; do
+    assert_eq "#629 follow-up SC-2: ...$S629_F is in no commit of the run" "0" "$(s629_run_paths "$P" "specs/demo-feat/$S629_F")"
+    assert_eq "#629 follow-up SC-2: ...$S629_F is put back and journaled" "1" "$(s629_disc_for "$P" "$S629_F")"
+done
+for S629_F in s2-tasks.md s2a-plan.md s2-draft-plan.md s2.1-plan.md; do
+    assert_eq "#629 follow-up SC-2: ...$S629_F is in the phase commit" "1" "$(s629_run_paths "$P" "specs/demo-feat/$S629_F")"
+    assert_contains "#629 follow-up SC-2: ...with the session's line" \
+        "$(git -C "$P" show "feature/demo-feat:specs/demo-feat/$S629_F" 2>/dev/null)" "A line the session added."
+    assert_eq "#629 follow-up SC-2: ...and $S629_F is not journaled" "0" "$(s629_disc_for "$P" "$S629_F")"
+done
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- review follow-up: an increment file a session deleted is put back, its diff kept (SC-3)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"; s629_increments "$P" s2
+S629_HEADSPEC=$(git -C "$P" show HEAD:specs/demo-feat/s2-spec.md)
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    rm -f specs/demo-feat/s2-spec.md
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 follow-up SC-3: a session that deletes s2-spec.md does not stop the run" 0 "$RC"
+assert_eq "#629 follow-up SC-3: ...s2-spec.md is back as HEAD had it" "$S629_HEADSPEC" "$(cat "$P/specs/demo-feat/s2-spec.md" 2>/dev/null)"
+assert_eq "#629 follow-up SC-3: ...no commit of the run contains it" "0" "$(s629_run_paths "$P" specs/demo-feat/s2-spec.md)"
+assert_contains "#629 follow-up SC-3: ...the kept diff shows its lines removed" \
+    "$(cat "$P/$S629_KPD/discarded-s2-spec.md-1.diff" 2>/dev/null)" "-## User Scenarios"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- review follow-up: an increment a session created is left in place (SC-4)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    printf -- '---\nspec_mode: lightweight\nfeature_id: demo-feat\nstatus: draft\norigin:\n  issue: gosha70/demo#1\n---\n# Plan: s3 by the session\n' > specs/demo-feat/s3-plan.md
+    printf '# Spec: s3 by the session\n' > specs/demo-feat/s3-spec.md
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_contains "#629 follow-up SC-4: the s3-plan.md a session created is still there" "$(cat "$P/specs/demo-feat/s3-plan.md" 2>/dev/null)" "# Plan: s3 by the session"
+assert_eq "#629 follow-up SC-4: ...and its s3-spec.md" "# Spec: s3 by the session" "$(cat "$P/specs/demo-feat/s3-spec.md" 2>/dev/null)"
+assert_eq "#629 follow-up SC-4: ...nothing was put back" "0" "$(s629_events "$P" | grep -c '"session_spec_edit_discarded"' | tr -d ' ')"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- review follow-up: a stop during a phase puts an increment spec back (SC-5)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"; s629_increments "$P" s2
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+printf '\nA sentence the session added.\n' >> specs/demo-feat/s2-spec.md
+SCRIPTLET
+MOCK_CLAUDE_IS_ERROR=true MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 follow-up SC-5: a session that ends in an error result stops the run" 4 "$RC"
+assert_eq "#629 follow-up SC-5: ...as build_session_error" "build_session_error" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+assert_eq "#629 follow-up SC-5: ...and leaves no change to s2-spec.md" "" "$(git -C "$P" status --porcelain -- specs/demo-feat/s2-spec.md)"
+assert_eq "#629 follow-up SC-5: ...the put-back is journaled" "1" "$(s629_disc_for "$P" s2-spec.md)"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- review follow-up: two sessions of one phase that edit plan.md leave two diffs (SC-8)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"
+printf '#!/usr/bin/env bash\n[ -f tested.ok ]\n' > "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: tests pass once tested.ok exists"
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    printf '\nA line of session one.\n' >> specs/demo-feat/plan.md
+else
+    touch tested.ok
+    printf '\nA line of session two.\n' >> specs/demo-feat/plan.md
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+S629_DISC=$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')
+assert_exit "#629 follow-up SC-8: a build and a test-fix session that both edit plan.md land" 0 "$RC"
+assert_contains "#629 follow-up SC-8: ...the first diff holds the first session's line" "$(cat "$P/$S629_KPD/discarded-plan.md-1.diff" 2>/dev/null)" "+A line of session one."
+assert_eq "#629 follow-up SC-8: ...and not the second's" "0" "$(grep -c 'session two' "$P/$S629_KPD/discarded-plan.md-1.diff" 2>/dev/null | tr -d ' ')"
+assert_contains "#629 follow-up SC-8: ...the second diff holds the second session's line" "$(cat "$P/$S629_KPD/discarded-plan.md-2.diff" 2>/dev/null)" "+A line of session two."
+assert_contains "#629 follow-up SC-8: ...the first journal line names the first diff" "$(sed -n 1p <<< "$S629_DISC")" "$S629_KPD/discarded-plan.md-1.diff"
+assert_contains "#629 follow-up SC-8: ...the second journal line names the second" "$(sed -n 2p <<< "$S629_DISC")" "$S629_KPD/discarded-plan.md-2.diff"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+echo "--- review follow-up: a directory in an increment spec's place is moved to the ledger, the file put back (SC-15)"
+P=$(setup_project); single_phase "$P"; s629_origin "$P"; s629_increments "$P" s2
+S629_HEADSPEC=$(git -C "$P" show HEAD:specs/demo-feat/s2-spec.md)
+S629_SCRIPT=$(mktemp)
+cat > "$S629_SCRIPT" << 'SCRIPTLET'
+if [[ ! -f demo.sh ]]; then
+    printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+    rm -f specs/demo-feat/s2-spec.md
+    mkdir specs/demo-feat/s2-spec.md
+    echo "A note of the session." > specs/demo-feat/s2-spec.md/notes.txt
+fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+assert_exit "#629 follow-up SC-15: a session that replaces s2-spec.md with a directory does not stop the run" 0 "$RC"
+assert_eq "#629 follow-up SC-15: ...HEAD still has s2-spec.md as it was" "$S629_HEADSPEC" "$(git -C "$P" show HEAD:specs/demo-feat/s2-spec.md 2>/dev/null)"
+assert_eq "#629 follow-up SC-15: ...no commit of the run touches that path" "0" "$(s629_run_paths "$P" specs/demo-feat/s2-spec.md)"
+assert_eq "#629 follow-up SC-15: ...the directory's file is in the ledger" "A note of the session." "$(cat "$P/$S629_KPD/discarded-s2-spec.md-1.dir/notes.txt" 2>/dev/null)"
+assert_eq "#629 follow-up SC-15: ...where git ignores it" "ignored" "$(git -C "$P" check-ignore -q "$S629_KPD/discarded-s2-spec.md-1.dir/notes.txt" && echo ignored)"
+assert_contains "#629 follow-up SC-15: ...and the journal names where it went" \
+    "$(s629_events "$P" | jq -r 'select(.event == "session_spec_edit_discarded") | .detail')" "the directory found in its place was moved to $S629_KPD/discarded-s2-spec.md-1.dir"
+rm -rf "$P"; rm -f "$S629_SCRIPT"
+
+# A diff that cannot be written never keeps a file from being put back (SC-9):
+# the put-back alone, with no current phase, with a ledger path that is a
+# file, so the phase directory cannot be created, and with a phase directory
+# that exists but is read-only, so the diff file cannot be created in it.
+S629_FN=$(mktemp)
+sed -n '/^SPEC_FILES_OWNED=/p; /^spec_files_owned() {/,/^}/p; /^discarded_path() {/,/^}/p; /^keep_discarded_diff() {/,/^}/p; /^session_discard_spec_edits() {/,/^}/p' "$DRIVER" > "$S629_FN"
+for S629_CASE in nophase nodir rodir; do
+    P=$(setup_project)
+    printf '\nA sentence the session added.\n' >> "$P/specs/demo-feat/plan.md"
+    S629_J=$(mktemp)
+    (
+        PROJECT_DIR="$P"; SPEC_REL=specs/demo-feat; LEDGER_DIR="$P/.cct/auto-build/demo-feat"; CURRENT_PHASE=1
+        case "$S629_CASE" in
+            nophase) CURRENT_PHASE="" ;;
+            nodir) mkdir -p "$P/.cct/auto-build" && : > "$LEDGER_DIR" ;;
+            rodir) mkdir -p "$LEDGER_DIR/phase-1" && chmod 500 "$LEDGER_DIR/phase-1" ;;
+        esac
+        journal() { printf '%s %s\n' "$1" "$2" >> "$S629_J"; }
+        # shellcheck disable=SC1090
+        source "$S629_FN"
+        session_discard_spec_edits
+    ) 2>/dev/null
+    assert_eq "#629 follow-up SC-9 ($S629_CASE): a diff that cannot be written does not keep plan.md from being put back" \
+        "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)"
+    assert_contains "#629 follow-up SC-9 ($S629_CASE): ...the journal says the change could not be kept" \
+        "$(cat "$S629_J")" "session_spec_edit_discarded specs/demo-feat/plan.md: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit; the discarded change could not be kept"
+    [[ "$S629_CASE" == "rodir" ]] && chmod 700 "$P/.cct/auto-build/demo-feat/phase-1"
+    rm -rf "$P"; rm -f "$S629_J"
+done
+
+# The put-back alone, on the states `git diff HEAD` does not show whole: what
+# the session wrote is in the kept diff, or the journal does not say it is.
+S629_KEPT="$S629_KPD/discarded-plan.md-1.diff"
+for S629_CASE in staged-reverted untracked staged-replaced nothing-to-keep directory directory-stuck link config nul lock lock-nodiff increment-directory; do
+    P=$(setup_project); S629_J=$(mktemp); S629_F="$P/specs/demo-feat/plan.md"
+    S629_HEADPLAN=$(cat "$S629_F")
+    case "$S629_CASE" in
+        staged-reverted)
+            echo "The staged line." >> "$S629_F"; git -C "$P" add -A; printf '%s\n' "$S629_HEADPLAN" > "$S629_F" ;;
+        untracked) echo "The session's line." >> "$S629_F"; git -C "$P" rm -q --cached specs/demo-feat/plan.md ;;
+        staged-replaced)
+            echo "The staged line." >> "$S629_F"; git -C "$P" add -A
+            printf '%s\nThe later line.\n' "$S629_HEADPLAN" > "$S629_F" ;;
+        nothing-to-keep) git -C "$P" rm -q --cached specs/demo-feat/plan.md ;;
+        directory|directory-stuck)
+            echo "The staged line." >> "$S629_F"; git -C "$P" add -A
+            rm -f "$S629_F"; mkdir "$S629_F"; echo "An untracked file." > "$S629_F/notes.txt" ;;
+        link) rm -f "$S629_F"; mkdir "$P/notes"; echo "Linked." > "$P/notes/n.txt"; ln -s ../../notes "$S629_F" ;;
+        config)
+            # The owner's git settings must not reach the kept diff.
+            printf '*.md diff=shout\n' >> "$P/.git/info/attributes"
+            git -C "$P" config color.ui always
+            git -C "$P" config diff.external false
+            git -C "$P" config diff.shout.textconv 'tr a-z A-Z <'
+            echo "The session's line." >> "$S629_F" ;;
+        nul) printf 'before\0The session'"'"'s line.\n' >> "$S629_F" ;;
+        lock|lock-nodiff) echo "The session's line." >> "$S629_F"; : > "$P/.git/index.lock" ;;
+        increment-directory)
+            mkdir "$P/specs/demo-feat/s2-plan.md"; echo "One." > "$P/specs/demo-feat/s2-plan.md/notes.txt"
+            git -C "$P" add -A; git -C "$P" commit -qm "fixture: a directory with an increment plan's name"
+            echo "Two." >> "$P/specs/demo-feat/s2-plan.md/notes.txt" ;;
+    esac
+    mkdir -p "$P/$S629_KPD"
+    case "$S629_CASE" in directory-stuck|lock-nodiff) chmod 500 "$P/$S629_KPD" ;; esac
+    S629_E=$( (
+        PROJECT_DIR="$P"; SPEC_REL=specs/demo-feat; LEDGER_DIR="$P/.cct/auto-build/demo-feat"; CURRENT_PHASE=1
+        journal() { printf '%s %s\n' "$1" "$2" >> "$S629_J"; }
+        # shellcheck disable=SC1090
+        source "$S629_FN"
+        session_discard_spec_edits
+    ) 2>&1 )
+    chmod 700 "$P/$S629_KPD"
+    S629_D=$(cat "$P/$S629_KEPT" 2>/dev/null | tr -d '\0')
+    case "$S629_CASE" in
+        staged-reverted)
+            assert_contains "#629 follow-up SC-14: a staged edit whose old text is back in the working tree is in the kept diff" "$S629_D" "+The staged line." ;;
+        untracked)
+            assert_contains "#629 follow-up SC-14: an edit to a file taken out of the index is in the kept diff" "$S629_D" "+The session's line."
+            assert_eq "#629 follow-up SC-14: ...which does not show the file as deleted" "0" "$(grep -c '^deleted file' <<< "$S629_D" | tr -d ' ')" ;;
+        staged-replaced)
+            assert_contains "#629 follow-up SC-14: a staged edit replaced in the working tree leaves the later edit in the kept diff" "$S629_D" "+The later line."
+            assert_contains "#629 follow-up SC-14: ...and the staged one" "$S629_D" "+The staged line." ;;
+        nothing-to-keep)
+            assert_contains "#629 follow-up SC-14: a change with an empty diff is not reported as kept" "$(cat "$S629_J")" "the discarded change could not be kept"
+            assert_eq "#629 follow-up SC-14: ...and leaves no empty file" "absent" "$([[ -e "$P/$S629_KEPT" ]] || echo absent)" ;;
+        directory)
+            assert_contains "#629 follow-up SC-15: an edit staged before a directory took plan.md's place is in the kept diff" "$S629_D" "+The staged line." ;;
+        directory-stuck)
+            assert_eq "#629 follow-up SC-15: a directory that cannot be moved is left as it is" "An untracked file." "$(cat "$S629_F/notes.txt" 2>/dev/null)"
+            assert_eq "#629 follow-up SC-15: ...the journal says that plan.md is missing" \
+                "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md: the file is missing, a directory is in its place and could not be moved; the change could not be kept" "$(cat "$S629_J")"
+            assert_contains "#629 follow-up SC-15: ...and so does stderr" "$S629_E" "specs/demo-feat/plan.md: the file is missing" ;;
+        link)
+            assert_eq "#629 follow-up SC-15: a symlink to a directory is put back as a file is, its target untouched" "Linked." "$([[ -L "$S629_F" ]] || cat "$P/notes/n.txt" 2>/dev/null)"
+            assert_eq "#629 follow-up SC-15: ...and nothing is moved" "0" "$(ls "$P/$S629_KPD" | grep -c '\.dir$' | tr -d ' ')" ;;
+        config)
+            assert_eq "#629 follow-up SC-14: a colour setting, an external diff and a textconv do not change the kept line" "1" "$(grep -cxF "+The session's line." <<< "$S629_D" | tr -d ' ')" ;;
+        nul)
+            assert_contains "#629 follow-up SC-14: a line git takes for binary is in the kept diff" "$S629_D" "+beforeThe session's line." ;;
+        lock)
+            assert_eq "#629 follow-up SC-16: a put-back that fails is journaled with the diff that was kept" \
+                "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md; its diff is kept in $S629_KEPT" "$(cat "$S629_J")"
+            assert_eq "#629 follow-up SC-14: an edit that was never staged is kept once, with no staged part" "0" "$(grep -c '^Staged' <<< "$S629_D" | tr -d ' ')" ;;
+        lock-nodiff)
+            assert_eq "#629 follow-up SC-16: ...and with no diff kept, it says so" \
+                "artifact_error could not put back a session's uncommitted edit to specs/demo-feat/plan.md; the change could not be kept" "$(cat "$S629_J")" ;;
+        increment-directory)
+            assert_eq "#629 follow-up FR-1: a directory with an increment plan's name is not a spec file: nothing is journaled" "" "$(cat "$S629_J")" ;;
+    esac
+    case "$S629_CASE" in
+        staged-reverted|untracked|staged-replaced|nothing-to-keep|directory)
+            assert_eq "#629 follow-up SC-14 ($S629_CASE): plan.md is put back" "" "$(git -C "$P" status --porcelain -- specs/demo-feat/plan.md)" ;;
+    esac
+    rm -rf "$P"; rm -f "$S629_J"
+done
+rm -f "$S629_FN"
 
 echo "--- a committed plan.md edit still stops at the origin gate; --resume commits the review record (SC-7, SC-8)"
 S629_SCRIPT=$(mktemp)
@@ -12148,6 +12437,35 @@ for S629_CASE in absolute rerun outside other dotdot phase link linkdir; do
         assert_eq "#629 FR-10 ($S629_CASE): ...the owner's file is still untracked" "?? $S629_OWN" "$(git -C "$P" status --porcelain -- "$S629_OWN")"
         assert_eq "#629 FR-10 ($S629_CASE): ...and the stop stays unresolved" "false" \
             "$(jq -c '.resolved' "$P/.cct/auto-build/demo-feat/escalations/esc-1.json" 2>/dev/null)"
+    fi
+    rm -rf "$P"
+done
+
+echo "--- review follow-up: the resume's journal line names what its commit holds (SC-10)"
+for S629_CASE in norecord nobuildreview; do
+    P=$(setup_project); single_phase "$P"; s629_origin "$P"
+    MOCK_CLAUDE_SCRIPT="$S629_SCRIPT" run_driver "$P"
+    printf '# Origin alignment check\n\nVerdict: aligned\nConfidence: high\n' > "$P/specs/demo-feat/origin-alignment-2026-07-14-1200.md"
+    git -C "$P" add specs/demo-feat/origin-alignment-2026-07-14-1200.md && git -C "$P" commit -q -m "owner: a fresh alignment record"
+    S629_REC=specs/demo-feat/collaboration/build-review-phase-1.md
+    S629_BR=specs/demo-feat/collaboration/build-review.md
+    case "$S629_CASE" in
+        norecord) rm -f "$P/$S629_REC" ;;
+        nobuildreview) rm -f "$P/$S629_BR" ;;
+    esac
+    run_driver "$P" --resume
+    S629_D=$(s629_events "$P" | jq -r 'select(.event == "review_record_committed") | .detail')
+    if [[ "$S629_CASE" == "norecord" ]]; then
+        assert_eq "#629 follow-up SC-10: with the named record missing, the line names build-review.md only" \
+            "phase 1: $S629_BR" "${S629_D%% committed (*}"
+        assert_contains "#629 follow-up SC-10: ...and says the named record was not there" "$S629_D" "the named record $S629_REC was not there to commit"
+        assert_exit "#629 follow-up SC-10: ...the run lands" 0 "$RC"
+        assert_eq "#629 follow-up SC-10: ...with the record in a later commit" "tracked" \
+            "$(git -C "$P" cat-file -e "HEAD:$S629_REC" 2>/dev/null && echo tracked)"
+    else
+        assert_eq "#629 follow-up SC-10: with build-review.md missing, the line names the record only" \
+            "phase 1: $S629_REC" "${S629_D%% committed (*}"
+        assert_eq "#629 follow-up SC-10: ...and does not say a record was missing" "0" "$(grep -c 'was not there' <<< "$S629_D" | tr -d ' ')"
     fi
     rm -rf "$P"
 done

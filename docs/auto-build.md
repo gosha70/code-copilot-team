@@ -391,8 +391,10 @@ usage-limit pattern of `scripts/cooldown-supervisor.sh`
 `scripts/lib/supervisor-defaults.sh`), and an error result otherwise.
 
 The session is debited like any other. What it wrote stays in the working
-tree, except an edit to `spec.md` or `plan.md`, which is put back (see
-"Sessions, Resumes and Review Stops" below): it is not tested, not committed
+tree, except an edit to `spec.md`, `plan.md` or an increment's
+`s<N>-plan.md` or `s<N>-spec.md`, which is put back with its diff kept in the
+phase's ledger directory (see "Sessions, Resumes and Review Stops" below): it
+is not tested, not committed
 as the phase and not reviewed. (A
 termination's artifact commit takes the feature's spec directory, as it does
 for every termination.)
@@ -539,21 +541,54 @@ in ways that each needed a person's hands (issue #629). The driver now
 handles four of them itself.
 
 **A session's edit to the spec files.** The feature's `spec.md` and
-`plan.md` (in `specs/<feature-id>/`, or the pitch's directory) are the
-owner's: the origin gate compares the alignment record with them. A build
+`plan.md` (in `specs/<feature-id>/`, or the pitch's directory), and every
+increment's `s<N>-plan.md` and `s<N>-spec.md` beside them, are the owner's:
+the origin gate compares the alignment record with them. A build
 session that added a sentence to `plan.md` used to get it into the phase
 commit, and the phase gate then stopped the run at `origin_gate` ("alignment
 record older than plan.md (stale)"). Now, when a build, test-fix or
 review-fix session returns, the driver puts back an uncommitted change the
-session left in either file, an edit or a deletion, as HEAD has it, before it
-tests, commits or reviews anything the session wrote. It does the same at
-every stop where it discards a session's uncommitted `tasks.md` edit: a stop
+session left in any of these files, an edit or a deletion, as HEAD has it,
+before it tests, commits or reviews anything the session wrote. It does the
+same at every stop where it discards a session's uncommitted `tasks.md` edit: a stop
 during a phase, a signal that ends a session, and a session whose commits
 could not be recorded. Each file put back is journaled as
 `session_spec_edit_discarded` and reported on stderr; a file that cannot be
-put back is journaled as `artifact_error`, and the origin gate decides as
-before.
+put back is journaled as `artifact_error` and reported on stderr, with the diff
+that was kept (below) or the words that the change could not be kept, and the
+origin gate decides as before.
 
+- The increment files put back are the ones HEAD has directly in the spec
+  directory whose prefix is a lower-case `s` and digits only, the rule both
+  spec gates use (the "Increment Artifacts" section of the `spec-workflow`
+  skill): `s2-plan.md` and `s10-spec.md`, not `s2a-plan.md`,
+  `s2-draft-plan.md` or `s2.1-plan.md`. Because the names come from HEAD, an
+  increment file a session deleted is put back too. An increment's
+  `s<N>-tasks.md` is never put back: no gate dates it and the driver does not
+  read it, so it is treated as any other file a session changed.
+- Before a file is put back, the session's change to it is written as plain
+  patch text to the phase's ledger directory as
+  `discarded-<file name>-<k>.diff` (`discarded-plan.md-1.diff`,
+  `discarded-s2-spec.md-1.diff`), `<k>` being the lowest number from 1 not yet
+  used, so a file is never overwritten and several sessions of one phase that
+  each edit `plan.md` leave `-1`, `-2` and so on, in order. It holds the
+  working tree's difference from HEAD, also for a file the session took out of
+  the index, and, when the session had staged another text than the one in the
+  working tree, that text's difference after it, under the line "Staged, and
+  not what the working tree held:". For a deleted file it holds the deletion of
+  every line. The journal detail and the stderr line name the file by its path
+  relative to the project. If it cannot be written (no current phase, or a
+  phase directory that cannot be written) or would be empty (the session only
+  took the file out of the index), the file is put back all the same
+  and the detail says the discarded change could not be kept. The diff lives
+  in the ledger, which is git-ignored and never committed, beside the phase's
+  prompts and session results; it is not in the review view's evidence list.
+- When a session replaced a spec file with a directory that has anything in
+  it, the directory is first moved, whole, to the phase's ledger directory as
+  `discarded-<file name>-<k>.dir`, because putting the file back would delete
+  what is in it. The journal and stderr lines name where it went. If it cannot
+  be moved, it stays as it is, the file is not put back, and the
+  `artifact_error` line says that the file is missing.
 - A spec file HEAD does not have is left as it is, staged or not, and a
   change the session committed itself is not undone. The origin gate judges both, and still
   stops a session's committed edit.
@@ -566,11 +601,18 @@ before.
   is nothing to commit.
 - `tasks.md` is handled as before: an uncommitted session edit is discarded
   at a stop and left alone when a session returns.
-- The build, test-fix and review-fix prompts say not to edit the two files,
-  that the driver discards such an edit, and that a session that finds one of
+- The build, test-fix and review-fix prompts say not to edit `spec.md`,
+  `plan.md` or an increment's `s<N>-plan.md` or `s<N>-spec.md`, that the
+  driver discards such an edit, and that a session that finds one of
   them wrong, or a finding that asks for a change to one, says so in its final
   message so the owner can decide. A review-fix session disposes such a
   finding `deferred`, with what should change.
+- Known and left alone: a session that runs `git mv plan.md plan2.md` gets
+  `plan.md` back, and the staged copy `plan2.md` stays and lands in the phase
+  commit, where the phase's reviewer sees it; the origin gate does not read
+  it. A session that creates an increment file HEAD does not have
+  (`s3-plan.md`) keeps it, as a session that creates `spec.md` does, and the
+  origin gate judges it. Neither case is detected or undone.
 
 **The review record after an `origin_gate` stop.** A phase gate that stops at
 `origin_gate` after the phase's review passed leaves that phase's review
@@ -579,8 +621,13 @@ often it ran. When `--resume` finds the origin check passing, it now commits
 the record itself before it goes on: the file the ledger names
 (`.phases[<n>].review_record`) and `collaboration/build-review.md`, and
 nothing else, on the run's own branch only (`review_record_committed`,
-journaled). The phase gate then runs again and commits its summary line as
-always.
+journaled). The journal detail and the stderr line name the paths that commit
+holds, read from the commit; when the named record was missing, so the
+commit held `build-review.md` alone, the detail says that the named record was
+not there to commit. The resume goes on either way. The phase gate then runs
+again and commits its summary line as always; with the record missing, it
+archives the record again from the review the run holds, or stops as
+`git_anomaly`.
 
 - With nothing pending (a stop at preflight, or a record already committed)
   nothing is committed and the resume goes on as before.

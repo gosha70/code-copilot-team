@@ -447,6 +447,19 @@ origin:
 write_alignment "$DIR" "aligned" "high"
 expect_exit_msg "inc-claim-only" 5 "s2-plan.md origin: must include at least one of issue, urls, transcripts" \
   "increment: origin with only origin_claim → exit 5"
+INC_SECOND="an increment's origin must be the block form with an issue, urls or transcripts; type: internal is not accepted for an increment"
+# The second line is printed for an inline origin only (FR-13 of
+# specs/review-followups-633-634): expect_second_line <yes|no> <label>.
+expect_second_line() {
+  local n
+  n="$(printf '%s\n' "$INC_ERR" | grep -cxF -- "    $INC_SECOND")"
+  if [[ "$1" == "yes" && "$n" -eq 1 ]] || [[ "$1" == "no" && "$n" -eq 0 ]]; then
+    pass "$2"
+  else
+    fail "$2 (second line expected: $1; stderr: $INC_ERR)"
+  fi
+}
+expect_second_line no "increment: a block-form origin with no identifier gets the first line only"
 
 # 4. An increment has no internal exemption, block form and inline form.
 DIR="$FIXTURE_ROOT/inc-internal-block"
@@ -457,12 +470,44 @@ origin:
   reason: \"A refactor.\""
 write_alignment "$DIR" "aligned" "high"
 expect_exit "inc-internal-block" 5 "increment: type: internal with a reason, block form, no identifier → exit 5"
+expect_exit_msg "inc-internal-block" 5 "inc-internal-block: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: block-form type: internal → exit 5, the first line"
+expect_second_line no "increment: block-form type: internal gets the first line only"
 DIR="$FIXTURE_ROOT/inc-internal-inline"
 inc_base "$DIR"; inc_valid "$DIR" s2
 write_inc_plan "$DIR" s2 "feature_id: inc
 origin: { type: internal, reason: \"A refactor.\" }"
 write_alignment "$DIR" "aligned" "high"
 expect_exit "inc-internal-inline" 5 "increment: type: internal with a reason, inline form → exit 5"
+expect_exit_msg "inc-internal-inline" 5 "inc-internal-inline: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: inline type: internal → exit 5, the first line as before"
+expect_second_line yes "increment: inline type: internal → the second line says why"
+DIR="$FIXTURE_ROOT/inc-issue-inline"
+inc_base "$DIR"; inc_valid "$DIR" s2
+write_inc_plan "$DIR" s2 "feature_id: inc
+origin: { issue: 631 }"
+write_alignment "$DIR" "aligned" "high"
+expect_exit_msg "inc-issue-inline" 5 "inc-issue-inline: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: inline origin with an issue → exit 5, the first line as before"
+expect_second_line yes "increment: inline origin with an issue → the second line says why"
+
+DIR="$FIXTURE_ROOT/inc-comment-block"
+inc_base "$DIR"; inc_valid "$DIR" s2
+write_inc_plan "$DIR" s2 "feature_id: inc
+origin:   # why
+  type: internal"
+write_alignment "$DIR" "aligned" "high"
+expect_exit_msg "inc-comment-block" 5 "inc-comment-block: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: block-form origin with a comment on its line, no identifier → exit 5, the first line"
+expect_second_line no "increment: a comment on the origin: line is not the inline form: the first line only"
+DIR="$FIXTURE_ROOT/inc-quoted-hash"
+inc_base "$DIR"; inc_valid "$DIR" s2
+write_inc_plan "$DIR" s2 "feature_id: inc
+origin: \"#631\""
+write_alignment "$DIR" "aligned" "high"
+expect_exit_msg "inc-quoted-hash" 5 "inc-quoted-hash: s2-plan.md origin: must include at least one of issue, urls, transcripts" \
+  "increment: a quoted inline value that starts with # → exit 5, the first line"
+expect_second_line yes "increment: a quoted inline value that starts with # is no comment: the second line says why"
 
 # 5. An increment spec without its plan.
 DIR="$FIXTURE_ROOT/inc-orphan-spec"

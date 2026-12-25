@@ -451,33 +451,122 @@ session_discard_tasks_edits() {
     fi
 }
 
-# The feature's spec.md and plan.md are the owner's: the origin gate compares
-# its alignment record with them. The driver starts every phase, and every
-# recovery that sets the current phase, from a clean tree, so an uncommitted
-# change to either when a session returns or at a stop is the session's
-# (issue #629). It is put back as HEAD has it. A file HEAD does not have is
-# left, and a change the session committed itself is the origin gate's to
-# judge.
+# The feature's spec.md and plan.md, and every increment's s<N>-plan.md and
+# s<N>-spec.md, are the owner's: the origin gate compares its alignment
+# record with them. The driver starts every phase, and every recovery that
+# sets the current phase, from a clean tree, so an uncommitted change to one
+# of them when a session returns or at a stop is the session's (issue #629).
+# It is put back as HEAD has it, after its diff is kept in the phase
+# directory. A file HEAD does not have is left, and a change the session
+# committed itself is the origin gate's to judge. An increment's
+# s<N>-tasks.md is not put back: no gate dates it and the driver reads none.
 SPEC_FILES_OWNED=(spec.md plan.md)
+
+# spec_files_owned: the names, one per line, of the spec files put back:
+# SPEC_FILES_OWNED, then the increment plans and specs HEAD has directly in
+# the spec directory, so one a session deleted is listed too. The increment
+# prefix is a lower-case s and digits only. The same rule is tested by
+# increment_prefixes in scripts/validate-spec.sh and by the increment loop
+# of scripts/check-origin-alignment.sh; the "Increment Artifacts" section of
+# shared/skills/spec-workflow/SKILL.md states it. The "#629" section of
+# tests/test-auto-build-loop.sh checks this function against the origin gate.
+spec_files_owned() {
+    local entry name tab=$'\t'
+    printf '%s\n' "${SPEC_FILES_OWNED[@]}"
+    while IFS= read -r -d '' entry; do
+        # "<mode> <type> <object><tab><path>": file entries only.
+        [[ "${entry%%"$tab"*}" == *" blob "* ]] || continue
+        name="${entry##*/}"
+        case "$name" in
+            *-plan.md) [[ "${name%-plan.md}" =~ ^s[0-9]+$ ]] || continue ;;
+            *-spec.md) [[ "${name%-spec.md}" =~ ^s[0-9]+$ ]] || continue ;;
+            *) continue ;;
+        esac
+        echo "$name"
+    done < <(git -C "$PROJECT_DIR" ls-tree -z HEAD -- "$SPEC_REL/" 2>/dev/null || true)
+}
+
+# discarded_path <rel> <extension>: prints the first free path of the form
+# discarded-<file name>-<k>.<extension>, <k> from 1, in the current phase's
+# directory. Non-zero when there is no such directory and none can be made.
+discarded_path() {
+    local dir base k=1
+    [[ -n "${CURRENT_PHASE:-}" && -n "${LEDGER_DIR:-}" ]] || return 1
+    dir="$LEDGER_DIR/phase-$CURRENT_PHASE"
+    mkdir -p "$dir" 2>/dev/null || return 1
+    base="$dir/discarded-${1##*/}"
+    while [[ -e "$base-$k.$2" || -L "$base-$k.$2" ]]; do
+        k=$((k + 1))
+    done
+    echo "$base-$k.$2"
+}
+
+# keep_discarded_diff <rel>: writes <rel>'s difference from HEAD as plain
+# patch text to the path discarded_path gives for .diff, and prints that path
+# relative to the project. The working tree's difference comes first; the index's follows, under a line of its own, when what is
+# staged is neither HEAD's nor the working tree's. Non-zero, with nothing
+# printed and no file left, when it cannot be written or would be empty; the
+# caller puts the file back all the same.
+keep_discarded_diff() {
+    local rel="$1" out against=HEAD
+    local gd=(git -C "$PROJECT_DIR" diff --no-color --no-ext-diff --no-textconv --text)
+    out=$(discarded_path "$rel" diff) || return 1
+    # A file taken out of the index (git rm --cached) counts as deleted for
+    # `git diff HEAD`; compared with HEAD's blob, its content is shown.
+    if [[ -f "$PROJECT_DIR/$rel" || -L "$PROJECT_DIR/$rel" ]] \
+        && [[ -z "$(git -C "$PROJECT_DIR" ls-files -- "$rel" 2>/dev/null)" ]]; then
+        against="HEAD:$rel"
+    fi
+    if ! {
+        "${gd[@]}" "$against" -- "$rel" \
+            && if ! "${gd[@]}" --quiet -- "$rel" && ! "${gd[@]}" --cached --quiet HEAD -- "$rel"; then
+                echo "Staged, and not what the working tree held:" && "${gd[@]}" --cached HEAD -- "$rel"
+            fi
+    } 2>/dev/null > "$out" || [[ ! -s "$out" ]]; then
+        rm -f "$out" 2>/dev/null
+        return 1
+    fi
+    echo "${out#"$PROJECT_DIR"/}"
+}
+
 session_discard_spec_edits() {
-    local f rel
-    for f in "${SPEC_FILES_OWNED[@]}"; do
+    local f rel kept note dir moved blocked
+    while IFS= read -r f; do
         rel="$SPEC_REL/$f"
         git -C "$PROJECT_DIR" cat-file -e "HEAD:$rel" 2>/dev/null || continue
         [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]] || continue
-        if git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
-            echo "[auto-build] discarded a session's uncommitted edit to $rel: the spec files are the owner's" >&2
-            journal "session_spec_edit_discarded" "$rel: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit"
-        else
-            journal "artifact_error" "could not put back a session's uncommitted edit to $rel"
+        # A directory in the file's place is moved to the phase directory
+        # first: the checkout would delete the files in it, and no diff holds
+        # an untracked one.
+        moved="" blocked=""
+        if [[ -d "$PROJECT_DIR/$rel" && ! -L "$PROJECT_DIR/$rel" && -n "$(ls -A "$PROJECT_DIR/$rel" 2>/dev/null)" ]]; then
+            if dir=$(discarded_path "$rel" dir) && mv "$PROJECT_DIR/$rel" "$dir" 2>/dev/null; then
+                moved="; the directory found in its place was moved to ${dir#"$PROJECT_DIR"/}"
+            else
+                blocked=": the file is missing, a directory is in its place and could not be moved"
+            fi
         fi
-    done
+        kept=$(keep_discarded_diff "$rel") || kept=""
+        if [[ -z "$blocked" ]] && git -C "$PROJECT_DIR" checkout HEAD -- "$rel" >/dev/null 2>&1; then
+            note="the discarded change could not be kept"
+            [[ -z "$kept" ]] || note="the discarded change is kept in $kept"
+            note="$note$moved"
+            echo "[auto-build] discarded a session's uncommitted edit to $rel: the spec files are the owner's; $note" >&2
+            journal "session_spec_edit_discarded" "$rel: a session's uncommitted edit was put back as HEAD has it, so it cannot reach a driver commit; $note"
+        else
+            note="the change could not be kept"
+            [[ -z "$kept" ]] || note="its diff is kept in $kept"
+            note="could not put back a session's uncommitted edit to $rel$blocked; $note$moved"
+            echo "[auto-build] ERROR: $note" >&2
+            journal "artifact_error" "$note"
+        fi
+    done < <(spec_files_owned)
 }
 
 # On TERM/INT/HUP the foreground session process has exited by the time the
-# shell runs this trap; record its commits and discard an uncommitted
-# tasks.md, spec.md or plan.md edit so only a SIGKILL/crash leaves
-# session_open_head behind.
+# shell runs this trap; record its commits and discard an uncommitted edit to
+# tasks.md or to a spec file of spec_files_owned, so only a SIGKILL/crash
+# leaves session_open_head behind.
 signal_session_cleanup() {
     local _open=""
     if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
@@ -539,10 +628,10 @@ dispose() {
         RS_OPEN_HEAD=""
         record_session_commits "$_rs_open" && session_open_head_clear
     fi
-    # The driver starts from a clean tree, so an uncommitted tasks.md,
-    # spec.md or plan.md edit at any phase park (including after a
-    # review-fix session, past the build commit) is the session's, not an
-    # owner fix to commit on resume.
+    # The driver starts from a clean tree, so an uncommitted edit to
+    # tasks.md or to a spec file of spec_files_owned at any phase park
+    # (including after a review-fix session, past the build commit) is the
+    # session's, not an owner fix to commit on resume.
     if [[ -n "${CURRENT_PHASE:-}" && -f "${STATE:-}" ]]; then
         session_discard_tasks_edits
         session_discard_spec_edits
@@ -5116,9 +5205,10 @@ guidance_declined() {
 
 # spec_files_rule [review-fix]: the build, test-fix and review-fix prompts'
 # rule on the spec files (issue #629). The driver discards an uncommitted
-# session edit to either (session_discard_spec_edits).
+# session edit to any of them (session_discard_spec_edits).
 spec_files_rule() {
-    echo "- Do NOT edit this feature's $SPEC_REL/spec.md or $SPEC_REL/plan.md; the driver"
+    echo "- Do NOT edit this feature's $SPEC_REL/spec.md or $SPEC_REL/plan.md, or an"
+    echo "  increment's s<N>-plan.md or s<N>-spec.md in $SPEC_REL/; the driver"
     if [[ "${1:-}" == "review-fix" ]]; then
         echo "  discards such an edit. If one of them is wrong, or a finding asks for a change"
         echo "  to it, say so in your final message and dispose the finding 'deferred' with"
@@ -7107,8 +7197,19 @@ commit_parked_review_record() {
     case $rc in
         0)
             state_set '.phases[$p].commits += [$sha]' --arg p "$n" --arg sha "$COMMIT_SHA"
-            journal "review_record_committed" "phase $n: $rec and $SPEC_REL/collaboration/build-review.md committed ($COMMIT_SHA) on the resume after origin_gate"
-            echo "[auto-build] committed phase $n's review record ($rec) left by the origin_gate stop" >&2
+            # The line names what the commit holds, read from it: the named
+            # record may have been missing, or build-review.md.
+            local held="" path absent="" found=0
+            while IFS= read -r path; do
+                [[ -n "$path" ]] || continue
+                held="${held:+$held and }$path"
+                [[ "$path" == "$rec" ]] && found=1
+            done < <(git -C "$PROJECT_DIR" diff-tree --no-commit-id --name-only -r "$COMMIT_SHA" 2>/dev/null)
+            [[ $found -eq 1 || -e "$PROJECT_DIR/$rec" ]] \
+                || absent="; the named record $rec was not there to commit"
+            [[ -n "$held" ]] || held="(the commit's paths could not be read)"
+            journal "review_record_committed" "phase $n: $held committed ($COMMIT_SHA) on the resume after origin_gate$absent"
+            echo "[auto-build] committed phase $n's review files left by the origin_gate stop: $held ($COMMIT_SHA)$absent" >&2
             ;;
         # Nothing to commit: the record is already committed. Another dirty
         # path is refused later by the clean-worktree check, not here.

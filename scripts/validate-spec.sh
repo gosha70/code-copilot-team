@@ -99,6 +99,11 @@ validate_spec_dir() {
 # prefix is s plus digits only, taken from regular files named
 # <prefix>-plan.md, <prefix>-spec.md or <prefix>-tasks.md. The glob also
 # gives s2a-plan.md and s2-draft-plan.md; the pattern test drops them.
+# The same prefix rule is tested by the increment loop of
+# scripts/check-origin-alignment.sh and by spec_files_owned in
+# scripts/auto-build-loop.sh; the "Increment Artifacts" section of
+# shared/skills/spec-workflow/SKILL.md states it. The "#629" section of
+# tests/test-auto-build-loop.sh checks the driver against the origin gate.
 increment_prefixes() {
   local spec_dir="$1" suffix f name prefix seen=" "
   for suffix in plan spec tasks; do
