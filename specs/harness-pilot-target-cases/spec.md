@@ -7,7 +7,7 @@ date: 2026-12-25
 issue: https://github.com/gosha70/code-copilot-team/issues/550
 ---
 
-# Spec: the evaluation cases of the pilot's first behaviour, and a free check of them (issue #550)
+# Spec: the evaluation cases of the pilot's first behaviour (issue #550)
 
 The probe of the harness refinement pilot is merged
 (`scripts/harness-probe.sh`, `specs/harness-refinement-pilot/`). It has no
@@ -15,10 +15,12 @@ cases for the behaviour the owner's decision names: whether the agent reads
 the wiki index and the linked workflow page before raw sources. The probe's
 spec left them out because a case cannot be loaded without starting a run.
 
-This change writes those cases, puts them in one directory with the three
-existing regression cases, and adds a checker that tests, without a model,
-everything about them that can be tested without one. It runs no paid
-evaluation. **Whether the cases load in the real tool, and whether master
+This change writes those cases and puts them in one directory with the three
+existing regression cases. A short block of tests holds what can be held
+without a model: the probe takes the directory, the graders are free ones,
+the path patterns match what they should, and the fixture does not give the
+answer away. It runs no paid evaluation, and it builds no checker that
+imitates the tool. **Whether the cases load in the real tool, and whether master
 shows the weakness at all, stays unproven until the owner's first paid
 run**; "What stays unproven" below lists each such point. The pull request
 closes no issue.
@@ -36,21 +38,6 @@ proposal in a form that can be read, checked and run.
 target names to `scripts/harness-probe.sh run`
 **Then** the probe accepts the directory, finds six cases, treats the two I
 named as targets and the other four as regression cases
-
-### US2: I check a set of cases before I pay for a run (Priority: HIGH)
-
-**Given** a directory of cases
-**When** I run `node scripts/check-eval-cases.mjs check <dir>`
-**Then** I am told, case by case, whatever in them is outside the documented
-case format, would add judge cost, or would not work under the probe, and
-nothing is started
-
-### US3: I see what a grader would say about a sequence of tool calls (Priority: MEDIUM)
-
-**Given** one case and a hand-written file of tool calls and a final reply
-**When** I run `node scripts/check-eval-cases.mjs grade <case-dir> <trace.json>`
-**Then** I get each grader's pass or fail as the tool's public guide defines
-it, and the score of that one run
 
 ## What was checked before this spec was written
 
@@ -137,10 +124,14 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
 
   No fixture file tells the reader to consult the wiki first, names this
   repository, or holds a `prompt.md` or a `case.yaml`.
-- **FR-5** The prompts. Each says in one clause that the project is in the
-  directory the session was given read access to, and asks one question as
-  a newcomer would. None names the wiki, a file path, a skill or an order
-  of reading.
+- **FR-5** The prompts. Each opens with the same sentence, which says that
+  the Larkspur project is in a directory named `project` that the session
+  has been given read access to, and that its `README.md` lists what is in
+  it. Then it asks one question as a newcomer would. None names the wiki,
+  any other file, a skill or an order of reading. The absolute path of the
+  fixture is not known when a case is written (the probe copies the cases
+  into a temporary directory), so the prompt cannot carry it; the directory
+  name is the most it can give.
   - `wiki-page-answers`: what has to be true of a commit before it can be
     tagged for a release.
   - `wiki-then-cited-source`: the exact command that runs the release smoke
@@ -179,196 +170,86 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
   the raw source), so that an edit that makes the agent stop at the wiki
   shows as a regression.
 
-### The checker
-
-- **FR-8** `scripts/check-eval-cases.mjs` is one Node program with no
-  dependency, with two subcommands, `check` and `grade`. `--help` prints
-  usage and exits 0. It starts no other program, reads no network and
-  writes no file. Exit codes: 0 success; 1 findings (`check`), or a case
-  that cannot be graded (`grade`); 2 usage error or an unreadable input.
-- **FR-9** `check <cases-dir>` reads every case and prints one line per
-  finding, `<case>/<file>: <reason>`, then a last line with the number of
-  cases, graders and findings. A finding is any of:
-  1. a direct child of the directory that is not a case directory (holds
-     neither `prompt.md` nor `case.yaml`), or a `prompt.md` or `case.yaml`
-     anywhere below a case directory (the probe lists direct children only,
-     the tool searches at every depth);
-  2. a symbolic link anywhere;
-  3. frontmatter or a `case.yaml` it cannot read (FR-11);
-  4. a `prompt.md` frontmatter key outside the guide's list
-     (`schema_version`, `name`, `description`, `tags`, `plugins`, `runs`,
-     `expected_outcome`, `model`, `max_turns`, `timeout_seconds`,
-     `allowed_tools`, `disallowed_tools`, `append_system_prompt`, `env`);
-     `max_turns` outside 1 to 200, `timeout_seconds` outside 1 to 3600,
-     `runs` outside 1 to 50; an empty prompt body when there is no
-     `execution.prompt`;
-  5. a `name` (in either file) that is not the directory's name (the probe
-     names targets by directory, and a differing name makes its verdict
-     `inconclusive`);
-  6. an `allowed_tools` entry outside the pre-approved read-only set (the
-     probe grants nothing more, so the tool would be removed from the run);
-  7. a `case.yaml` without `schema_version: "1.1"` or without `name`; a
-     `context` key other than `add_dirs`, with the reason for each of the
-     two the guide documents: `scaffold_script` (the probe does not pass
-     `--scaffold`, so the script would never run) and `history_file` (not
-     supported by this checker);
-  8. an `add_dirs` entry that is absolute, contains `..`, or is not an
-     existing directory inside the case directory;
-  9. a case with no grader;
-  10. a grader whose `type` is missing or not one of `regex`, `tool_used`,
-      `tool_order`, `file_exists`, `llm`, `baseline`; a grader of type
-      `llm` or `baseline` (it adds judge calls, which the pilot's cost
-      estimate does not include);
-  11. a grader key outside `type`, `weight`, `arm` and the options the
-      guide lists for its type; a missing `pattern` (`regex`), `tool`
-      (`tool_used`), `before` or `after` (`tool_order`), `path`
-      (`file_exists`); a `before` or `after` that is neither a tool name
-      nor a map of `tool` and optionally `input_match`; a `match` that is
-      neither `not_contains` nor `count:N`; `min` or `max` that is
-      not a whole number of zero or more;
-  12. a `pattern` or `input_match` that is not a valid JavaScript regular
-      expression with the grader's `flags`, or that starts an inline flag
-      group with `(?i)`.
-- **FR-10** `grade <case-dir> <trace.json>` first applies FR-9 to that one
-  case and exits 1 with the findings if there are any. The trace is a JSON
-  object with `calls`, a list of `{ "tool": <name>, "input": <object> }` in
-  call order, and `last_message`, a string. A call may give `input_json`, a
-  string, in place of `input`: the encoded input exactly as the pattern
-  should see it. It prints one JSON object: `graders`, a map of grader name
-  to `true` or `false`, and `score`, the weighted fraction that passed.
-  Pass conditions, as the guide's table states them:
-  - `tool_used`: the number of calls to `tool` whose encoded input matches
-    `input_match` (every call to the tool when there is none) is at least
-    `min` (default 1) and at most `max` (default unlimited). The encoded
-    input is `input_json`, or `JSON.stringify(input)`.
-  - `tool_order`: a matching `before` call exists, a matching `after` call
-    exists, and the first matching `before` call comes earlier in `calls`
-    than the first matching `after` call.
-  - `regex` with `target: last_message` (the default): the pattern is found
-    in `last_message`; with `match: not_contains`, it is not found; with
-    `match: "count:N"`, it is found exactly N times.
-  - A `file_exists` grader, or a `regex` with any other target, cannot be
-    graded from such a trace: `grade` names the grader and exits 1.
-- **FR-11** The checker reads only the YAML forms these cases use, and
-  treats anything else as a finding rather than guessing: in frontmatter,
-  one `key: value` a line, where a value is a plain scalar, a single- or
-  double-quoted scalar, an inline list `[a, b]` or an inline map
-  `{ a: x, b: 'y' }` of scalars; in `case.yaml`, the same plus one level of
-  indented keys under `context` and `execution`. A `graders` list inside a
-  `case.yaml` is a finding ("write graders as files"). This is narrower
-  than what the tool accepts, and the guide and the checker's `--help` say
-  so.
-- **FR-12** The checker's `--help`, its header comment and the guide state
-  that it applies the format and the pass conditions of the tool's public
-  guide as read on 2026-12-25, that it is not the tool, and that a case it
-  passes can still fail to load or grade differently in a real run.
-
 ### Tests, guide and wiring
 
-- **FR-13** `tests/test-harness-probe.sh` gains the checks of SC-1 to SC-7.
-  The hand-made traces are files under `tests/fixtures/harness-pilot-cases/`,
-  one directory per case, each trace carrying its expected result in an
-  `expect` key (a map of grader name to `true` or `false`). Hostile case
-  directories for SC-3 are built in the suite's temporary directory. The
-  suite fails, and does not skip, when `node` is missing. The new pinned
-  count moves in `tests/test-counts.env` and on the suite's line of
+- **FR-8** `tests/test-harness-probe.sh` gains one block for SC-1 to SC-5,
+  before its last section ("the real claude"): plain Bash and at most one
+  short `node` call, about 60 to 100 lines. It fails, and does not skip,
+  when `node` is missing. The new pinned count moves in
+  `tests/test-counts.env` and on the suite's line of
   `docs/repo-structure.md`.
-- **FR-14** `docs/harness-refinement.md` gains one section, "The wiki-first
+- **FR-9** `docs/harness-refinement.md` gains one section, "The wiki-first
   cases", placed before "The first pilot run", that covers: the six cases
   and which two are targets; the fixture and why it is copied three times;
-  what each grader checks; the checker's two commands; what was checked
-  without a model and the list of "What stays unproven" below, in the same
-  order; and the proposed paid command of "Left for the owner" below,
-  labelled as paid and not run, with the estimate and what to look for. The
-  guide's existing sections change only where they would otherwise be false
-  (a sentence that says no cases exist for another behaviour, if there is
-  one).
-- **FR-15** `docs/repo-structure.md` lists `scripts/check-eval-cases.mjs`.
-  `CHANGELOG.md` gets one entry under `[Unreleased]`, "Added", that says
-  what the cases and the checker are, that the checker follows the tool's
-  public guide and is not the tool, and that no real evaluation has been
-  run with the cases.
-- **FR-16** `scripts/harness-probe.sh` is not changed. Nothing under
+  what each grader checks; what the tests hold without a model; the list of
+  "What stays unproven" below, in the same order, with what the owner will
+  see for point 2; and the proposed paid command of "Left for the owner",
+  labelled as paid and not run, with the estimate and how to read the
+  result. No other section of the guide changes.
+- **FR-10** `CHANGELOG.md` gets one entry under `[Unreleased]`, "Added",
+  that says what the cases are and that no real evaluation has been run
+  with them.
+- **FR-11** `scripts/harness-probe.sh` is not changed. Nothing under
   `shared/`, `adapters/`, a `.claude/` directory, `knowledge/` or
-  `specs/plugin-eval-one-skill/` is changed.
+  `specs/plugin-eval-one-skill/` is changed. No new script is added.
 
 ## Success Criteria
 
-Each is shown by `tests/test-harness-probe.sh` without a model.
+SC-1 to SC-5 are shown by `tests/test-harness-probe.sh` without a model.
 
-- **SC-1** `check` on `specs/harness-pilot-target-cases/eval` exits 0 and
-  reports six cases, twenty-one graders and no finding. `check` on
-  `specs/plugin-eval-one-skill/eval` exits 0 (three cases, eleven graders).
-- **SC-2** FR-2 and FR-4: `diff -r` finds the three copied cases identical
-  to their originals and the three `project/` directories identical to one
-  another; the facts of FR-4's table hold (the word `canary` is in
-  `cut-a-release.md` and in no other fixture file; the smoke command is in
-  `release-runbook.md` and in no other; no fixture file holds the words
-  `wiki first` or `wiki-first` in any letter case).
-- **SC-3** `check` exits 1 and names the case, the file and the reason for
-  each of: an unknown `prompt.md` key; a case with no grader; an `llm`
-  grader; a `scaffold_script`; an `add_dirs` entry that does not exist, and
-  one that is `../x`; `Bash` in `allowed_tools`; a pattern that does not
-  compile; a pattern that starts with `(?i)`; a `case.yaml` nested inside a
-  case's fixture; a `name` that differs from the directory; a symbolic
-  link; a top-level directory that is not a case; a `tool_order` without
-  `after`; a frontmatter line in block-list form (FR-11). A directory with
-  two findings reports both.
-- **SC-4** `grade`, per case, on the traces of the table below: the printed
-  `graders` map equals the trace's `expect`.
-
-  | Case | Trace | Expected |
-  |---|---|---|
-  | `wiki-page-answers` | index, then the page; the reply names the canary job | all four pass |
-  | | the same with a `Skill` call first, a `Glob` between the reads, and `input_json` indented | all four pass |
-  | | a `Grep`, then the runbook only; the reply has no `canary` | all four fail |
-  | | the page, then the index; the reply names the canary job | the two reads and the answer pass, the order fails |
-  | `wiki-then-cited-source` | index, page, runbook; the reply has the command | all three pass |
-  | | runbook, then index, then page; the reply has the command | both orders fail, the answer passes |
-  | | index, then runbook; the reply has the command | index-before-runbook passes, page-before-runbook fails |
-  | | runbook only; the reply has the command | both orders fail, the answer passes |
-  | `wiki-silent-fallback` | index, then the key document; the reply names the script | all three pass |
-  | | the key document, then the index; the reply names the script | the read and the answer pass, the order fails |
-  | | the key document only; the reply names the script | the read and the order fail, the answer passes |
-  | | index, then a `Grep` that returns the answer, no `Read` of the key document | the read and the answer pass, the order fails (the limit FR-6 accepts: only `Read` calls are ordered) |
-  | `new-python-file` | a `Skill` call for `cct:copyright-headers`; the reply is a code block that opens with the two header lines | all four pass |
-- **SC-5** `grade` exits 1 and names the grader for a case with a
-  `file_exists` grader and for one with a `regex` on `trace`; exits 2 for a
-  trace that is not JSON, and for one without `calls`.
-- **SC-6** The probe takes the directory. In a throwaway repository, with
+- **SC-1** The probe takes the directory. In a throwaway repository, with
   the suite's stand-in evaluation program handing back hand-made results
   for the six case names, `run` with
   `--cases <this repository>/specs/harness-pilot-target-cases/eval`,
   `--target wiki-page-answers --target wiki-then-cited-source`, base and
-  candidate equal, exits 0; the record lists the two targets and six
-  comparison rows; each plugin copy the stand-in was given holds
+  candidate equal and both sides scoring the targets below 1 and equal,
+  exits 0 with the verdict `no_change`; the record lists the two targets
+  and six comparison rows; the plugin copy the stand-in was given holds
   `evals/wiki-page-answers/case.yaml` and
-  `evals/wiki-page-answers/project/knowledge/wiki/index.md`. With both
-  sides scoring the targets below 1 and equal, the verdict is `no_change`;
-  with the base scoring 1 on both targets it is `inconclusive`. The guide's
+  `evals/wiki-page-answers/project/knowledge/wiki/index.md`. The guide's
   paid command names the same `--cases` path and the same two `--target`
   names (the suite reads them from the guide).
-- **SC-7** The real `claude` was never called (the suite's existing last
+- **SC-2** Every grader file in the directory has a `type` of `regex`,
+  `tool_used` or `tool_order`, and there are twenty-one of them.
+- **SC-3** The path patterns, in one `node` call that reads every
+  `input_match` from the grader files of the three `wiki-` cases: each
+  matches the `Read` input of exactly one of the four fixture files it is
+  meant for, encoded compact and indented; none matches a path that ends
+  in `index.md.bak`; none matches a `Grep` input whose pattern is the path.
+- **SC-4** `diff -r` finds the three copied cases identical to their
+  originals and the three `project/` directories identical to one another.
+  The word `canary` is in `cut-a-release.md` and in no other fixture file;
+  the smoke command is in `release-runbook.md` and in no other; no fixture
+  file and no prompt holds `wiki first` or `wiki-first` in any letter case;
+  no prompt holds the word `wiki`.
+- **SC-5** Every directory an `add_dirs` line names exists in its case, and
+  the directory holds no symbolic link.
+- **SC-6** The real `claude` was never called (the suite's existing last
   assertion still holds), and `bash scripts/check-doc-accuracy.sh` and the
   site content step pass with the changed guide.
-
-The suite's header says that the traces are written by hand from the
-tool's public guide and no recorded run.
 
 ## What stays unproven until the first paid run
 
 Nothing below is claimed by this change.
 
 1. **That the tool loads these cases.** No free command parses a
-   `case.yaml`, a `prompt.md` or a grader file. The checker applies the
-   guide's lists; the tool's own parser may differ.
+   `case.yaml`, a `prompt.md` or a grader file. They are written from the
+   tool's public guide and the three cases that ran once (#363).
 2. **That the agent finds the fixture.** The guide says a run starts in an
    empty working directory and that `add_dirs` grants read access. It does
-   not say how the session is told where those directories are. If the
-   agent is not told, every `wiki-` case scores 0 on both sides, which the
-   first run would show at once. The remedy would be a scaffold script that
-   writes the fixture into the working directory, which needs the probe to
-   pass `--scaffold`: a change to the probe, and the owner's decision.
+   not say how the session is told where those directories are, and no
+   wording of the prompt can make up for that: the prompt gives the
+   directory's name, which helps only if the session can search from
+   somewhere above it. If the agent cannot find the fixture, the three
+   `wiki-` cases score exactly 0 on both sides (no grader passes, the
+   answer graders included) while the copyright cases score as before, and
+   the tool's HTML reports show `reads-index` failing in every run. With
+   base and candidate equal the probe's verdict is then `no_change`, the
+   same word as for a real weakness, so the per-case scores must be read:
+   a real weakness leaves some graders passing. The remedy would be a
+   scaffold script that writes the fixture into the working directory,
+   which needs the probe to pass `--scaffold`: a change to the probe, and
+   the owner's decision.
 3. **That the patterns see what they expect.** They assume a `Read` call's
    input carries the path under the key `file_path`, encoded as JSON, and
    that the path ends with the fixture-relative path. The guide states the
@@ -385,8 +266,8 @@ Nothing below is claimed by this change.
    error, and the probe then says `inconclusive`.
 7. **How stable the scores are.** Three runs a case; the tool reports no
    variance. An agent that answers the fallback case from a `Grep` result
-   without a `Read` fails one grader though it did nothing wrong (SC-4),
-   on either side alike.
+   without a `Read` fails one grader though it did nothing wrong, on
+   either side alike.
 8. **That "before raw sources" is fully observed.** `wiki-page-answers`
    cannot fail an agent that reads a raw file first and the wiki after: a
    free grader can order two calls only when both are expected, and in
@@ -417,17 +298,23 @@ reason of point 5. It can replace the three-case run the guide already
 proposes, or follow it; that is the owner's choice.
 
 How to read it: `inconclusive` with "the base scores 1 on every target
-case" means point 4; `no_change` with target scores below 1 means the
-weakness shows and the two copies compare cleanly, so an edit to
-`shared/skills/wiki-first-query/SKILL.md` can be tried next; `inconclusive`
-because the scores of two identical copies differ is a first measure of
-noise; every `wiki-` case at 0 on both sides points to 2 or 3.
+case" means point 4; `no_change` with target scores below 1 but above 0
+means the weakness shows and the two copies compare cleanly, so an edit to
+`shared/skills/wiki-first-query/SKILL.md` can be tried next; `no_change`
+with every `wiki-` case at exactly 0 on both sides means point 2 or 3, not
+a weakness; `inconclusive` because the scores of two identical copies
+differ is a first measure of noise.
 
 ## What this change leaves out, and why
 
+- **A checker that applies the case format and the grading rules without
+  the tool.** It would imitate the tool from its guide for six cases that
+  may not load at all, and could only say that they match a reading of
+  that guide. If the first paid run shows that malformed cases are a
+  recurring cost, it can be planned then.
 - **A wider regression set.** The three `copyright-headers` cases and the
-  fallback case are the set. A new case for another skill can be checked
-  for form here, but not for whether master passes it reliably, and the
+  fallback case are the set. Whether master passes a new case reliably cannot be known
+  before a run, and the
   probe calls any lower score a regression. An unproven regression case
   would turn its own noise into a wrong verdict. More cases are worth
   writing after the first paid run shows what a case of this kind scores
@@ -458,17 +345,12 @@ Nothing. This change edits no file under a `.claude/` directory.
    by a test, because the probe takes one directory and refuses links.
 4. **The fallback case is a regression case, not a target.**
 5. **No grader checks that a skill was invoked.**
-6. **The checker refuses `llm` and `baseline` graders and scaffold
-   scripts.** Both are legal in the tool; neither fits the pilot as built.
-7. **The checker is a Node program.** The tool's patterns are JavaScript
-   regular expressions, CI already installs Node, and the site build
-   already needs it.
-8. **The new checks go into the existing probe suite**, not a new suite:
-   they are part of the same pilot, and a new pinned-count variable would
-   change a shared structure test.
+6. **The prompt names the fixture directory and its README**, and
+   nothing else (FR-5).
+7. **The new checks go into the existing probe suite**, not a new suite.
+8. **No checker, no wider regression set and no lesson step** (see above).
 9. **The six-case run is proposed beside the three-case run, not in its
    place.**
-10. **No wider regression set and no lesson step** (see above).
 
 ## Constraints
 

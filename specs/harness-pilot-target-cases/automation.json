@@ -17,7 +17,7 @@
     "max_fix_sessions_per_phase": 3
   },
   "test": {
-    "command": "set -e; d=$(mktemp -d); mkdir -p \"$d/bin\" \"$d/home\"; printf '#!/bin/sh\\necho \"test.command: the real claude must not be called\" >&2\\nexit 97\\n' > \"$d/bin/claude\"; chmod +x \"$d/bin/claude\"; p=\"$PATH\"; N=/Users/gosha/.nvm/versions/node/v24.11.1/bin; if [ -d \"$N\" ]; then p=\"$N:$p\"; fi; export LC_ALL=en_US.UTF-8 HOME=\"$d/home\" PATH=\"$d/bin:$p\"; unset CCT_PROBE_CLAUDE_BIN; bash -n scripts/harness-probe.sh; if [ -f scripts/check-eval-cases.mjs ]; then node --check scripts/check-eval-cases.mjs; fi; bash -n tests/test-harness-probe.sh; bash tests/test-harness-probe.sh; . tests/test-counts.env; grep -Eq \"test-harness-probe\\.sh[[:space:]]+${TEST_HARNESS_PROBE_EXPECTED_PASS} harness refinement pilot tests\" docs/repo-structure.md || { echo \"docs/repo-structure.md does not give ${TEST_HARNESS_PROBE_EXPECTED_PASS} for test-harness-probe.sh (tests/test-counts.env)\" >&2; exit 1; }; bash tests/test-readme-inserts.sh; bash scripts/check-doc-accuracy.sh; (cd site && node build-content.mjs)",
+    "command": "set -e; d=$(mktemp -d); mkdir -p \"$d/bin\" \"$d/home\"; printf '#!/bin/sh\\necho \"test.command: the real claude must not be called\" >&2\\nexit 97\\n' > \"$d/bin/claude\"; chmod +x \"$d/bin/claude\"; p=\"$PATH\"; N=/Users/gosha/.nvm/versions/node/v24.11.1/bin; if [ -d \"$N\" ]; then p=\"$N:$p\"; fi; export LC_ALL=en_US.UTF-8 HOME=\"$d/home\" PATH=\"$d/bin:$p\"; unset CCT_PROBE_CLAUDE_BIN; bash -n scripts/harness-probe.sh; bash -n tests/test-harness-probe.sh; bash tests/test-harness-probe.sh; . tests/test-counts.env; grep -Eq \"test-harness-probe\\.sh[[:space:]]+${TEST_HARNESS_PROBE_EXPECTED_PASS} harness refinement pilot tests\" docs/repo-structure.md || { echo \"docs/repo-structure.md does not give ${TEST_HARNESS_PROBE_EXPECTED_PASS} for test-harness-probe.sh (tests/test-counts.env)\" >&2; exit 1; }; bash tests/test-readme-inserts.sh; bash scripts/check-doc-accuracy.sh; (cd site && node build-content.mjs)",
     "timeout_sec": 1800
   },
   "review": {
@@ -52,7 +52,7 @@
   },
   "pr": {
     "closes": "none",
-    "title": "feat(harness): the wiki-first evaluation cases of the refinement pilot and a free check of them (#550)"
+    "title": "feat(harness): the wiki-first evaluation cases of the refinement pilot (#550)"
   },
   "merge": {
     "enabled": false,

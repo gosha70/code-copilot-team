@@ -4,8 +4,7 @@ feature_id: harness-pilot-target-cases
 risk_category: safety
 justification: |
   The cases decide what the pilot's first paid run measures and what an
-  "improved" verdict would mean, and the checker's answer is read before
-  money is spent. The change touches more than two files.
+  "improved" verdict would mean. The change touches more than two files.
 status: approved
 date: 2026-12-25
 issue: https://github.com/gosha70/code-copilot-team/issues/550
@@ -31,7 +30,7 @@ origin:
     candidates, and nothing is applied automatically.
 ---
 
-# Plan: the evaluation cases of the pilot's first behaviour, and a free check of them (issue #550)
+# Plan: the evaluation cases of the pilot's first behaviour (issue #550)
 
 Approved under the owner's instruction of 2026-12-25 for this batch, quoted
 in full: "continue working on the next issues. You are allowed to init a
@@ -54,10 +53,9 @@ exposes read order or an equivalent deterministic signal before spending."
 - The read order is scored with the tool's free `tool_order` grader. That
   the grader exists and what it passes on is read from the tool's public
   guide; that it behaves so on a real run cannot be verified before
-  spending, because the tool has no free mode. The checker verifies the
-  part that can be: the cases are in the documented form, and each grader,
-  applied as the guide defines it, passes the call sequences it should and
-  fails the ones it should.
+  spending, because the tool has no free mode. The tests hold only what
+  does not need the tool: the path patterns match the inputs they are
+  meant for.
 - The estimate for six cases is $2.38 where the design's was $1.98 for
   five.
 
@@ -66,72 +64,44 @@ exposes read order or an equivalent deterministic signal before spending."
 | File | What changes |
 |---|---|
 | `specs/harness-pilot-target-cases/eval/` | New: the six cases of FR-1 to FR-7 |
-| `scripts/check-eval-cases.mjs` | New: `check` and `grade` (FR-8 to FR-12) |
-| `tests/fixtures/harness-pilot-cases/` | New: the hand-made traces of SC-4 |
-| `tests/test-harness-probe.sh` | New sections for SC-1 to SC-6, before the last section ("the real claude") |
+| `tests/test-harness-probe.sh` | One block for SC-1 to SC-5, before the last section ("the real claude") |
 | `tests/test-counts.env` | `TEST_HARNESS_PROBE_EXPECTED_PASS` |
-| `docs/repo-structure.md` | The suite's count; a line for the new script |
-| `docs/harness-refinement.md` | The section "The wiki-first cases" (FR-14) |
-| `CHANGELOG.md` | One entry under `[Unreleased]`, "Added" (FR-15) |
+| `docs/repo-structure.md` | The suite's count on its line |
+| `docs/harness-refinement.md` | The section "The wiki-first cases" (FR-9) |
+| `CHANGELOG.md` | One entry under `[Unreleased]`, "Added" (FR-10) |
 
 Not changed: `scripts/harness-probe.sh`, `.github/workflows/sync-check.yml`
 (it already runs the suite, after a step that installs Node),
 `tests/test-shared-structure.sh` (no new count variable), anything under
-`shared/`, `adapters/`, `knowledge/` or a `.claude/` directory.
-
-## The checker
-
-One file, plain ECMAScript modules, Node's built-in `fs` and `path` only.
-
-```
-node scripts/check-eval-cases.mjs check <cases-dir>
-node scripts/check-eval-cases.mjs grade <case-dir> <trace.json>
-node scripts/check-eval-cases.mjs --help
-```
-
-Parts, in the order they are written in the file:
-
-1. The lists taken from the guide, as named constants: the `prompt.md`
-   keys, the pre-approved read-only tools, the grader types and the options
-   of each, the paid types.
-2. A reader for the YAML forms of FR-11. It returns a value or a reason; it
-   never guesses. A single-quoted scalar keeps its backslashes as written
-   (`'\.'` is a backslash and a dot), and `''` inside one is a quote.
-3. `loadCase(dir)`: reads `case.yaml`, `prompt.md` and `graders/*.md` and
-   returns the case with its findings (FR-9). Graders are taken in file
-   name order.
-4. `gradeCase(case, trace)`: the pass conditions of FR-10.
-5. The two subcommands and usage.
-
-Symbolic links are found with `lstat`, never followed. The directory walk
-reads names only; no file outside the directory given is opened.
+`shared/`, `adapters/`, `knowledge/` or a `.claude/` directory. No script
+is added.
 
 ## Test strategy
 
-All in `tests/test-harness-probe.sh`, which already has the stand-in
-evaluation program, the failing `claude` first on `PATH` and the throwaway
-repository builder.
+One block in `tests/test-harness-probe.sh`, which already has the stand-in
+evaluation program, the failing `claude` first on `PATH`, the throwaway
+repository builder (`make_repo`) and the result writer (`mk_result`).
 
-- SC-1, SC-2: the committed cases, read in place.
-- SC-3: each hostile case directory is a copy of one good case, changed in
-  one way, under the suite's temporary directory.
-- SC-4, SC-5: one `grade` call a trace file; one assertion a trace,
-  comparing the printed `graders` map with the trace's `expect`
-  (both through `jq -S -c`).
-- SC-6: the existing `make_repo` fixture repository and stand-in, with
-  results for the six case names made by the existing `mk_result`.
+- SC-1: the existing fixture repository and stand-in, with results for the
+  six case names; the `--cases` path and the targets are read from the
+  guide's command.
+- SC-2, SC-4, SC-5: `grep`, `diff -r` and `find` on the committed cases.
+- SC-3: one `node -e` call. It takes each `input_match` from the grader
+  files, builds the `Read` input for each of the four fixture paths with
+  `JSON.stringify`, compact and indented, and prints one line a pattern
+  with the files it matched; the suite compares that output with the
+  expected lines.
 - No test reads the network, starts `claude`, or writes outside the
   suite's temporary directory.
 
 What the tests cannot show is in the spec, "What stays unproven until the
-first paid run". The traces are the planner's and the builder's reading of
-what a run would produce, not a recording.
+first paid run".
 
 ## `test.command`
 
 As the probe's own bundle: a throwaway `HOME`, a failing `claude` first on
 `PATH`, Node 24 first when that directory exists, then a syntax check of
-the probe and, when it exists, of the checker; the probe suite; the check
+the probe and of its suite; the probe suite; the check
 that the count on the suite's line of `docs/repo-structure.md` equals the
 pinned one; `tests/test-readme-inserts.sh`; `scripts/check-doc-accuracy.sh`;
 and the site content step. It passes on the branch before any build.
@@ -140,10 +110,9 @@ and the site content step. It passes on the branch before any build.
 
 | Risk | Handling |
 |---|---|
-| The checker is read as proof that the cases work | FR-12: its help, its header and the guide say it follows the public guide and is not the tool; the guide lists what stays unproven |
-| The checker's YAML reader accepts something the tool reads differently | FR-11: it reads a narrow set of forms and reports anything else; the cases are written in those forms only |
-| The copied regression cases drift from their originals | SC-2 compares them |
-| The fixture leaks the answer (a file that says to read the wiki first) | FR-4 forbids it and SC-2 checks for the phrase |
+| The tests are read as proof that the cases work | The guide lists what stays unproven, and says what the tests hold and no more |
+| The copied regression cases drift from their originals | SC-4 compares them |
+| The fixture leaks the answer (a file that says to read the wiki first) | FR-4 forbids it and SC-4 checks for the phrase |
 | A session starts a paid run to "try the cases" | The rules at the top of `tasks.md`; `test.command` and the suite put a failing `claude` first on `PATH` |
-| The guide's paid command drifts from the cases | SC-6 reads the `--cases` path and the target names from the guide |
-| The cases show no weakness, or do not load | Not preventable here; stated in the spec and the guide, with how the first run would show each |
+| The guide's paid command drifts from the cases | SC-1 reads the `--cases` path and the target names from the guide |
+| The cases show no weakness, do not load, or the agent cannot find the fixture | Not preventable here; stated in the spec and the guide, with what the first run would show for each |

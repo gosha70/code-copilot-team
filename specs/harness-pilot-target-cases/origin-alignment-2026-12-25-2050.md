@@ -26,19 +26,20 @@ Working claim:
 > cases in one directory (two target cases and one missing-page case on an
 > invented fixture supplied with `context.add_dirs`, graded with the tool's
 > free `tool_used`, `tool_order` and `regex` graders, plus byte-for-byte
-> copies of the three copyright cases); a Node checker that applies the
-> case format and the grader pass conditions of the tool's public guide,
-> without a model; tests of both on hand-made traces and through the probe
-> with its stand-in; a guide section with the proposed paid command, its
-> estimate and the list of what stays unproven. No paid run in the build,
-> the tests or `test.command`. The probe script is not changed.
+> copies of the three copyright cases); one block of tests in the probe's
+> suite (the probe takes the directory with its stand-in, the graders are
+> free ones, the path patterns match the inputs they are meant for, the
+> fixture does not give the answer away); a guide section with the
+> proposed paid command, its estimate and the list of what stays unproven.
+> No paid run in the build, the tests or `test.command`. The probe script
+> is not changed and no script is added.
 
 Mismatches:
   - The design says "Verify that the eval output exposes read order or an
     equivalent deterministic signal before spending." The tool has no free
-    mode, so this is verified only against the tool's public guide and by
-    applying the guide's pass conditions to hand-made traces. The spec says
-    so and lists it first among what stays unproven.
+    mode, so this is read from the tool's public guide and not verified.
+    The spec says so and lists what stays unproven, including what the
+    owner will see if the agent cannot find the fixture.
   - "Raw sources" is observed only as `Read` calls of named fixture files,
     and "before raw sources" only in the case where a raw read is expected
     (spec, "What stays unproven", point 8).
@@ -58,3 +59,11 @@ budget remain a proposal for the owner's review.
 
 Verdict: aligned
 Confidence: high
+
+What changed since the first record (commit 0314f73): the checker program
+planned there (a Node script that applied the guide's case format and
+grading rules) is dropped at the orchestrating session's direction, and
+replaced by a short block of tests; the prompts now name the fixture
+directory. No requirement of the origin is affected.
+
+The verdict stands.

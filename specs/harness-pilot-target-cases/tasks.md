@@ -1,12 +1,12 @@
-# Tasks: the evaluation cases of the pilot's first behaviour, and a free check of them (issue #550)
+# Tasks: the evaluation cases of the pilot's first behaviour (issue #550)
 
 One phase. It leaves `test.command` passing. A build or fix session must not
 edit `spec.md` or `plan.md` of this feature: the rules are in the phase's
 group below, because the group is what a session is given.
 
-## US1: The cases, the checker, their tests and the guide section
+## US1: The cases, their tests and the guide section
 
-Spec: FR-1 to FR-16; SC-1 to SC-7.
+Spec: FR-1 to FR-11; SC-1 to SC-6.
 
 Rules for the build session and every fix session:
 
@@ -20,7 +20,9 @@ Rules for the build session and every fix session:
   starts no model and is allowed.
 - Do not change `scripts/harness-probe.sh`, anything under `shared/`,
   `adapters/`, `knowledge/`, `specs/plugin-eval-one-skill/` or a `.claude/`
-  directory. Copy the three existing cases with `cp -R`; do not retype them.
+  directory, and add no script: the checks are one block of about 60 to 100
+  lines in the existing suite, plain Bash and at most one short `node`
+  call. Do not write a program that parses or grades cases. Copy the three existing cases with `cp -R`; do not retype them.
 - Write the grader files exactly as FR-6 gives them: the frontmatter keys
   and values, single-quoted patterns, an empty body. Write each `case.yaml`
   and `prompt.md` frontmatter exactly as FR-3 gives it. Make the three
@@ -33,7 +35,7 @@ Rules for the build session and every fix session:
   in `docs/repo-structure.md`, which must read `test-harness-probe.sh`,
   spaces, the count, then `harness refinement pilot tests (#550)`. Every
   time the number of assertions changes, in the build or in a later fix,
-  move both. Put the new sections before the section "the real claude",
+  move both. Put the new block before the section "the real claude",
   which stays last.
 - Run the suite in the foreground (`bash tests/test-harness-probe.sh`), never
   with `&`.
@@ -52,10 +54,9 @@ Rules for the build session and every fix session:
   what a run of them costs beyond the estimate the spec gives. Call the
   budget a launch budget that runs in flight can pass; never "ceiling",
   "hard limit" or "hard cap".
-- Every command the guide shows gets the cheapest real check before you
-  finish: run the checker's `--help`, `check` and `grade` as shown; the paid
-  command is shown, labelled as paid and not run, and SC-6 runs its options
-  with the stand-in.
+- The only command the new guide section shows is the paid one. It is
+  shown, labelled as paid and not run, and SC-1 runs its options with the
+  stand-in.
 - Never write a closing verb (closes, fixes, resolves, in any form) directly
   before an issue number. Refer to "issue #550" or "(#550)".
 - Never run `tests/test-hooks.sh`, a harness launcher, `cmux`, `osascript`
@@ -65,8 +66,7 @@ Rules for the build session and every fix session:
 | # | [P] | Task | File(s) | Owner | Done |
 |---|-----|------|---------|-------|------|
 | 1 | | The six cases: three copied, three written with their fixture, prompts and graders (FR-1 to FR-7) | `specs/harness-pilot-target-cases/eval/` | build | [ ] |
-| 2 | | The checker: `check` and `grade` as FR-8 to FR-12 state, laid out as plan.md "The checker" describes | `scripts/check-eval-cases.mjs` | build | [ ] |
-| 3 | | The hand-made traces of SC-4 and SC-5, each with its `expect`; the new suite sections for SC-1 to SC-6; the pinned count in both places; the script listed in the repository structure page | `tests/fixtures/harness-pilot-cases/`, `tests/test-harness-probe.sh`, `tests/test-counts.env`, `docs/repo-structure.md` | build | [ ] |
-| 4 | | The guide section "The wiki-first cases" (FR-14) and the changelog entry (FR-15); SC-7 | `docs/harness-refinement.md`, `CHANGELOG.md` | build | [ ] |
+| 2 | | The suite block for SC-1 to SC-5 (FR-8); the pinned count in both places | `tests/test-harness-probe.sh`, `tests/test-counts.env`, `docs/repo-structure.md` | build | [ ] |
+| 3 | | The guide section "The wiki-first cases" (FR-9) and the changelog entry (FR-10); SC-6 | `docs/harness-refinement.md`, `CHANGELOG.md` | build | [ ] |
 
 **Checkpoint US1**
