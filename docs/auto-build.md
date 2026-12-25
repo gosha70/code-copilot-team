@@ -478,6 +478,11 @@ branch, `feat(<id>): phase <n> — … [auto-build]`. The files those commits
 changed count as done for the rerun, as long as they still differ from the
 tree the earlier attempt started from at HEAD (an attempt the owner reverted
 counts for nothing); the first attempt itself is judged on its own commit.
+An attempt that no review record of the phase follows on the branch is put in
+the rerun's review (see "What a run lands was reviewed" in "Sessions, Resumes
+and Review Stops"). To start on a fresh ledger, move the old ledger directory
+away first: a start without `--resume` over a ledger that exists is refused
+under every profile, with or without `--start-phase`, before anything runs.
 
 - A row whose File(s) cell is empty or `—` asks for nothing (an audit task,
   say), and a group with no table that has a File(s) column is skipped with a
@@ -736,7 +741,7 @@ committed by hand is the phase's when all of these hold:
 4. every file the uncut task rows of the phase name differs between the
    phase's start and HEAD (the task check's measure, without its allowance
    for an earlier attempt's commits before the phase's start, which are not
-   in the review's diff), and a commit that neither the driver nor a session
+   work done since the stop), and a commit that neither the driver nor a session
    made changed it. A file that only a session's own commit changed does not
    count until a commit by hand changes it too;
 5. `test.command` passes on HEAD.
@@ -766,7 +771,7 @@ chart scopes are held. Without the line the ordinary task check runs.
   and the task check judges missing files as it always does. A commit
   that a session made itself before the resume, after the phase's start, can
   land this way, reviewed with the rest. The stop is still `git_anomaly`, with
-  the reason in the detail, in three cases:
+  the reason in the detail, in two cases:
   - HEAD moved while this attempt ran: a session committed its own work, or
     someone else committed meanwhile. Look at what was committed and, to
     change it, commit on top of it; then `--resume`.
@@ -775,13 +780,6 @@ chart scopes are held. Without the line the ordinary task check runs.
     the branch at the stop and never force-pushes, so that needs your own
     force push first. For a phase start that is no longer in the branch's
     history, see "A branch rewritten while the run is stopped" below.
-  - A file a task row names was changed only by an earlier attempt, before the
-    phase's start (a rerun on a fresh ledger): the phase's review would not
-    show it. The detail names the files. To have them built again and reviewed
-    whole, revert the earlier attempt's commits (in a conflict over a file
-    that attempt created, remove the file), move the ledger away and start the
-    phase again with `--start-phase`. Or change each of them in a
-    commit by hand and `--resume`; the review then shows that change only.
 
   A phase commit that fails for a git error is never replaced.
 - Taking the work is journaled as `hand_work_taken`, naming the phase, each
@@ -849,14 +847,81 @@ force-push the rewritten branch yourself
 (`git push --force-with-lease <remote> <branch>`, which refuses when the remote
 has moved since your fetch). Fetch and look first at the commits
 the remote has and the branch does not: they can also be someone else's. A
-commit you bring over from there lands without the run's review. Do not follow
+commit you bring over from there is reviewed before the run lands. Do not follow
 the four steps above at that stop: the phase is complete on the rewritten
 branch, and the old history does not have it. If the branch was reset instead,
-check that it still has every phase the run completed: the driver skips a
-completed phase and does not look for it. The stop says what to do when the
+the driver finds out at the next `--resume`: it checks that the branch still
+has every phase the run completed, and refuses when one is gone (the next
+paragraph). The stop says what to do when the
 remote branch, as last pushed or fetched, has commits the branch does not; a
 push that fails for another reason says only that it failed. Rebase after the
 run has landed.
+
+**What a run lands was reviewed.** A phase's review starts at the phase's
+start, and two things could lie outside every review: the work of an earlier
+attempt at a phase that is run again on a fresh ledger, and a commit made on
+the branch after the run's last review. And a phase the ledger has as done was
+skipped without a look at the branch. Three rules cover this:
+
+1. *Where a phase's review starts.* It is fixed once, when the phase first
+   starts on a ledger (`review_base_ref` in the phase's entry in
+   `state.json`). It is the phase's start, except in two cases. When an
+   earlier attempt at the phase is on the branch and no review record of the
+   phase (`docs(<id>): phase <n> review artifact [auto-build]`) follows it,
+   the review starts before that attempt. When the tree outside the spec
+   directory changed between the run's last review and the phase's start, it
+   starts at that last review. When both hold, the earlier of the two counts.
+   The ledger has the reason as `review_base_why`, the journal has
+   `review_start_moved`, the phase's entry in `automation-summary.md` has a
+   line `Review range:`, and the reviewer is told to review all of it. The
+   run does not stop for it.
+2. *What changes after the last phase's review.* When the tree outside the
+   spec directory differs between the run's last review (`reviewed_head` in
+   `state.json`) and HEAD, the driver reviews that range before the landing
+   test gate. It is a review like a phase's: a FAIL gets fix sessions, a
+   breaker stops the run, and `/review-decide` works on it. It is filed under
+   the completed phase that finished last, in the ledger directory
+   `phase-<k>/landing-review-<commit>`. The summary gets an entry "Changes
+   after the last phase's review", which names a kept copy of the review
+   (`collaboration/build-review-landing-<commit>.md`) or says that a person
+   accepted the range; the journal has `landing_review` and
+   `landing_reviewed`. A commit made at a stop between a phase's review and
+   the end of that phase counts as made after the review. A fix that the resume's own recovery review covered is
+   not reviewed twice.
+3. *A completed phase is skipped only while the branch has it.* On every
+   `--resume`, before anything else runs, each completed phase's commits must
+   be in the history of the run's branch, or the branch must have commits that
+   make the same changes (`git cherry`), so a rebase that changed none of them
+   goes on. Otherwise the resume is refused, with the ledger, the stop and the
+   branch as they were. The refusal names the phase, its commits and the
+   commit to go back to, and gives the four steps of the paragraph above, with
+   one difference: step 3 takes each commit that only the kept branch has and
+   that you still want. Work amended into one of the phase's commits needs
+   `git cherry-pick -n` and a commit of its own. When the repository does not
+   have the commit the phase was reviewed at (the ledger was copied to another
+   clone, say), the refusal says so; fetch it from a repository that has it and
+   `--resume`.
+
+Not covered:
+
+- Commits made by hand before a fresh ledger's review start: a run on a fresh
+  ledger has no record of what was reviewed before it. That includes a commit
+  by hand that an earlier attempt took in before its own phase commit, and a
+  change a person made to a reviewed attempt's file before the rerun started.
+- An earlier attempt whose phase commit was a commit by hand: it has no
+  `feat(…)` commit, so neither this rule nor the task check sees an attempt.
+- Changes in the spec directory do not move a review's start or bring on a
+  review before landing. A review whose start moved still shows them.
+- Rules 1 and 2 compare trees, not histories. A commit made after the last
+  review and taken off again changes nothing. A reviewed change taken off the
+  branch by a revert is shown to the next review as a removal; nothing stops
+  the run for it.
+- A rebase that resolved a conflict in a completed phase's commit, or an amend
+  of one, changed that commit: the resume is refused although the content may
+  all be there. After a rebase that changed none, the next review shows the
+  upstream's changes too.
+- A moved start makes the diff longer; `review.diff_max_lines` applies as
+  before.
 
 **What `test.command` has to cover.** `test.command` is the only project
 check the driver runs. A check that CI runs and `test.command` does not, such
@@ -1066,8 +1131,9 @@ its state, the ledger's own word for it (`test_rc=0`, `skipped`, `PASS`,
    recorded review. When there is one or more, every passed, failed,
    bypassed or inconclusive gate becomes `stale`, keeps its recorded word
    ("stale · was bypassed"), and the page lists those commits. A recovery
-   commit made during a park is listed too, even when a recovery review
-   covered it, because the ledger does not tie that review to a commit.
+   commit made during a park is listed too, even when a recovery review or
+   the review before landing covered it, because the view reads
+   `last_reviewed_ref` only, not the ledger's `reviewed_head`.
    Only a later done phase clears it: once that phase's `last_reviewed_ref`
    has the commit in its history, the commit is no longer after the
    reference. Until then the gates stay `stale`. When the check cannot be made (no git work tree, no done phase, the

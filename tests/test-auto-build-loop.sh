@@ -12682,6 +12682,8 @@ s629_done() { rm -rf "$1"; [[ -z "${S629_BARE:-}" ]] || rm -rf "$S629_BARE"; rm 
 # The session: S629_MODE says what a build or test-fix session writes.
 S629_HAND_SCRIPT=$(mktemp)
 cat > "$S629_HAND_SCRIPT" << 'SCRIPTLET'
+# One line, also when an earlier attempt's findings are still there.
+[[ "${S629_MODE:-}" != "small" ]] || echo 'echo one-more-line' >> demo.sh
 latest=$(ls .cct/review/findings-round-*.json 2>/dev/null | sort | tail -1)
 if [[ -z "$latest" ]]; then
     case "${S629_MODE:-}" in
@@ -12964,8 +12966,13 @@ s629_done "$P"
 echo "--- issue #629 US1: the work amended into the driver's commit the phase started at (SC-14)"
 P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""
 printf '#!/usr/bin/env bash\n[ ! -d .cct/auto-build/demo-feat/phase-2 ] || [ -f extra.sh ]\n' > "$P/project-test.sh"
-cfg_set "$P" '.phases.milestone_every = 0'
+# The pause after phase 1 makes the commit phase 2 starts at the sign-off
+# commit, which is no phase's: a completed phase's is refused before this
+# (specs/driver-lands-reviewed-work, SC-7).
+cfg_set "$P" '.phases.milestone_every = 1'
 S629_MODE=first s629_run "$P"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"
+S629_MODE=first s629_run "$P" --resume
 assert_eq "#629 US1 SC-14: (setup) failing tests stop phase 2" "4 2" "$RC $(jq -r '.phase' "$(s629_last_esc "$P")" 2>/dev/null)"
 S629_BASE=$(git -C "$P" rev-parse HEAD)
 printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
@@ -12978,6 +12985,9 @@ assert_contains "#629 US1 SC-14: ...which the resume gave before the session too
 assert_contains "#629 US1 SC-14: ...and what to do with work amended into a driver's commit" "$S629_D" "needs 'git cherry-pick -n' and a commit under your own subject"
 git -C "$P" branch s629-rewritten && git -C "$P" checkout -q -B feature/demo-feat "${S629_BASE:0:12}" \
     && git -C "$P" cherry-pick -n s629-rewritten >/dev/null 2>&1 && git -C "$P" commit -q -m "owner: task 2"
+S629_MODE=none s629_run "$P" --resume
+assert_eq "#629 US1 SC-14: ...from which the phase completes with no session run, and the run pauses" "3 0" "$RC $S629_N"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"
 S629_MODE=none s629_run "$P" --resume
 assert_exit "#629 US1 SC-14: ...and that lands the run" 0 "$RC"
 assert_eq "#629 US1 SC-14: ...with no session run" "0" "$S629_N"
@@ -13173,31 +13183,409 @@ assert_exit "#629 US1 SC-11: --resume lands the run" 0 "$RC"
 assert_eq "#629 US1 SC-11: ...with no session run" "0" "$S629_N"
 s629_done "$P"
 
-echo "--- issue #629 US1: an earlier attempt's files are not counted for work committed by hand (SC-12)"
-P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u)
-S629_MODE=all MOCK_CLAUDE_RESULT="$S629_LINE" s629_run "$P"
-assert_exit "#629 US1 SC-12: (setup) the first attempt commits every file and stops" 4 "$RC"
-rm -rf "$P/.cct/auto-build/demo-feat"
-S629_MODE=none s629_run "$P" --start-phase 1
-assert_exit "#629 US1 SC-12: (setup) the rerun on a fresh ledger changes nothing and stops" 4 "$RC"
-printf 'echo small\n' >> "$P/demo.sh"
-git -C "$P" add -A && git -C "$P" commit -q -m "owner: a small fix"
+# What a run lands was reviewed (specs/driver-lands-reviewed-work; its SC
+# numbers, "lands" in the names below).
+#
+# s629_kept <project> [args...]: s629_run with a reviewer that keeps every
+# request of the run in S629_REQS; S629_REVIEWS is the number of them.
+S629_REQS=$(mktemp)
+S629_KEEP=$(mktemp)
+cat > "$S629_KEEP" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cat {review_request} >> $S629_REQS && echo =====S629-REQUEST-END >> $S629_REQS && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+s629_kept() {
+    : > "$S629_REQS"
+    REVIEW_PROFILE="$S629_KEEP" s629_run "$@"
+    S629_REVIEWS=$(s629_in_requests '=====S629-REQUEST-END')
+}
+s629_in_requests() { grep -cxF -- "$1" "$S629_REQS" | tr -d ' '; }  # <line> -> how often the kept requests have it
+s629_summary() { cat "$1/specs/demo-feat/automation-summary.md" 2>/dev/null; }
+s629_sign_off() { echo "approved-by: owner" >> "$1/specs/demo-feat/automation-summary.md"; }
+# s629_fresh_ledger <project>: the ledger is moved away.
+s629_fresh_ledger() { mv "$1/.cct/auto-build/demo-feat" "$1/.cct/auto-build/demo-feat.earlier"; }
+# s629_phases <project> <profile> <jq filter>: the two-phase fixture on its
+# branch, with that filter on its configuration.
+s629_phases() {
+    local p="$1" filter="$3"
+    [[ "$2" == "pr" ]] && filter="$filter | .profile = \"pr\" | .pr = {closes: [99], title: \"\"}"
+    cfg_set "$p" "$filter"
+    S629_BARE=""
+    if [[ "$2" == "pr" ]]; then S629_BARE=$(add_remote "$p"); fi
+    git -C "$p" checkout -q -b feature/demo-feat
+}
+S629_STOP='.phases.milestone_every = 0 | .phases.max_phases = 1'  # the phase cap stops the run after phase 1
+s629_put_back() {  # <project> <commit>: the run's branch is put at <commit>
+    git -C "$1" checkout -q --detach && git -C "$1" branch -f feature/demo-feat "$2" && git -C "$1" checkout -q feature/demo-feat
+}
+# s629_follow <project> <name>: steps (1) and (2) of the refusal in OUTPUT,
+# run as printed, with <name> as the branch that keeps the present one.
+s629_follow() {
+    local keep back
+    keep=$(grep -o "'git branch <name>'" <<< "$OUTPUT" | head -1 | tr -d "'" | sed "s/<name>/$2/")
+    back=$(grep -o "'git checkout -B [^']*'" <<< "$OUTPUT" | head -1 | tr -d "'")
+    [[ -n "$keep" && -n "$back" ]] && ( cd "$1" && bash -c "$keep && $back" ) >/dev/null 2>&1
+}
+# s629_lost <phase> <commits> <old> <found> <profile>: the refusal, word for word.
+s629_lost() {
+    printf '%s' "Error: cannot resume — phase $1 is done in this run's ledger, but feature/demo-feat has neither its commits $2 nor commits that make the same changes, as after a reset, or a rebase or an amend that changed them. To go on, put the old history back: (1) 'git branch <name>' keeps the branch as it is now; (2) 'git checkout -B feature/demo-feat $3' ($4); (3) 'git cherry-pick' each commit that only the kept branch has and that you still want, not its copies of commits the old history already has; (4) --resume (attended profiles). Work amended into one of the phase's commits needs 'git cherry-pick -n' and a commit of its own in (3)."
+    [[ "$5" != "pr" ]] || printf '%s' " If the branch as it is now is already pushed, force-push the old history yourself before (4): the driver never force-pushes."
+}
+s629_commits() { git -C "$1" rev-list --reverse "$2..$3" | cut -c1-12 | paste -sd, - | sed 's/,/, /g'; }  # <project> <from> <to>
+S629_WHY_ATTEMPT="an earlier attempt at this phase is on feature/demo-feat before the phase start, and no review record of the phase follows it"
+S629_WHY_CHANGED="the tree outside specs/demo-feat changed after the run's last review, at"
+
+echo "--- issue #629 lands: a rerun's review shows the earlier attempt that no review record follows (SC-1)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u)
+    REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" S629_MODE=all s629_run "$P"
+    assert_exit "#629 lands SC-1 ($S629_PROF): (setup) the first attempt commits every file and stops in review" 4 "$RC"
+    S629_FROM=$(git -C "$P" log -1 --format=%P --fixed-strings --grep='feat(demo-feat): phase 1 ')
+    s629_fresh_ledger "$P"
+    S629_MODE=small s629_kept "$P" --start-phase 1
+    assert_exit "#629 lands SC-1 ($S629_PROF): the rerun that adds one line lands" 0 "$RC"
+    assert_eq "#629 lands SC-1 ($S629_PROF): ...its one review holds the line and the earlier attempt's file" "1 1 1" \
+        "$S629_REVIEWS $(s629_in_requests '+echo one-more-line') $(s629_in_requests '+echo more')"
+    assert_eq "#629 lands SC-1 ($S629_PROF): ...because it starts at the parent of that attempt's phase commit" "$S629_FROM" "$(s629_state "$P" '.phases["1"].review_base_ref')"
+    assert_eq "#629 lands SC-1 ($S629_PROF): ...which is not the phase start" "true" "$(s629_state "$P" '.phases["1"] | .phase_base_ref != .review_base_ref')"
+    assert_eq "#629 lands SC-1 ($S629_PROF): ...the ledger says why" "$S629_WHY_ATTEMPT" "$(s629_state "$P" '.phases["1"].review_base_why')"
+    assert_contains "#629 lands SC-1 ($S629_PROF): ...so does the journal" "$(s629_event "$P" review_start_moved)" "phase 1: the review starts at $S629_FROM, before the phase start $(s629_state "$P" '.phases["1"].phase_base_ref'): $S629_WHY_ATTEMPT"
+    assert_contains "#629 lands SC-1 ($S629_PROF): ...and the terminal" "$OUTPUT" "[auto-build] phase 1: the review starts at ${S629_FROM:0:12}, before the phase start"
+    assert_contains "#629 lands SC-1 ($S629_PROF): ...and the summary" "$(s629_summary "$P")" "Review range: from ${S629_FROM:0:12}, before the phase start, because $S629_WHY_ATTEMPT."
+    assert_contains "#629 lands SC-1 ($S629_PROF): ...and the reviewer is told, at the top of what the phase was meant to build" "$(grep -A2 -F '## What This Phase Was Meant to Build' "$S629_REQS")" \
+        "The diff of this review starts before the phase's start, because $S629_WHY_ATTEMPT. Review all of it."
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: the same with a commit by hand before the rerun's session builds (SC-2)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u)
+    REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" S629_MODE=all s629_run "$P"
+    s629_fresh_ledger "$P"
+    S629_MODE=none s629_run "$P" --start-phase 1
+    assert_eq "#629 lands SC-2 ($S629_PROF): (setup) the rerun's session changes nothing and the run stops" "4 git_anomaly" "$RC $(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null)"
+    echo 'echo by-hand' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: a small fix"
+    S629_MODE=small s629_kept "$P" --resume
+    assert_exit "#629 lands SC-2 ($S629_PROF): the resume whose session adds a line lands" 0 "$RC"
+    assert_eq "#629 lands SC-2 ($S629_PROF): ...and one review holds the earlier attempt's line, the person's and the session's" "1 1 1 1" \
+        "$S629_REVIEWS $(s629_in_requests '+echo more') $(s629_in_requests '+echo by-hand') $(s629_in_requests '+echo one-more-line')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a small commit by hand over an earlier attempt, and a session that changes nothing (SC-3)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u)
+    REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" S629_MODE=all MOCK_CLAUDE_RESULT="$S629_LINE" s629_run "$P"
+    assert_exit "#629 lands SC-3 ($S629_PROF): (setup) the first attempt commits every file and stops" 4 "$RC"
+    s629_fresh_ledger "$P"
+    S629_MODE=none s629_run "$P" --start-phase 1
+    assert_exit "#629 lands SC-3 ($S629_PROF): (setup) the rerun on a fresh ledger changes nothing and stops" 4 "$RC"
+    printf 'echo small\n' >> "$P/demo.sh"
+    git -C "$P" add -A && git -C "$P" commit -q -m "owner: a small fix"
+    S629_HC=$(git -C "$P" rev-parse HEAD)
+    S629_MODE=none s629_kept "$P" --resume
+    assert_contains "#629 lands SC-3 ($S629_PROF): the small commit by hand is not the whole phase" "$(s629_event "$P" hand_work_not_taken)" "task 2: extra.sh"
+    assert_eq "#629 lands SC-3 ($S629_PROF): ...so the build session runs" "1" "$S629_N"
+    assert_contains "#629 lands SC-3 ($S629_PROF): ...it changes nothing, and the commit by hand is taken as the phase's" "$(s629_event "$P" hand_work_taken)" "$S629_HC as its commit; the build session changed nothing"
+    assert_exit "#629 lands SC-3 ($S629_PROF): ...and the run lands" 0 "$RC"
+    assert_eq "#629 lands SC-3 ($S629_PROF): ...with the earlier attempt's file and the small fix in its one review" "1 1 1" \
+        "$S629_REVIEWS $(s629_in_requests '+echo more') $(s629_in_requests '+echo small')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a rerun over an attempt that was reviewed runs as before (SC-4)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u)
+    S629_MODE=all s629_run "$P"
+    assert_exit "#629 lands SC-4 ($S629_PROF): (setup) the first run lands" 0 "$RC"
+    s629_fresh_ledger "$P"
+    S629_MODE=small s629_kept "$P" --start-phase 1
+    assert_exit "#629 lands SC-4 ($S629_PROF): the rerun that adds one line lands" 0 "$RC"
+    assert_eq "#629 lands SC-4 ($S629_PROF): ...its review starts at the phase start, and nothing says otherwise" "true null " \
+        "$(s629_state "$P" '.phases["1"] | "\(.review_base_ref == .phase_base_ref) \(.review_base_why)"') $(s629_event "$P" review_start_moved)"
+    assert_eq "#629 lands SC-4 ($S629_PROF): ...it holds the new line and not the reviewed file" "1 1 0" \
+        "$S629_REVIEWS $(s629_in_requests '+echo one-more-line') $(s629_in_requests '+echo more')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a branch that lost a completed phase is not resumed, and the refusal's steps land the run (SC-6)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" "$S629_PROF" "$S629_STOP"
+    S629_FROM=$(git -C "$P" rev-parse HEAD)
+    S629_MODE=first s629_run "$P"
+    assert_eq "#629 lands SC-6 ($S629_PROF): (setup) the run stops after phase 1" "4 cap_exceeded done" "$RC $(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null) $(s629_state "$P" '.phases["1"].status')"
+    S629_REF=$(s629_state "$P" '.phases["1"].last_reviewed_ref')
+    cfg_set "$P" '.phases.max_phases = 8'
+    S629_OLD=$(git -C "$P" rev-parse HEAD)
+    s629_put_back "$P" "$S629_FROM"; git -C "$P" cherry-pick "$S629_OLD" >/dev/null 2>&1
+    S629_NEW=$(git -C "$P" rev-parse HEAD); S629_SUM=$(cksum < "$P/.cct/auto-build/demo-feat/state.json")
+    S629_MODE=rest s629_kept "$P" --resume
+    assert_exit "#629 lands SC-6 ($S629_PROF): --resume on the branch without phase 1 refuses" 1 "$RC"
+    assert_contains "#629 lands SC-6 ($S629_PROF): ...naming the phase, its commits and the way on" "$OUTPUT" \
+        "$(s629_lost 1 "$(s629_commits "$P" "$S629_FROM" "$S629_REF")" "${S629_OLD:0:12}" "the branch's last commit that has ${S629_REF:0:12}, where phase 1 was reviewed" "$S629_PROF")"
+    assert_eq "#629 lands SC-6 ($S629_PROF): ...with no session and no review" "0 0" "$S629_N $S629_REVIEWS"
+    assert_eq "#629 lands SC-6 ($S629_PROF): ...the stop, the ledger and the branch as they were" "false $S629_SUM $S629_NEW" \
+        "$(jq -r '.resolved' "$(s629_last_esc "$P")" 2>/dev/null) $(cksum < "$P/.cct/auto-build/demo-feat/state.json") $(git -C "$P" rev-parse feature/demo-feat)"
+    s629_follow "$P" s629-kept
+    assert_eq "#629 lands SC-6 ($S629_PROF): steps (1) and (2), run as printed, put the old history back" "$S629_OLD $S629_NEW" \
+        "$(git -C "$P" rev-parse feature/demo-feat) $(git -C "$P" rev-parse s629-kept 2>/dev/null)"
+    S629_MODE=rest s629_kept "$P" --resume
+    assert_exit "#629 lands SC-6 ($S629_PROF): ...and --resume lands the run" 0 "$RC"
+    assert_eq "#629 lands SC-6 ($S629_PROF): ...with both phases' files in the tree" "demo.sh extra.sh" "$(git -C "$P" ls-tree --name-only HEAD demo.sh extra.sh | paste -sd' ' -)"
+    [[ "$S629_PROF" != "pr" ]] || assert_eq "#629 lands SC-6 (pr): ...and on the remote" "demo.sh extra.sh" \
+        "$(git -C "$S629_BARE" ls-tree --name-only feature/demo-feat demo.sh extra.sh 2>/dev/null | paste -sd' ' -)"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: work amended into a completed phase's last commit (SC-7)"
+P=$(setup_project); S629_GH=$(mktemp -u)
+printf '#!/usr/bin/env bash\n[ ! -d .cct/auto-build/demo-feat/phase-2 ] || [ -f extra.sh ]\n' > "$P/project-test.sh"
+s629_phases "$P" advisory '.phases.milestone_every = 0'
+S629_MODE=first s629_run "$P"
+assert_eq "#629 lands SC-7: (setup) failing tests stop phase 2" "4 2" "$RC $(jq -r '.phase' "$(s629_last_esc "$P")" 2>/dev/null)"
+S629_OLD=$(git -C "$P" rev-parse HEAD)
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q --amend --no-edit
 S629_MODE=none s629_run "$P" --resume
-S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
-assert_contains "#629 US1 SC-12: the small commit by hand is not the whole phase" "$(s629_event "$P" hand_work_not_taken)" "task 2: extra.sh"
-assert_eq "#629 US1 SC-12: ...so the build session runs" "1" "$S629_N"
-assert_exit "#629 US1 SC-12: ...and with nothing changed the run stops" 4 "$RC"
-assert_contains "#629 US1 SC-12: ...as git_anomaly, naming the file no review of this run would show" "$S629_D" "git_anomaly: phase 1 build session produced no changes; the commits by hand"
-assert_contains "#629 US1 SC-12: ...and only that file" "$S629_D" "so the phase's review would not show them: task 2: extra.sh. To have them"
-assert_eq "#629 US1 SC-12: ...the small commit is not taken as the phase's work" "" "$(s629_event "$P" hand_work_taken)"
-printf 'echo looked-at-by-hand\n' >> "$P/extra.sh"
-git -C "$P" commit -q -am "owner: the other file too"
-: > "$S629_REQ"
-REVIEW_PROFILE="$S629_CAP" S629_MODE=none s629_run "$P" --resume
-assert_exit "#629 US1 SC-12: once a commit by hand changes that file too, --resume lands the run" 0 "$RC"
-assert_contains "#629 US1 SC-12: ...and the reviewer gets it" "$(cat "$S629_REQ")" "+echo looked-at-by-hand"
+assert_eq "#629 lands SC-7: --resume refuses, with no session run" "1 0" "$RC $S629_N"
+assert_contains "#629 lands SC-7: ...and the way back is the commit before the amend" "$OUTPUT" \
+    "$(s629_lost 1 "${S629_OLD:0:12}" "${S629_OLD:0:12}" "the branch's last commit that has ${S629_OLD:0:12}, where phase 1 was reviewed" advisory)"
+s629_follow "$P" s629-kept && git -C "$P" cherry-pick -n s629-kept >/dev/null 2>&1 && git -C "$P" commit -q -m "owner: task 2"
+S629_MODE=none s629_kept "$P" --resume
+assert_eq "#629 lands SC-7: the amended work in a commit of its own lands the run with no session" "0 0" "$RC $S629_N"
+assert_eq "#629 lands SC-7: ...and is in its one review" "1 1" "$S629_REVIEWS $(s629_in_requests '+echo more')"
 s629_done "$P"
-rm -f "$S629_HAND_SCRIPT" "$S629_REQ" "$S629_CAP"
+
+echo "--- issue #629 lands: a clean rebase after a completed phase goes on, and the next review shows the upstream's change (SC-8)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" "$S629_PROF" "$S629_STOP"
+    S629_MODE=first s629_run "$P"
+    S629_REF=$(s629_state "$P" '.phases["1"].last_reviewed_ref')
+    cfg_set "$P" '.phases.max_phases = 8'
+    s629_rebase "$P"
+    assert_eq "#629 lands SC-8 ($S629_PROF): (setup) the rebase took the reviewed commit out of the branch's history" "1" \
+        "$(git -C "$P" merge-base --is-ancestor "$S629_REF" HEAD; echo $?)"
+    S629_MODE=rest s629_kept "$P" --resume
+    if [[ "$S629_PROF" == "pr" ]]; then
+        assert_exit "#629 lands SC-8 (pr): the resume goes on to the push, which is rejected" 4 "$RC"
+        assert_eq "#629 lands SC-8 (pr): ...with the message it has today" \
+            "git push to origin/feature/demo-feat failed: origin/feature/demo-feat has commits that feature/demo-feat does not. Either feature/demo-feat was rewritten (rebased, amended or reset) after it was pushed, or someone else pushed. See what the remote has now: 'git fetch origin', then 'git log feature/demo-feat..origin/feature/demo-feat'. Check that feature/demo-feat has every phase this run completed: an older history of it may not. When it does, and nothing the remote has is still needed, force-push feature/demo-feat yourself, with a lease so that a newer push is not overwritten (the driver never force-pushes), then --resume (attended profiles)" \
+            "$(jq -r '.detail' "$(s629_last_esc "$P")" 2>/dev/null)"
+    else
+        assert_exit "#629 lands SC-8 (advisory): the resume lands the run" 0 "$RC"
+    fi
+    assert_eq "#629 lands SC-8 ($S629_PROF): ...phase 2's review starts at the run's last review" "$S629_REF" "$(s629_state "$P" '.phases["2"].review_base_ref')"
+    assert_eq "#629 lands SC-8 ($S629_PROF): ...and holds the upstream's file" "1 1" "$S629_REVIEWS $(s629_in_requests '+upstream')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a commit by hand between two phases is in the next phase's review (SC-9)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" "$S629_PROF" "$S629_STOP"
+    S629_MODE=first s629_run "$P"
+    S629_REF=$(s629_state "$P" '.reviewed_head')
+    assert_eq "#629 lands SC-9 ($S629_PROF): (setup) the run's last review is phase 1's" "$(s629_state "$P" '.phases["1"].last_reviewed_ref')" "$S629_REF"
+    cfg_set "$P" '.phases.max_phases = 8'
+    echo 'echo between-phases' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: between the phases"
+    S629_MODE=rest s629_kept "$P" --resume
+    assert_exit "#629 lands SC-9 ($S629_PROF): the resume lands the run" 0 "$RC"
+    assert_eq "#629 lands SC-9 ($S629_PROF): ...with the line in phase 2's review, and no other review" "1 1" "$S629_REVIEWS $(s629_in_requests '+echo between-phases')"
+    assert_contains "#629 lands SC-9 ($S629_PROF): ...the summary says where that review starts, and why" "$(s629_summary "$P")" \
+        "Review range: from ${S629_REF:0:12}, before the phase start, because $S629_WHY_CHANGED ${S629_REF:0:12}, and before this phase started."
+    s629_done "$P"
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" "$S629_PROF" "$S629_STOP"
+    S629_MODE=first s629_run "$P"
+    cfg_set "$P" '.phases.max_phases = 8'
+    S629_MODE=rest s629_kept "$P" --resume
+    assert_eq "#629 lands SC-9 ($S629_PROF): a commit in the spec directory only: the review starts at the phase start" "0 1 true " \
+        "$RC $S629_REVIEWS $(s629_state "$P" '.phases["2"] | .review_base_ref == .phase_base_ref') $(s629_event "$P" review_start_moved)$(s629_event "$P" landing_review)"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a commit by hand after the last phase is reviewed before the run lands (SC-10)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u)
+    if [[ "$S629_PROF" == "pr" ]]; then
+        s629_phases "$P" pr '.phases.milestone_every = 0'
+        # Someone else's commit on the remote's branch: the driver's push is rejected.
+        git -C "$P" push -q origin "$(git -C "$P" commit-tree 'HEAD^{tree}' -p HEAD -m "someone else"):refs/heads/feature/demo-feat"
+        S629_MODE=first s629_run "$P"
+        assert_eq "#629 lands SC-10 (pr): (setup) the phase is done and the push is rejected" "4 git_anomaly done" "$RC $(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null) $(s629_state "$P" '.phases["1"].status')"
+        git -C "$P" fetch -q origin && git -C "$P" merge -q --no-edit origin/feature/demo-feat >/dev/null 2>&1
+    else
+        s629_phases "$P" advisory '.phases.milestone_every = 1'
+        S629_MODE=first s629_run "$P"
+        assert_eq "#629 lands SC-10 (advisory): (setup) the phase is done and the run pauses" "3 done" "$RC $(s629_state "$P" '.phases["1"].status')"
+        s629_sign_off "$P"; git -C "$P" commit -q -am "owner: sign-off"
+    fi
+    S629_REF=$(s629_state "$P" '.reviewed_head')
+    echo 'echo after-the-last-review' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: after the last review"
+    S629_HC=$(git -C "$P" rev-parse HEAD)
+    S629_MODE=none s629_kept "$P" --resume
+    assert_exit "#629 lands SC-10 ($S629_PROF): the resume lands the run" 0 "$RC"
+    assert_eq "#629 lands SC-10 ($S629_PROF): ...with no session and one review, which holds the line" "0 1 1" "$S629_N $S629_REVIEWS $(s629_in_requests '+echo after-the-last-review')"
+    assert_contains "#629 lands SC-10 ($S629_PROF): ...the reviewer is told that it is not the phase's review" "$(grep -A2 -F '## What This Phase Was Meant to Build' "$S629_REQS")" \
+        "This review is of what changed on feature/demo-feat after the run's last review, not of phase 1: the phase's own work was reviewed before. Any task group given here is context only: do not report a task as not built."
+    S629_REC="specs/demo-feat/collaboration/build-review-landing-${S629_REF:0:12}.md"
+    assert_contains "#629 lands SC-10 ($S629_PROF): ...the summary has the range and names the kept copy" "$(grep -A1 "^### Changes after the last phase's review" "$P/specs/demo-feat/automation-summary.md")" \
+        "What changed on feature/demo-feat between ${S629_REF:0:12}, the run's last review, and ${S629_HC:0:12} was reviewed to PASS before the run landed (see $S629_REC)."
+    assert_contains "#629 lands SC-10 ($S629_PROF): ...which is committed" "$(git -C "$P" show "HEAD:$S629_REC" 2>/dev/null)" "PASS"
+    assert_contains "#629 lands SC-10 ($S629_PROF): ...the journal has the start" "$(s629_event "$P" landing_review)" "reviewing $S629_REF..$S629_HC before the run lands"
+    assert_contains "#629 lands SC-10 ($S629_PROF): ...and the end" "$(s629_event "$P" landing_reviewed)" "$S629_REF..$S629_HC: reviewed to PASS"
+    assert_contains "#629 lands SC-10 ($S629_PROF): ...and the terminal the start" "$OUTPUT" "reviewing ${S629_REF:0:12}..${S629_HC:0:12} before the run lands"
+    assert_eq "#629 lands SC-10 ($S629_PROF): ...the run's last review is now the commit with that entry" \
+        "$(git -C "$P" log -1 --format=%H --fixed-strings --grep='docs(demo-feat): landing review artifact [auto-build]')" "$(s629_state "$P" '.reviewed_head')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a commit by hand at a stop between a phase's review and its end (SC-10)"
+# A review with no metered cost is debited the estimate, which crosses the cap.
+S629_ESTIMATE='.phases.milestone_every = 0 | .schema_version = 2 | .caps.cost_usd = 2 | .unattended.budget = {meter_all_invocations: true, estimate_unmetered: true, estimate_usd_per_invocation: 2.0}'
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u); s629_phases "$P" "$S629_PROF" "$S629_ESTIMATE"
+    S629_MODE=first s629_run "$P"
+    assert_eq "#629 lands SC-10 ($S629_PROF): (setup) the review passes, its cost crosses the cap, and the phase is not done" "4 cap_exceeded PASS false" \
+        "$RC $(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null) $(jq -r '.verdict' "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json" 2>/dev/null) $(s629_state "$P" '.phases["1"].status == "done"')"
+    cfg_set "$P" '.caps.cost_usd = 50'
+    echo 'echo at-the-gate' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: at the gate"
+    S629_MODE=none s629_kept "$P" --resume
+    assert_eq "#629 lands SC-10 ($S629_PROF): ...the resume lands with one review, which holds the commit made after the phase's" "0 1 1" "$RC $S629_REVIEWS $(s629_in_requests '+echo at-the-gate')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: the review before landing gets fix sessions, and its breaker a person's decision (SC-11)"
+for S629_CASE in fails-once breaker; do
+    P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u); s629_phases "$P" advisory '.phases.milestone_every = 1'
+    S629_MODE=first s629_run "$P"
+    s629_sign_off "$P"; git -C "$P" commit -q -am "owner: sign-off"
+    S629_REF=$(s629_state "$P" '.reviewed_head')
+    echo 'echo after-the-last-review' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: after the last review"
+    if [[ "$S629_CASE" == "fails-once" ]]; then
+        REVIEW_PROFILE="$FAIL_ONCE_PROFILE" MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" s629_run "$P" --resume
+        assert_eq "#629 lands SC-11: a landing review that fails once lands after one fix session" "0 1" "$RC $S629_N"
+        S629_HC=$(git -C "$P" log -1 --format=%h --abbrev=12 --fixed-strings --grep='fix(demo-feat): address review round 1 findings [auto-build]')
+        assert_contains "#629 lands SC-11: ...whose commit is in the range the summary names" "$(s629_summary "$P")" "between ${S629_REF:0:12}, the run's last review, and $S629_HC was reviewed to PASS"
+    else
+        REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" s629_run "$P" --resume
+        assert_eq "#629 lands SC-11: a landing review that keeps failing stops the run" "4 review_breaker 1" "$RC $(jq -r '"\(.reason) \(.phase)"' "$(s629_last_esc "$P")" 2>/dev/null)"
+        fake_review_decide "$P" approve
+        S629_MODE=none s629_kept "$P" --resume
+        assert_eq "#629 lands SC-11: after /review-decide approve the resume lands with no session and no review" "0 0 0" "$RC $S629_N $S629_REVIEWS"
+        S629_D=$(grep -A1 "^### Changes after the last phase's review" "$P/specs/demo-feat/automation-summary.md")
+        assert_contains "#629 lands SC-11: ...the summary says that a person accepted it, and where the findings are" "$S629_D" \
+            "was accepted by a person through /review-decide approve; the reviewer's findings are in .cct/auto-build/demo-feat/phase-1/landing-review-${S629_REF:0:12}/review."
+        assert_eq "#629 lands SC-11: ...it does not say PASS, and the findings are there" "0 yes" \
+            "$(grep -c PASS <<< "$S629_D" | tr -d ' ') $([[ -s "$P/.cct/auto-build/demo-feat/phase-1/landing-review-${S629_REF:0:12}/review/findings-round-1.json" ]] && echo yes)"
+        assert_contains "#629 lands SC-11: ...and phase 1's own review is still its PASS" "$(s629_summary "$P")" "Review: PASS (see specs/demo-feat/collaboration/build-review-phase-1.md)"
+    fi
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a landing test failure repaired by hand is reviewed once (SC-12)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u)
+    # Green until the phase is done, then red until fixed.flag is there.
+    printf '#!/usr/bin/env bash\n[ -f fixed.flag ] || ! jq -e ".phases[\\"1\\"].status == \\"done\\"" .cct/auto-build/demo-feat/state.json >/dev/null 2>&1\n' > "$P/project-test.sh"
+    s629_phases "$P" "$S629_PROF" '.phases.milestone_every = 0'
+    echo attempt > "$P/attempt.txt"; git -C "$P" add attempt.txt; git -C "$P" commit -q -m "feat(demo-feat): phase 1 — Print ok [auto-build]"
+    S629_MODE=first s629_run "$P"
+    assert_eq "#629 lands SC-12 ($S629_PROF): (setup) the phase's own review starts before an earlier attempt" "$S629_WHY_ATTEMPT" "$(s629_state "$P" '.phases["1"].review_base_why')"
+    assert_eq "#629 lands SC-12 ($S629_PROF): (setup) the landing test gate stops the run" "4 test_failure done" "$RC $(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null) $(s629_state "$P" '.phases["1"].status')"
+    echo fixed > "$P/fixed.flag"; git -C "$P" add fixed.flag; git -C "$P" commit -q -m "owner: the fix"
+    S629_MODE=none s629_kept "$P" --resume
+    assert_eq "#629 lands SC-12 ($S629_PROF): the resume lands with one review, which holds the fix" "0 1 1" "$RC $S629_REVIEWS $(s629_in_requests '+fixed')"
+    assert_eq "#629 lands SC-12 ($S629_PROF): ...the recovery review, and no landing review after it" "1 0" \
+        "$(s629_event "$P" artifact_recovery_reviewed | wc -l | tr -d ' ') $(s629_event "$P" landing_review | wc -l | tr -d ' ')"
+    assert_eq "#629 lands SC-12 ($S629_PROF): ...whose request does not say that it starts before the phase's start" "0" "$(grep -c "starts before the phase's start" "$S629_REQS" | tr -d ' ')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: the ledger in a repository that does not have the phase's commits (SC-13)"
+S629_SRC=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$S629_SRC" advisory "$S629_STOP"
+S629_FROM=$(git -C "$S629_SRC" rev-parse HEAD)
+P=$(mktemp -d)
+git -C "$P" init -q -b s629-empty; git -C "$P" config user.email t@t; git -C "$P" config user.name T
+git -C "$P" fetch -q "$S629_SRC" main-dev:main-dev feature/demo-feat:feature/demo-feat; git -C "$P" checkout -q feature/demo-feat
+S629_MODE=first s629_run "$S629_SRC"
+S629_REF=$(s629_state "$S629_SRC" '.phases["1"].last_reviewed_ref')
+cp -R "$S629_SRC/.cct" "$P/.cct"
+cfg_set "$P" '.phases.max_phases = 8'
+S629_MODE=rest s629_run "$P" --resume
+assert_eq "#629 lands SC-13: --resume refuses, with no session run" "1 0" "$RC $S629_N"
+assert_contains "#629 lands SC-13: ...because the repository does not have the reviewed commit" "$OUTPUT" \
+    "Error: cannot resume — phase 1 is done in this run's ledger, but this repository does not have ${S629_REF:0:12}, the commit the phase was reviewed at, so the driver cannot tell whether feature/demo-feat still has the phase's work. Bring that commit back with a fetch from a repository that has it, then --resume"
+git -C "$P" fetch -q "$S629_SRC" feature/demo-feat
+S629_MODE=rest s629_run "$P" --resume
+assert_exit "#629 lands SC-13: after the fetch it refuses again" 1 "$RC"
+assert_contains "#629 lands SC-13: ...because the branch does not have it, and the way back is the reviewed commit itself" "$OUTPUT" \
+    "$(s629_lost 1 "$(s629_commits "$P" "$S629_FROM" "$S629_REF")" "${S629_REF:0:12}" "where phase 1 was reviewed" advisory)"
+s629_follow "$P" s629-kept && git -C "$P" cherry-pick s629-kept >/dev/null 2>&1
+S629_MODE=rest s629_run "$P" --resume
+assert_exit "#629 lands SC-13: ...whose steps land the run" 0 "$RC"
+assert_eq "#629 lands SC-13: ...with both phases' files in the tree" "demo.sh extra.sh" "$(git -C "$P" ls-tree --name-only HEAD demo.sh extra.sh | paste -sd' ' -)"
+s629_done "$P"; s629_done "$S629_SRC"
+
+echo "--- issue #629 lands: a ledger from before the fields, or with a last review this repository does not have (SC-14)"
+for S629_CASE in "del(.reviewed_head) | .phases |= map_values(del(.finished))" ".reviewed_head = \"$(printf '%040d' 1)\""; do
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" advisory "$S629_STOP"
+    S629_FROM=$(git -C "$P" rev-parse HEAD)
+    S629_MODE=first s629_run "$P"
+    S629_ST="$P/.cct/auto-build/demo-feat/state.json"
+    jq "$S629_CASE" "$S629_ST" > "$S629_ST.tmp" && mv "$S629_ST.tmp" "$S629_ST"
+    cfg_set "$P" '.phases.max_phases = 8'
+    S629_OLD=$(git -C "$P" rev-parse HEAD)
+    s629_put_back "$P" "$S629_FROM"; git -C "$P" cherry-pick "$S629_OLD" >/dev/null 2>&1
+    S629_MODE=rest s629_run "$P" --resume
+    assert_eq "#629 lands SC-14 (${S629_CASE%% *}): the resume without the completed phase refuses" "1 1" "$RC $(grep -c 'phase 1 is done in this run.s ledger, but feature/demo-feat has neither its commits' <<< "$OUTPUT" | tr -d ' ')"
+    s629_follow "$P" s629-kept
+    echo 'echo between-phases' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: between the phases"
+    S629_MODE=rest s629_kept "$P" --resume
+    assert_eq "#629 lands SC-14 (${S629_CASE%% *}): with it back, a line committed between the phases is reviewed with phase 2" "0 1 1 true" \
+        "$RC $S629_REVIEWS $(s629_in_requests '+echo between-phases') $(s629_state "$P" '.phases as $p | $p["2"].review_base_ref == $p["1"].last_reviewed_ref')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a pause with a sign-off and nothing else changes no review (SC-15)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" "$S629_PROF" '.phases.milestone_every = 1'
+    S629_MODE=first s629_run "$P"; s629_sign_off "$P"
+    S629_MODE=rest s629_kept "$P" --resume
+    assert_eq "#629 lands SC-15 ($S629_PROF): phase 2 runs with one review, from the phase start" "3 1 true" \
+        "$RC $S629_REVIEWS $(s629_state "$P" '.phases["2"] | .review_base_ref == .phase_base_ref')"
+    s629_sign_off "$P"
+    S629_MODE=none s629_kept "$P" --resume
+    assert_eq "#629 lands SC-15 ($S629_PROF): ...and the run lands after the last sign-off with no review more" "0 0 0 " \
+        "$RC $S629_N $S629_REVIEWS $(s629_event "$P" review_start_moved)$(s629_event "$P" landing_review)"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a start without --resume over a ledger that exists is refused (SC-17)"
+for S629_PROF in advisory pr; do
+    P=$(setup_project); single_phase "$P"; s629_two "$P" "$S629_PROF"; S629_GH=$(mktemp -u)
+    S629_MODE=none s629_run "$P"
+    assert_exit "#629 lands SC-17 ($S629_PROF): (setup) the run stops" 4 "$RC"
+    S629_ST="$P/.cct/auto-build/demo-feat/state.json"; S629_SUM="$(cksum < "$S629_ST") $(git -C "$P" rev-parse HEAD)"
+    for S629_CASE in "" "--start-phase 1"; do
+        # shellcheck disable=SC2086 # two arguments, or none
+        S629_MODE=all s629_run "$P" $S629_CASE
+        assert_eq "#629 lands SC-17 ($S629_PROF): a start ${S629_CASE:-with no option} is refused, with no session run" "1 0" "$RC $S629_N"
+        assert_contains "#629 lands SC-17 ($S629_PROF): ...with the driver's two lines" "$OUTPUT" "Error: ledger already exists for 'demo-feat' ($S629_ST).
+Use --resume to continue, or remove the ledger dir to start over."
+        assert_eq "#629 lands SC-17 ($S629_PROF): ...the ledger, the branch, the open stop and the tree as they were" "$S629_SUM false 1 0 0" \
+            "$(cksum < "$S629_ST") $(git -C "$P" rev-parse HEAD) $(jq -r '.resolved' "$(s629_last_esc "$P")" 2>/dev/null) $(s629_escs "$P") $(find "$P/.cct/auto-build" -name '.attempt-*' | wc -l | tr -d ' ') $(git -C "$P" status --porcelain | wc -l | tr -d ' ')"
+    done
+    printf '#!/usr/bin/env bash\necho ok\n' > "$P/demo.sh"; printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+    git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+    S629_MODE=none s629_run "$P" --resume
+    assert_eq "#629 lands SC-17 ($S629_PROF): --resume goes on as before" "0 0" "$RC $S629_N"
+    s629_done "$P"
+done
+rm -f "$S629_HAND_SCRIPT" "$S629_REQ" "$S629_CAP" "$S629_REQS" "$S629_KEEP"
 export MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT"
 
 echo "========================================="

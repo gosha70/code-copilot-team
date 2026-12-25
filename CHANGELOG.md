@@ -248,6 +248,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 - **`scripts/harness-probe.sh` writes its record with jq 1.6 too** (Debian
   12); that jq rejected a variable name, and a paid run left no record (#550).
+- **auto-build: a run lands only what a review saw (issue #629).** A phase run
+  again on a fresh ledger over an earlier attempt that no review record
+  follows is now reviewed from before that attempt; its files used to land
+  without being in any review request. A commit made on the branch after the
+  run's last review is reviewed with the next phase, or, after the last phase,
+  in a review of its own before the landing test gate. `--resume` checks that
+  the run's branch still has every completed phase's commits, or commits that
+  make the same changes, and otherwise refuses, before anything runs, with the
+  steps that put the old history back; it used to skip the phase and land
+  without its work. And a start without `--resume` over a ledger that exists
+  is refused under the attended profiles too; it used to run over the stopped
+  run's ledger. New in the ledger: `review_base_ref`, `review_base_why` and
+  `reviewed_head`; in the journal: `review_start_moved`, `landing_review` and
+  `landing_reviewed`. See `docs/auto-build.md`, "What a run lands was
+  reviewed", which also lists what is not covered. The other open items of
+  issue #629 stay open there.
 - **auto-build: two more stops that needed a person's hands (issue #629).**
   A build session that ends with an `AUTO-BUILD-INCOMPLETE:` line and leaves
   `test.command` failing now stops the phase at once as `incomplete_phase`,
@@ -265,8 +281,7 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   commit says what is missing (`hand_work_not_taken`) and the build session
   builds the rest; a build session that changes nothing after commits by hand
   takes them instead of stopping as `git_anomaly`, unless HEAD moved
-  during the attempt or a named file was changed only by an earlier attempt,
-  which the review would not show. After a rebase or an amend that takes the
+  during the attempt. After a rebase or an amend that takes the
   phase start out of the branch's history, the stop and the resume name the
   branch's last commit that has it and say how to put that history back; a
   push rejected because the remote branch has commits the local one does not
