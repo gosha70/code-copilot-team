@@ -1864,8 +1864,9 @@ export interface RunReview {
   gates: ReviewGate[];
   decision: ReviewDecision | null;
   evidence: EvidenceEntry[];
-  /** What the page says above its first section: a state.json version the
-   * view does not know, phase keys it did not read. Empty when nothing. */
+  /** What the page says above its first section: an archived run, a
+   * state.json version the view does not know, phase keys it did not read.
+   * Empty when nothing. */
   notices: string[];
 }
 

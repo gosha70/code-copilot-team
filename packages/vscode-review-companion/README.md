@@ -38,15 +38,19 @@ to run.
 | CCT Review: Open Spec | Opens `specs/<feature-id>/spec.md` of the workspace for editing. A missing file is reported, not created. | no |
 | CCT Review: Open Evidence File | Lists the record's evidence files that exist in the workspace, and the missing ones as missing, and opens the one you pick. Takes an evidence id as its argument, so a key binding can open one directly. | yes |
 | CCT Review: Open Changed File | Lists the files each phase changed, by phase, from the record, and opens the one you pick as it is in the workspace now (not a diff). A deleted file, a file that is gone and a path leading outside the workspace are listed as such and not opened. A phase whose changed files the record does not know is listed with the recorded reason. Takes a path of the list as its argument. | yes |
-| CCT Review: Show What the Run Waits For | Opens a read-only text document made from the record's decision: the kind, reason, detail, phase and time, each open escalation's recorded actions word for word, the `/review-decide` choices when the record carries them, the sign-off line and its file, and the resume command. It says when it was read and is not refreshed. | yes |
-| CCT Review: Put a Run Command in the Terminal | Offers only `/review-decide approve`, `reject` or `retry` (from an escalation that carries them) and `scripts/auto-build-loop.sh <feature-id> --resume` (only when the record's resume command is exactly that text, for this run's feature; another form, such as one starting `./`, or a feature id starting with `-`, is not offered). The chosen text is typed into the extension's own terminal, named `CCT review` and opened in the run's workspace folder (created when there is none or it was closed, reused otherwise), never into a terminal of yours, **without a line end**. It is not run. Clear any text already on the line first: a command placed earlier and not run is still there, and the two run together. `/review-decide` is a Claude Code command, not a shell one: start Claude Code in that terminal first. | yes |
+| CCT Review: Show What the Run Waits For | Opens a read-only text document made from the record's decision: the kind, reason, detail, phase and time, each open escalation's recorded actions word for word, the `/review-decide` choices when the record carries them, the sign-off line and its file, and the resume command. It says when it was read and is not refreshed. For an archived run it says that the run is archived, and leaves out the choices, the sign-off line and the resume command: they act on the project's current run. | yes |
+| CCT Review: Put a Run Command in the Terminal | Offers only `/review-decide approve`, `reject` or `retry` (from an escalation that carries them) and `scripts/auto-build-loop.sh <feature-id> --resume` (only when the record's resume command is exactly that text, for this run's feature; another form, such as one starting `./`, or a feature id starting with `-`, is not offered). The chosen text is typed into the extension's own terminal, named `CCT review` and opened in the run's workspace folder (created when there is none or it was closed, reused otherwise), never into a terminal of yours, **without a line end**. It is not run. Clear any text already on the line first: a command placed earlier and not run is still there, and the two run together. `/review-decide` is a Claude Code command, not a shell one: start Claude Code in that terminal first. For an archived run it offers nothing and says why: the commands act on the project's current run. | yes |
 
 Runs are found in each workspace folder's `.cct/auto-build/` and
 `.cct/auto-build-archive/`: a run is a directory whose `state.json` has a
 `feature_id` and an `attempt_id` (the run key). With one run the commands
 use it; with several you pick one. A name from a file is used only when it
 is one plain path segment, and a file is opened only when its real path is
-inside the workspace folder.
+inside the workspace folder. A run under `.cct/auto-build-archive/` is an
+archived one: its page, spec, evidence and changed files open as any run's
+do, and no command is offered for it. The page marks it as archived in a
+notice above its first section, and still lists the commands recorded for
+it: they act on the project's current run.
 
 ## Settings
 
@@ -82,7 +86,7 @@ commands: with the API down, Open Spec still works and the other five stop.
 | `file_not_text` | the editor cannot open the file as text (an image, say) | its project-relative path |
 | `no_changed_files` | the record lists no changed file | that, with each phase's recorded reason when the list is not known |
 | `path_refused` | a name or path was refused | that it was refused, not the refused text |
-| `nothing_to_place` | the record carries no command to put in a terminal, or the command asked for is not one it offers | that the record carries no command, or that the command asked for is not offered and how many are |
+| `nothing_to_place` | the record carries no command to put in a terminal, the command asked for is not one it offers, or the run is archived | that the record carries no command, that the command asked for is not offered and how many are, or that the run is archived and the commands act on the project's current run |
 
 ## Build and install
 

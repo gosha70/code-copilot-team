@@ -44,7 +44,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   skills, runs `claude plugin eval` on both under one launch budget passed
   on the command line (runs in flight can pass it), and writes a record and
   a report with a verdict (`improved`, `regression`, `no_change` or
-  `inconclusive`) under `.cct/harness-refinement/<run-id>/`. `decide`
+  `inconclusive`) under `.cct/harness-refinement/<run-id>/`. Any run of a
+  case that ended with an error makes the verdict `inconclusive`. `decide`
   records a person's decision; `accepted` needs a complete `improved` run,
   and an accepted edit lands only as a pull request. No real evaluation has
   been run with it: its tests use a stand-in for `claude`, and the first
@@ -189,7 +190,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   spec directory: a symlink anywhere below it, or a file with more than one
   hard link, reads as absent, and a phase key that is not a number reaches
   no path. The record's `notices`, shown as a banner, say when `state.json`
-  has a version the view does not know or phase keys it did not read. See
+  has a version the view does not know or phase keys it did not read, and
+  when the run is archived: the page still lists the commands recorded for
+  it, which act on the project's current run. See
   `docs/auto-build.md`, "The Review View".
 - **A VS Code companion for the review page.**
   `packages/vscode-review-companion/` is a VS Code extension with six
@@ -202,7 +205,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   or `scripts/auto-build-loop.sh <feature-id> --resume`, when the record
   carries it, into its own terminal without a line end. It finds the run
   in the workspace's `.cct/auto-build/` and `.cct/auto-build-archive/` and
-  takes everything else from `GET /api/runs/{key}/review`. It writes no
+  takes everything else from `GET /api/runs/{key}/review`. An archived run
+  can be read but is offered no command, since the commands act on the
+  project's current run; the page marks it as archived and still lists the
+  commands recorded for it. It writes no
   file, runs no command and decides nothing: gates, caps and decisions
   stay the driver's. Its two settings accept only a
   loopback `http` URL, with machine scope, and its only requests are the
