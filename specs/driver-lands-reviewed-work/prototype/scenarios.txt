@@ -1,0 +1,482 @@
+################ common.sh
+# sourced after harness.sh
+DRIVER="${PROTO_DRIVER:-$SCRIPT_DIR/../scripts/auto-build-loop.sh}"
+PROTO_SCRIPT=$(mktemp)
+cat > "$PROTO_SCRIPT" << 'SCRIPTLET'
+if true; then
+    case "${PROTO_MODE:-}" in
+        all) printf '#!/usr/bin/env bash\necho ok\n' > demo.sh; printf '#!/usr/bin/env bash\necho more\n' > extra.sh ;;
+        small) echo 'echo one-more-line' >> demo.sh ;;
+        phases) if [[ ! -f demo.sh ]]; then printf '#!/usr/bin/env bash\necho ok\n' > demo.sh; else printf '#!/usr/bin/env bash\necho more\n' > extra.sh; fi ;;
+        extra) printf '#!/usr/bin/env bash\necho more\n' > extra.sh ;;
+        other) echo other > other.txt ;;
+        none) : ;;
+    esac
+fi
+SCRIPTLET
+export MOCK_CLAUDE_SCRIPT="$PROTO_SCRIPT"
+REQ=$(mktemp); REQLOG=$(mktemp)
+CAP=$(mktemp)
+cat > "$CAP" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "cp {review_request} $REQ && cat {review_request} >> $REQLOG && echo ======REQ-END >> $REQLOG && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+prun() {  # like s629_run, reviewer captured unless REVIEW_PROFILE set
+    local argv; argv=$(mktemp)
+    REVIEW_PROFILE="${REVIEW_PROFILE:-$CAP}" CCT_GH_BIN="$GH_STUB" GH_PR_STATE="$S629_GH" MOCK_CLAUDE_ARGV_LOG="$argv" run_driver "$@"
+    NSESS=$(grep -c '^ARGV' "$argv" | tr -d ' ')
+    rm -f "$argv"
+}
+nreq() { grep -c '======REQ-END' "$REQLOG" | tr -d ' '; }
+say() { printf '%s\n' "$*"; }
+tailout() { printf '%s\n' "$OUTPUT" | grep -v '^\s*$' | tail -${1:-6} | cut -c1-1500; }
+lastesc() { jq -r '.reason + ": " + .detail' "$(s629_last_esc "$1")" 2>/dev/null; }
+
+################ repro.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh"; source "$HERE/common.sh"
+for PROF in advisory pr; do
+  say "##### CASE 1 ($PROF): rerun on a fresh ledger, the session changes one line"
+  P=$(setup_project); single_phase "$P"; s629_two "$P" "$PROF"; S629_GH=$(mktemp -u)
+  PROTO_MODE=all REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" prun "$P"
+  say "attempt 1: rc=$RC $(lastesc "$P" | cut -c1-80)"
+  rm -rf "$P/.cct/auto-build/demo-feat"
+  : > "$REQLOG"
+  PROTO_MODE=small prun "$P" --start-phase 1
+  say "rerun: rc=$RC sessions=$NSESS reviews=$(nreq) extra.sh-content-in-request=$(grep -c '^+echo more' "$REQLOG") task_check=$(s629_state "$P" '.phases["1"].task_check')"
+  [[ -z "$S629_BARE" ]] || say "remote has extra.sh: $(git -C "$S629_BARE" ls-tree -r --name-only feature/demo-feat | grep -c '^extra.sh$')"
+  s629_done "$P"
+done
+say "##### CASE 2 (pr): branch reset after the phase completed, stop at a rejected push"
+P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u)
+printf '#!/usr/bin/env bash\nexit 0\n' > "$P/project-test.sh"; git -C "$P" commit -qam "tests always pass"
+git -C "$P" checkout -q -b feature/demo-feat
+START=$(git -C "$P" rev-parse HEAD)
+# someone else's commit on the remote branch makes the driver's push fail
+O=$(mktemp -d); git clone -q "$S629_BARE" "$O/c" 2>/dev/null; git -C "$P" push -q origin feature/demo-feat
+git -C "$O/c" fetch -q origin feature/demo-feat; git -C "$O/c" checkout -q -b feature/demo-feat origin/feature/demo-feat
+git -C "$O/c" config user.email o@o; git -C "$O/c" config user.name o
+echo other > "$O/c/other.txt"; git -C "$O/c" add other.txt; git -C "$O/c" commit -q -m "someone else"; git -C "$O/c" push -q origin feature/demo-feat
+PROTO_MODE=all prun "$P"
+say "run: rc=$RC $(lastesc "$P" | cut -c1-120)"
+say "phase status: $(s629_state "$P" '.phases["1"].status') last_reviewed_ref=$(s629_state "$P" '.phases["1"].last_reviewed_ref' | cut -c1-12)"
+# the owner resets the branch to before the phase, and takes the other commit away from the remote
+git -C "$P" checkout -q --detach; git -C "$P" branch -f feature/demo-feat "$START"; git -C "$P" checkout -q feature/demo-feat
+git -C "$S629_BARE" update-ref refs/heads/feature/demo-feat "$START"; git -C "$P" fetch -q origin
+: > "$REQLOG"
+PROTO_MODE=none prun "$P" --resume
+say "resume: rc=$RC sessions=$NSESS reviews=$(nreq)"; tailout 3; RESUME_OUT="$OUTPUT"
+say "remote has demo.sh: $(git -C "$S629_BARE" ls-tree -r --name-only feature/demo-feat | grep -c '^demo.sh$')"
+s629_done "$P"; rm -rf "$O"
+say "##### CASE 2 (advisory): branch reset after phase 1 completed, stop at the phase cap"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""
+cfg_set "$P" '.phases.milestone_every = 0 | .phases.max_phases = 1'
+git -C "$P" checkout -q -b feature/demo-feat
+START=$(git -C "$P" rev-parse HEAD)
+PROTO_MODE=phases prun "$P"
+say "run: rc=$RC $(lastesc "$P" | cut -c1-120)"
+git -C "$P" checkout -q --detach; git -C "$P" branch -f feature/demo-feat "$START"; git -C "$P" checkout -q feature/demo-feat
+cfg_set "$P" '.phases.max_phases = 8'
+: > "$REQLOG"
+PROTO_MODE=extra prun "$P" --resume
+say "resume: rc=$RC sessions=$NSESS reviews=$(nreq) files: $(git -C "$P" ls-files | grep -c '\.sh$') ($(git -C "$P" ls-files | grep '\.sh$' | paste -sd, -))"; tailout 3
+s629_done "$P"
+say "##### CASE 2b (advisory): a commit by hand after the last phase completed, stop at landing (cap before phase 2 dropped)"
+
+################ scen1.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+ev() { s629_event "$1" "$2" | cut -c1-400; }
+for PROF in advisory pr; do
+  say "##### S1 ($PROF) records of a moved review start"
+  P=$(setup_project); single_phase "$P"; s629_two "$P" "$PROF"; S629_GH=$(mktemp -u)
+  PROTO_MODE=all REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" prun "$P"
+  A1=$(git -C "$P" rev-parse HEAD)
+  rm -rf "$P/.cct/auto-build/demo-feat"; : > "$REQLOG"
+  PROTO_MODE=small prun "$P" --start-phase 1
+  say "rc=$RC reviews=$(nreq) content=$(grep -c '^+echo more' "$REQLOG")"
+  say "ledger: review_base_ref=$(s629_state "$P" '.phases["1"].review_base_ref'|cut -c1-12) base=$(s629_state "$P" '.phases["1"].phase_base_ref'|cut -c1-12) attempt1^=$(git -C "$P" rev-parse "$A1^"|cut -c1-12)"
+  say "event: $(ev "$P" review_start_moved)"
+  say "stderr: $(grep 'the review starts at' <<<"$OUTPUT")"
+  say "summary: $(grep '^Review range' "$P/specs/demo-feat/automation-summary.md")"
+  say "context: $(grep -A1 'starts before the phase' "$REQ" | head -2)"
+  s629_done "$P"
+
+  say "##### S2 ($PROF) fresh ledger, session changes nothing, a commit by hand, then the session changes one line"
+  P=$(setup_project); single_phase "$P"; s629_two "$P" "$PROF"; S629_GH=$(mktemp -u)
+  PROTO_MODE=all REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" prun "$P"
+  rm -rf "$P/.cct/auto-build/demo-feat"
+  PROTO_MODE=none prun "$P" --start-phase 1
+  say "rerun nothing: rc=$RC $(lastesc "$P" | cut -c1-90)"
+  echo 'echo by-hand' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: a small fix"
+  : > "$REQLOG"
+  PROTO_MODE=small prun "$P" --resume
+  say "resume small: rc=$RC sessions=$NSESS reviews=$(nreq) content=$(grep -c '^+echo more' "$REQLOG") byhand=$(grep -c '^+echo by-hand' "$REQLOG")"
+  s629_done "$P"
+
+  say "##### S3 ($PROF) old SC-12: fresh ledger, nothing, small commit by hand, session changes nothing again"
+  P=$(setup_project); single_phase "$P"; s629_two "$P" "$PROF"; S629_GH=$(mktemp -u)
+  PROTO_MODE=all REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" prun "$P"
+  rm -rf "$P/.cct/auto-build/demo-feat"
+  PROTO_MODE=none prun "$P" --start-phase 1
+  echo 'echo by-hand' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: a small fix"
+  : > "$REQLOG"
+  PROTO_MODE=none prun "$P" --resume
+  say "resume: rc=$RC sessions=$NSESS reviews=$(nreq) content=$(grep -c '^+echo more' "$REQLOG") byhand=$(grep -c '^+echo by-hand' "$REQLOG")"
+  say "taken: $(ev "$P" hand_work_taken | cut -c1-200)"
+  say "not taken: $(ev "$P" hand_work_not_taken | cut -c1-200)"
+  [[ $RC -eq 0 ]] || say "esc: $(lastesc "$P" | cut -c1-300)"
+  s629_done "$P"
+
+  say "##### S4 ($PROF) the earlier attempt was reviewed to PASS and landed; rerun on a fresh ledger"
+  P=$(setup_project); single_phase "$P"; s629_two "$P" "$PROF"; S629_GH=$(mktemp -u)
+  PROTO_MODE=all prun "$P"
+  say "run 1: rc=$RC"
+  mv "$P/.cct/auto-build/demo-feat" "$P/.cct/auto-build/demo-feat.run1"; : > "$REQLOG"
+  PROTO_MODE=small prun "$P" --start-phase 1
+  say "rerun: rc=$RC reviews=$(nreq) content=$(grep -c '^+echo more' "$REQLOG") small=$(grep -c '^+echo one-more-line' "$REQLOG") moved=[$(ev "$P" review_start_moved)] review_base==base: $([[ "$(s629_state "$P" '.phases["1"].review_base_ref')" == "$(s629_state "$P" '.phases["1"].phase_base_ref')" ]] && echo yes || echo no)"
+  s629_done "$P"
+done
+
+################ scen2.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+ev() { s629_event "$1" "$2" | cut -c1-300; }
+two_phase() {  # <project> <profile>: two phases, tests always pass, the cap stops the run after phase 1
+    local p="$1" prof="$2" f='.phases.milestone_every = 0 | .phases.max_phases = 1'
+    [[ "$prof" == "pr" ]] && f="$f | .profile = \"pr\" | .pr = {closes: [99], title: \"\"}"
+    cfg_set "$p" "$f"
+    S629_BARE=""; [[ "$prof" == "pr" ]] && S629_BARE=$(add_remote "$p")
+    git -C "$p" checkout -q -b feature/demo-feat
+}
+remote_files() { [[ -n "$S629_BARE" ]] && git -C "$S629_BARE" ls-tree -r --name-only feature/demo-feat 2>/dev/null | grep -v '^specs/\|^\.gitignore\|project-test' | paste -sd, -; }
+local_files() { git -C "$1" ls-files | grep -v '^specs/\|^\.gitignore\|project-test' | paste -sd, -; }
+setbranch() { git -C "$1" checkout -q --detach; git -C "$1" branch -f feature/demo-feat "$2"; git -C "$1" checkout -q feature/demo-feat; }
+for PROF in advisory pr; do
+  say "##### S6 ($PROF) reset after phase 1 completed; follow the way on"
+  P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P" "$PROF"; START=$(git -C "$P" rev-parse HEAD)
+  PROTO_MODE=phases prun "$P"; say "run: rc=$RC $(lastesc "$P" | cut -c1-60)"
+  OLD=$(git -C "$P" rev-parse HEAD)
+  cfg_set "$P" '.phases.max_phases = 8'; CFG=$(git -C "$P" rev-parse HEAD)
+  # reset: the branch goes back to before phase 1, the cap commit is kept on top
+  setbranch "$P" "$START"; git -C "$P" cherry-pick "$CFG" >/dev/null 2>&1
+  PROTO_MODE=extra prun "$P" --resume; say "resume: rc=$RC sessions=$NSESS"; say "$(grep '^Error' <<<"$OUTPUT" | cut -c1-900)"
+  WAY=$(grep -o "'git checkout -B [^']*'" <<<"$OUTPUT" | tr -d "'")
+  git -C "$P" branch kept-rewritten; ( cd "$P" && $WAY -q ) ; say "followed: $WAY ; HEAD=$(git -C "$P" rev-parse --short=12 HEAD) old=${OLD:0:12}"
+  git -C "$P" cherry-pick kept-rewritten >/dev/null 2>&1; say "step 3: picked the cap commit: $(git -C "$P" log -1 --format=%s)"
+  : > "$REQLOG"
+  PROTO_MODE=extra prun "$P" --resume; say "resume 2: rc=$RC sessions=$NSESS reviews=$(nreq) local=$(local_files "$P") remote=$(remote_files)"; tailout 1
+  s629_done "$P"
+
+  say "##### S7 ($PROF) clean rebase after phase 1 completed"
+  P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P" "$PROF"
+  PROTO_MODE=phases prun "$P"; L1=$(s629_state "$P" '.phases["1"].last_reviewed_ref')
+  cfg_set "$P" '.phases.max_phases = 8'
+  s629_rebase "$P"
+  : > "$REQLOG"
+  PROTO_MODE=extra prun "$P" --resume; say "resume: rc=$RC sessions=$NSESS reviews=$(nreq) local=$(local_files "$P") remote=$(remote_files)"
+  say "moved: $(ev "$P" review_start_moved)"; say "upstream in request: $(grep -c '^+upstream' "$REQLOG") demo.sh content in request (already reviewed): $(grep -c '^+echo ok' "$REQLOG")"
+  [[ $RC -eq 0 ]] || say "esc: $(lastesc "$P" | cut -c1-700)"
+  s629_done "$P"
+
+  say "##### S8 ($PROF) a rebase that changed a phase commit (amend of the phase's work)"
+  P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P" "$PROF"
+  PROTO_MODE=phases prun "$P"; OLD=$(git -C "$P" rev-parse HEAD)
+  cfg_set "$P" '.phases.max_phases = 8'; CFG=$(git -C "$P" rev-parse HEAD)
+  BC=$(s629_state "$P" '.phases["1"].build_commit')
+  # rewrite: the phase commit is redone with other content, later commits picked on top
+  setbranch "$P" "$BC^"; printf '#!/usr/bin/env bash\necho changed-by-rewrite\n' > "$P/demo.sh"; git -C "$P" add demo.sh; git -C "$P" commit -q -m "rewritten phase commit"
+  git -C "$P" cherry-pick "$BC..$CFG" >/dev/null 2>&1 || { git -C "$P" cherry-pick --abort 2>/dev/null; git -C "$P" cherry-pick "$CFG" >/dev/null 2>&1; }
+  PROTO_MODE=extra prun "$P" --resume; say "resume: rc=$RC sessions=$NSESS"; say "$(grep '^Error' <<<"$OUTPUT" | cut -c1-500)"
+  WAY=$(grep -o "'git checkout -B [^']*'" <<<"$OUTPUT" | tr -d "'")
+  git -C "$P" branch kept-rewritten; ( cd "$P" && $WAY -q ); say "followed: $WAY ; equals old tip: $([[ "$(git -C "$P" rev-parse HEAD)" == "$CFG" ]] && echo yes || echo "no ($(git -C "$P" log -1 --format=%s))")"
+  : > "$REQLOG"
+  PROTO_MODE=extra prun "$P" --resume; say "resume 2: rc=$RC sessions=$NSESS reviews=$(nreq) local=$(local_files "$P") remote=$(remote_files)"; tailout 1
+  s629_done "$P"
+
+  say "##### S9 ($PROF) a commit by hand between phase 1 and phase 2"
+  P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P" "$PROF"
+  PROTO_MODE=phases prun "$P"
+  cfg_set "$P" '.phases.max_phases = 8'
+  echo 'echo between-phases' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: between the phases"
+  : > "$REQLOG"
+  PROTO_MODE=extra prun "$P" --resume; say "resume: rc=$RC sessions=$NSESS reviews=$(nreq) between-in-request=$(grep -c '^+echo between-phases' "$REQLOG")"
+  say "moved: $(ev "$P" review_start_moved)"
+  say "summary: $(grep '^Review range' "$P/specs/demo-feat/automation-summary.md")"
+  s629_done "$P"
+
+  say "##### S12 ($PROF) only the spec directory changed between the phases (the cap commit): the review start does not move"
+  P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P" "$PROF"
+  PROTO_MODE=phases prun "$P"
+  cfg_set "$P" '.phases.max_phases = 8'
+  : > "$REQLOG"
+  PROTO_MODE=extra prun "$P" --resume; say "resume: rc=$RC sessions=$NSESS reviews=$(nreq) moved=[$(ev "$P" review_start_moved)] landing=[$(ev "$P" landing_review)]"
+  s629_done "$P"
+done
+
+################ scen3.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+ev() { s629_event "$1" "$2" | cut -c1-300; }
+remote_files() { [[ -n "$S629_BARE" ]] && git -C "$S629_BARE" ls-tree -r --name-only feature/demo-feat 2>/dev/null | grep -v '^specs/\|^\.gitignore\|project-test' | paste -sd, -; }
+local_files() { git -C "$1" ls-files | grep -v '^specs/\|^\.gitignore\|project-test' | paste -sd, -; }
+one_phase() {  # <project> <profile>: one phase (demo.sh), tests always pass
+    local p="$1" prof="$2"
+    single_phase "$p"
+    S629_BARE=""
+    if [[ "$prof" == "pr" ]]; then cfg_set "$p" '.profile = "pr" | .pr = {closes: [99], title: ""}'; S629_BARE=$(add_remote "$p"); fi
+    git -C "$p" checkout -q -b feature/demo-feat
+}
+say "##### S10 (pr) all phases done, the push is rejected (someone else's commit), a commit by hand, resume"
+P=$(setup_project); S629_GH=$(mktemp -u); one_phase "$P" pr
+O=$(mktemp -d); git -C "$P" push -q origin feature/demo-feat; git clone -q "$S629_BARE" "$O/c" 2>/dev/null
+git -C "$O/c" checkout -q -b feature/demo-feat origin/feature/demo-feat; git -C "$O/c" config user.email o@o; git -C "$O/c" config user.name o
+echo other > "$O/c/other.txt"; git -C "$O/c" add other.txt; git -C "$O/c" commit -q -m "someone else"; git -C "$O/c" push -q origin feature/demo-feat
+PROTO_MODE=phases prun "$P"; say "run: rc=$RC $(lastesc "$P" | cut -c1-70)"
+# the owner takes the other commit in by hand (a cherry-pick of someone else's work) and adds a line
+git -C "$P" fetch -q origin; git -C "$P" merge -q --no-edit origin/feature/demo-feat >/dev/null 2>&1
+echo 'echo after-the-last-review' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: after the last review"
+: > "$REQLOG"
+PROTO_MODE=none prun "$P" --resume
+say "resume: rc=$RC sessions=$NSESS reviews=$(nreq) after-in-request=$(grep -c '^+echo after-the-last-review' "$REQLOG") other-in-request=$(grep -c '^+other' "$REQLOG") remote=$(remote_files)"
+say "stderr: $(grep 'landing:' <<<"$OUTPUT")"
+say "events: $(ev "$P" landing_review) | $(ev "$P" landing_reviewed)"
+say "summary: $(grep -A1 '^### Changes after' "$P/specs/demo-feat/automation-summary.md" | tr '\n' ' ')"
+say "record: $(ls "$P/specs/demo-feat/collaboration/")  tree clean: $(git -C "$P" status --porcelain | grep -vc '^?? \.cct' )"
+say "context of landing review: $(grep -c "What This Phase Was Meant to Build" "$REQ") note: $(grep -c "This review is of what changed" "$REQ")"
+tailout 1
+# a second resume of a done run
+s629_done "$P"; rm -rf "$O"
+
+for PROF in advisory pr; do
+say "##### S15 ($PROF) landing test gate fails, the owner fixes by hand: one recovery review, no second one"
+P=$(setup_project); S629_GH=$(mktemp -u); one_phase "$P" "$PROF"
+printf '#!/usr/bin/env bash\n[ ! -f demo.sh ] || [ -f fixed.flag ] || [ "$(cat .n 2>/dev/null)" = 1 ] || { echo 1 > .n; exit 0; }\n[ -f fixed.flag ] || [ ! -f .n2 ] && { [ -f fixed.flag ] && exit 0; touch .n2; exit 0; }; exit 1\n' > "$P/project-test.sh"
+# simpler: tests pass until the file landing.flag exists without fixed.flag
+printf '#!/usr/bin/env bash\nif [ -f demo.sh ] && [ ! -f fixed.flag ]; then c=$(cat "$TMPDIR/s15-count" 2>/dev/null || echo 0); c=$((c+1)); echo $c > "$TMPDIR/s15-count"; [ $c -lt 2 ]; fi\n' > "$P/project-test.sh"
+git -C "$P" commit -qam "tests: pass once after the build, fail at landing until fixed.flag"; echo ".n" >> "$P/.gitignore"; git -C "$P" commit -qam ignore
+rm -f "${TMPDIR:-/tmp}/s15-count"; export TMPDIR="${TMPDIR:-/tmp}"
+PROTO_MODE=phases prun "$P"; say "run: rc=$RC $(lastesc "$P" | cut -c1-90)"
+echo fixed > "$P/fixed.flag"; git -C "$P" add fixed.flag; git -C "$P" commit -qm "owner: the fix"
+: > "$REQLOG"
+PROTO_MODE=none prun "$P" --resume
+say "resume: rc=$RC sessions=$NSESS reviews=$(nreq) landing=[$(ev "$P" landing_review)] recovery=[$(ev "$P" artifact_recovery_reviewed)] remote=$(remote_files)"
+[[ $RC -eq 0 ]] || { say "esc: $(lastesc "$P" | cut -c1-300)"; tailout 4; }
+s629_done "$P"; rm -f "$TMPDIR/s15-count"
+
+say "##### S14 ($PROF) a milestone pause with a sign-off and nothing else: no extra review; then with a commit by hand: reviewed with phase 2"
+for HAND in no yes; do
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""
+f='.phases.milestone_every = 1'; [[ "$PROF" == "pr" ]] && f="$f | .profile = \"pr\" | .pr = {closes: [99], title: \"\"}"
+cfg_set "$P" "$f"; [[ "$PROF" == "pr" ]] && S629_BARE=$(add_remote "$P"); git -C "$P" checkout -q -b feature/demo-feat
+PROTO_MODE=phases prun "$P"; say "run: rc=$RC status=$(s629_state "$P" .status)"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"
+if [[ $HAND == yes ]]; then git -C "$P" add -A; git -C "$P" commit -qm "sign-off"; echo 'echo at-the-pause' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: at the pause"; fi
+: > "$REQLOG"
+PROTO_MODE=extra prun "$P" --resume
+say "resume (hand=$HAND): rc=$RC status=$(s629_state "$P" .status) sessions=$NSESS reviews=$(nreq) moved=[$(ev "$P" review_start_moved | cut -c1-60)] pause-in-request=$(grep -c '^+echo at-the-pause' "$REQLOG")"
+# the second pause, after the last phase: sign off, and a commit by hand after the last review
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"
+if [[ $HAND == yes ]]; then git -C "$P" add -A; git -C "$P" commit -qm "sign-off 2"; echo 'echo after-everything' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: after the last phase"; fi
+: > "$REQLOG"
+PROTO_MODE=none prun "$P" --resume
+say "resume 2 (hand=$HAND): rc=$RC status=$(s629_state "$P" .status) sessions=$NSESS reviews=$(nreq) landing=[$(ev "$P" landing_review | cut -c1-60)] after-in-request=$(grep -c '^+echo after-everything' "$REQLOG") remote=$(remote_files)"
+[[ $RC -eq 0 ]] || { say "esc: $(lastesc "$P" | cut -c1-300)"; tailout 4; }
+s629_done "$P"
+done
+done
+
+################ scen4.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+ev() { s629_event "$1" "$2" | cut -c1-300; }
+local_files() { git -C "$1" ls-files | grep -v '^specs/\|^\.gitignore\|project-test' | paste -sd, -; }
+two_phase() { local p="$1"; cfg_set "$p" '.phases.milestone_every = 0 | .phases.max_phases = 1'; S629_BARE=""; git -C "$p" checkout -q -b feature/demo-feat; }
+setbranch() { git -C "$1" checkout -q --detach; git -C "$1" branch -f feature/demo-feat "$2"; git -C "$1" checkout -q feature/demo-feat; }
+
+say "##### S11 the ledger is in a repository that does not have the reviewed commit"
+P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P"; START=$(git -C "$P" rev-parse HEAD)
+B=$(mktemp -d); git clone -q "$P" "$B/c" 2>/dev/null; git -C "$B/c" checkout -q feature/demo-feat 2>/dev/null; git -C "$B/c" branch -q main-dev origin/main-dev 2>/dev/null; git -C "$B/c" config user.email t@t; git -C "$B/c" config user.name t
+PROTO_MODE=phases prun "$P"; say "run in A: rc=$RC"
+cfg_set "$P" '.phases.max_phases = 8'
+mkdir -p "$B/c/.cct"; cp -R "$P/.cct/auto-build" "$B/c/.cct/"
+( cd "$B/c" && f=specs/demo-feat/automation.json && jq '.phases.milestone_every = 0 | .phases.max_phases = 8' $f > $f.t && mv $f.t $f && git commit -qam cfg )
+PROTO_MODE=extra prun "$B/c" --resume; say "resume in B: rc=$RC"; say "$(grep '^Error' <<<"$OUTPUT" | cut -c1-600)"
+git -C "$B/c" fetch -q "$P" feature/demo-feat
+PROTO_MODE=extra prun "$B/c" --resume; say "after the fetch: rc=$RC"; say "$(grep '^Error' <<<"$OUTPUT" | cut -c1-420)"
+WAY=$(grep -o "'git checkout -B [^']*'" <<<"$OUTPUT" | tr -d "'"); git -C "$B/c" branch kept; ( cd "$B/c" && $WAY -q ); git -C "$B/c" cherry-pick kept >/dev/null 2>&1
+PROTO_MODE=extra prun "$B/c" --resume; say "after the way on: rc=$RC files=$(local_files "$B/c")"; [[ $RC -eq 0 ]] || tailout 3
+rm -rf "$P" "$B"
+
+say "##### S13 a ledger from before: no last_reviewed_ref, no finished"
+P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P"; START=$(git -C "$P" rev-parse HEAD)
+PROTO_MODE=phases prun "$P"
+ST="$P/.cct/auto-build/demo-feat/state.json"; jq 'del(.phases["1"].last_reviewed_ref) | del(.phases["1"].finished)' "$ST" > "$ST.t" && mv "$ST.t" "$ST"
+cfg_set "$P" '.phases.max_phases = 8'; CFG=$(git -C "$P" rev-parse HEAD)
+echo 'echo between' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: between"
+: > "$REQLOG"
+PROTO_MODE=extra prun "$P" --resume; say "intact branch: rc=$RC reviews=$(nreq) between-in-request=$(grep -c '^+echo between' "$REQLOG") moved=[$(ev "$P" review_start_moved | cut -c1-50)]"
+s629_done "$P"
+P=$(setup_project); S629_GH=$(mktemp -u); two_phase "$P"; START=$(git -C "$P" rev-parse HEAD)
+PROTO_MODE=phases prun "$P"
+ST="$P/.cct/auto-build/demo-feat/state.json"; jq 'del(.phases["1"].last_reviewed_ref) | del(.phases["1"].finished)' "$ST" > "$ST.t" && mv "$ST.t" "$ST"
+cfg_set "$P" '.phases.max_phases = 8'; CFG=$(git -C "$P" rev-parse HEAD)
+setbranch "$P" "$START"; git -C "$P" cherry-pick "$CFG" >/dev/null 2>&1
+PROTO_MODE=extra prun "$P" --resume; say "reset branch: rc=$RC"; say "$(grep '^Error' <<<"$OUTPUT" | cut -c1-330)"
+s629_done "$P"
+
+say "##### S16 the landing review fails once: a fix session, then PASS"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""; cfg_set "$P" '.phases.milestone_every = 2'; git -C "$P" checkout -q -b feature/demo-feat
+MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" prun "$P"; say "run: rc=$RC status=$(s629_state "$P" .status)"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"; git -C "$P" add -A; git -C "$P" commit -qm "sign-off"
+echo 'echo after-everything' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: after the last phase"
+MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" REVIEW_PROFILE="$FAIL_ONCE_PROFILE" prun "$P" --resume
+say "resume: rc=$RC sessions=$NSESS status=$(s629_state "$P" .status) fix commit: $(git -C "$P" log --format=%s | grep -c 'address review round') clean=$(git -C "$P" status --porcelain | grep -vc '^?? \.cct')"
+say "log: $(git -C "$P" log --format=%s -6 | paste -sd'|' -)"
+s629_done "$P"
+
+say "##### S17 the landing review trips the breaker; /review-decide approve; resume"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""; cfg_set "$P" '.phases.milestone_every = 2'; git -C "$P" checkout -q -b feature/demo-feat
+MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" prun "$P"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"; git -C "$P" add -A; git -C "$P" commit -qm "sign-off"
+echo 'echo after-everything' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: after the last phase"
+MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" prun "$P" --resume
+say "resume: rc=$RC $(lastesc "$P" | cut -c1-90) phase=$(jq -r .phase "$(s629_last_esc "$P")")"
+fake_review_decide "$P" approve
+MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" prun "$P" --resume
+say "resume after approve: rc=$RC status=$(s629_state "$P" .status) reviews-run=$(grep -c 'review round' <<<"$OUTPUT")"; tailout 2
+say "summary: $(grep -A1 '^### Changes after' "$P/specs/demo-feat/automation-summary.md" | tr '\n' ' ')"
+s629_done "$P"
+
+################ scen5.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+ev() { s629_event "$1" "$2" | cut -c1-300; }
+local_files() { git -C "$1" ls-files | grep -v '^specs/\|^\.gitignore\|project-test' | paste -sd, -; }
+export MOCK_CLAUDE_SCRIPT="$S629_HAND_SCRIPT"
+say "##### X1 the existing amended scenario, unchanged fixture"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""
+printf '#!/usr/bin/env bash\n[ ! -d .cct/auto-build/demo-feat/phase-2 ] || [ -f extra.sh ]\n' > "$P/project-test.sh"
+cfg_set "$P" '.phases.milestone_every = 0'
+S629_MODE=first s629_run "$P"
+say "setup: $RC $(jq -r '.phase' "$(s629_last_esc "$P")")"
+S629_BASE=$(git -C "$P" rev-parse HEAD); say "amended commit: $(git -C "$P" log -1 --format=%s)"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q --amend --no-edit
+S629_MODE=none s629_run "$P" --resume
+say "resume: rc=$RC sessions=$S629_N"; say "$(grep '^Error' <<<"$OUTPUT" | cut -c1-1200)"
+WAY=$(grep -o "'git checkout -B [^']*'" <<<"$OUTPUT" | tr -d "'")
+git -C "$P" branch s629-rewritten && ( cd "$P" && $WAY -q ) && say "old == amended's original: $([[ "$(git -C "$P" rev-parse HEAD)" == "$S629_BASE" ]] && echo yes || echo no)"
+git -C "$P" cherry-pick -n s629-rewritten >/dev/null 2>&1; say "cherry-pick -n rc=$? status: $(git -C "$P" status --short | paste -sd' ' -)"; git -C "$P" commit -q -m "owner: task 2"
+: > "$REQLOG"
+REVIEW_PROFILE="$CAP" S629_MODE=none s629_run "$P" --resume
+say "resume 2: rc=$RC sessions=$S629_N extra in request: $(grep -c '^+echo more' "$REQLOG") files=$(local_files "$P")"
+s629_done "$P"
+
+say "##### X2 the amended scenario with a milestone pause: the amended commit is the sign-off commit, not a phase's"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""
+printf '#!/usr/bin/env bash\n[ ! -d .cct/auto-build/demo-feat/phase-2 ] || [ -f extra.sh ]\n' > "$P/project-test.sh"
+cfg_set "$P" '.phases.milestone_every = 1'
+S629_MODE=first s629_run "$P"
+say "run: rc=$RC status=$(s629_state "$P" .status)"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"
+S629_MODE=first s629_run "$P" --resume
+say "setup: $RC $(jq -r '.phase' "$(s629_last_esc "$P")")"
+S629_BASE=$(git -C "$P" rev-parse HEAD); say "amended commit: $(git -C "$P" log -1 --format=%s)"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q --amend --no-edit
+S629_MODE=none s629_run "$P" --resume
+S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+say "resume: rc=$RC (want 4)"
+[[ "$S629_D" == *"git_anomaly: phase 2 build session produced no changes; the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"* ]] && say "A2 ok" || say "A2 FAIL: ${S629_D:0:200}"
+[[ "${OUTPUT%%PARK: git_anomaly*}" == *"phase 2: the phase's build session runs again, and the run stops again when it changes nothing: the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"* ]] && say "A3 ok" || say "A3 FAIL"
+[[ "$S629_D" == *"needs 'git cherry-pick -n' and a commit under your own subject"* ]] && say "A4 ok" || say "A4 FAIL"
+git -C "$P" branch s629-rewritten && git -C "$P" checkout -q -B feature/demo-feat "${S629_BASE:0:12}" \
+    && git -C "$P" cherry-pick -n s629-rewritten >/dev/null 2>&1 && git -C "$P" commit -q -m "owner: task 2"
+S629_MODE=none s629_run "$P" --resume
+say "resume 2: rc=$RC status=$(s629_state "$P" .status) sessions=$S629_N (want lands or pause, 0 sessions)"
+s629_done "$P"
+
+################ scen5b.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+export MOCK_CLAUDE_SCRIPT="$S629_HAND_SCRIPT"
+say "##### X2 the amended scenario with a milestone pause: the amended commit is the sign-off commit, not a phase's"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""
+printf '#!/usr/bin/env bash\n[ ! -d .cct/auto-build/demo-feat/phase-2 ] || [ -f extra.sh ]\n' > "$P/project-test.sh"
+cfg_set "$P" '.phases.milestone_every = 1'
+S629_MODE=first s629_run "$P"
+say "run: rc=$RC status=$(s629_state "$P" .status)"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"
+S629_MODE=first s629_run "$P" --resume
+say "setup: $RC $(jq -r '.phase' "$(s629_last_esc "$P")")"
+S629_BASE=$(git -C "$P" rev-parse HEAD); say "amended commit: $(git -C "$P" log -1 --format=%s)"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q --amend --no-edit
+S629_MODE=none s629_run "$P" --resume
+S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+say "resume: rc=$RC (want 4)"
+[[ "$S629_D" == *"git_anomaly: phase 2 build session produced no changes; the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"* ]] && say "A2 ok" || say "A2 FAIL: ${S629_D:0:200}"
+[[ "${OUTPUT%%PARK: git_anomaly*}" == *"phase 2: the phase's build session runs again, and the run stops again when it changes nothing: the phase start ${S629_BASE:0:12} is not an ancestor of HEAD"* ]] && say "A3 ok" || say "A3 FAIL"
+[[ "$S629_D" == *"needs 'git cherry-pick -n' and a commit under your own subject"* ]] && say "A4 ok" || say "A4 FAIL"
+git -C "$P" branch s629-rewritten && git -C "$P" checkout -q -B feature/demo-feat "${S629_BASE:0:12}" \
+    && git -C "$P" cherry-pick -n s629-rewritten >/dev/null 2>&1 && git -C "$P" commit -q -m "owner: task 2"
+S629_MODE=none s629_run "$P" --resume
+say "resume 2: rc=$RC status=$(s629_state "$P" .status) sessions=$S629_N (pause after phase 2)"
+echo "approved-by: owner" >> "$P/specs/demo-feat/automation-summary.md"
+S629_MODE=none s629_run "$P" --resume
+say "resume 3: rc=$RC status=$(s629_state "$P" .status) sessions=$S629_N (want 0, done, 0)"
+s629_done "$P"
+
+################ scen6.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+for PROF in advisory pr; do
+P=$(setup_project); single_phase "$P"; s629_two "$P" "$PROF"; S629_GH=$(mktemp -u)
+PROTO_MODE=none prun "$P"; say "($PROF) run 1: rc=$RC $(lastesc "$P" | cut -c1-70) status=$(s629_state "$P" .status)"
+PROTO_MODE=none prun "$P"; say "($PROF) run 2 without --resume: rc=$RC sessions=$NSESS status=$(s629_state "$P" .status) escs=$(s629_escs "$P") dirs: $(ls -a "$P/.cct/auto-build/" | paste -sd' ' -)"; tailout 3
+PROTO_MODE=all prun "$P" --start-phase 1; say "($PROF) run 3 with --start-phase 1, no --resume: rc=$RC sessions=$NSESS status=$(s629_state "$P" .status)"; tailout 2
+s629_done "$P"
+done
+
+################ scen7.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+source "$HERE/harness.sh" >/dev/null; source "$HERE/common.sh"
+ev() { s629_event "$1" "$2" | cut -c1-200; }
+setbranch() { git -C "$1" checkout -q --detach; git -C "$1" branch -f feature/demo-feat "$2"; git -C "$1" checkout -q feature/demo-feat; }
+old_ledger() { local st="$1/.cct/auto-build/demo-feat/state.json"; jq 'del(.reviewed_head) | .phases |= map_values(del(.finished))' "$st" > "$st.t" && mv "$st.t" "$st"; }
+say "##### SC-14 a ledger without reviewed_head and finished"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""; cfg_set "$P" '.phases.milestone_every = 0 | .phases.max_phases = 1'; git -C "$P" checkout -q -b feature/demo-feat
+PROTO_MODE=phases prun "$P"; old_ledger "$P"; say "fields now: $(s629_state "$P" '[.reviewed_head, .phases["1"].finished] | tostring')"
+cfg_set "$P" '.phases.max_phases = 8'; echo 'echo between' >> "$P/demo.sh"; git -C "$P" commit -qam "owner: between"
+: > "$REQLOG"; PROTO_MODE=extra prun "$P" --resume; say "resume: rc=$RC between-in-request=$(grep -c '^+echo between' "$REQLOG") moved=[$(ev "$P" review_start_moved | cut -c1-40)]"
+s629_done "$P"
+P=$(setup_project); S629_GH=$(mktemp -u); S629_BARE=""; cfg_set "$P" '.phases.milestone_every = 0 | .phases.max_phases = 1'; git -C "$P" checkout -q -b feature/demo-feat; START=$(git -C "$P" rev-parse HEAD)
+PROTO_MODE=phases prun "$P"; old_ledger "$P"; cfg_set "$P" '.phases.max_phases = 8'; CFG=$(git -C "$P" rev-parse HEAD)
+setbranch "$P" "$START"; git -C "$P" cherry-pick "$CFG" >/dev/null 2>&1
+PROTO_MODE=extra prun "$P" --resume; say "reset: rc=$RC $(grep -c 'has neither its commits' <<<"$OUTPUT")"
+s629_done "$P"
+say "##### SC-17 after the refused starts, --resume goes on"
+P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u)
+PROTO_MODE=none prun "$P"; say "run 1: rc=$RC status=$(s629_state "$P" .status)"
+PROTO_MODE=all prun "$P"; say "start again: rc=$RC sessions=$NSESS status=$(s629_state "$P" .status) escs=$(s629_escs "$P") attempt-dirs=$(ls -a "$P/.cct/auto-build/" | grep -c attempt)"
+PROTO_MODE=all prun "$P" --start-phase 1; say "start again --start-phase: rc=$RC sessions=$NSESS"
+PROTO_MODE=all prun "$P" --dry-run; say "dry run: rc=$RC"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"; printf '#!/usr/bin/env bash\necho ok\n' > "$P/demo.sh"; git -C "$P" add -A; git -C "$P" commit -qm "owner: the phase"
+PROTO_MODE=none prun "$P" --resume; say "resume: rc=$RC sessions=$NSESS status=$(s629_state "$P" .status)"
+s629_done "$P"
+
