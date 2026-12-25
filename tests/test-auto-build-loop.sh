@@ -12909,6 +12909,37 @@ assert_eq "#629 US1 SC-14: ...and no record lists commits by hand, because the u
 assert_contains "#629 US1 SC-14: ...the summary says that the rewritten history is why" "$(cat "$P/specs/demo-feat/automation-summary.md" 2>/dev/null)" "Commits by hand: not listed, because a merge since the phase start, or a rewritten branch history, keeps them"
 s629_done "$P"
 
+echo "--- issue #629 US1: the same under pr: the phase is committed, the push is rejected, and the stop says what to do (SC-14)"
+P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u); s629_own_start "$P"
+S629_MODE=first s629_run "$P"
+assert_exit "#629 US1 SC-14 (pr): (setup) failing tests stop the run" 4 "$RC"
+printf '#!/usr/bin/env bash\n[ -f demo.sh ]\n' > "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: task 1 and the tests"
+S629_PUSHED=$(git -C "$S629_BARE" rev-parse feature/demo-feat 2>/dev/null)
+s629_rebase "$P"
+S629_MODE=rest s629_run "$P" --resume
+assert_exit "#629 US1 SC-14 (pr): the push of the rewritten branch is rejected and the run stops" 4 "$RC"
+S629_D=$(jq -r '.reason + ": " + .detail' "$(s629_last_esc "$P")" 2>/dev/null)
+assert_contains "#629 US1 SC-14 (pr): ...the stop says why, and to look at the remote's commits before a force push" "$S629_D" \
+    "git_anomaly: git push to origin/feature/demo-feat failed: origin/feature/demo-feat has commits that feature/demo-feat does not. Either feature/demo-feat was rewritten (rebased, amended or reset) after it was pushed, or someone else pushed. See what the remote has now: 'git fetch origin', then 'git log feature/demo-feat..origin/feature/demo-feat'. Check that feature/demo-feat has every phase this run completed: an older history of it may not. When it does, and nothing the remote has is still needed, force-push feature/demo-feat yourself, with a lease so that a newer push is not overwritten (the driver never force-pushes), then --resume (attended profiles)"
+assert_contains "#629 US1 SC-14 (pr): ...and the resume said that the other way on is for a session that changes nothing" "${OUTPUT%%PARK: git_anomaly*}" \
+    "put the old history back only if the run stops because that session changes nothing"
+assert_eq "#629 US1 SC-14 (pr): ...and the remote still has the old history" "$S629_PUSHED" "$(git -C "$S629_BARE" rev-parse feature/demo-feat 2>/dev/null)"
+git -C "$P" update-ref -d refs/remotes/origin/feature/demo-feat
+S629_MODE=none s629_run "$P" --resume
+assert_eq "#629 US1 SC-14 (pr): ...with no record of what the remote had, the stop claims nothing about it" "git push to origin/feature/demo-feat failed" \
+    "$(jq -r '.detail' "$(s629_last_esc "$P")" 2>/dev/null)"
+s629_done "$P"
+P=$(setup_project); single_phase "$P"; s629_two "$P" pr; S629_GH=$(mktemp -u)
+S629_MODE=first s629_run "$P"
+printf '#!/usr/bin/env bash\necho more\n' > "$P/extra.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "owner: the whole phase"
+git -C "$P" remote set-url origin "$P/no-such-remote.git"
+S629_MODE=none s629_run "$P" --resume
+assert_eq "#629 US1 SC-14 (pr): a push that fails for another reason asks for no force push" "git push to origin/feature/demo-feat failed" \
+    "$(jq -r '.detail' "$(s629_last_esc "$P")" 2>/dev/null)"
+s629_done "$P"
+
 echo "--- issue #629 US1: a merge before the rebase, and a session that commits on the rebased branch (SC-14)"
 P=$(setup_project); single_phase "$P"; s629_two "$P"; S629_GH=$(mktemp -u); s629_own_start "$P"
 S629_MODE=first s629_run "$P"

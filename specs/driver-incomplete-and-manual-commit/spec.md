@@ -136,7 +136,15 @@ as today; the review covers the commits by hand and the session's work
   whose rows name no file cannot meet condition 4 and takes this path. When
   the phase start is not an ancestor of HEAD, the way on of FR-10 is given
   here too, before the session runs, also with no commit by hand; the resume
-  is not refused, because a session that still builds something lands.
+  is not refused, because a session that still builds something completes the
+  phase. The run then lands where the driver does not push. Under `pr` and
+  `merge` the push of the rewritten branch is rejected and the run stops as
+  `git_anomaly`. A failed push says so when the remote branch, as last pushed
+  or fetched, has commits HEAD does not: to fetch and look at them first,
+  because they can be someone else's, to check that the branch has every
+  phase the run completed, which an older history may not, and that only the
+  owner force-pushes. The line before the session says that the way on of FR-10 is
+  for a session that changes nothing.
 - **FR-8** When condition 5 alone fails, `--resume` refuses with the log
   named and the stop unresolved, as `test_failure` does today. The tests are
   not run a second time when that resume has already run them.
@@ -294,8 +302,11 @@ the suite's mock sessions and reviewers, except SC-13.
   with a commit made after the rebase carried over, lands the run with no
   session run and nothing of the upstream's in the review request. The same
   for work amended into the driver's commit the phase started at. With part
-  of the phase by hand and a rebase, a session that builds the rest lands,
-  and no commit is recorded or listed as made by hand.
+  of the phase by hand and a rebase, a session that builds the rest lands
+  under `advisory`, and no commit is recorded or listed as made by hand;
+  under `pr` the run stops at the rejected push with the way on, and the
+  remote keeps the old history. A push that fails for another reason gives
+  no such advice.
 
 ## Decisions taken without the owner
 

@@ -268,7 +268,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   during the attempt or a named file was changed only by an earlier attempt,
   which the review would not show. After a rebase or an amend that takes the
   phase start out of the branch's history, the stop and the resume name the
-  branch's last commit that has it and say how to put that history back. A
+  branch's last commit that has it and say how to put that history back; a
+  push rejected because the remote branch has commits the local one does not
+  have says to fetch and look at them, and that only the owner force-pushes. A
   task row also matches a changed file whose name git quotes (a non-ASCII
   character, a quote or a backslash). See `docs/auto-build.md`,
   "Sessions, Resumes and Review Stops". The other open items of issue #629
