@@ -452,6 +452,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Changed
 
+- **A review snapshot that fails says which step failed.** Seen: once, in a
+  full run of the driver suite, a run stopped with exit 4, and its reason was
+  lost because the suite deletes its projects. Guessed, not proven: the
+  review runner's copy of the project went through a pipe between two `tar`
+  processes, and a reader that stops early can make the writer fail although
+  every file arrived; that was reproduced only with a stand-in for `tar`.
+  What changed, whatever the cause was: `scripts/review-round-runner.sh` now
+  lists the files, writes the archive to a temporary file and reads it back,
+  one step after the other, with no pipe between the two `tar` runs. A step
+  that fails still stops the round with exit 4 before a reviewer runs, and
+  the runner now names the step, its exit status and the last 20 lines of its
+  error output, on stderr and in `snapshot-error.txt` in the review directory
+  (`.cct/review/` by default). While the copy is made it needs as much
+  temporary space again as the project's sources. In
+  `tests/test-auto-build-loop.sh`, an unexpected exit code now prints the
+  stop lines of the last captured output under the failure.
 - **The Runs list says `bypassed` for a phase a person accepted without a
   passing review.** A phase accepted through `/review-decide approve` (the
   state has `bypass_approved`, or its review summary has `bypass: true`)

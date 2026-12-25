@@ -1266,6 +1266,223 @@ assert_eq "the setup failure names the snapshot" "1" \
 rm -rf "$P" "$MKTEMP_SHIM_DIR"
 
 # ══════════════════════════════════════════════════════════════
+echo "=== the snapshot is copied in steps, and a failed step is named ==="
+# ══════════════════════════════════════════════════════════════
+
+# One stop of an unattended run was seen whose reason was never read; the
+# guess, not proven, is a broken pipe between the snapshot's two tar
+# processes. These tests model that guess and a failure of each step with
+# stand-ins put first on PATH for one runner call. No stand-in raises a
+# signal: 141 is an exit code, and the writer ignores SIGPIPE.
+STEP_DIR=$(mktemp -d)
+mkdir -p "$STEP_DIR/pipe-bin" "$STEP_DIR/lose-bin" "$STEP_DIR/write-bin" \
+    "$STEP_DIR/list-bin" "$STEP_DIR/state"
+REAL_TAR=$(command -v tar)
+REAL_GIT=$(command -v git)
+
+# What a tar call does, whatever the spelling: sets TAR_MODE (create or
+# extract), TAR_ARCHIVE ("-" is a pipe) and TAR_DEST (the -C directory).
+cat > "$STEP_DIR/tar-call.sh" << 'SH'
+TAR_MODE=other TAR_ARCHIVE=- TAR_DEST=.
+_want=""
+for _a in "$@"; do
+    case "$_want" in
+        dest)    TAR_DEST="$_a"; _want=""; continue ;;
+        archive) TAR_ARCHIVE="$_a"; _want=""; continue ;;
+        skip)    _want=""; continue ;;
+    esac
+    case "$_a" in
+        -C) _want=dest ;;
+        -T|--exclude) _want=skip ;;
+        --*) ;;
+        -*)
+            case "$_a" in *c*) TAR_MODE=create ;; *x*) TAR_MODE=extract ;; esac
+            case "$_a" in *f) _want=archive ;; esac
+            ;;
+    esac
+done
+SH
+
+# The guess: the reader stops at the end of the archive, and the writer
+# then has padding left to send.
+cat > "$STEP_DIR/pipe-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+state="$STEP_DIR/state"
+wait_for() {
+    local i
+    for ((i = 0; i < 200; i++)); do
+        [[ -e "\$1" ]] && return 0
+        sleep 0.05
+    done
+    return 1
+}
+if [[ "\$TAR_MODE" == "create" && "\$TAR_ARCHIVE" == "-" ]]; then
+    "$REAL_TAR" "\$@" > "\$state/archive.tmp" || exit \$?
+    mv "\$state/archive.tmp" "\$state/archive"
+    trap '' PIPE
+    cat "\$state/archive" 2>/dev/null || exit 141
+    wait_for "\$state/done"
+    for ((n = 0; n < 200; n++)); do
+        head -c 65536 /dev/zero 2>/dev/null || exit 141
+    done
+    exit 0
+fi
+if [[ "\$TAR_MODE" == "extract" && "\$TAR_ARCHIVE" == "-" ]]; then
+    wait_for "\$state/archive" || exit 1
+    size=\$(wc -c < "\$state/archive" | tr -d ' ')
+    head -c "\$size" > "\$state/received"
+    rc=0; "$REAL_TAR" "\$@" < "\$state/received" || rc=\$?
+    : > "\$state/done"
+    exit "\$rc"
+fi
+exec "$REAL_TAR" "\$@"
+SH
+
+# A copy that really lost a file.
+cat > "$STEP_DIR/lose-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+[[ "\$TAR_MODE" == "extract" ]] || exec "$REAL_TAR" "\$@"
+"$REAL_TAR" "\$@"
+rm -f "\$TAR_DEST/src/tracked.txt"
+for ((i = 1; i <= 31; i++)); do echo "lost-file: line \$i" >&2; done
+exit 7
+SH
+
+# A writer that fails without a word.
+cat > "$STEP_DIR/write-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+[[ "\$TAR_MODE" == "create" ]] && exit 9
+exec "$REAL_TAR" "\$@"
+SH
+
+# A git that cannot list the files.
+cat > "$STEP_DIR/list-bin/git" << SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+    if [[ "\$a" == "ls-files" ]]; then
+        echo "fatal: stand-in index is unreadable" >&2
+        exit 128
+    fi
+done
+exec "$REAL_GIT" "\$@"
+SH
+
+# A reviewer that records what it sees in and beside its working directory.
+cat > "$STEP_DIR/spy.sh" << SH
+#!/usr/bin/env bash
+find . -type f | sed 's#^\./##' | LC_ALL=C sort > "$STEP_DIR/seen.txt"
+ls -A .. > "$STEP_DIR/beside.txt"
+printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'
+SH
+chmod +x "$STEP_DIR"/*-bin/* "$STEP_DIR/spy.sh"
+cat > "$STEP_DIR/providers.toml" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "$STEP_DIR/spy.sh"
+timeout_sec = 60
+healthcheck = "true"
+TOML
+
+# One round of project $1 with the stand-ins of directory $2 (none when
+# empty); sets RC, leaves the runner's stderr in $STEP_DIR/err.log.
+run_step_round() {
+    rm -f "$STEP_DIR/seen.txt" "$STEP_DIR/beside.txt" "$STEP_DIR"/state/*
+    RC=0; PATH="${2:+$STEP_DIR/$2:}$PATH" CCT_PROVIDER_PROFILE="$STEP_DIR/providers.toml" \
+        bash "$RUNNER" "$1" > /dev/null 2> "$STEP_DIR/err.log" || RC=$?
+}
+# Back to round 0 with a clean tree: a PASS leaves collaboration artifacts,
+# and the runner refuses a project with uncommitted files.
+start_over() {
+    write_state "$1" 0
+    rm -f "$1/.cct/review"/findings-round-*
+    git -C "$1" add -A && git -C "$1" commit -q --allow-empty -m "start over"
+}
+# "none" when no reviewer ran and no findings were written.
+review_traces() {
+    local traces
+    traces="$(ls "$STEP_DIR/seen.txt" "$1"/.cct/review/findings-round-* 2>/dev/null || true)"
+    echo "${traces:-none}"
+}
+fatal_line() { grep -F 'could not snapshot the project' "$STEP_DIR/err.log" || true; }
+
+P=$(setup_project)
+write_state "$P" 0
+mkdir -p "$P/src"
+echo "tracked" > "$P/src/tracked.txt"
+echo "spaced" > "$P/src/a file.txt"
+git -C "$P" add src && git -C "$P" commit -q -m "sources"
+SNAP_RECORD="$P/.cct/review/snapshot-error.txt"
+
+run_step_round "$P" pipe-bin
+assert_exit "a reader that stops at the archive's end does not fail the round" 0 "$RC"
+assert_eq "the reviewer saw every tracked file" \
+    "$(git -C "$P" ls-files | LC_ALL=C sort)" "$(cat "$STEP_DIR/seen.txt" 2>/dev/null)"
+assert_eq "the reviewer saw nothing beside its workspace" \
+    "workspace" "$(cat "$STEP_DIR/beside.txt" 2>/dev/null)"
+
+start_over "$P"
+run_step_round "$P" lose-bin
+assert_exit "a snapshot that lost a file is RUNNER_ERROR" 4 "$RC"
+assert_eq "no reviewer ran on the incomplete snapshot" "none" "$(review_traces "$P")"
+assert_eq "the message names the reading step and its status" \
+    "[review-runner] FATAL: could not snapshot the project: reading the archive (exit 7) -- RUNNER_ERROR (code 4)" \
+    "$(fatal_line)"
+assert_eq "the message carries the last 20 of the step's 31 error lines" \
+    "$(seq 12 31 | tr '\n' ' ')" \
+    "$(sed -n 's/^\[review-runner\] lost-file: line //p' "$STEP_DIR/err.log" | tr '\n' ' ')"
+assert_eq "the record in the review directory holds the same text" \
+    "$(sed -n '/FATAL: could not snapshot the project: /,$p' "$STEP_DIR/err.log")" \
+    "$(cat "$SNAP_RECORD" 2>/dev/null || echo "no record")"
+
+run_step_round "$P" ""
+assert_exit "the next round without the stand-in passes" 0 "$RC"
+assert_eq "the next round leaves no stale record" "absent" \
+    "$([[ -e "$SNAP_RECORD" ]] && echo present || echo absent)"
+
+start_over "$P"
+run_step_round "$P" write-bin
+assert_exit "an archive that cannot be written is RUNNER_ERROR" 4 "$RC"
+assert_eq "no reviewer ran without an archive" "none" "$(review_traces "$P")"
+assert_eq "the message names the writing step and says it wrote no error output" \
+    "[review-runner] FATAL: could not snapshot the project: writing the archive (exit 9) -- RUNNER_ERROR (code 4)
+[review-runner] writing the archive wrote no error output" \
+    "$(sed -n '/could not snapshot the project/,$p' "$STEP_DIR/err.log")"
+
+# The record's path is a directory here, so the record cannot be written
+# (chmod would not stop root).
+start_over "$P"
+rm -f "$SNAP_RECORD"
+mkdir "$SNAP_RECORD"
+run_step_round "$P" list-bin
+rmdir "$SNAP_RECORD"
+assert_exit "a file list that fails is RUNNER_ERROR, record or no record" 4 "$RC"
+assert_eq "no reviewer ran without a file list" "none" "$(review_traces "$P")"
+assert_eq "the message names the listing step and its status" \
+    "[review-runner] FATAL: could not snapshot the project: listing the files (exit 128) -- RUNNER_ERROR (code 4)" \
+    "$(fatal_line)"
+assert_eq "the message carries git's own words" "1" \
+    "$(grep -cF '[review-runner] fatal: stand-in index is unreadable' "$STEP_DIR/err.log" || true)"
+rm -rf "$P"
+
+# A project that is not a repository takes the other path of the snapshot.
+P=$(mktemp -d)
+mkdir -p "$P/.cct/review"
+echo "plain" > "$P/plain.txt"
+write_state "$P" 0
+run_step_round "$P" pipe-bin
+assert_exit "a project that is not a repository passes under the same reader" 0 "$RC"
+assert_eq "the reviewer saw the file of the project that is not a repository" "plain.txt" \
+    "$(grep -x 'plain.txt' "$STEP_DIR/seen.txt" 2>/dev/null || true)"
+assert_eq "nothing is left beside that workspace either" \
+    "workspace" "$(cat "$STEP_DIR/beside.txt" 2>/dev/null)"
+rm -rf "$P" "$STEP_DIR"
+
+# ══════════════════════════════════════════════════════════════
 echo "=== openai-compatible adapter: a reasoning model must answer, not think (#190 run 3) ==="
 # ══════════════════════════════════════════════════════════════
 
