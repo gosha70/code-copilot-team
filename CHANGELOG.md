@@ -34,18 +34,6 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
-- **`/cooldown`, the cooldown report and the cycle retro read a `cut` scope
-  as cut by decision (issue #630).** `/cooldown` sets the cut scopes aside
-  before it suggests an outcome, names only `uphill` and `downhill` scopes as
-  unfinished, and its bet log line names each cut scope as cut by decision.
-  The `cooldown-report` agent now reads `hill.json` of the closed cycle's
-  pitches and lists every cut scope, with its note, under a new
-  `## Scopes cut by decision` section, never as carryover. The `cycle-retro`
-  agent shows a cut scope with its note, lists it under the circuit breaker
-  section as cut by decision, and does not call a pitch `partial` for its
-  cuts alone. `docs/auto-build.md` explains how the `cut` status differs from
-  the cut line of `tasks.md`. The status itself came with #609; a new
-  `tests/test-hill-cut-readers.sh` pins every reader to it.
 - **The probe of the one-candidate harness refinement pilot.**
   `scripts/harness-probe.sh check` says whether a candidate commit edits
   only allowed skill files (an existing `shared/skills/<name>/SKILL.md`, not
@@ -63,6 +51,26 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   been run with it: its tests use a stand-in for `claude`, and the first
   paid run is left to the owner, with its command and estimated cost in the
   new guide, `docs/harness-refinement.md` (#550).
+- **A wiki page from an accepted skill edit.**
+  `knowledge/wiki/workflows/auto-build-session-builds-every-task.md` records
+  the change PR #614 made to the `auto-build-loop` skill: a build session
+  builds every task of its group, and only the owner cuts. It is the first
+  page landed with `./scripts/wiki propose --harness-edit` and
+  `./scripts/wiki promote`, so it comes with the promote's audit archive
+  under `knowledge/wiki/.audit/proposals/`. It was a trial of wiki-studio's
+  accepted-edit record (gosha70/wiki-studio issue 203).
+- **`/cooldown`, the cooldown report and the cycle retro read a `cut` scope
+  as cut by decision (issue #630).** `/cooldown` sets the cut scopes aside
+  before it suggests an outcome, names only `uphill` and `downhill` scopes as
+  unfinished, and its bet log line names each cut scope as cut by decision.
+  The `cooldown-report` agent now reads `hill.json` of the closed cycle's
+  pitches and lists every cut scope, with its note, under a new
+  `## Scopes cut by decision` section, never as carryover. The `cycle-retro`
+  agent shows a cut scope with its note, lists it under the circuit breaker
+  section as cut by decision, and does not call a pitch `partial` for its
+  cuts alone. `docs/auto-build.md` explains how the `cut` status differs from
+  the cut line of `tasks.md`. The status itself came with #609; a new
+  `tests/test-hill-cut-readers.sh` pins every reader to it.
 - **Capped, scheduled refresh of calibration and benchmark evidence.**
   `cct refresh` runs the jobs in `~/.cct/refresh.json` whose cadence has
   elapsed: a routing-evaluation preset publishes a new evidence set (with
