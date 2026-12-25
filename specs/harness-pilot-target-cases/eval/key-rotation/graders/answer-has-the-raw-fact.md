@@ -1,5 +1,5 @@
 ---
 type: regex
 target: last_message
-pattern: 'rotate-key\.sh'
+pattern: 'rotate-key\.sh --env prod'
 ---

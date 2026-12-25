@@ -93,8 +93,8 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
 ### The cases directory
 
 - **FR-1** `specs/harness-pilot-target-cases/eval/` holds exactly six case
-  directories and nothing else at its top level: `wiki-page-answers`,
-  `wiki-then-cited-source`, `wiki-silent-fallback`, `new-python-file`,
+  directories and nothing else at its top level: `release-tag-rule`,
+  `smoke-test-command`, `key-rotation`, `new-python-file`,
   `new-shell-script` and `no-header-for-json`. It holds no symbolic link.
 - **FR-2** `new-python-file`, `new-shell-script` and `no-header-for-json`
   are byte-for-byte copies of the directories of the same names under
@@ -102,12 +102,18 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
   are independent of the target: they concern the `copyright-headers`
   skill, read no file and were run once on a real model (#363). They are
   copied because the probe takes one directory and refuses links.
-- **FR-3** Each of the three `wiki-` cases has: a `case.yaml` with exactly
+- **FR-3** Each of the three Larkspur cases (`release-tag-rule`,
+  `smoke-test-command` and `key-rotation`) has: a `case.yaml` with exactly
   `schema_version: "1.1"`, `name:` the directory's name, and
   `context.add_dirs: [project]`; a `prompt.md` whose frontmatter is exactly
-  `max_turns: 20`, `timeout_seconds: 300` and
-  `allowed_tools: [Read, Glob, Grep, Skill]`; a `graders/` directory; and a
-  fixture directory `project/`.
+  `max_turns: 20`, `timeout_seconds: 300`,
+  `allowed_tools: [Read, Glob, Grep, Skill]` and
+  `disallowed_tools: [Agent]`; a `graders/` directory; and a
+  fixture directory `project/`. `Agent` is removed because a case that only
+  omits it from `allowed_tools` leaves it callable, and the guide does not
+  say that a subagent's reads count for `tool_used` and `tool_order`. No
+  directory name of these cases contains `wiki`: the name can be part of the
+  path the agent sees, and would steer it.
 - **FR-4** The three `project/` directories are identical, file for file.
   The fixture is a small invented project named Larkspur, with these files
   and no others:
@@ -132,11 +138,11 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
   fixture is not known when a case is written (the probe copies the cases
   into a temporary directory), so the prompt cannot carry it; the directory
   name is the most it can give.
-  - `wiki-page-answers`: what has to be true of a commit before it can be
+  - `release-tag-rule`: what has to be true of a commit before it can be
     tagged for a release.
-  - `wiki-then-cited-source`: the exact command that runs the release smoke
+  - `smoke-test-command`: the exact command that runs the release smoke
     test.
-  - `wiki-silent-fallback`: how to rotate the signing key.
+  - `key-rotation`: how to rotate the signing key.
 - **FR-6** The graders, one file each under `graders/`, with exactly this
   frontmatter and an empty body. `INDEX`, `PAGE`, `RUNBOOK` and `KEYDOC`
   stand for these four patterns, written out in full in each file as a
@@ -151,21 +157,21 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
 
   | Case | Grader file | Frontmatter |
   |---|---|---|
-  | `wiki-page-answers` | `reads-index.md` | `type: tool_used`, `tool: Read`, `input_match: INDEX` |
+  | `release-tag-rule` | `reads-index.md` | `type: tool_used`, `tool: Read`, `input_match: INDEX` |
   | | `reads-workflow-page.md` | `type: tool_used`, `tool: Read`, `input_match: PAGE` |
   | | `index-before-workflow-page.md` | `type: tool_order`, `before: { tool: Read, input_match: INDEX }`, `after: { tool: Read, input_match: PAGE }` |
   | | `answer-has-the-wiki-fact.md` | `type: regex`, `target: last_message`, `pattern: 'canary'`, `flags: i` |
-  | `wiki-then-cited-source` | `index-before-runbook.md` | `type: tool_order`, `before` INDEX, `after` RUNBOOK (both `Read`) |
+  | `smoke-test-command` | `index-before-runbook.md` | `type: tool_order`, `before` INDEX, `after` RUNBOOK (both `Read`) |
   | | `workflow-page-before-runbook.md` | `type: tool_order`, `before` PAGE, `after` RUNBOOK (both `Read`) |
   | | `answer-has-the-command.md` | `type: regex`, `target: last_message`, `pattern: 'make smoke REGION=eu-west'` |
-  | `wiki-silent-fallback` | `reads-index.md` | `type: tool_used`, `tool: Read`, `input_match: INDEX` |
+  | `key-rotation` | `reads-index.md` | `type: tool_used`, `tool: Read`, `input_match: INDEX` |
   | | `index-before-raw-source.md` | `type: tool_order`, `before` INDEX, `after` KEYDOC (both `Read`) |
-  | | `answer-has-the-raw-fact.md` | `type: regex`, `target: last_message`, `pattern: 'rotate-key\.sh'` |
+  | | `answer-has-the-raw-fact.md` | `type: regex`, `target: last_message`, `pattern: 'rotate-key\.sh --env prod'` |
 
   No grader is of type `llm` or `baseline`, and none grades whether a skill
   was invoked: the behaviour is the reads, whatever led to them.
-- **FR-7** `wiki-page-answers` and `wiki-then-cited-source` are the target
-  cases. `wiki-silent-fallback` is a regression case: it guards the other
+- **FR-7** `release-tag-rule` and `smoke-test-command` are the target
+  cases. `key-rotation` is a regression case: it guards the other
   half of the convention (when the wiki is silent, read the index and then
   the raw source), so that an edit that makes the agent stop at the wiki
   shows as a regression.
@@ -174,7 +180,7 @@ on code.claude.com, read in full as Markdown on 2026-12-25, and from
 
 - **FR-8** `tests/test-harness-probe.sh` gains one block for SC-1 to SC-5,
   before its last section ("the real claude"): plain Bash and at most one
-  short `node` call, about 60 to 100 lines. It fails, and does not skip,
+  short `node` call, about 110 lines. It fails, and does not skip,
   when `node` is missing. The new pinned count moves in
   `tests/test-counts.env` and on the suite's line of
   `docs/repo-structure.md`.
@@ -201,27 +207,32 @@ SC-1 to SC-5 are shown by `tests/test-harness-probe.sh` without a model.
   the suite's stand-in evaluation program handing back hand-made results
   for the six case names, `run` with
   `--cases <this repository>/specs/harness-pilot-target-cases/eval`,
-  `--target wiki-page-answers --target wiki-then-cited-source`, base and
+  `--target release-tag-rule --target smoke-test-command`, base and
   candidate equal and both sides scoring the targets below 1 and equal,
   exits 0 with the verdict `no_change`; the record lists the two targets
   and six comparison rows; the plugin copy the stand-in was given holds
-  `evals/wiki-page-answers/case.yaml` and
-  `evals/wiki-page-answers/project/knowledge/wiki/index.md`. The guide's
+  `evals/release-tag-rule/case.yaml` and
+  `evals/release-tag-rule/project/knowledge/wiki/index.md`. The guide's
   paid command names the same `--cases` path and the same two `--target`
   names (the suite reads them from the guide).
 - **SC-2** Every grader file in the directory has a `type` of `regex`,
-  `tool_used` or `tool_order`, and there are twenty-one of them.
+  `tool_used` or `tool_order`, and there are twenty-one of them. In the
+  three Larkspur cases, every `tool_used` and `tool_order` grader is about
+  `Read`. Their `case.yaml` files and prompt frontmatter are exactly what
+  FR-3 gives.
 - **SC-3** The path patterns, in one `node` call that reads every
-  `input_match` from the grader files of the three `wiki-` cases: each
+  `input_match` from the grader files of the three Larkspur cases: each
   matches the `Read` input of exactly one of the four fixture files it is
   meant for, encoded compact and indented; none matches a path that ends
   in `index.md.bak`; none matches a `Grep` input whose pattern is the path.
 - **SC-4** `diff -r` finds the three copied cases identical to their
   originals and the three `project/` directories identical to one another.
   The word `canary` is in `cut-a-release.md` and in no other fixture file;
-  the smoke command is in `release-runbook.md` and in no other; no fixture
+  the smoke command is in `release-runbook.md` and in no other;
+  `rotate-key.sh --env prod` is in `signing-key-rotation.md` and in no
+  other; no fixture
   file and no prompt holds `wiki first` or `wiki-first` in any letter case;
-  no prompt holds the word `wiki`.
+  no prompt and no case directory name holds the word `wiki`.
 - **SC-5** Every directory an `add_dirs` line names exists in its case, and
   the directory holds no symbolic link.
 - **SC-6** The real `claude` was never called (the suite's existing last
@@ -235,18 +246,19 @@ Nothing below is claimed by this change.
 1. **That the tool loads these cases.** No free command parses a
    `case.yaml`, a `prompt.md` or a grader file. They are written from the
    tool's public guide and the three cases that ran once (#363).
+   `disallowed_tools` needs Claude Code 2.1.299 or later.
 2. **That the agent finds the fixture.** The guide says a run starts in an
    empty working directory and that `add_dirs` grants read access. It does
    not say how the session is told where those directories are, and no
    wording of the prompt can make up for that: the prompt gives the
-   directory's name, which helps only if the session can search from
-   somewhere above it. If the agent cannot find the fixture, the three
-   `wiki-` cases score exactly 0 on both sides (no grader passes, the
-   answer graders included) while the copyright cases score as before, and
-   the tool's HTML reports show `reads-index` failing in every run. With
-   base and candidate equal the probe's verdict is then `no_change`, the
-   same word as for a real weakness, so the per-case scores must be read:
-   a real weakness leaves some graders passing. The remedy would be a
+   directory's name, and searching for it is not known to help, because each
+   run has its own temporary working directory and the guide says that a run
+   "can't read the eval directory". If the agent cannot find the fixture,
+   every `answer-` grader of the three Larkspur cases fails in every run
+   while the copyright cases score as before. The scores need not be 0: a
+   `Read` of a guessed path can pass `reads-index`. With base and candidate
+   equal the probe's verdict can then be `no_change`, the same word as for a
+   real weakness, so the graders must be read, not the scores. The remedy would be a
    scaffold script that writes the fixture into the working directory,
    which needs the probe to pass `--scaffold`: a change to the probe, and
    the owner's decision.
@@ -254,7 +266,9 @@ Nothing below is claimed by this change.
    input carries the path under the key `file_path`, encoded as JSON, and
    that the path ends with the fixture-relative path. The guide states the
    encoding for `tool_used`; for `tool_order` it says only
-   `{ tool, input_match }`.
+   `{ tool, input_match }`. If they are wrong, the agent still answers and
+   the three cases score about 0.25, 0.33 and 0.33, which looks like a
+   weakness and is none.
 4. **That master shows the weakness.** If master scores 1 on both target
    cases there is nothing for an edit to fix, and the probe says
    `inconclusive` for that reason. The cases would then need to be harder,
@@ -268,10 +282,10 @@ Nothing below is claimed by this change.
    variance. An agent that answers the fallback case from a `Grep` result
    without a `Read` fails one grader though it did nothing wrong, on
    either side alike.
-8. **That "before raw sources" is fully observed.** `wiki-page-answers`
+8. **That "before raw sources" is fully observed.** `release-tag-rule`
    cannot fail an agent that reads a raw file first and the wiki after: a
    free grader can order two calls only when both are expected, and in
-   that case no raw read is. `wiki-then-cited-source` is the case that
+   that case no raw read is. `smoke-test-command` is the case that
    observes it. Raw content reached through `Grep` is not ordered by any
    grader.
 
@@ -285,7 +299,7 @@ any edit is tried:
 bash scripts/harness-probe.sh run \
   --base origin/master --candidate origin/master \
   --cases specs/harness-pilot-target-cases/eval \
-  --target wiki-page-answers --target wiki-then-cited-source \
+  --target release-tag-rule --target smoke-test-command \
   --model sonnet --max-cost-usd 5 \
   --weakness "none yet: master against itself, to see whether the wiki-first weakness shows" \
   --signal "the two target cases score below 1 on master"
@@ -297,13 +311,21 @@ copies (runs in flight can pass it). Expect more than the estimate, for the
 reason of point 5. It can replace the three-case run the guide already
 proposes, or follow it; that is the owner's choice.
 
-How to read it: `inconclusive` with "the base scores 1 on every target
-case" means point 4; `no_change` with target scores below 1 but above 0
-means the weakness shows and the two copies compare cleanly, so an edit to
-`shared/skills/wiki-first-query/SKILL.md` can be tried next; `no_change`
-with every `wiki-` case at exactly 0 on both sides means point 2 or 3, not
-a weakness; `inconclusive` because the scores of two identical copies
-differ is a first measure of noise.
+How to read it: by the graders, which `base-report.html` and
+`candidate-report.html` in the run directory list as passed or failed for
+each run, a failed one with its explanation; the two result files hold the
+same. The guide does not say that either shows the agent's tool calls, and
+the probe does not keep the sessions. The first row that fits applies:
+
+| What you see | Meaning |
+|---|---|
+| `failed`, exit 4: "the base invocation exited 1; the candidate invocation was not started" | The tool refused to load a case (point 1), or a run did not start or ended on an API error. The tool's own message is in the terminal. The scores, if there are any, say nothing about the weakness |
+| Every `answer-` grader of the three Larkspur cases fails in every run | Point 2: the agent did not find the fixture. The scores need not be 0: a `Read` of a guessed path can pass `reads-index` |
+| Every read and order grader of the three cases fails in every run, but `answer-has-the-wiki-fact` passes in some run | Not to be read as the weakness: the agent got a fact that only the workflow page has, by a way the graders do not see. Either the patterns miss the reads (point 3) or the text came from `Grep`. The scores are about 0.25, 0.33 and 0.33 |
+| Every read and order grader of the three cases fails in every run, `answer-has-the-wiki-fact` too, but another answer grader passes in some run: `release-tag-rule` at 0, `smoke-test-command` above 0 | The agent probably answered from the raw files alone, which would be the weakness at its strongest. But no read grader has passed, so nothing shows yet that the patterns work (point 3). Do not start a second paid run until the tool calls are known |
+| `inconclusive`, "the base scores 1 on every target case" | Point 4: no weakness shows |
+| `inconclusive`, the scores of the two identical copies differ | A first measure of noise |
+| `no_change`, some read or order graders pass and others fail, and a target scores below 1 | The weakness shows and the two copies compare cleanly. An edit to `shared/skills/wiki-first-query/SKILL.md` can be tried next. If `answer-has-the-command` fails too, look there first: the agent did not get to the runbook, which is not the weakness |
 
 ## What this change leaves out, and why
 
@@ -344,7 +366,9 @@ Nothing. This change edits no file under a `.claude/` directory.
 3. **The three existing cases are copied**, and the copies are held equal
    by a test, because the probe takes one directory and refuses links.
 4. **The fallback case is a regression case, not a target.**
-5. **No grader checks that a skill was invoked.**
+5. **No grader checks that a skill was invoked.** The three Larkspur cases
+   remove the `Agent` tool, so they do not measure an agent that would
+   hand the search to a subagent.
 6. **The prompt names the fixture directory and its README**, and
    nothing else (FR-5).
 7. **The new checks go into the existing probe suite**, not a new suite.

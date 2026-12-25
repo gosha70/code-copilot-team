@@ -744,9 +744,9 @@ echo "=== the wiki-first cases (specs/harness-pilot-target-cases) ==="
 # These hold what can be held without the tool. That the tool loads the cases
 # is not shown here: no free command does it.
 EV="$REPO_DIR/specs/harness-pilot-target-cases/eval"
-WIKI_CASES="wiki-page-answers wiki-silent-fallback wiki-then-cited-source"
-FIXTURE="$EV/wiki-page-answers/project"
-assert_eq "the directory holds the six cases and nothing else" "new-python-file new-shell-script no-header-for-json $WIKI_CASES" "$(cd "$EV" && LC_ALL=C ls | paste -sd' ' -)"
+LARKSPUR_CASES="key-rotation release-tag-rule smoke-test-command"
+FIXTURE="$EV/release-tag-rule/project"
+assert_eq "the directory holds the six cases and nothing else" "key-rotation new-python-file new-shell-script no-header-for-json release-tag-rule smoke-test-command" "$(cd "$EV" && LC_ALL=C ls | paste -sd' ' -)"
 
 # The guide's paid command, one argument a line, run with the stand-in.
 GUIDE_ARGS=()
@@ -757,21 +757,43 @@ assert_eq "the guide's section shows one command, a run of the probe" "bash scri
 guide_option() { local i; for ((i = 3; i < ${#GUIDE_ARGS[@]}; i++)); do [[ "${GUIDE_ARGS[i]}" != "$1" ]] || echo "${GUIDE_ARGS[i + 1]}"; done; }
 GUIDE_CASES=$(guide_option --cases)
 assert_eq "...on this directory" "specs/harness-pilot-target-cases/eval" "$GUIDE_CASES"
-assert_eq "...with the two targets" "wiki-page-answers wiki-then-cited-source" "$(guide_option --target | paste -sd' ' -)"
+assert_eq "...with the two targets" "release-tag-rule smoke-test-command" "$(guide_option --target | paste -sd' ' -)"
 make_repo "$T/repo-wiki"
 git -C "$T/repo-wiki" update-ref refs/remotes/origin/master master
 standin_reset
 for side in base candidate; do
-  set_result "$side" 1 false wiki-page-answers:0.5:3:0 wiki-then-cited-source:0.33:3:0 wiki-silent-fallback:1:3:0 new-python-file:1:3:0 new-shell-script:1:3:0 no-header-for-json:1:3:0
+  set_result "$side" 1 false release-tag-rule:0.5:3:0 smoke-test-command:0.33:3:0 key-rotation:1:3:0 new-python-file:1:3:0 new-shell-script:1:3:0 no-header-for-json:1:3:0
 done
 probe "$T/repo-wiki" "${GUIDE_ARGS[@]:2}" --cases "$REPO_DIR/$GUIDE_CASES" --run-id wiki
 WIKI_RUN="$T/repo-wiki/.cct/harness-refinement/wiki"
 assert_eq "the probe takes the guide's options: exit 0, no_change" "0 no_change" "$RC $(jq -r .comparison.verdict "$WIKI_RUN/record.json")"
-assert_eq "...the record lists the two targets" "wiki-page-answers wiki-then-cited-source" "$(jq -r '.targets | sort | join(" ")' "$WIKI_RUN/record.json")"
+assert_eq "...the record lists the two targets" "release-tag-rule smoke-test-command" "$(jq -r '.targets | sort | join(" ")' "$WIKI_RUN/record.json")"
 assert_eq "...and six cases, four of them regression cases" "6 4" "$(jq -r '.comparison.cases | length' "$WIKI_RUN/record.json") $(grep -c '| regression |' "$WIKI_RUN/report.md")"
-assert_eq "...and the plugin copy holds the case and its fixture" "yes" "$([[ -f "$STANDIN_DIR/snap/base/evals/wiki-page-answers/case.yaml" && -f "$STANDIN_DIR/snap/base/evals/wiki-page-answers/project/knowledge/wiki/index.md" ]] && echo yes || echo no)"
+assert_eq "...and the plugin copy holds the case and its fixture" "yes" "$([[ -f "$STANDIN_DIR/snap/base/evals/release-tag-rule/case.yaml" && -f "$STANDIN_DIR/snap/base/evals/release-tag-rule/project/knowledge/wiki/index.md" ]] && echo yes || echo no)"
 
 assert_eq "there are 21 graders, each of a free type" "21 21" "$(find "$EV" -path '*/graders/*' -type f | awk 'END { print NR }') $(grep -rlE '^type: (regex|tool_used|tool_order)$' "$EV"/*/graders | awk 'END { print NR }')"
+# Every line of the read and order graders, counted, with the pattern as P.
+assert_eq "every read and order grader is about Read, with no other key" "14 ---
+4 after: { tool: Read, input_match: P }
+4 before: { tool: Read, input_match: P }
+3 input_match: P
+3 tool: Read
+4 type: tool_order
+3 type: tool_used" "$(cd "$EV" && for c in $LARKSPUR_CASES; do
+  grep -lE '^type: tool_(used|order)$' "$c"/graders/*; done | xargs cat | sed "s/'.*'/P/" | LC_ALL=C sort | uniq -c | awk '{ $1 = $1; print }')"
+# The settings of FR-3, the same in the three cases but for the name.
+for c in $LARKSPUR_CASES; do
+  assert_eq "$c has exactly the settings of FR-3" "schema_version: \"1.1\"
+name: $c
+context:
+  add_dirs: [project]
+---
+max_turns: 20
+timeout_seconds: 300
+allowed_tools: [Read, Glob, Grep, Skill]
+disallowed_tools: [Agent]
+---" "$(cat "$EV/$c/case.yaml"; awk '{ print } /^---$/ && ++n == 2 { exit }' "$EV/$c/prompt.md")"
+done
 
 # One line a pattern: where it is, and the fixture files whose Read input it
 # matches, compact and indented. A near miss it matches is printed too.
@@ -793,30 +815,31 @@ MATCHES=$(cd "$EV" && node -e '
       }
       console.log([c, g, m[1]].join(" ") + " -> " + hits.join(", "));
     }
-' $WIKI_CASES 2>&1)
-assert_eq "each path pattern matches a Read of its own file and nothing else" "wiki-page-answers index-before-workflow-page.md before -> knowledge/wiki/index.md
-wiki-page-answers index-before-workflow-page.md after -> knowledge/wiki/workflows/cut-a-release.md
-wiki-page-answers reads-index.md input_match -> knowledge/wiki/index.md
-wiki-page-answers reads-workflow-page.md input_match -> knowledge/wiki/workflows/cut-a-release.md
-wiki-silent-fallback index-before-raw-source.md before -> knowledge/wiki/index.md
-wiki-silent-fallback index-before-raw-source.md after -> docs/signing-key-rotation.md
-wiki-silent-fallback reads-index.md input_match -> knowledge/wiki/index.md
-wiki-then-cited-source index-before-runbook.md before -> knowledge/wiki/index.md
-wiki-then-cited-source index-before-runbook.md after -> docs/release-runbook.md
-wiki-then-cited-source workflow-page-before-runbook.md before -> knowledge/wiki/workflows/cut-a-release.md
-wiki-then-cited-source workflow-page-before-runbook.md after -> docs/release-runbook.md" "$MATCHES"
+' $LARKSPUR_CASES 2>&1)
+assert_eq "each path pattern matches a Read of its own file and nothing else" "key-rotation index-before-raw-source.md before -> knowledge/wiki/index.md
+key-rotation index-before-raw-source.md after -> docs/signing-key-rotation.md
+key-rotation reads-index.md input_match -> knowledge/wiki/index.md
+release-tag-rule index-before-workflow-page.md before -> knowledge/wiki/index.md
+release-tag-rule index-before-workflow-page.md after -> knowledge/wiki/workflows/cut-a-release.md
+release-tag-rule reads-index.md input_match -> knowledge/wiki/index.md
+release-tag-rule reads-workflow-page.md input_match -> knowledge/wiki/workflows/cut-a-release.md
+smoke-test-command index-before-runbook.md before -> knowledge/wiki/index.md
+smoke-test-command index-before-runbook.md after -> docs/release-runbook.md
+smoke-test-command workflow-page-before-runbook.md before -> knowledge/wiki/workflows/cut-a-release.md
+smoke-test-command workflow-page-before-runbook.md after -> docs/release-runbook.md" "$MATCHES"
 
 for c in new-python-file new-shell-script no-header-for-json; do
   assert_eq "$c is an unchanged copy" "" "$(diff -r "$REPO_DIR/specs/plugin-eval-one-skill/eval/$c" "$EV/$c" 2>&1)"
 done
-for c in wiki-silent-fallback wiki-then-cited-source; do
-  assert_eq "the fixture of $c is that of wiki-page-answers" "" "$(diff -r "$FIXTURE" "$EV/$c/project" 2>&1)"
+for c in key-rotation smoke-test-command; do
+  assert_eq "the fixture of $c is that of release-tag-rule" "" "$(diff -r "$FIXTURE" "$EV/$c/project" 2>&1)"
 done
 assert_eq "only the workflow page has the word canary" "./knowledge/wiki/workflows/cut-a-release.md" "$(cd "$FIXTURE" && grep -rli canary .)"
 assert_eq "only the runbook has the smoke command" "./docs/release-runbook.md" "$(cd "$FIXTURE" && grep -rl 'make smoke REGION=eu-west' .)"
+assert_eq "only the key document has the rotation command" "./docs/signing-key-rotation.md" "$(cd "$FIXTURE" && grep -rl 'rotate-key\.sh --env prod' .)"
 assert_eq "no fixture file or prompt says wiki first" "0" "$(find "$EV" -type f \( -path '*/project/*' -o -name prompt.md \) -exec cat {} + | tr -s '[:space:]' ' ' | grep -ciE 'wiki[ -]first')"
-assert_eq "no prompt names the wiki" "" "$(grep -il wiki "$EV"/*/prompt.md)"
-assert_eq "every directory a case grants is in the case" "wiki-page-answers/project wiki-silent-fallback/project wiki-then-cited-source/project" "$(cd "$EV" && for f in */case.yaml; do
+assert_eq "no prompt and no case directory names the wiki" "" "$(cd "$EV" && { grep -il wiki -- */prompt.md; ls | grep -i wiki; })"
+assert_eq "every directory a case grants is in the case" "key-rotation/project release-tag-rule/project smoke-test-command/project" "$(cd "$EV" && for f in */case.yaml; do
   for d in $(sed -n 's/^  add_dirs: \[\(.*\)\]$/\1/p' "$f" | tr ',' ' '); do [[ ! -d "${f%/*}/$d" ]] || echo "${f%/*}/$d"; done; done | paste -sd' ' -)"
 assert_eq "the directory holds no symbolic link" "" "$(find "$EV" -type l)"
 
