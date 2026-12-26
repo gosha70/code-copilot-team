@@ -107,8 +107,8 @@ exit code was not the expected one.
   tree is still skipped; `workspace/.git` present after the copy is still a
   failure with its own message.
 - **FR-4 Nothing of the copy is left beside the workspace.** Before a
-  reviewer is invoked, the archive file, the list and the captured error
-  output are removed. When the reviewer starts, the snapshot directory holds
+  reviewer is invoked, the archive file and the list are removed; a step's
+  error output is never a file there. When the reviewer starts, the snapshot directory holds
   `workspace/` and nothing else, as today. When the snapshot fails, the
   runner's existing exit handler removes the snapshot directory with what is
   in it.
@@ -124,8 +124,12 @@ exit code was not the expected one.
     whose output it is and that it is the last 20 lines; or, when the step
     wrote nothing to stderr, one line that says so.
   The error output of the step is not discarded any more: `git ls-files` and
-  both `tar` runs write stderr where the runner can read it back. Error
-  output of a step that succeeds is not shown.
+  both `tar` runs write stderr where the runner can read it back. It is held
+  in memory, not in a file, because a full disk under the snapshot directory
+  would lose the text that says so. Control characters other than newline and
+  tab are dropped from it, byte by byte, so that a file name cannot send an
+  escape sequence to a terminal; UTF-8 names stay readable. Error output of a
+  step that succeeds is not shown.
 - **FR-6 The record.** The same text is written to `snapshot-error.txt` in
   the review directory. The driver leaves the review directory in place at a
   `runner_error` stop and a later run sets it aside under
@@ -241,7 +245,13 @@ for that run only:
   passes its round and the reviewer saw its file.
 - **SC-6** Under a stand-in whose archive-writing call exits 9 and writes
   nothing: exit 4, the message names "writing the archive" and "exit 9" and
-  says that the step wrote no error output.
+  says that the step wrote no error output. The same stand-in stops a
+  project that is not a git repository in the same way: exit 4, "writing the
+  archive", no reviewer.
+- **SC-6a** Under a stand-in whose archive-writing call names a file with a
+  UTF-8 letter and an escape sequence, then empties every file beside
+  `workspace/` as a full disk would, and exits 1: exit 4, and the message
+  carries that line with the letter and without the escape character.
 - **SC-7** Under a stand-in `git` that fails only `ls-files` with exit 128
   and a message: exit 4, the message names "listing the files", "exit 128"
   and git's message.
@@ -257,11 +267,12 @@ For the driver suite:
 - **SC-10** `tests/test-auto-build-loop.sh` passes whole with its pinned
   count unchanged by this work, and `git diff 5feb38b -- tests/test-auto-build-loop.sh`
   shows changes only inside `assert_exit`.
-- **SC-11** The check of `assert_exit` that `test.command` runs (plan.md,
-  "test.command") passes: a failing call prints the `PARK:` line and the
+- **SC-11** `tests/test-review-loop.sh` cuts `assert_exit` out of the driver
+  suite and holds its output: a failing call prints the `PARK:` line and the
   runner's fatal line of a sample output, the last 5 lines of an output
-  without either, nothing extra for an empty output, and counts one failure
-  each time; a passing call prints one `PASS:` line.
+  without either, nothing extra for an empty or unset output, and counts one
+  failure each time; a passing call prints one `PASS:` line. With the
+  function gone, or without its text, these assertions fail.
 
 For the text:
 
@@ -309,7 +320,9 @@ For the text:
   the same file system. Measured here it added about one second to a
   two-second copy. A project whose sources do not fit twice in the temporary
   file system now fails at "writing the archive" or "reading the archive"
-  with the tool's message, where before it failed at the copy with none.
+  with the tool's message, where before it failed at the copy with none. The
+  message survives because a step's error output is held in a shell variable
+  and not in a file on the disk that is full (FR-5).
 - **D3: the record is a file in the review directory.** It is the one place
   the runner can write that the driver keeps after a `runner_error` stop
   without a change to the driver.
@@ -320,9 +333,10 @@ For the text:
   request was for the `PARK:` line. For a `runner_error` stop that line says
   only that the runner crashed; the line that names the step is the runner's,
   printed just above it, so both are shown.
-- **D6: the check of `assert_exit` lives in `test.command`, not in the
-  suite.** A test inside the suite would move its pinned count, which this
-  work must not do.
+- **D6: the check of `assert_exit` lives in `tests/test-review-loop.sh`, not
+  in the driver suite.** A test inside the driver suite would move its pinned
+  count, which this work must not do; a check in this feature's
+  `test.command` would run nowhere else and end with the feature.
 - **D7: `tests/test-peer-review.sh` gets no test.** It tests
   `scripts/peer-review-runner.sh`, which makes no snapshot. It is run by
   `test.command` and not edited.

@@ -46,7 +46,7 @@ what is guessed, what this change does").
 | File | Change | Requirement |
 |---|---|---|
 | `scripts/review-round-runner.sh` | the snapshot step only: list, archive file, extraction as three steps; the failure message and `snapshot-error.txt`; the comment above the step | FR-1 to FR-7 |
-| `tests/test-review-loop.sh` | tests for SC-1 to SC-7, after the existing snapshot tests | SC-1 to SC-8 |
+| `tests/test-review-loop.sh` | tests for SC-1 to SC-7 and SC-11, after the existing snapshot tests | SC-1 to SC-8, SC-11 |
 | `tests/test-counts.env`, `docs/repo-structure.md` | the pinned count of `test-review-loop.sh`, the same number in both; no other line | SC-9 |
 | `tests/test-auto-build-loop.sh` | the body of `assert_exit`, nothing else | FR-8, FR-9 |
 | `CHANGELOG.md` | one new entry under `[Unreleased]`, "Changed" | FR-10 |
@@ -77,11 +77,12 @@ After:
    it has today.
 3. **Reading the archive.** `tar` extracts that file into `workspace/`.
 
-Each step runs to its end before the next starts, has its stderr captured to
-a file in the snapshot directory, and is checked on its own exit status. The
+Each step runs to its end before the next starts, has its stderr captured in
+a shell variable (a file in the snapshot directory would be lost on a full
+disk, spec D2), and is checked on its own exit status. The
 first step that exits non-zero ends the snapshot through one failure
-function (below). After the third step the archive, the list and the
-captured error output are removed; then the existing check for a `.git` in
+function (below). After the third step the archive and the list are removed;
+then the existing check for a `.git` in
 the workspace runs as today.
 
 The runner is under `set -euo pipefail`. A step's status must be collected
@@ -93,8 +94,8 @@ Options used are ones both bsdtar (macOS) and GNU tar accept: `-C`, `--null`,
 
 ### The failure function (FR-5 to FR-7)
 
-One function takes the step's name, its exit status and the file with its
-captured stderr. It builds the text once (the fatal line; then either the
+One function takes the step's name, its exit status and its captured
+stderr, from which it drops control characters other than newline and tab. It builds the text once (the fatal line; then either the
 labelled last lines, each prefixed, or the line saying there was no error
 output), writes it to stderr and to `snapshot-error.txt` in the review
 directory, and exits 4. Writing the record must not be able to change the
@@ -119,7 +120,8 @@ strings), or else its last 5 lines, and print each as four spaces, `last
 captured output: `, the line. The suite runs under `set -uo pipefail`: a
 `grep` that finds nothing must not end or fail anything, and an unset
 `OUTPUT` must not be an error. No helper function is added outside
-`assert_exit`: `test.command` extracts that one function to check it.
+`assert_exit`: `tests/test-review-loop.sh` extracts that one function to
+check it.
 
 ## Test strategy
 
@@ -148,7 +150,11 @@ bundle; the behaviour below is what matters):
   31 lines to stderr of which the first and the last are recognisable, and
   exits 7.
 - **The failing writer (SC-6).** A `tar` script: on an archive-writing call it
-  exits 9 and writes nothing.
+  exits 9 and writes nothing. It also serves the project that is not a
+  repository.
+- **The full disk (SC-6a).** A `tar` script: on an archive-writing call it
+  writes one line to stderr with a UTF-8 letter and an escape sequence,
+  empties every file beside the workspace and exits 1.
 - **The failing list (SC-7).** A `git` script that exits 128 with a message
   for `ls-files` and passes every other call to the real `git`.
 
@@ -163,7 +169,9 @@ SC-1 is the test that fails before and passes after: run it against master's
 runner once and record the failing output in the build's final message.
 
 `tests/test-auto-build-loop.sh` gets no test (spec D6). Its `assert_exit` is
-checked by `test.command`, and the whole suite is run by `test.command`
+checked by `tests/test-review-loop.sh`, in a section after the snapshot
+tests: the function is cut out of the driver suite and run in a shell of its
+own (SC-11), and the whole suite is run by `test.command`
 because the driver calls the runner in every scenario that reaches a review.
 
 ## test.command
@@ -176,15 +184,10 @@ because the driver calls the runner in every scenario that reaches a review.
    changelog and `docs/repo-structure.md` change).
 2. The `test-review-loop.sh` line of `docs/repo-structure.md` gives the
    number in `tests/test-counts.env`.
-3. The check of `assert_exit`: the function is cut out of the suite and
-   called with a sample stop, an output without a stop, an empty and an
-   unset `OUTPUT`, and a passing call; its output must be exactly what FR-8
-   describes. The check runs once the function prints `last captured
-   output`, so `test.command` passes before the build too.
-4. `tests/test-peer-review.sh`, `tests/test-review-loop.sh`,
+3. `tests/test-peer-review.sh`, `tests/test-review-loop.sh`,
    `tests/test-auto-build-loop.sh`.
 
-Measured on this Mac on 2026-12-25, before the build: steps 1 to 3 and the
+Measured on this Mac on 2026-12-25, before the build: steps 1 and 2 and the
 first two suites took 73 seconds. The driver suite was not run whole by the
 planner; it takes 40 to 46 minutes here, so `timeout_sec` is 5400.
 
@@ -205,7 +208,7 @@ second phase would cost two more runs of the driver suite for nothing.
   the stand-ins' codes and words, never the real tools'.
 - **The driver suite calls `assert_exit` several hundred times.** A mistake in it
   could fail or abort the suite; the whole suite is in `test.command`, and
-  the check of step 3 pins its output.
+  SC-11 pins its output.
 - **Group A edits `tests/test-auto-build-loop.sh` at the same time.** The
   edit here is confined to `assert_exit` so that a merge is trivial.
 - **The pinned count of `test-review-loop.sh`** is in two shared files; only

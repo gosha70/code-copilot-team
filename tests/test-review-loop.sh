@@ -1276,7 +1276,7 @@ echo "=== the snapshot is copied in steps, and a failed step is named ==="
 # signal: 141 is an exit code, and the writer ignores SIGPIPE.
 STEP_DIR=$(mktemp -d)
 mkdir -p "$STEP_DIR/pipe-bin" "$STEP_DIR/lose-bin" "$STEP_DIR/write-bin" \
-    "$STEP_DIR/list-bin" "$STEP_DIR/state"
+    "$STEP_DIR/full-bin" "$STEP_DIR/list-bin" "$STEP_DIR/state"
 REAL_TAR=$(command -v tar)
 REAL_GIT=$(command -v git)
 
@@ -1356,6 +1356,20 @@ cat > "$STEP_DIR/write-bin/tar" << SH
 source "$STEP_DIR/tar-call.sh"
 [[ "\$TAR_MODE" == "create" ]] && exit 9
 exec "$REAL_TAR" "\$@"
+SH
+
+# A writer on a full disk: no file beside the workspace keeps what is
+# written to it. The file it names carries a UTF-8 letter and an escape
+# sequence.
+cat > "$STEP_DIR/full-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+[[ "\$TAR_MODE" == "create" ]] || exec "$REAL_TAR" "\$@"
+printf 'tar: caf\303\251\033[31m.txt: No space left on device\n' >&2
+for f in "\${TAR_ARCHIVE%/*}"/*; do
+    if [[ -f "\$f" ]]; then : > "\$f"; fi
+done
+exit 1
 SH
 
 # A git that cannot list the files.
@@ -1453,6 +1467,13 @@ assert_eq "the message names the writing step and says it wrote no error output"
 [review-runner] writing the archive wrote no error output" \
     "$(sed -n '/could not snapshot the project/,$p' "$STEP_DIR/err.log")"
 
+start_over "$P"
+run_step_round "$P" full-bin
+assert_exit "a full disk under the snapshot is RUNNER_ERROR" 4 "$RC"
+assert_eq "the message carries the step's words from a full disk, without control characters" \
+    "[review-runner] $(printf 'tar: caf\303\251[31m.txt: No space left on device')" \
+    "$(tail -n 1 "$STEP_DIR/err.log")"
+
 # The record's path is a directory here, so the record cannot be written
 # (chmod would not stop root).
 start_over "$P"
@@ -1474,6 +1495,12 @@ P=$(mktemp -d)
 mkdir -p "$P/.cct/review"
 echo "plain" > "$P/plain.txt"
 write_state "$P" 0
+run_step_round "$P" write-bin
+assert_exit "an archive that cannot be written is RUNNER_ERROR without a repository too" 4 "$RC"
+assert_eq "no reviewer ran on the project that is not a repository" "none" "$(review_traces "$P")"
+assert_eq "the message names the writing step there too" \
+    "[review-runner] FATAL: could not snapshot the project: writing the archive (exit 9) -- RUNNER_ERROR (code 4)" \
+    "$(fatal_line)"
 run_step_round "$P" pipe-bin
 assert_exit "a project that is not a repository passes under the same reader" 0 "$RC"
 assert_eq "the reviewer saw the file of the project that is not a repository" "plain.txt" \
@@ -1481,6 +1508,57 @@ assert_eq "the reviewer saw the file of the project that is not a repository" "p
 assert_eq "nothing is left beside that workspace either" \
     "workspace" "$(cat "$STEP_DIR/beside.txt" 2>/dev/null)"
 rm -rf "$P" "$STEP_DIR"
+
+# ══════════════════════════════════════════════════════════════
+echo "=== a failed exit code in the driver suite names the stop ==="
+# ══════════════════════════════════════════════════════════════
+
+# assert_exit is cut out of the driver suite and run in a shell of its own,
+# so this suite's function of the same name cannot stand in for it.
+DRIVER_ASSERT=$(mktemp)
+sed -n '/^assert_exit() {/,/^}/p' "$SCRIPT_DIR/test-auto-build-loop.sh" > "$DRIVER_ASSERT"
+
+# What it prints for exit code $1 where 0 was expected, then its counts.
+# OUTPUT is $2, or unset when there is no $2.
+driver_assert_exit() {
+    bash -c '
+        set -uo pipefail
+        source "$1"
+        PASS=0 FAIL=0
+        unset OUTPUT
+        if [[ $# -gt 2 ]]; then OUTPUT="$3"; fi
+        assert_exit sample 0 "$2"
+        echo "pass $PASS fail $FAIL"
+    ' _ "$DRIVER_ASSERT" "$@" 2>&1 || true
+}
+FAILED_LINE="  FAIL: sample (expected exit 0, got 4)"
+
+assert_eq "a failed exit code shows the PARK line" \
+    "$FAILED_LINE
+    last captured output: [auto-build] PARK: sample stop
+pass 0 fail 1" \
+    "$(driver_assert_exit 4 $'first\n[auto-build] PARK: sample stop\nlast')"
+assert_eq "a failed exit code shows the runner's FATAL line, in the output's order" \
+    "$FAILED_LINE
+    last captured output: [review-runner] FATAL: sample
+    last captured output: [auto-build] PARK: sample stop
+pass 0 fail 1" \
+    "$(driver_assert_exit 4 $'first\n[review-runner] FATAL: sample\n[auto-build] PARK: sample stop')"
+assert_eq "without either line it shows the last 5 lines" \
+    "$FAILED_LINE
+$(printf '    last captured output: l%s\n' 3 4 5 6 7)
+pass 0 fail 1" \
+    "$(driver_assert_exit 4 $'l1\nl2\nl3\nl4\nl5\nl6\nl7')"
+assert_eq "an empty OUTPUT adds nothing" \
+    "$FAILED_LINE
+pass 0 fail 1" "$(driver_assert_exit 4 "")"
+assert_eq "an unset OUTPUT adds nothing and is no error" \
+    "$FAILED_LINE
+pass 0 fail 1" "$(driver_assert_exit 4)"
+assert_eq "an expected exit code prints its PASS line only" \
+    "  PASS: sample (exit 0)
+pass 1 fail 0" "$(driver_assert_exit 0 '[auto-build] PARK: sample stop')"
+rm -f "$DRIVER_ASSERT"
 
 # ══════════════════════════════════════════════════════════════
 echo "=== openai-compatible adapter: a reasoning model must answer, not think (#190 run 3) ==="
