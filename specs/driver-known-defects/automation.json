@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "fix/driver-known-defects",
+    "base": "master",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 20,
+    "max_phases": 6
+  },
+  "build": {
+    "max_turns": 200,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "set -u; d=$(mktemp -d); mkdir -p \"$d/bin\" \"$d/home\" \"$d/home-driver\" \"$d/home-routing\"; printf '#!/bin/sh\\nexit 1\\n' > \"$d/bin/cmux\"; cp \"$d/bin/cmux\" \"$d/bin/osascript\"; chmod +x \"$d/bin/cmux\" \"$d/bin/osascript\"; p=$(printf '%s' \"$PATH\" | tr ':' '\\n' | grep -vxF \"$HOME/.local/bin\" | paste -sd: -); N=/Users/gosha/.nvm/versions/node/v24.11.1/bin; if [ -d \"$N\" ]; then p=\"$N:$p\"; fi; export LC_ALL=en_US.UTF-8 HOME=\"$d/home\" PATH=\"$d/bin:$p\"; bad=\"\"; part() { local name=\"$1\"; shift; if \"$@\"; then echo \"test.command: passed: $name\"; else echo \"test.command: FAILED: $name\" >&2; bad=\"$bad $name;\"; fi; }; adapters_sum() { find adapters -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256; }; fresh() { local before; before=$(adapters_sum); bash scripts/generate.sh >/dev/null || return 1; [ \"$before\" = \"$(adapters_sum)\" ] || { echo \"adapters/ was stale: scripts/generate.sh changed it. The regenerated files are now in the tree; keep them.\" >&2; return 1; }; }; counted() { . tests/test-counts.env; grep -Eq \"test-auto-build-loop\\.sh[[:space:]]+${TEST_AUTO_BUILD_LOOP_EXPECTED_PASS} auto-build driver tests\" docs/repo-structure.md && grep -Eq \"test-routing-delegation\\.sh[[:space:]]+${TEST_ROUTING_DELEGATION_EXPECTED_PASS} route-class\" docs/repo-structure.md && grep -Eq \"test-harness-probe\\.sh[[:space:]]+${TEST_HARNESS_PROBE_EXPECTED_PASS} harness refinement pilot tests\" docs/repo-structure.md || { echo \"docs/repo-structure.md does not give the counts of tests/test-counts.env for test-auto-build-loop.sh, test-routing-delegation.sh or test-harness-probe.sh\" >&2; return 1; }; }; site_content() { (cd site && node build-content.mjs); }; syntax() { local f; for f in scripts/cooldown-supervisor.sh scripts/auto-build-loop.sh scripts/harness-probe.sh; do bash -n \"$f\" || return 1; done; }; routing_suites() { local t; for t in test-cooldown-supervisor test-routing-config test-routing-failover test-routing-delegation test-routing-recovery; do bash \"tests/$t.sh\" || { echo \"test.command: tests/$t.sh failed\" >&2; return 1; }; done; }; shown() { echo \"---- $1: its FAIL lines, then its last lines\"; grep -E '^[[:space:]]*FAIL' \"$2\" | head -n 30; tail -n 25 \"$2\"; }; part \"shell syntax\" syntax; part \"tests/test-generate.sh\" bash tests/test-generate.sh; part \"adapters are fresh\" fresh; [ -z \"$bad\" ] || { echo \"test.command: stopped before the long suites; FAILED:$bad\" >&2; exit 1; }; ( export HOME=\"$d/home-driver\"; exec bash tests/test-auto-build-loop.sh ) > \"$d/driver.log\" 2>&1 & pd=$!; ( export HOME=\"$d/home-routing\"; routing_suites ) > \"$d/routing.log\" 2>&1 & pr=$!; trap 'kill \"$pd\" \"$pr\" 2>/dev/null' EXIT; part \"tests/test-harness-probe.sh\" bash tests/test-harness-probe.sh; part \"scripts/check-doc-accuracy.sh\" bash scripts/check-doc-accuracy.sh; part \"site content\" site_content; part \"pinned counts in docs/repo-structure.md\" counted; if wait \"$pr\"; then echo \"test.command: passed: supervisor and routing suites\"; else bad=\"$bad supervisor and routing suites;\"; shown \"supervisor and routing suites\" \"$d/routing.log\" >&2; fi; if wait \"$pd\"; then echo \"test.command: passed: tests/test-auto-build-loop.sh\"; else bad=\"$bad tests/test-auto-build-loop.sh;\"; shown \"tests/test-auto-build-loop.sh\" \"$d/driver.log\" >&2; fi; [ -z \"$bad\" ] || { echo \"test.command: FAILED:$bad\" >&2; exit 1; }; echo \"test.command: all parts passed\"",
+    "timeout_sec": 5400
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 4,
+    "loop_timeout_sec": 7200,
+    "diff_max_lines": 4000
+  },
+  "caps": {
+    "wall_clock_sec": 28800,
+    "cost_usd": 120
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": "none",
+    "title": "fix: five known defects of the auto-build driver, its supervisor, the harness probe and the review instructions"
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}
