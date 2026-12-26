@@ -17,6 +17,7 @@ from pathlib import Path
 
 from benchmark_runner.routing_eval.quality_fn import COMPONENTS
 from benchmark_runner.routing_eval.record_check import load_schema, validate
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.routing_evidence import (
     EXECUTABLE_CANDIDATES,
     InvalidEvidenceSet,

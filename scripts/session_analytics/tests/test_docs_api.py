@@ -6,6 +6,7 @@ import importlib.util
 import json
 import unittest
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.api import docs
 from session_analytics.config import REPO_ROOT, load_map
 

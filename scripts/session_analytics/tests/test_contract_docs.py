@@ -12,6 +12,8 @@ from pathlib import Path
 
 from agentic_records.model import CONTRACT_VERSION
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
+
 REPO = Path(__file__).resolve().parents[3]
 SA_README = REPO / "scripts" / "session_analytics" / "README.md"
 PACKAGE_README = REPO / "packages" / "agentic-records" / "README.md"

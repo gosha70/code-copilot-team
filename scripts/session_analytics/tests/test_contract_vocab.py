@@ -8,6 +8,7 @@ from pathlib import Path
 
 from agentic_records.vocab import canonical_tool_name, load_tool_names
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.normalize import tool_names
 
 _SA_ROOT = Path(__file__).resolve().parents[1]

@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 from session_analytics import constants as C
+from session_analytics.tests.suite_home import DEVELOPER_HOME
 from session_analytics.threads import (
     RelationCandidate,
     Relation,
@@ -428,7 +429,7 @@ class TestRealTranscriptsWhenPresent(unittest.TestCase):
     )
 
     def test_real_corpus_chain(self) -> None:
-        base = Path.home() / ".claude" / "projects" / "-Users-gosha-dev-repo-code-copilot-team"
+        base = DEVELOPER_HOME / ".claude" / "projects" / "-Users-gosha-dev-repo-code-copilot-team"
         paths = [base / f"{s}.jsonl" for s in self.STEMS]
         if not all(p.exists() for p in paths):
             self.skipTest("the reference transcripts are not on this machine")

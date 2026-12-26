@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics import config as cfgmod
 from session_analytics.embedding import _register, ollama_embed
 from session_analytics.embedding.contracts import (

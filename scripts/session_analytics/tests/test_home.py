@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics import home as H
 
 
@@ -100,8 +101,7 @@ class ConfigUsesTheResolver(unittest.TestCase):
             os.environ.pop(k, None)
         self.addCleanup(self.env.stop)
         from session_analytics import config
-        # parse_env_file binds its default at import: patch the function, so
-        # this checkout's own .env is never read.
+        # The .env of these tests is in their own temp home.
         parse = config.parse_env_file
         dotenv = mock.patch.object(config, "parse_env_file", lambda path=self.tmp / "dotenv": parse(path))
         dotenv.start()

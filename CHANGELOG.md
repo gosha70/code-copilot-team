@@ -256,6 +256,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The Session Analytics test suite no longer opens your own graph store.**
+  Run on a developer's machine, 13 of its tests opened
+  `~/.cct/session-analytics-graph`, the developer's own store, for writing,
+  or created an empty one there. The store stayed readable, but its
+  modification time changed. The suite now gets a home of its own before any
+  test runs, ignores the checkout's `.env` and any `CCT_*` variable, and
+  fails if a test leaves a file in that home. The cause was in the product:
+  `/api/pipeline/status`, which Studio's Analysis page polls, opened the graph
+  store for writing to count its nodes. It now opens it read-only, and an
+  absent store stays absent.
 - **The cooldown supervisor can start a run, and leaves a person's stop to the
   person (issue #629).** `scripts/cooldown-supervisor.sh` passed `--resume` on
   every launch, which the driver refuses when the feature has no ledger; it now
