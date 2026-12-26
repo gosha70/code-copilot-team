@@ -256,16 +256,6 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
-- **The Session Analytics test suite no longer opens your own graph store.**
-  Run on a developer's machine, 13 of its tests opened
-  `~/.cct/session-analytics-graph`, the developer's own store, for writing,
-  or created an empty one there. The store stayed readable, but its
-  modification time changed. The suite now gets a home of its own before any
-  test runs, does not use a store the checkout's `.env` or a `CCT_*` variable
-  names, and fails if a test leaves a store or a settings file in that home. The cause was in the product:
-  `/api/pipeline/status`, which Studio's Analysis page polls, opened the graph
-  store for writing to count its nodes. It now opens it read-only, and an
-  absent store stays absent.
 - **The cooldown supervisor can start a run, and leaves a person's stop to the
   person (issue #629).** `scripts/cooldown-supervisor.sh` passed `--resume` on
   every launch, which the driver refuses when the feature has no ledger; it now
@@ -309,6 +299,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   character, a quote or a backslash). See `docs/auto-build.md`,
   "Sessions, Resumes and Review Stops". The other open items of issue #629
   stay open there.
+- **The Session Analytics test suite no longer opens your own graph store.**
+  Run on a developer's machine, 13 of its tests opened
+  `~/.cct/session-analytics-graph`, the developer's own store, for writing,
+  or created an empty one there. The store stayed readable, but its
+  modification time changed. The suite now gets a home of its own before any
+  test runs, does not use a store the checkout's `.env` or a `CCT_*` variable
+  names, and fails if a test leaves a store or a settings file in that home. The cause was in the product:
+  `/api/pipeline/status`, which Studio's Analysis page polls, opened the graph
+  store for writing to count its nodes. It now opens it read-only, and an
+  absent store stays absent.
 - **The docs gate runs the site's content step, and that step leaves code
   alone (issue #629, item 5).** `site/build-content.mjs` read link syntax
   shown as an example inside a code span as a real link, and failed the site
