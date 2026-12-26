@@ -108,7 +108,7 @@ On completion, the collaboration artifact is written to `specs/<feature-id>/coll
 
 ## Safety Model
 
-- **Read-only sandbox** — reviewer runs in a `cp -R` snapshot, cannot modify the real repo
+- **Read-only sandbox** — reviewer runs in a snapshot copy, cannot modify the real repo
 - **Fail-closed** — `/phase-complete` requires PASS; stop hook blocks if review started but incomplete
 - **Stable finding IDs** — SHA-256 of (file + category + description), line-number independent
 - **Audit trail** — all rounds, findings, dispositions, and decisions recorded in `.cct/review/`

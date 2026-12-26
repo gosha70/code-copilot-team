@@ -132,7 +132,7 @@ This is deliberately narrower than Build-phase review. Plan artifacts are alread
 ## Read-Only Enforcement
 
 The reviewer runs in a snapshot copy of the working tree:
-- Working directory: `cp -R` to temp dir
+- Working directory: a copy, in a temporary directory, of the files git tracks or leaves untracked and unignored (the whole tree when the project is not a repository), made with `tar`
 - No `.git` directory (reviewer cannot create commits)
 - `SSH_AUTH_SOCK` and `GPG_AGENT_INFO` unset
 - `CCT_READ_ONLY=true` set in environment

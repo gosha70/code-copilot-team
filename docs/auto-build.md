@@ -469,7 +469,11 @@ Three things to know:
 - A Codex or Pi session that ends on a limit can stop without the driver
   naming the limit (`build session subtype=error`). The supervisor parks.
 - With `--routing`, a failed launch is read by the routing rules instead of
-  this table, and those do search the driver's whole output. The first launch
+  this table. For a `build_session_error` or `provider_unavailable` stop they
+  get the detail of the driver's record, and nothing for a stop that needs a
+  person: that one parks with `routing_unknown_failure` and says what decided
+  it, with no retry and no failover. An exit that this table reads by
+  searching the output is still read from the whole output. The first launch
   and the ledger that is gone work as above.
 - After a clean exit the supervisor counts unchecked boxes in `tasks.md`. A
   run that landed still ends the supervisor `parked` when the file keeps some,

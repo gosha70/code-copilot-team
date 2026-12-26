@@ -813,9 +813,22 @@ plugin_manifest() {
 
 build_side() {
   # build_side <side> <commit> — export, generate, copy the plugin, add the cases.
-  local side="$1" commit="$2" tree="$WORK/$1/tree"
+  local side="$1" commit="$2" tree="$WORK/$1/tree" rc=0
+  local archive="$WORK/$1/export.tar" log="$WORK/$1/export.log"
   mkdir -p "$tree"
-  git -C "$ROOT" archive --format=tar "$commit" | tar -x -C "$tree"
+  # Two steps with a file between them: a reader that is done before the
+  # writer cannot fail a whole export, and a failure names its step.
+  git -C "$ROOT" archive --format=tar -o "$archive" "$commit" 2> "$log" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    tail -n 20 "$log" >&2 || true
+    finish "$STATUS_FAILED" "$EXIT_INCOMPLETE" "the $side commit could not be exported: writing the archive failed (git archive, exit $rc)"
+  fi
+  tar -x -f "$archive" -C "$tree" 2> "$log" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    tail -n 20 "$log" >&2 || true
+    finish "$STATUS_FAILED" "$EXIT_INCOMPLETE" "the $side commit could not be exported: reading the archive failed (tar, exit $rc)"
+  fi
+  rm -f "$archive"
   if [[ ! -f "$tree/$GENERATOR" ]]; then
     finish "$STATUS_FAILED" "$EXIT_INCOMPLETE" "the $side commit has no $GENERATOR"
   fi

@@ -175,10 +175,12 @@ scripts/cooldown-supervisor.sh <feature> --routing --reconcile <task-id>
   decided by the T1 authority predicate, where the floor outranks the
   allowlist even for files that do not exist yet, and verifier/test
   files are never writable), a cumulative changed-line budget, then
-  the packet's own verifiers. The model's self-report is evidence,
-  never a verdict. Bounded repair (`RC_MAX_REPAIR_ROUNDS`) with three
-  named thrash reasons; availability failures ride B's failover
-  machinery without consuming a repair round.
+  the packet's own verifiers. A moved file is a removal of the old path
+  and an addition of the new one, both checked and both counted, and a
+  worktree whose changes cannot be listed is refused. The model's
+  self-report is evidence, never a verdict. Bounded repair
+  (`RC_MAX_REPAIR_ROUNDS`) with three named thrash reasons; availability
+  failures ride B's failover machinery without consuming a repair round.
 - **`verified_provisional` satisfies nothing**: a verified packet
   records full evidence (id + digest, diff sha, builder identity) in
   the driver ledger, and every completion gate PARKS while provisional

@@ -1213,17 +1213,32 @@ rt_delegate_worktree() {
 # recovered proceed-round is re-evaluated from the persisted worktree;
 # no session is ever replayed). Ordering is FROZEN: scope/safety
 # BEFORE verifiers — out-of-scope code is never executed.
+# Scope and counts read ONE listing of the staged changes: NUL-separated,
+# so a name is not quoted, and without rename entries, so a moved file is a
+# removal of the old path and an addition of the new one. A listing that
+# cannot be made is a violation, never an empty diff.
 # Sets: EVAL_VIOLATION, EVAL_CHANGED_LINES, EVAL_REWRITE.
 rt_packet_evaluate() {
   EVAL_VIOLATION=""; EVAL_CHANGED_LINES=0; EVAL_REWRITE=""
-  git -C "$PKT_WT" add -A . >/dev/null 2>&1 || true
-  local raw p why
-  while IFS= read -r raw; do
-    [[ -z "$raw" ]] && continue
-    if ! p=$(rt_normalize_path "$raw"); then
+  local listing="$RT_DIR/.changes" rec raw p why
+  local -a changes=()
+  if ! git -C "$PKT_WT" add -A . >/dev/null 2>&1 \
+     || ! git -C "$PKT_WT" diff --cached --numstat -z --no-renames "$PKT_BASE" > "$listing" 2>/dev/null; then
+    rm -f "$listing"
+    EVAL_VIOLATION="the changes in the packet worktree could not be listed"
+    return 0
+  fi
+  while IFS= read -r -d '' rec; do changes+=("$rec"); done < "$listing"
+  rm -f "$listing"
+  # each record is <added><TAB><removed><TAB><path>
+  for rec in ${changes[@]+"${changes[@]}"}; do
+    raw="${rec#*$'\t'*$'\t'}"
+    # the x keeps a newline at the end of a name, which $() would drop
+    if ! p=$(rt_normalize_path "$raw" && printf x); then
       EVAL_VIOLATION="changed path '$raw' has no canonical project-relative form"
       return 0
     fi
+    p="${p%$'\n'x}"
     if why=$(rt_packet_protected "$p"); then
       EVAL_VIOLATION="'$p' is protected — $why; verifier/test files are never writable by a packet, even when the allowlist matches them"
       return 0
@@ -1232,24 +1247,26 @@ rt_packet_evaluate() {
       EVAL_VIOLATION="$why"
       return 0
     fi
-  done <<< "$(git -C "$PKT_WT" diff --cached --name-only "$PKT_BASE" 2>/dev/null)"
+  done
 
   # cumulative changed-line budget + rewrite detection vs the packet
   # base (never per round — two legal rounds cannot double the scope)
   local adds dels nfile total=0 baselines
-  while IFS=$'\t' read -r adds dels nfile; do
-    [[ -z "$nfile" ]] && continue
+  for rec in ${changes[@]+"${changes[@]}"}; do
+    adds="${rec%%$'\t'*}"; nfile="${rec#*$'\t'}"
+    dels="${nfile%%$'\t'*}"; nfile="${nfile#*$'\t'}"
     if [[ "$adds" == "-" || "$dels" == "-" ]]; then
       # binary churn has no line count — fail closed into the budget
       total=$((RC_MAX_CHANGED_LINES + 1))
       break
     fi
     total=$((total + adds + dels))
-    baselines=$(git -C "$PKT_WT" show "$PKT_BASE:$nfile" 2>/dev/null | wc -l | tr -d ' ')
+    # an added path is not in the base: no lines, and no abort under pipefail
+    baselines=$({ git -C "$PKT_WT" show "$PKT_BASE:$nfile" 2>/dev/null || true; } | wc -l | tr -d ' ')
     if [[ "${baselines:-0}" -gt 0 && $((dels * 100)) -gt $((baselines * RC_REWRITE_FRACTION_PCT)) ]]; then
       [[ -z "$EVAL_REWRITE" ]] && EVAL_REWRITE="'$nfile': $dels of $baselines base lines replaced (> ${RC_REWRITE_FRACTION_PCT}% — RC_REWRITE_FRACTION_PCT)"
     fi
-  done <<< "$(git -C "$PKT_WT" diff --cached --numstat "$PKT_BASE" 2>/dev/null)"
+  done
   EVAL_CHANGED_LINES=$total
 }
 
@@ -1312,10 +1329,16 @@ rt_delegate_round_result() {
   rt_packet_evaluate
   if [[ -n "$EVAL_VIOLATION" ]]; then
     journal "packet_scope" "round $round: $EVAL_VIOLATION — reverting the packet worktree diff"
-    git -C "$PKT_WT" reset --hard "$PKT_BASE" >/dev/null 2>&1 || true
-    git -C "$PKT_WT" clean -fd >/dev/null 2>&1 || true
-    [[ -s "$PKT_DIR/$PKT_ART" ]] && git -C "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1
-    rt_refuse "packet_scope_violation" "round $round: $EVAL_VIOLATION (diff reverted; scope is terminal even when verifiers pass)"
+    local revert="diff reverted"
+    local kept="the packet worktree could not be reverted and still holds changes: $PKT_WT"
+    git -C "$PKT_WT" reset --hard "$PKT_BASE" >/dev/null 2>&1 || revert="$kept"
+    git -C "$PKT_WT" clean -fd >/dev/null 2>&1 || revert="$kept"
+    # clean leaves a nested repository where it is, and exits 0
+    [[ -z "$(git -C "$PKT_WT" status --porcelain 2>/dev/null || echo unread)" ]] || revert="$kept"
+    if [[ -s "$PKT_DIR/$PKT_ART" ]]; then
+      git -C "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || revert="$kept"
+    fi
+    rt_refuse "packet_scope_violation" "round $round: $EVAL_VIOLATION ($revert; scope is terminal even when verifiers pass)"
   fi
   if [[ "$EVAL_CHANGED_LINES" -gt "$RC_MAX_CHANGED_LINES" ]]; then
     rt_refuse "packet_budget_exceeded" "cumulative diff vs base is $EVAL_CHANGED_LINES changed lines (> RC_MAX_CHANGED_LINES=$RC_MAX_CHANGED_LINES)"
@@ -2500,6 +2523,7 @@ routing_iteration() {
 
   local OUT CHILD_CODE
   OUT="$(mktemp)"
+  DRIVER_ESC_BEFORE="$(driver_top_escalation)"
   # The evidence channel, TRACKED IMMEDIATELY so an interrupt between
   # here and promotion cannot orphan accounting evidence in /tmp.
   RT_USAGE_TMP="$(mktemp)"
@@ -2557,6 +2581,27 @@ routing_iteration() {
   requested=$(jq -r '.model' <<< "$pj")
   effective=$(rt_effective_model "$OUT")
   decision_epoch=$(now_epoch)
+  # What the classifier reads. A stop for a person quotes a session's or a
+  # reviewer's own words, which may name any provider failure, so what the
+  # driver recorded decides first, as in plain mode: the detail of a session
+  # or provider that failed, nothing for a stop that needs a person, and the
+  # whole output when the driver recorded no stop.
+  local classified="$OUT" person_stop=""
+  classify "$CHILD_CODE" "$OUT"
+  case "$DRIVER_STOP_REASON" in
+    build_session_error|provider_unavailable)
+      classified="$RT_DIR/.classified-$attempt_no"
+      printf '%s\n' "$DRIVER_STOP_DETAIL" > "$classified"
+      rt_scrub_out "$classified"
+      journal "routing_driver_stop" "the driver parked with reason $DRIVER_STOP_REASON, escalation $DRIVER_STOP_ESC: its detail is read, not the launch's output" ;;
+    *)
+      if [[ -n "$STOP_NOTE" ]]; then
+        person_stop="$STOP_NOTE"
+        classified="$RT_DIR/.classified-$attempt_no"
+        : > "$classified"
+        journal "routing_driver_stop" "$STOP_NOTE"
+      fi ;;
+  esac
   # THE EVIDENCE CHANNEL, and the LIMIT of what it protects.
   #
   # What it does: the durable `usage-N.jsonl` does not exist while the
@@ -2578,7 +2623,7 @@ routing_iteration() {
   # stream, so usage is joined from the aggregate the driver published
   # rather than scraped from log text (which would find nothing, or
   # worse, match accounting-shaped log lines).
-  result=$(rr_result "$CHILD_CODE" "$OUT" \
+  result=$(rr_result "$CHILD_CODE" "$classified" \
       "$(jq -r '.backend' <<< "$pj")" "$(jq -r '.provider' <<< "$pj")" "$id" \
       "$requested" "${effective:--}" "$(jq -r '.pool' <<< "$pj")" "${RT_UPSTREAM_ORIGIN:--}" '{}' \
       "$(rt_declared_context_limit "$id")" "$(rt_prior_observed "$attempt_no")" \
@@ -2587,9 +2632,13 @@ routing_iteration() {
         "the attempt result could not be composed because its usage/cost evidence did not resolve — a named refusal, never an unhandled status that exits the supervisor"
   decision=$(ra_decide "$result" "$(jq -r --arg id "$id" '.[$id] // 0' <<< "$RT_RETRY_COUNTS")" "$decision_epoch") \
       || rt_refuse "routing_unknown_failure" "the action policy failed to evaluate"
-  legacy_hit="$(grep -iE "$USAGE_PATTERN" "$OUT" 2>/dev/null | tail -1 || true)"
+  if [[ -n "$person_stop" ]]; then
+    decision=$(jq -c --arg j "$person_stop; the launch's output is not searched for a provider failure — no retry, no failover" \
+        '.journal = $j' <<< "$decision")
+  fi
+  legacy_hit="$(grep -iE "$USAGE_PATTERN" "$classified" 2>/dev/null | tail -1 || true)"
   cp "$OUT" "$RT_DIR/transcript-$attempt_no.log" 2>/dev/null || true
-  rm -f "$OUT"
+  rm -f "$OUT" "$RT_DIR/.classified-$attempt_no"
   jq -n --arg id "$attempt_id" --argjson r "$result" --argjson t "$decision_epoch" \
         --argjson d "$decision" --arg legacy "$legacy_hit" \
         '{attempt_id:$id, decision_epoch:$t, result:$r, decision:$d,
@@ -2745,11 +2794,15 @@ EVIDENCE=""
 KIND=""
 STOP_NOTE=""
 DRIVER_ESC_BEFORE=0   # the driver's highest escalation before the launch
+DRIVER_STOP_ESC=""    # the stop record of the launch; empty when it has none
+DRIVER_STOP_REASON=""
+DRIVER_STOP_DETAIL=""
 
-# Exit 4: the driver parked. Its record of this launch's stop decides.
-classify_driver_park() {
-  local n rec="" reason detail opening
-  KIND="breaker"
+# The one selection of the launch's stop record, for plain and routed mode.
+# Sets the DRIVER_STOP_* globals; 1 when the launch left no such record.
+driver_stop_record() {
+  local n rec=""
+  DRIVER_STOP_ESC=""; DRIVER_STOP_REASON=""; DRIVER_STOP_DETAIL=""
   n="$(driver_top_escalation)"
   if (( n > DRIVER_ESC_BEFORE )); then
     rec="$(jq -cs 'select(length == 1) | .[0]
@@ -2758,12 +2811,22 @@ classify_driver_park() {
                             and (.detail | type == "string"))' \
              "$DRIVER_DIR/escalations/esc-$n.json" 2>/dev/null || true)"
   fi
-  if [[ -z "$rec" ]]; then
+  [[ -n "$rec" ]] || return 1
+  DRIVER_STOP_ESC="esc-$n"
+  DRIVER_STOP_REASON="$(jq -r '.reason' <<< "$rec")"
+  DRIVER_STOP_DETAIL="$(jq -r '.detail' <<< "$rec")"
+}
+
+# Exit 4: the driver parked. Its record of this launch's stop decides.
+classify_driver_park() {
+  local reason detail opening
+  KIND="breaker"
+  if ! driver_stop_record; then
     STOP_NOTE="no open escalation record of this launch was found in $DRIVER_DIR/escalations"
     return 0
   fi
-  reason="$(jq -r '.reason' <<< "$rec")"
-  detail="$(jq -r '.detail' <<< "$rec")"
+  reason="$DRIVER_STOP_REASON"
+  detail="$DRIVER_STOP_DETAIL"
   case "$reason" in
     build_session_error)
       for opening in "${DRIVER_LIMIT_OPENINGS[@]}"; do
@@ -2775,7 +2838,7 @@ classify_driver_park() {
   if [[ "$KIND" == "usage" ]]; then
     EVIDENCE="$detail"
   else
-    STOP_NOTE="the driver parked with reason $reason, escalation esc-$n"
+    STOP_NOTE="the driver parked with reason $reason, escalation $DRIVER_STOP_ESC"
   fi
 }
 
@@ -2783,6 +2846,7 @@ classify() { # classify <exit-code> <output-file>
   local code="$1" out="$2" hit status
   EVIDENCE=""
   STOP_NOTE=""
+  DRIVER_STOP_REASON=""
   # #191 FR-8: exit 6 (terminated_policy) is TERMINAL — classified BEFORE
   # the usage grep so a policy termination whose output happens to contain
   # a usage-limit phrase can never be cooled down and relaunched.

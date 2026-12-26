@@ -102,7 +102,9 @@ What it does:
    candidate, exports the commit's tree with `git archive`, runs that
    tree's own `scripts/generate.sh`, and copies the generated plugin out
    with the cases inside it as `evals/`. No worktree is made and nothing in
-   the repository's `.git` is written.
+   the repository's `.git` is written. An export that fails stops the run
+   before anything is generated or evaluated, with a record that names the
+   side, the step and its exit status.
 3. Compares the two plugin copies. They must differ in exactly the
    `skills/<name>/SKILL.md` files of the edited skills; otherwise the run
    stops before anything is evaluated.

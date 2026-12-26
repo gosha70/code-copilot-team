@@ -509,6 +509,91 @@ DDIR=$(ls -d "$TMP/scope/wr/.cct/auto-build/dfeat/routing/delegate-"* | head -1)
 assert "scope: the worktree diff was REVERTED" \
     bash -c "[[ ! -f '$DDIR/wt/evil.py' ]] && ! grep -q MAGIC1 '$DDIR/wt/src/target.py'"
 
+assert "scope: the message says the diff was reverted" \
+    grep -q "(diff reverted; scope is terminal even when verifiers pass)" "$TMP/scope/out.log"
+
+# ── the scope check reads each changed path as it is: a name git would
+# quote is compared by its own bytes, and counted
+packet_outcome() {  # <name> -> "<exit> <outcome> <changed lines>"
+    echo "$SUP_RC $(jq -r '"\(.outcome) \(.changed_lines)"' "$TMP/$1/wr/.cct/auto-build/dfeat/routing/delegate-"*/packet-outcome.json 2>/dev/null)"
+}
+MAGIC_ALL='printf "MAGIC1\nMAGIC2\nMAGIC3\n" >> src/target.py; mkdir -p src/util; '
+quoted_name() {  # <fixture> <label> <file name under src/util>
+    delegate_fixture "$1"
+    printf '%s\nprintf "x\\ny\\n" > %q\n' "$MAGIC_ALL" "src/util/$3" > "$TMP/$1.sh"
+    printf '%s|-|0\n' "$TMP/$1.sh" > "$TMP/$1/mock/t2loc.spec"
+    sup_del "$1" bounded-fix
+    assert_eq "paths: an allowed name with $2 is verified, its lines counted" "0 packet_verified 5" "$(packet_outcome "$1")"
+}
+quoted_name qname1 "a non-ASCII letter" 'café.py'
+quoted_name qname2 "a double quote" 'a"b.py'
+quoted_name qname3 "a backslash" 'a\b.py'
+# a name that differs from an allowed one by a trailing newline only
+delegate_fixture qname4
+E_NLN=$(edit_script qname4.sh "$MAGIC_ALL"'echo x > "src/target.py
+"')
+printf '%s|-|0\n' "$E_NLN" > "$TMP/qname4/mock/t2loc.spec"
+sup_del qname4 bounded-fix
+assert_eq "paths: 'src/target.py' plus a newline is not the allowed file" "5 1" \
+    "$SUP_RC $(grep -c 'packet_scope_violation' "$TMP/qname4/led/dfeat/run.json")"
+
+# ── a move is a removal and an addition: both paths are checked and counted
+add_base_file() {  # <fixture> <path> — ten lines, in the packet's base commit
+    mkdir -p "$(dirname "$TMP/$1/wr/$2")"
+    printf 'k1\nk2\nk3\nk4\nk5\nk6\nk7\nk8\nk9\nk10\n' > "$TMP/$1/wr/$2"
+    ( cd "$TMP/$1/wr" && git add -A && git -c user.email=t@t -c user.name=t commit -qm "$2" ) >/dev/null 2>&1
+}
+delegate_fixture moveout; add_base_file moveout lib/keep.py
+E_MV1=$(edit_script moveout.sh "$MAGIC_ALL"'mv lib/keep.py src/util/keep.py')
+printf '%s|-|0\n' "$E_MV1" > "$TMP/moveout/mock/t2loc.spec"
+sup_del moveout bounded-fix
+assert_eq "move: from outside the allowlist fails the packet" "5" "$SUP_RC"
+assert "move: ...as packet_scope_violation naming the old path" \
+    grep -q "packet_scope_violation: round 1: scope: 'lib/keep.py' is not in the packet allowlist" "$TMP/moveout/out.log"
+delegate_fixture movetest; add_base_file movetest tests/test_keep.py
+E_MV2=$(edit_script movetest.sh "$MAGIC_ALL"'mv tests/test_keep.py src/util/keep.py')
+printf '%s|-|0\n' "$E_MV2" > "$TMP/movetest/mock/t2loc.spec"
+sup_del movetest bounded-fix
+assert_eq "move: a test file moved into an allowed place fails the packet" "5" "$SUP_RC"
+assert "move: ...as protected, naming the old path" \
+    grep -q "packet_scope_violation: round 1: 'tests/test_keep.py' is protected" "$TMP/movetest/out.log"
+delegate_fixture movefail
+E_MV3=$(edit_script movefail.sh 'mkdir -p src/util; mv src/target.py src/util/t.py')
+printf '%s|-|0\n' "$E_MV3" > "$TMP/movefail/mock/t2loc.spec"
+sup_del movefail bounded-fix
+assert_eq "move: an allowed file moved away on a failing round is refused in round 1" "5 1" \
+    "$SUP_RC $(cat "$TMP/movefail/mock/count-t2loc")"
+assert "move: ...as a rewrite naming the old path" \
+    grep -q "packet_thrash_rewrite: round 1: 'src/target.py': 10 of 10 base lines" "$TMP/movefail/out.log"
+delegate_fixture movein; add_base_file movein src/util/old.py
+E_MV4=$(edit_script movein.sh "$MAGIC_ALL"'mv src/util/old.py src/util/new.py')
+printf '%s|-|0\n' "$E_MV4" > "$TMP/movein/mock/t2loc.spec"
+sup_del movein bounded-fix
+assert_eq "move: an allowed ten-line move is verified and counts twenty lines beside the other three" \
+    "0 packet_verified 23" "$(packet_outcome movein)"
+
+# ── changes that cannot be listed are a violation, never an empty diff
+delegate_fixture locked
+E_LOCK=$(edit_script locked.sh "$MAGIC_ALL"'echo evil > evil.py; : > "$(git rev-parse --git-dir)/index.lock"')
+printf '%s|-|0\n' "$E_LOCK" > "$TMP/locked/mock/t2loc.spec"
+sup_del locked bounded-fix
+assert_eq "unlisted: a worktree that cannot be staged fails the packet" "5" "$SUP_RC"
+assert "unlisted: ...as packet_scope_violation saying why" \
+    grep -q "packet_scope_violation: round 1: the changes in the packet worktree could not be listed" "$TMP/locked/out.log"
+DDIR=$(ls -d "$TMP/locked/wr/.cct/auto-build/dfeat/routing/delegate-"* | head -1)
+assert "unlisted: ...before any verifier ran" bash -c "[[ ! -e '$DDIR/verifiers-1.txt' ]]"
+assert_eq "unlisted: ...it does not claim a revert that failed" "0" "$(grep -c 'diff reverted' "$TMP/locked/out.log")"
+assert "unlisted: ...it names the worktree that still holds the changes" \
+    grep -q "could not be reverted and still holds changes: .*/$(basename "$DDIR")/wt; scope is terminal even when verifiers pass" "$TMP/locked/out.log"
+
+# git clean exits 0 and leaves a nested repository where it is
+delegate_fixture nested
+E_NEST=$(edit_script nested.sh "$MAGIC_ALL"'git init -q lib9; echo evil > lib9/evil.py')
+printf '%s|-|0\n' "$E_NEST" > "$TMP/nested/mock/t2loc.spec"
+sup_del nested bounded-fix
+assert_eq "nested repository: refused, and no revert is claimed while it is there" "5 0 1" \
+    "$SUP_RC $(grep -c 'diff reverted' "$TMP/nested/out.log") $(grep -c 'could not be reverted and still holds changes' "$TMP/nested/out.log")"
+
 # ── protected test file: generic pattern, even inside no allowlist
 delegate_fixture prot
 E_TEST=$(edit_script prot-test.sh 'printf "MAGIC1\nMAGIC2\nMAGIC3\n" >> src/target.py; mkdir -p tests; echo x > tests/test_sneak.py')
@@ -905,6 +990,18 @@ sup_rec rc2 bounded-fix
 assert_eq "accepted_with_changes: derived from the reconciler's diff" \
     "accepted_with_changes" "$(jq -r '.provisional["bounded-fix"].verdict' "$TMP/rc2/led/dfeat/run.json")"
 assert_eq "accepted_with_changes: exit 0" "0" "$SUP_RC"
+# a file the reconciler ADDS has no lines in the base to compare with; its name
+# is read as it is here too
+rec_adds() {  # <fixture> <label> <file name under src/util>
+    rprep "$1"
+    printf 'mkdir -p src/util; printf "x\\ny\\n" > %q\n' "src/util/$3" > "$TMP/$1-add.sh"
+    printf '%s|%s|0\n' "$TMP/$1-add.sh" "$TMP/verdict-acc.out" > "$TMP/$1/mock/t1main.spec"
+    sup_rec "$1" bounded-fix
+    assert_eq "accepted_with_changes: the reconciler adds $2, and it is promoted" "0 accepted_with_changes yes" \
+        "$SUP_RC $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/$1/led/dfeat/run.json") $([[ -f "$(ls -d "$TMP/$1/wr/.cct/auto-build/dfeat/routing/delegate-"* | head -1)/wt/src/util/$3" ]] && echo yes)"
+}
+rec_adds rc2add1 "an allowed file" 'plain.py'
+rec_adds rc2add2 "one whose name git would quote" 'café.py'
 
 # ── rejected: the packet's diff is reverted
 rprep rc3
