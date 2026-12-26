@@ -114,7 +114,10 @@ one, and an older store still gains its tables, at the start.
   that reaches it finishes the start, once: it creates the store and applies
   the schema, as those three do today. After that no read does. When the
   schema cannot be applied to a store that answers (a PostgreSQL role that
-  may not create tables), the three go on and read it.
+  may not create tables), the three go on and read it. A store that predates
+  the schema and is met only then is refused as at the start: the session
+  list answers 503 with the remedy, status logs it, and config and status
+  say that the store is not reachable.
   `mcp/server.py` `run()` keeps the same step for the MCP server.
 - **FR-8.** `relational/db.py` and `graph/schema.py` are not changed. The
   open mode used is the existing `SQLITE_MODE_RW`, which `Database.connect`
@@ -129,7 +132,7 @@ one, and an older store still gains its tables, at the start.
 - **FR-10.** New tests, in one new module that imports
   `session_analytics.tests` before anything else of the package. Each of T1
   to T9 fails on master `19ed7b1`, because there the read creates or changes
-  the store; G1 to G5 pass on master and guard what must not break. G6 and G7
+  the store; G1 to G5 pass on master and guard what must not break. G6 to G8
   came with the final code review (decision 3). A test
   that needs `fastapi` and `httpx`, `kuzu` or `mcp` is skipped with a reason
   where the package is missing, as the suite's other tests are.
@@ -183,6 +186,9 @@ one, and an older store still gains its tables, at the start.
     the store removed after that is not created again.
   - G7. When applying the schema fails on a store that holds a session, the
     six reads answer 200 and the store is reported reachable.
+  - G8. With a store that predates the schema put in place after a start that
+    did not reach it, the session list answers 503 with the remedy, status
+    logs it, config and status say not reachable, and the store is unchanged.
 - **FR-11.** No existing test changes. The whole Session Analytics suite
   passed, untouched, against the planner's prototype of this change (2,189
   passed), so a test of the existing suite that fails during the build
@@ -250,7 +256,7 @@ package was read. Besides the six fixed here:
 ## Success Criteria
 
 - **SC-1.** T1 to T9 fail on master `19ed7b1` and pass on the branch; G1 to
-  G5 pass on both. G6 and G7 pass on the branch; G6 fails when any of the
+  G5 pass on both. G6 to G8 pass on the branch; G6 fails when any of the
   three routes that finish a late start stops doing it.
 - **SC-2.** `test.command` passes.
 - **SC-3.** `git diff master -- scripts/session_analytics/relational

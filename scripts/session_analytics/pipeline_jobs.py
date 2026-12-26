@@ -314,7 +314,9 @@ def benchmark_runs_root(cfg: Any = None) -> dict[str, Any]:
 # ── what has actually been done ────────────────────────────────────────
 
 
-def status(dsn: str, kuzu_path: str, cfg: Any = None) -> dict[str, Any]:
+def status(
+    dsn: str, kuzu_path: str, cfg: Any = None, before_read: Optional[Callable[[], None]] = None,
+) -> dict[str, Any]:
     """Per-step completion, derived from the data — not from a flag.
 
     Whether a step has run is a QUESTION ABOUT THE STORE, so it is
@@ -331,6 +333,8 @@ def status(dsn: str, kuzu_path: str, cfg: Any = None) -> dict[str, Any]:
     # The flag lets a page say "not reachable" instead of "0 sessions".
     store_reachable = False
     try:
+        if before_read is not None:
+            before_read()  # what it raises is why the store is not reachable
         # This is polled by a page: it never creates the store nor applies
         # the schema. Not SQLITE_MODE_RO, which cannot roll back the journal
         # a killed writer leaves and would call a healthy store unreachable.

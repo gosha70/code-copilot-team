@@ -83,7 +83,7 @@ added to `relational/db.py`.
 | `scripts/session_analytics/api/server.py` | `db()` opens non-creating; the app-creation step opens in the creating mode itself instead of through `db()`; `/api/config` no longer calls `apply_ddl`; the session-list route asks `discover_sessions` not to create; the similar step refuses an absent graph path before any open. The comments beside each say what is now true | FR-2, FR-3, FR-4, FR-5, FR-7 |
 | `scripts/session_analytics/ingest/pipeline.py` | `discover_sessions` gains the keyword argument: when set, a non-creating open and no `apply_ddl`, and for an absent or 0-byte SQLite file a listing with nothing loaded and nothing written at that path | FR-4 |
 | `scripts/session_analytics/mcp/server.py` | `_db()` opens non-creating | FR-6 |
-| `scripts/session_analytics/tests/test_read_never_creates.py` (new) | T1 to T9, G1 to G7 | FR-10 |
+| `scripts/session_analytics/tests/test_read_never_creates.py` (new) | T1 to T9, G1 to G8 | FR-10 |
 | `CHANGELOG.md` | one entry at the end of the "Fixed" list of `[Unreleased]` | FR-12 |
 
 Not changed, and checked by SC-3: `scripts/session_analytics/relational/`,

@@ -2,7 +2,7 @@
 
 A store is created, and its schema applied, by a start or by a write. Each test
 here compares what is on disk before and after a read: T1 to T9 hold the reads,
-G1 to G7 hold what must keep working beside them
+G1 to G8 hold what must keep working beside them
 (specs/session-analytics-read-only-opens/spec.md, FR-10).
 
 Every store is made in a temporary directory of the test's own.
@@ -412,6 +412,29 @@ class TestWhatStays(_ApiCase):
             self.assertTrue(self.reachable(CONFIG))
             self.assertTrue(self.reachable(STATUS))
             self.assertEqual(self.get(LISTING).json()["new"], 0)
+
+    def test_g8_a_store_too_old_that_is_reached_late_is_refused_with_the_remedy(self) -> None:
+        self.put_loaded()
+        with contextlib.closing(Database.connect(self.dsn)) as db:
+            db.execute("ALTER TABLE copilot_tool_result DROP COLUMN completed_at")
+            db.commit()
+        kept = self.scratch / "old.db"
+        self.store.rename(kept)
+        self.dir.rmdir()
+        self.start()
+        self.dir.mkdir()
+        kept.rename(self.store)
+        before = on_disk(self.dir)
+
+        listing = self.get(LISTING)
+        self.assertEqual(listing.status_code, 503)
+        self.assertIn("completed_at", listing.json()["detail"])
+        self.assertIn("ingest", listing.json()["detail"])
+        with self.assertLogs("session_analytics.pipeline_jobs", "WARNING") as logged:
+            self.assertFalse(self.reachable(STATUS))
+        self.assertIn("completed_at", logged.output[0])
+        self.assertFalse(self.reachable(CONFIG))
+        self.assertEqual(on_disk(self.dir), before)
 
 
 class TestBesideAWriter(_ApiCase):

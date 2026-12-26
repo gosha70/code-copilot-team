@@ -204,12 +204,15 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         """For the three routes the pages ask whether the store is there: a
         start that did not reach it (a PostgreSQL server still coming up) is
         finished when it does answer. Once done, by the start or here, no
-        read creates the store or applies the schema. A failure is not the
-        request's: a store that takes no DDL may still be read."""
+        read creates the store or applies the schema. A store that takes no
+        DDL may still be read, so that failure is not the request's. One that
+        predates the schema is refused with its remedy, as at the start."""
         if started:
             return
         try:
             start_store()
+        except SchemaMismatch:
+            raise
         except Exception as exc:  # noqa: BLE001 — the route reports what it finds
             _log.debug("the start is still not finished: %s", exc)
 
@@ -374,9 +377,9 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # the UI say precisely which part is missing.
         # A store that is absent or has no tables is not ready, and asking
         # does not make it so once the start is finished.
-        finish_start()
         store_ok, sessions = False, 0
         try:
+            finish_start()
             _probe = db()
             try:
                 row = _probe.query_one("SELECT COUNT(*) FROM copilot_session")
@@ -590,8 +593,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # config here silently ignored a --db override and reported on a
         # different store than every other endpoint.
         cfg = _cfg()
-        finish_start()
-        return pj.status(dsn, kuzu_path or cfg.kuzu_path, cfg=cfg)
+        return pj.status(dsn, kuzu_path or cfg.kuzu_path, cfg=cfg, before_read=finish_start)
 
     def _load_selection(sel: Optional["LoadSelection"]):
         """Request → IngestSelection; a bad ``since`` is a 400, not a
