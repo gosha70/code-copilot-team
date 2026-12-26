@@ -124,7 +124,7 @@ rr_render() {
       (if ($ph | length) == 0 then "No phase started." else
         "| Phase | Status | Review | Fix sessions | Cost | Elapsed |", "|---|---|---|---|---|---|",
         ($ph[] | "| \(.n). \(.p.title // "untitled" | flat) | \(.p.status // "unknown") | "
-          + (if (.p.bypass_approved // "") != "" then "bypassed by a person (\(.p.bypass_approved))"
+          + (if .r.bypass == true then "bypassed by a person (\(.p.bypass_approved // "escalation not recorded"))"
              elif .r == null then "no verdict recorded"
              else "\(.r.verdict // "no verdict recorded")" + (if (.r.rounds_completed | num) then ", \(.r.rounds_completed) round(s)" else "" end) end)
           + " | \(.p.fix_sessions // 0) | \(if .cost == null then "not recorded" else .cost | usd end)"

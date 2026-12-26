@@ -49,14 +49,17 @@ The pull request closes no issue (`pr.closes` is `"none"`).
 
 | File | Change | Requirement |
 |---|---|---|
-| `scripts/auto-build-loop.sh` | a group of small functions before `write_review_context`; `run_phase` (the review start, the summary line, the done write); the resume dispatch; the landing; the two recovery arms; `hand_commit_problem`; one refusal beside the "--resume but no ledger" one | FR-1 to FR-15, FR-17 |
-| `tests/test-auto-build-loop.sh` | scenarios in the "#629" section; the SC-12 scenario of the earlier feature; the fixture of its amended-commit scenario | SC-1 to SC-15, SC-17 |
+| `scripts/auto-build-loop.sh` | a group of small functions before `write_review_context`; `run_phase` (the review start, the summary line, the done write); the resume dispatch; the landing; the two recovery arms; `hand_commit_problem`; one refusal beside the "--resume but no ledger" one | FR-1 to FR-15, FR-17 to FR-19 |
+| `scripts/lib/run-report.sh` | one condition of the phase table | FR-19 |
+| `tests/test-auto-build-loop.sh` | scenarios in the "#629" section; the SC-12 scenario of the earlier feature; the fixture of its amended-commit scenario; the unit fixture of the pull request body | SC-1 to SC-15, SC-17 to SC-20 |
 | `tests/test-counts.env`, `docs/repo-structure.md` | the driver suite's pinned count | SC-16 |
 | `docs/auto-build.md` | see Documentation | FR-16 |
 | `shared/skills/auto-build-loop/SKILL.md` and its four generated copies | steps 4 and 5, the resume section | FR-16 |
 | `CHANGELOG.md` | one new entry under `[Unreleased]`; one clause of an unreleased entry | FR-16 |
 
-Nothing under a `.claude/` directory. No other script.
+Nothing under a `.claude/` directory. No other script. FR-18, FR-19, SC-18
+to SC-20 and the row for `scripts/lib/run-report.sh` came from the external
+review, after the build.
 
 ## Design
 
@@ -130,6 +133,15 @@ the review loop takes the bypass or the retry from the live review state.
 
 Whether the review ended in a bypass is read from the `loop-summary.json`
 the loop moved into the directory, as `phase_review_line` reads it.
+
+The caps are checked in the main flow after that function returns, not
+inside it: `--resume` of a `cap_exceeded` stop compares the metered spend
+only, so a stop made by estimated spend would otherwise be passed by a plain
+`--resume`, when the review is no longer there to run (FR-18).
+
+What a person accepted is read from the archived `loop-summary.json` of each
+review loop under the phase's ledger directory, by one small function that
+`phase_review_line` and the pull request body share (FR-19).
 
 ### The stop that goes (FR-14)
 

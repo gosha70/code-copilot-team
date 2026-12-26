@@ -116,7 +116,7 @@ resume path re-reads `caps` from the live config and restarts the wall-clock
 guard.
 
 Spend is checked before every build or fix session, before every review
-round, and at every phase gate. The invocation that crosses the cap still
+round, at every phase gate, and once more before the landing gates. The invocation that crosses the cap still
 finishes, since it cannot be stopped midway, so a run can end up to one
 invocation over; it then parks before anything else runs, and never marks the
 phase done or publishes over its cap.
@@ -125,7 +125,7 @@ phase done or publishes over its cap.
 `.cct/auto-build/<feature-id>/config.snapshot.json` at launch, so most edits
 to `automation.json` during a run are ignored by design. `caps.cost_usd` is
 the exception: attended profiles (`advisory`, `pr`, `merge`) re-read it from
-the live config **at each phase gate**, so a raise applies without waiting to
+the live config **at each phase gate** and before the landing gates, so a raise applies without waiting to
 be parked. The change is announced on stdout and journalled as `cap_updated`.
 A non-positive value is ignored. A **lower** cap is honoured too — winding
 an expensive run down is a legitimate action — and is enforced immediately:
@@ -941,7 +941,9 @@ skipped without a look at the branch. Three rules cover this:
    after the last phase's review", which names a kept copy of the review
    (`collaboration/build-review-landing-<commit>.md`) or says that a person
    accepted the range; the journal has `landing_review` and
-   `landing_reviewed`. A commit made at a stop between a phase's review and
+   `landing_reviewed`. The caps are checked after it: a run it takes over a
+   cap stops as `cap_exceeded` before anything lands, and the resume does not
+   repeat the review. A commit made at a stop between a phase's review and
    the end of that phase counts as made after the review. A fix that the resume's own recovery review covered is
    not reviewed twice.
 3. *A completed phase is skipped only while the branch has it.* On every
@@ -1357,7 +1359,12 @@ the PR:
 - **Bypassed phases** are listed as bypassed in the body, each with its
   `collaboration/build-review-phase-<n>.md` record (or, for a phase an
   earlier run already reviewed, this run's `build-review-phase-<n>-rerun-<k>.md`),
-  never counted as reviewed to PASS (#404).
+  never counted as reviewed to PASS (#404). A phase counts as bypassed only
+  when a person accepted its own review. What a person accepted in a later
+  review filed under the phase (the one before landing, or a resume's recovery
+  review) has a list of its own in the body: "Not reviewed to PASS, but
+  accepted by a person". Session Analytics still shows such a phase as
+  bypassed.
 
 The driver never merges; under `merge` it arms GitHub's auto-merge, which
 still waits for the review gate (see the `auto-build-loop` skill).

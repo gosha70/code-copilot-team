@@ -9500,9 +9500,10 @@ rm -rf "$P"
 PB_TMP=$(mktemp -d)
 jq -n '{phases: {"1": {status: "done", bypass_approved: null}, "2": {status: "done", bypass_approved: "esc-1"}}}' > "$PB_TMP/state.json"
 mkdir -p "$PB_TMP/specs/demo-feat/collaboration" && touch "$PB_TMP/specs/demo-feat/collaboration/build-review-phase-2.md"
+mkdir -p "$PB_TMP/ledger/phase-2/review" && echo '{"bypass": true}' > "$PB_TMP/ledger/phase-2/review/loop-summary.json"
 PB_OUT=$(STATE="$PB_TMP/state.json" FEATURE_ID=demo-feat BRANCH_NAME=feature/demo PROFILE=pr DONE_COUNT=2 \
-    PROJECT_DIR="$PB_TMP" SPEC_DIR="$PB_TMP/specs/demo-feat" SPEC_REL=specs/demo-feat \
-    bash -c 'eval "$(sed -n "/^state_get()/,/^}/p; /^phase_review_record_rel()/,/^}/p" "$0")"; eval "$(sed -n "/^compose_pr_body()/,/^}/p" "$0")"; compose_pr_body "$1"; cat "$1"' \
+    PROJECT_DIR="$PB_TMP" SPEC_DIR="$PB_TMP/specs/demo-feat" SPEC_REL=specs/demo-feat LEDGER_DIR="$PB_TMP/ledger" \
+    bash -c 'eval "$(sed -n "/^state_get()/,/^}/p; /^phase_review_record_rel()/,/^}/p; /^review_bypassed()/,/^}/p" "$0")"; eval "$(sed -n "/^compose_pr_body()/,/^}/p" "$0")"; compose_pr_body "$1"; cat "$1"' \
     "$DRIVER" "$PB_TMP/body.md" 2>&1)
 assert_contains "#404: the PR body counts the phases reviewed to PASS" "$PB_OUT" \
     "2 phase(s) completed: 1 reviewed to PASS"
@@ -9515,8 +9516,8 @@ touch "$PB_TMP/specs/demo-feat/collaboration/build-review-phase-2-rerun-1.md"
 jq '.phases["2"].review_record = "specs/demo-feat/collaboration/build-review-phase-2-rerun-1.md"' \
     "$PB_TMP/state.json" > "$PB_TMP/s2.json" && mv "$PB_TMP/s2.json" "$PB_TMP/state.json"
 PB_OUT=$(STATE="$PB_TMP/state.json" FEATURE_ID=demo-feat BRANCH_NAME=feature/demo PROFILE=pr DONE_COUNT=2 \
-    PROJECT_DIR="$PB_TMP" SPEC_DIR="$PB_TMP/specs/demo-feat" SPEC_REL=specs/demo-feat \
-    bash -c 'eval "$(sed -n "/^state_get()/,/^}/p; /^phase_review_record_rel()/,/^}/p" "$0")"; eval "$(sed -n "/^compose_pr_body()/,/^}/p" "$0")"; compose_pr_body "$1"; cat "$1"' \
+    PROJECT_DIR="$PB_TMP" SPEC_DIR="$PB_TMP/specs/demo-feat" SPEC_REL=specs/demo-feat LEDGER_DIR="$PB_TMP/ledger" \
+    bash -c 'eval "$(sed -n "/^state_get()/,/^}/p; /^phase_review_record_rel()/,/^}/p; /^review_bypassed()/,/^}/p" "$0")"; eval "$(sed -n "/^compose_pr_body()/,/^}/p" "$0")"; compose_pr_body "$1"; cat "$1"' \
     "$DRIVER" "$PB_TMP/body.md" 2>&1)
 assert_contains "#610: the PR body names a rerun's own record of a bypassed phase" "$PB_OUT" \
     "phase 2: bypassed (escalation esc-1) — \`specs/demo-feat/collaboration/build-review-phase-2-rerun-1.md\`"
@@ -13416,6 +13417,29 @@ for S629_PROF in advisory pr; do
     s629_done "$P"
 done
 
+echo "--- issue #629 lands: an earlier attempt and a commit by hand before one phase: the earlier start counts (FR-4, SC-18)"
+s629_attempt() {  # <project>: an earlier attempt at phase 2, by its commit
+    echo attempt > "$1/attempt.txt"; git -C "$1" add attempt.txt; git -C "$1" commit -q -m "feat(demo-feat): phase 2 — Print more [auto-build]"
+}
+for S629_CASE in "by hand first" "attempt first"; do
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" advisory "$S629_STOP"
+    S629_FROM=$(git -C "$P" rev-parse HEAD)
+    [[ "$S629_CASE" != "attempt first" ]] || s629_attempt "$P"
+    S629_MODE=first s629_run "$P"
+    S629_REF=$(s629_state "$P" '.reviewed_head')
+    cfg_set "$P" '.phases.max_phases = 8'
+    echo 'echo between-phases' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: between the phases"
+    [[ "$S629_CASE" != "by hand first" ]] || s629_attempt "$P"
+    S629_D="$S629_REF"; S629_T="$S629_WHY_CHANGED ${S629_REF:0:12}, and before this phase started"
+    [[ "$S629_CASE" == "by hand first" ]] || { S629_D="$S629_FROM"; S629_T="$S629_WHY_ATTEMPT"; }
+    S629_MODE=rest s629_kept "$P" --resume
+    assert_eq "#629 lands SC-18 ($S629_CASE): the run lands with one review, which holds the line by hand and the attempt" "0 1 1 1" \
+        "$RC $S629_REVIEWS $(s629_in_requests '+echo between-phases') $(s629_in_requests '+attempt')"
+    assert_eq "#629 lands SC-18 ($S629_CASE): ...from the earlier of the two starts, for its reason" "$S629_D $S629_T" \
+        "$(s629_state "$P" '.phases["2"] | "\(.review_base_ref) \(.review_base_why)"')"
+    s629_done "$P"
+done
+
 echo "--- issue #629 lands: a commit by hand after the last phase is reviewed before the run lands (SC-10)"
 for S629_PROF in advisory pr; do
     P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u)
@@ -13507,6 +13531,87 @@ for S629_CASE in fails-once breaker; do
             "$(grep -c PASS <<< "$S629_D" | tr -d ' ') $([[ -s "$P/.cct/auto-build/demo-feat/phase-1/landing-review-${S629_REF:0:12}/review/findings-round-1.json" ]] && echo yes)"
         assert_contains "#629 lands SC-11: ...and phase 1's own review is still its PASS" "$(s629_summary "$P")" "Review: PASS (see specs/demo-feat/collaboration/build-review-phase-1.md)"
     fi
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a landing review that crosses a cap stops the run, and is not repeated (SC-19)"
+# This reviewer also puts the start of the run's clock far back.
+S629_OLDCLOCK=$(mktemp); S629_OLDCLOCK_SH=$(mktemp)
+sed "s#^command = .*#command = \"bash $S629_OLDCLOCK_SH {review_request}\"#" "$S629_KEEP" > "$S629_OLDCLOCK"
+for S629_CASE in cost wall-clock raised; do
+    P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u)
+    s629_phases "$P" advisory "$S629_ESTIMATE | .phases.milestone_every = 1 | .caps.cost_usd = $([[ "$S629_CASE" == "wall-clock" ]] && echo 50 || echo 4)"
+    S629_MODE=first s629_run "$P"
+    assert_exit "#629 lands SC-19 ($S629_CASE): (setup) the phase is done under its caps and the run pauses" 3 "$RC"
+    s629_sign_off "$P"; git -C "$P" commit -q -am "owner: sign-off"
+    echo 'echo after-the-last-review' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: after the last review"
+    if [[ "$S629_CASE" == "raised" ]]; then
+        cfg_set "$P" '.caps.cost_usd = 50'
+        S629_MODE=none s629_kept "$P" --resume
+        assert_eq "#629 lands SC-19 (raised): with the cap raised at the pause the run lands" "0 1 50" "$RC $S629_REVIEWS $(s629_state "$P" '.caps.max_cost_usd')"
+        s629_done "$P"; continue
+    fi
+    if [[ "$S629_CASE" == "wall-clock" ]]; then
+        cat > "$S629_OLDCLOCK_SH" << SCRIPTLET
+jq '.totals.started_epoch = 1' "$P/.cct/auto-build/demo-feat/state.json" > "$S629_OLDCLOCK_SH.json" && mv "$S629_OLDCLOCK_SH.json" "$P/.cct/auto-build/demo-feat/state.json"
+printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'
+SCRIPTLET
+        REVIEW_PROFILE="$S629_OLDCLOCK" S629_MODE=none s629_run "$P" --resume
+    else
+        S629_MODE=none s629_kept "$P" --resume
+    fi
+    S629_T="cost cap: spent"; [[ "$S629_CASE" == "cost" ]] || S629_T="wall-clock cap:"
+    assert_eq "#629 lands SC-19 ($S629_CASE): the run stops before the landing gates" "4 cap_exceeded 0" \
+        "$RC $(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null) $(s629_event "$P" landing_tests | wc -l | tr -d ' ')"
+    assert_contains "#629 lands SC-19 ($S629_CASE): ...for that cap" "$(jq -r '.detail' "$(s629_last_esc "$P")" 2>/dev/null)" "$S629_T"
+    assert_contains "#629 lands SC-19 ($S629_CASE): ...after the terminal said how the review ended" "$OUTPUT" "was reviewed to PASS before the run landed"
+    assert_eq "#629 lands SC-19 ($S629_CASE): ...with the review's record committed" "docs(demo-feat): landing review artifact [auto-build]" "$(git -C "$P" log -1 --format=%s)"
+    if [[ "$S629_CASE" == "cost" ]]; then
+        S629_MODE=none s629_kept "$P" --resume
+        assert_eq "#629 lands SC-19 (cost): with the cap as it was the resume stops again, with no review" "4 cap_exceeded 0" \
+            "$RC $(jq -r '.reason' "$(s629_last_esc "$P")" 2>/dev/null) $S629_REVIEWS"
+        cfg_set "$P" '.caps.cost_usd = 50'
+    fi
+    S629_MODE=none s629_kept "$P" --resume
+    assert_eq "#629 lands SC-19 ($S629_CASE): ...and the resume lands without paying for the review again" "0 0 0 1" \
+        "$RC $S629_N $S629_REVIEWS $(s629_event "$P" landing_reviewed | wc -l | tr -d ' ')"
+    s629_done "$P"
+done
+rm -f "$S629_OLDCLOCK" "$S629_OLDCLOCK_SH"
+
+echo "--- issue #629 lands: a later review a person accepted does not make the phase a bypassed one (SC-20)"
+for S629_CASE in landing recovery; do
+    P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u)
+    if [[ "$S629_CASE" == "landing" ]]; then
+        s629_phases "$P" pr '.phases.milestone_every = 0'
+        git -C "$P" push -q origin "$(git -C "$P" commit-tree 'HEAD^{tree}' -p HEAD -m "someone else"):refs/heads/feature/demo-feat"
+    else
+        # Green until the phase is done, then red until fixed.flag is there.
+        printf '#!/usr/bin/env bash\n[ -f fixed.flag ] || ! jq -e ".phases[\\"1\\"].status == \\"done\\"" .cct/auto-build/demo-feat/state.json >/dev/null 2>&1\n' > "$P/project-test.sh"
+        s629_phases "$P" pr '.phases.milestone_every = 0'
+    fi
+    S629_MODE=first s629_run "$P"
+    assert_eq "#629 lands SC-20 ($S629_CASE): (setup) the phase is done, reviewed to PASS, and the run stops" "4 done PASS" \
+        "$RC $(s629_state "$P" '.phases["1"].status') $(jq -r '.verdict' "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json" 2>/dev/null)"
+    S629_REF=$(s629_state "$P" '.reviewed_head')
+    S629_T="what was committed at a stop in phase 1; the findings are in the run ledger, \`phase-1/artifact-recovery-esc-1/review\`"
+    if [[ "$S629_CASE" == "landing" ]]; then
+        git -C "$P" fetch -q origin && git -C "$P" merge -q --no-edit origin/feature/demo-feat >/dev/null 2>&1
+        S629_T="what changed after the last phase's review, from \`${S629_REF:0:12}\`; the findings are in the run ledger, \`phase-1/landing-review-${S629_REF:0:12}/review\`"
+    fi
+    echo fixed > "$P/fixed.flag"; git -C "$P" add fixed.flag; git -C "$P" commit -q -m "owner: at the stop"
+    REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT" s629_run "$P" --resume
+    fake_review_decide "$P" approve
+    S629_MODE=none s629_kept "$P" --resume
+    assert_eq "#629 lands SC-20 ($S629_CASE): the review of the owner's commit trips the breaker, a person accepts it, and the run lands" "0 0 esc-2" \
+        "$RC $S629_REVIEWS $(s629_state "$P" '.phases["1"].bypass_approved')"
+    S629_D=$(cat "$S629_GH.body" 2>/dev/null)
+    assert_contains "#629 lands SC-20 ($S629_CASE): ...the pull request says that the phase was reviewed to PASS" "$S629_D" "1 phase(s) completed, each reviewed"
+    assert_contains "#629 lands SC-20 ($S629_CASE): ...and what a person accepted" "$S629_D" "Not reviewed to PASS, but accepted by a person (\`/review-decide approve\`):
+- $S629_T"
+    assert_eq "#629 lands SC-20 ($S629_CASE): ...and calls nothing bypassed" "0" "$(grep -c bypassed <<< "$S629_D" | tr -d ' ')"
+    assert_contains "#629 lands SC-20 ($S629_CASE): ...as the summary does" "$(s629_summary "$P")" "Review: PASS (see specs/demo-feat/collaboration/build-review-phase-1.md)"
+    assert_contains "#629 lands SC-20 ($S629_CASE): ...and the run report" "$(grep '^| 1\. ' "$P/.cct/auto-build/demo-feat/run-report.md" 2>/dev/null)" "| done | PASS, 1 round(s) |"
     s629_done "$P"
 done
 

@@ -227,7 +227,24 @@ phase left, the range gets its own review before the landing gates
   before the phase start, because `<sentence>`."
 - **FR-13** FR-9's review is journaled as `landing_review` when it starts
   (the range) and `landing_reviewed` when it ends (the range and FR-10's
-  outcome), and printed on stderr when it starts.
+  outcome), and printed on stderr both times.
+- **FR-18 (caps before landing)** After FR-9's review, or when none was
+  needed, and before the landing gates, the driver re-reads the cost cap from
+  the live config (attended profiles) and checks the cost and wall-clock caps,
+  as at a phase gate. At a cap the run stops as `cap_exceeded` with the
+  message a phase gate gives. The review has its record, its summary entry
+  and `reviewed_head` by then, so a resume does not repeat it, and the check
+  is made on every way to the landing: a resume with the cap still crossed
+  stops again.
+- **FR-19 (what a person accepted)** `/review-decide approve` on FR-9's
+  review, or on a recovery review of a resume, sets `bypass_approved` on the
+  completed phase it is filed under. The pull request body and the run
+  report's phase table therefore call a phase bypassed only when the archived
+  summary of the phase's own review has `bypass: true`, the test behind the
+  phase's line in `automation-summary.md`. The pull request body lists every
+  accepted review that is not a phase's own under "Not reviewed to PASS, but
+  accepted by a person (`/review-decide approve`):", with what it was of and
+  where its findings are in the run ledger.
 
 ### The stop this makes unnecessary
 
@@ -271,7 +288,8 @@ phase left, the range gets its own review before the landing gates
   skill: steps 4 and 5 and the resume section, with its generated copies.
   The guide also says, where it describes a rerun on a fresh ledger, that a
   start without `--resume` over a ledger is refused (FR-17).
-  `CHANGELOG.md`: a new entry under `[Unreleased]`, and the one clause of the
+  The guide's cost section and its paragraph on bypassed phases say what
+  FR-18 and FR-19 change. `CHANGELOG.md`: a new entry under `[Unreleased]`, and the one clause of the
   unreleased entry "two more stops that needed a person's hands" that
   describes the stop FR-14 removes.
 
@@ -312,6 +330,14 @@ phase left, the range gets its own review before the landing gates
   `last_reviewed_ref` in the same write as `done`.
 - **Recovery reviews.** The two recovery reviews of a resume keep their
   request as it is; only FR-9's review gets the paragraph of FR-11.
+- **Session Analytics** reads `bypass_approved` and still shows a phase as
+  bypassed when a person accepted FR-9's review or a recovery review filed
+  under it.
+- **Which stop a bypassed phase was accepted at**, when a person accepted
+  both the phase's review and a later one filed under it: the ledger has one
+  `bypass_approved` per phase, so the pull request body and the run report
+  name the later stop. The phase's record and its summary line name the
+  right one.
 - **The force push** that FR-7's message and the rejected-push message leave
   to the owner cannot be run in this session and is not tested.
 - `unattended` runs end on a stop and are resumed only where they are today.
@@ -425,6 +451,25 @@ is asserted under `advisory` and under `pr`.
   lines, no session runs, the ledger's status and its open stop are as they
   were, and no `.attempt-` directory appears. `--resume` then goes on as
   before.
+- **SC-18** Two phases with, before phase 2, both an attempt at phase 2 that
+  no review record follows and a commit by hand after the run's last review
+  (FR-4). With the commit by hand first, `review_base_ref` is the run's last
+  review; with the attempt first, made before phase 1's review, it is the
+  parent of the attempt's commit. Each time the run lands with one review,
+  whose request holds both.
+- **SC-19** The landing review passes and its cost crosses the cost cap, or
+  the wall-clock cap is over when it ends: the run stops as `cap_exceeded`
+  before the landing test gate, with the review's record committed. With the
+  cost cap as it was, `--resume` stops again with no review; with it raised,
+  or after a wall-clock stop, `--resume` lands with no session and no review.
+  With the cap raised at the pause before the review, the run does not stop.
+- **SC-20** Under `pr`, a phase is reviewed to PASS and a person accepts the
+  landing review, or the recovery review of a landing test failure, through
+  `/review-decide approve`. The run lands; the pull request body says the
+  phase was reviewed to PASS, lists what the person accepted and has no
+  "bypassed"; the summary and the run report say PASS for the phase. The unit
+  fixture of the pull request body (#404, #610) gets the archived review
+  summary a bypassed phase has; its assertions do not change.
 - **SC-16** The whole suite passes with no assertion loosened other than
   those SC-3 names; the pinned count is moved in `tests/test-counts.env` and
   `docs/repo-structure.md`; `bash scripts/generate.sh` leaves nothing to

@@ -4446,7 +4446,7 @@ refresh_live_caps() {
     tmp=$(mktemp)
     if jq --argjson c "$live_cost" '.caps.cost_usd = $c' "$CONFIG_SNAPSHOT" > "$tmp" 2>/dev/null; then
         mv "$tmp" "$CONFIG_SNAPSHOT"
-        journal "cap_updated" "cost cap \$$CAP_COST -> \$$live_cost (live config, phase gate)"
+        journal "cap_updated" "cost cap \$$CAP_COST -> \$$live_cost (live config)"
         echo "[auto-build] cost cap updated from live config: \$$CAP_COST -> \$$live_cost" >&2
         CAP_COST="$live_cost"
         state_set '.caps.max_cost_usd = ($c | tonumber)' --arg c "$CAP_COST"
@@ -6027,6 +6027,7 @@ review_since_last_review() {
     fi
     reviewed_head_set
     journal "landing_reviewed" "$last..$cur: $said"
+    echo "[auto-build] landing: ${last:0:12}..${cur:0:12} was $said" >&2
 }
 
 reviewed_head_set() {  # [<commit>] the run's last review now ends at HEAD
@@ -6320,17 +6321,23 @@ phase_review_record_rel() {
     fi
 }
 
+review_bypassed() {  # <ledger directory of a review loop>: rc 0 when a person accepted that review
+    [[ "$(jq -r '.bypass // false' "$1/review/loop-summary.json" 2>/dev/null)" == "true" ]]
+}
+
 # What the summary and the PR body say about a phase's review. A phase
 # whose archived loop-summary.json carries bypass=true was NOT reviewed
-# to PASS; it was accepted by a human, and the line says so.
+# to PASS; it was accepted by a human, and the line says so. The ledger's
+# bypass_approved does not tell: an approval of a later review filed under
+# the phase (a recovery's, or the one before landing) sets it too.
 phase_review_line() {
-    local n="$1" summary="$LEDGER_DIR/phase-$n/review/loop-summary.json"
+    local n="$1"
     local artifact earlier=""
     artifact=$(phase_review_record_rel "$n") || return 1
     # A rerun record says where the earlier run's review of the phase is.
     [[ "$artifact" == *"/build-review-phase-$n-rerun-"* ]] \
         && earlier="; an earlier run's review of this phase is kept in $SPEC_REL/collaboration/build-review-phase-$n.md"
-    if [[ -f "$summary" && "$(jq -r '.bypass // false' "$summary" 2>/dev/null)" == "true" ]]; then
+    if review_bypassed "$LEDGER_DIR/phase-$n"; then
         local esc when
         esc=$(state_get ".phases[\"$n\"].bypass_approved // empty")
         when=$(jq -r '.resolved_at // empty' "$LEDGER_DIR/escalations/${esc:-none}.json" 2>/dev/null)
@@ -8192,8 +8199,10 @@ compose_pr_body() {
         # into "reviewed to PASS".
         # Counted from the ledger: DONE_COUNT is this run's phases, and a
         # --start-phase run would otherwise go negative.
-        local bypassed reviewed completed p rec
-        bypassed=$(jq -r '[.phases | to_entries[] | select(.value.status == "done" and ((.value.bypass_approved // "") != "")) | .key] | sort_by(tonumber) | .[]' "$STATE" 2>/dev/null)
+        local bypassed="" reviewed completed p rec later="" d
+        for p in $(jq -r '[.phases | to_entries[] | select(.value.status == "done") | .key] | sort_by(tonumber) | .[]' "$STATE" 2>/dev/null); do
+            if review_bypassed "$LEDGER_DIR/phase-$p"; then bypassed="$bypassed$p"$'\n'; fi
+        done
         completed=$(jq -r '[.phases[] | select(.status == "done")] | length' "$STATE" 2>/dev/null)
         [[ "$completed" =~ ^[0-9]+$ ]] || completed="$DONE_COUNT"
         reviewed=$(( completed - $(printf '%s\n' "$bypassed" | grep -c .) ))
@@ -8209,6 +8218,22 @@ compose_pr_body() {
                 rec=$(phase_review_record_rel "$p") || return 1
                 echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`$rec\`"
             done
+        fi
+        # The reviews filed under a phase that are not the phase's own.
+        for d in "$LEDGER_DIR"/phase-*/*/; do
+            d="${d%/}"
+            review_bypassed "$d" || continue
+            p="${d%/*}"; p="${p##*/phase-}"
+            case "${d##*/}" in
+                landing-review-*) rec="what changed after the last phase's review, from \`${d##*-}\`" ;;
+                *) rec="what was committed at a stop in phase $p" ;;
+            esac
+            later="$later- $rec; the findings are in the run ledger, \`phase-$p/${d##*/}/review\`"$'\n'
+        done
+        if [[ -n "$later" ]]; then
+            echo
+            echo "Not reviewed to PASS, but accepted by a person (\`/review-decide approve\`):"
+            printf '%s' "$later"
         fi
         echo
         echo "- Automation summary: \`specs/$FEATURE_ID/automation-summary.md\`"
@@ -8734,6 +8759,12 @@ done < "$LEDGER_DIR/phases.tsv"
 
 # Issue #629: what changed since the run's last review is reviewed first.
 review_since_last_review
+
+# As at the phase gate (#503): a review since the last gate, this one or a
+# resume's recovery review, can have crossed a cap. It is not repeated when
+# the run is resumed, because the ledger has where it ended.
+refresh_live_caps
+check_caps
 
 # Landing test gate (#403): test.command must pass on the final head
 # before anything is finalized, pushed or opened as a PR.

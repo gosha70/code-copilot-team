@@ -277,7 +277,11 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   follows is now reviewed from before that attempt; its files used to land
   without being in any review request. A commit made on the branch after the
   run's last review is reviewed with the next phase, or, after the last phase,
-  in a review of its own before the landing test gate. `--resume` checks that
+  in a review of its own before the landing test gate; the cost and wall-clock
+  caps are checked once more after it. When a person accepts that review, or a
+  resume's recovery review, the pull request body and the run report no longer
+  call the phase it is filed under bypassed, and the body lists what was
+  accepted. `--resume` checks that
   the run's branch still has every completed phase's commits, or commits that
   make the same changes, and otherwise refuses, before anything runs, with the
   steps that put the old history back; it used to skip the phase and land

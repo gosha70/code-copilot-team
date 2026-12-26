@@ -5,7 +5,7 @@ in the phase's group, because the group is what a session is given.
 
 ## US1: A review starts where the last one ended, and a completed phase is skipped only while the branch has it
 
-Spec: FR-1 to FR-17; SC-1 to SC-17.
+Spec: FR-1 to FR-19; SC-1 to SC-20.
 
 Rules for the build session and every fix session:
 
@@ -13,7 +13,8 @@ Rules for the build session and every fix session:
   driver discards the edit, and one you commit yourself stops the run at the
   origin gate. If one is wrong, say so in your final message.
 - Change no file under a `.claude/` directory. Nothing here needs one.
-- Change no script but `scripts/auto-build-loop.sh`. Other groups are working
+- Change no script but `scripts/auto-build-loop.sh`, and one condition in
+  `scripts/lib/run-report.sh` (task 9). Other groups are working
   in `scripts/cooldown-supervisor.sh` and in the harness probe.
 - The build started from a prototype's patch in this directory, taken out
   after the build. Every hunk was to be read against `spec.md`, which decides
@@ -92,6 +93,7 @@ Rules for the build session and every fix session:
 | 6 | | A start without `--resume` over a ledger that exists is refused before anything runs (FR-17) | `scripts/auto-build-loop.sh` | build | [ ] |
 | 7 | | Scenarios for SC-1 to SC-15 and SC-17, SC-3 in place of the earlier feature's SC-12 scenario; the pinned count in both places | `tests/test-auto-build-loop.sh`, `tests/test-counts.env`, `docs/repo-structure.md` | build | [ ] |
 | 8 | | The guide, the skill with its regenerated copies, a new changelog entry and the one clause of the unreleased entry (FR-16) | `docs/auto-build.md`, `shared/skills/auto-build-loop/SKILL.md`, `adapters/claude-code/plugin/skills/auto-build-loop/SKILL.md`, `adapters/cursor/.cursor/rules/auto-build-loop.mdc`, `adapters/github-copilot/.github/instructions/auto-build-loop.instructions.md`, `adapters/pi/resources/skills/auto-build-loop/SKILL.md`, `CHANGELOG.md` | build | [ ] |
+| 9 | | From the external review: the caps before the landing gates, and what the pull request body and the run report say when a person accepted a review that is not the phase's own; their scenarios and FR-4's (FR-18, FR-19; SC-18 to SC-20) | `scripts/auto-build-loop.sh`, `scripts/lib/run-report.sh`, `tests/test-auto-build-loop.sh`, `docs/auto-build.md`, `CHANGELOG.md` | build | [ ] |
 
 **Checkpoint US1**
 - [ ] A rerun over an earlier attempt that no review record follows lands with that attempt's changes in the review request
