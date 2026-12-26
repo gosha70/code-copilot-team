@@ -1890,8 +1890,10 @@ Runs on SQLite with zero third-party dependencies. The CI smoke gate
 PostgreSQL dialect via a `postgres:16` service container.
 
 The suite runs in a temporary home of its own (`tests/suite_home.py`): it
-opens nothing in your `~/.cct` and ignores your `.env`. A new test module
-imports something from `session_analytics.tests`; a test fails if it does not.
+opens nothing in your `~/.cct` and no store your `.env` names (two tests that
+start the command line read that file, and name stores of their own). A new
+test module imports `session_analytics.tests` before the rest of the package;
+a test fails if it does not import it.
 
 
 ## E4 predictive analytics + E10 label correlation (#65)

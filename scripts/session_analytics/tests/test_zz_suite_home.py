@@ -10,9 +10,11 @@ import os
 import unittest
 from pathlib import Path
 
+# First: the package computes some default paths when it is imported.
+from session_analytics.tests.suite_home import DEVELOPER_HOME, SUITE_HOME
+
 from session_analytics import config as cfgmod
 from session_analytics import home, setup_cmd
-from session_analytics.tests.suite_home import DEVELOPER_HOME, SUITE_HOME
 
 _TESTS = Path(__file__).resolve().parent
 _PACKAGE = "session_analytics.tests"
