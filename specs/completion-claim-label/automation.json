@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "feature/649-completion-claim-label",
+    "base": "master",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 20,
+    "max_phases": 6
+  },
+  "build": {
+    "max_turns": 200,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "set -e; export LC_ALL=en_US.UTF-8; N=/Users/gosha/.nvm/versions/node/v24.11.1/bin; if [ -d \"$N\" ]; then PATH=\"$N:$PATH\"; fi; [ -d studio/node_modules ] || { echo \"studio/node_modules is missing: the states check and the Studio build need the packages of studio/package-lock.json installed first\" >&2; exit 1; }; ub=$(python3.11 -m site --user-base 2>/dev/null || true); d=$(mktemp -d); mkdir -p \"$d/home\"; if [ -n \"$ub\" ]; then export PYTHONUSERBASE=\"$ub\"; fi; export PATH HOME=\"$d/home\" PYTHONPATH=scripts:packages/agentic-records:.; python3.11 -m pytest -p no:dash -p no:cacheprovider -q scripts/session_analytics/tests --deselect scripts/session_analytics/tests/test_export.py::TestParquetRoundTrip; (cd studio && npm run states-check && npm run build); bash scripts/check-doc-accuracy.sh; (cd site && node build-content.mjs)",
+    "timeout_sec": 2400
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 4,
+    "loop_timeout_sec": 7200,
+    "diff_max_lines": 4000
+  },
+  "caps": {
+    "wall_clock_sec": 28800,
+    "cost_usd": 120
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": [
+      649
+    ],
+    "title": "session analytics: two judge labels and an estimate line for completion claims in interactive sessions (issue 649, part 2)"
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}
