@@ -6008,7 +6008,9 @@ review_since_last_review() {
         said="accepted by a person through /review-decide approve; the reviewer's findings are in ${dir#"$PROJECT_DIR"/}/review"
     else
         rec="$SPEC_DIR/collaboration/build-review-landing-${last:0:12}.md"
-        cp "$SPEC_DIR/collaboration/build-review.md" "$rec" \
+        # The directory run_review_loop has the runner write to: the spec
+        # directory's build-review.md is an earlier review when that is elsewhere.
+        ( cd "$PROJECT_DIR" && cp "${CCT_REVIEW_COLLAB_DIR:-$SPEC_DIR/collaboration}/build-review.md" "$rec" ) \
             || dispose "git_anomaly" "the landing review could not be copied to ${rec#"$PROJECT_DIR"/} — refusing to land without its record" \
                 "$(jq -n --arg h "$cur" '{parked_head: $h}')"
         said="reviewed to PASS before the run landed (see ${rec#"$PROJECT_DIR"/})"

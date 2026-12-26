@@ -13443,6 +13443,21 @@ for S629_PROF in advisory pr; do
     s629_done "$P"
 done
 
+echo "--- issue #629 lands: the landing record is the landing review's, also when CCT_REVIEW_COLLAB_DIR sends it elsewhere (SC-10)"
+P=$(setup_project); single_phase "$P"; S629_GH=$(mktemp -u); s629_phases "$P" advisory '.phases.milestone_every = 1'
+S629_MODE=first s629_run "$P"
+s629_sign_off "$P"; git -C "$P" commit -q -am "owner: sign-off"
+S629_REF=$(s629_state "$P" '.reviewed_head')
+echo 'echo after-the-last-review' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: after the last review"
+# Phase 1's review, still in the spec directory, is told apart by a line.
+echo "phase 1's own review" >> "$P/specs/demo-feat/collaboration/build-review.md"; git -C "$P" commit -q -am "owner: mark phase 1's review"
+S629_COLLAB=$(mktemp -d)
+CCT_REVIEW_COLLAB_DIR="$S629_COLLAB" S629_MODE=none s629_kept "$P" --resume
+assert_eq "#629 lands SC-10: with another review directory the run lands with one review" "0 1" "$RC $S629_REVIEWS"
+assert_eq "#629 lands SC-10: ...and the committed record is that review, not phase 1's" "$(cat "$S629_COLLAB/build-review.md" 2>/dev/null)" \
+    "$(git -C "$P" show "HEAD:specs/demo-feat/collaboration/build-review-landing-${S629_REF:0:12}.md" 2>/dev/null)"
+rm -rf "$S629_COLLAB"; s629_done "$P"
+
 echo "--- issue #629 lands: a commit by hand at a stop between a phase's review and its end (SC-10)"
 # A review with no metered cost is debited the estimate, which crosses the cap.
 S629_ESTIMATE='.phases.milestone_every = 0 | .schema_version = 2 | .caps.cost_usd = 2 | .unattended.budget = {meter_all_invocations: true, estimate_unmetered: true, estimate_usd_per_invocation: 2.0}'
@@ -13547,6 +13562,26 @@ for S629_CASE in "del(.reviewed_head) | .phases |= map_values(del(.finished))" "
     S629_MODE=rest s629_kept "$P" --resume
     assert_eq "#629 lands SC-14 (${S629_CASE%% *}): with it back, a line committed between the phases is reviewed with phase 2" "0 1 1 true" \
         "$RC $S629_REVIEWS $(s629_in_requests '+echo between-phases') $(s629_state "$P" '.phases as $p | $p["2"].review_base_ref == $p["1"].last_reviewed_ref')"
+    s629_done "$P"
+done
+
+echo "--- issue #629 lands: a completed phase without its reviewed commit in the ledger is looked for by its own commits (SC-14)"
+for S629_CASE in "del(.last_reviewed_ref)" "del(.last_reviewed_ref, .commits)"; do
+    P=$(setup_project); S629_GH=$(mktemp -u); s629_phases "$P" advisory "$S629_STOP"
+    S629_FROM=$(git -C "$P" rev-parse HEAD)
+    S629_MODE=first s629_run "$P"
+    S629_HC=$(s629_state "$P" '.phases["1"].build_commit')
+    S629_ST="$P/.cct/auto-build/demo-feat/state.json"
+    jq ".phases[\"1\"] |= $S629_CASE" "$S629_ST" > "$S629_ST.tmp" && mv "$S629_ST.tmp" "$S629_ST"
+    cfg_set "$P" '.phases.max_phases = 8'
+    S629_OLD=$(git -C "$P" rev-parse HEAD)
+    s629_put_back "$P" "$S629_FROM"; git -C "$P" cherry-pick "$S629_OLD" >/dev/null 2>&1
+    S629_MODE=rest s629_run "$P" --resume
+    assert_eq "#629 lands SC-14 ($S629_CASE): the resume without the phase's commit refuses, and names it" "1 0 1" \
+        "$RC $S629_N $(grep -c "feature/demo-feat has neither its commits ${S629_HC:0:12}" <<< "$OUTPUT" | tr -d ' ')"
+    s629_follow "$P" s629-kept
+    S629_MODE=rest s629_run "$P" --resume
+    assert_exit "#629 lands SC-14 ($S629_CASE): with it back the run lands" 0 "$RC"
     s629_done "$P"
 done
 
