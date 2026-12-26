@@ -92,12 +92,13 @@ directives into a recovery digest.
 
 ## Resuming after a usage-limit pause
 
-A paused/parked auto-build run always resumes manually with
+You can resume a paused or parked auto-build run yourself with
 `scripts/auto-build-loop.sh <feature-id> --resume`, which re-reads the ledger
 above and continues.
 
-For a fully hands-off long run, the **cooldown-resume supervisor** wraps that
-driver and keeps it alive across usage-limit pauses:
+For a fully hands-off long run, the **cooldown-resume supervisor** launches
+that driver and keeps it alive across usage-limit pauses. It starts the run
+when the feature has no auto-build ledger yet, and resumes it otherwise:
 
 ```bash
 scripts/cooldown-supervisor.sh <feature-id> \
@@ -107,11 +108,15 @@ scripts/cooldown-supervisor.sh <feature-id> \
 It launches the harness, and on each exit **classifies from stored evidence**
 (never from silence):
 
-- **usage limit** (output matches a usage-limit pattern) → records the evidence,
-  waits the cooldown, relaunches the *same* worktree with the *same* posture;
+- **usage limit** → records the evidence, waits the cooldown, relaunches the
+  *same* worktree with the *same* posture. What counts is the driver's record
+  of a session that ended on the limit, or of a rate-limited reviewer; for an
+  exit that is no pause or park of the driver's, and no refusal to continue a
+  stopped run, a usage-limit pattern in the output;
 - **clean exit, tasks remaining** → relaunch or park (per `--on-incomplete`);
 - **clean exit, all tasks done** → success;
-- **any other breaker** → park;
+- **any other breaker** → park. A milestone pause and every other park of the
+  driver stop for a person, whatever words their text holds;
 - **caps exceeded** (attempts / cooldowns / wall-clock) or a **corrupt ledger**
   → fail closed.
 

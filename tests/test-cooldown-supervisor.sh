@@ -375,6 +375,325 @@ assert "the decoded view is scrubbed before it persists" \
     "[[ \$(grep -c 'rt_scrub_out \"\$OUT.txt\"' \"$SUP\") -eq 2 ]]"
 rm -f "$CXDEC" "$CXDEC.txt" "$CXDEC.plain" "$CXFN"
 
+# ── issue #629: the launch, and what a driver exit means ──
+# The default command is <the supervisor's repo>/scripts/auto-build-loop.sh,
+# so these scenarios run a copy of the supervisor beside a stand-in driver.
+# The stand-in records how it was launched, refuses --resume without a
+# ledger and a start over one as the driver does, and then plays the
+# project's step for that launch: $CCT_PROJECT_DIR/.step-<n>, or a finished
+# run when there is none.
+echo "--- #629: a stand-in driver ---"
+KIT="$(mktemp -d)"
+mkdir -p "$KIT/scripts" "$KIT/home"
+cp "$SUP" "$KIT/scripts/"
+cp -R "$REPO_DIR/scripts/lib" "$KIT/scripts/lib"
+cat > "$KIT/scripts/auto-build-loop.sh" <<'STANDIN'
+#!/usr/bin/env bash
+set -eu
+id="$1"; shift
+echo "$id${*:+ $*}" >> "$CCT_PROJECT_DIR/.launches"
+echo "${CCT_AUTOBUILD_PROFILE:-}|${CCT_PROFILE:-}|${CCT_AUTOBUILD_BACKEND:-}" >> "$CCT_PROJECT_DIR/.launch-env"
+n="$(wc -l < "$CCT_PROJECT_DIR/.launches" | tr -d ' ')"
+D="$CCT_PROJECT_DIR/${CCT_AUTOBUILD_DIR:-.cct/auto-build}/$id"
+status() { mkdir -p "$D/escalations"; jq -n --arg s "$1" '{status: $s}' > "$D/state.json"; }
+record() { # record <reason> <detail> [resolved] — the next escalation
+  local k=1
+  while [ -f "$D/escalations/esc-$k.json" ]; do k=$((k + 1)); done
+  jq -n --arg id "esc-$k" --arg r "$1" --arg d "$2" --argjson done "${3:-false}" \
+    '{id: $id, reason: $r, detail: $d, resolved: $done}' > "$D/escalations/esc-$k.json"
+}
+park() { status parked; record "$1" "$2"; echo "[auto-build] PARK: $1 — $2"; exit 4; }
+if [ -f "$CCT_PROJECT_DIR/.step-$n" ] && grep -q '^# before any ledger' "$CCT_PROJECT_DIR/.step-$n"; then
+  . "$CCT_PROJECT_DIR/.step-$n"
+fi
+if [ "${1:-}" = "--resume" ]; then
+  [ -f "$D/state.json" ] || { echo "Error: --resume but no ledger at $D/state.json." >&2; exit 1; }
+elif [ -f "$D/state.json" ]; then
+  echo "Error: ledger already exists for '$id' ($D/state.json)." >&2; exit 1
+fi
+status building
+if [ -f "$CCT_PROJECT_DIR/.step-$n" ]; then . "$CCT_PROJECT_DIR/.step-$n"; fi
+status done
+STANDIN
+
+KSUP="$KIT/scripts/cooldown-supervisor.sh"
+KDRV="$KIT/scripts/auto-build-loop.sh"
+ESC_LIMIT='the session ended on a usage limit and did not complete (phase 1): "You'\''ve hit your 5-hour limit · resets 2:10am (America/New_York)" — its result reads subtype=success, is_error=true, api_error_status=429 (see /p/.cct/auto-build/demo/phase-1/build-result-1.json)'
+HIT_LIMIT='the session hit the usage limit before it ended, so its result is not taken as finished work (phase 1): "Your usage limit was reached, so phase 1 is only partly done. None of the checkpoint criteria hold yet, and I ran no tests." — its result reads subtype=success, is_error=false (see /p/.cct/auto-build/demo/phase-1/build-result-1.json)'
+KIT_SLEEP=true
+kit_sup() { # kit_sup <worktree> [args...]; sets RC
+  local w="$1"; shift
+  RC=0
+  env -u CCT_SUPERVISOR_HARNESS_CMD -u CCT_SUPERVISOR_USAGE_PATTERN -u CCT_SUPERVISOR_DIR \
+      -u CCT_SUPERVISOR_NOW -u CCT_ROUTING_ARTIFACT_DIR -u CCT_AUTOBUILD_DIR \
+      ${KIT_ROOT:+CCT_AUTOBUILD_DIR="$KIT_ROOT"} ${KIT_CMD:+CCT_SUPERVISOR_HARNESS_CMD="$KIT_CMD"} \
+      HOME="$KIT/home" KIT_PROJ="$w" CCT_SUPERVISOR_SLEEP="$KIT_SLEEP" \
+      CCT_SUPERVISOR_NOTIFY_CMD='printf "%s: %s\n" "$CCT_NOTIFY_REASON" "$CCT_NOTIFY_SUMMARY" >> "$KIT_PROJ/.notes"' \
+    bash "$KSUP" demo --worktree "$w" --cooldown-sec 1 "$@" >"$w/.out" 2>&1 || RC=$?
+}
+kit_ledger() { # kit_ledger <worktree> <status> [root] — a driver ledger from before
+  mkdir -p "$1/${3:-.cct/auto-build}/demo/escalations"
+  jq -n --arg s "$2" '{status: $s}' > "$1/${3:-.cct/auto-build}/demo/state.json"
+}
+kit_esc() { # kit_esc <worktree> <n> <reason> <detail> <resolved>
+  jq -n --arg id "esc-$2" --arg r "$3" --arg d "$4" --argjson done "$5" \
+    '{id: $id, reason: $r, detail: $d, resolved: $done}' > "$1/.cct/auto-build/demo/escalations/esc-$2.json"
+}
+kit_park_step() { # kit_park_step <worktree> <n> <reason> <detail>
+  printf 'park %q %q\n' "$3" "$4" > "$1/.step-$2"
+}
+# The launches of a project, joined: "demo;demo --resume".
+launches() { if [[ -f "$1/.launches" ]]; then paste -sd';' "$1/.launches"; else echo none; fi; }
+run_of() { jq -r "$2" "$1/.cct/supervisor/demo/run.json"; }
+assert_same() { # assert_same <name> <expected> <actual>
+  if [[ "$2" == "$3" ]]; then echo "  PASS: $1"; PASS=$((PASS + 1))
+  else echo "  FAIL: $1 (expected '$2', got '$3')"; FAIL=$((FAIL + 1)); fi
+}
+assert_has() { # assert_has <name> <text> <part>
+  if [[ "$2" == *"$3"* ]]; then echo "  PASS: $1"; PASS=$((PASS + 1))
+  else echo "  FAIL: $1 ('$3' is not in '$2')"; FAIL=$((FAIL + 1)); fi
+}
+# <name> <worktree>: one launch, no cooldown, parked with exit 4.
+assert_parked_at_once() {
+  assert_same "$1: parks at once (exit | status | attempts | cooldowns)" "4|parked|1|0" \
+    "$RC|$(run_of "$2" '"\(.status)|\(.attempts)|\(.cooldowns)"')"
+}
+# <name> <worktree>: one cooldown, then a resume that finishes.
+assert_waited_out() {
+  assert_same "$1: waited out once, then done" "0|done|2|1" \
+    "$RC|$(run_of "$2" '"\(.status)|\(.attempts)|\(.cooldowns)"')"
+}
+
+echo "--- #629: a first launch starts the run (SC-1 to SC-5) ---"
+W="$(mkproj done)"
+kit_sup "$W" --profile advisory --backend pi
+assert_exit "SC-1: no driver ledger → done" 0 "$RC"
+assert_same "SC-1: one launch, without --resume or any other option" "demo" "$(launches "$W")"
+assert_same "SC-1: ...with the supervisor's profile and backend" "advisory|advisory|pi" "$(cat "$W/.launch-env")"
+assert_same "SC-1: the journal names the ledger it looked for" "the driver has no ledger at $W/.cct/auto-build/demo/state.json" \
+  "$(jq -r 'select(.event == "launch_without_resume") | .detail' "$W/.cct/supervisor/demo/events.jsonl")"
+rm -r "$W"
+
+W="$(mkproj done)"; kit_ledger "$W" parked
+kit_sup "$W" --profile advisory --backend pi
+assert_exit "SC-2: a driver ledger is there → done" 0 "$RC"
+assert_same "SC-2: ...resumed" "demo --resume" "$(launches "$W")"
+assert_same "SC-2: ...with the same environment as a first launch" "advisory|advisory|pi" "$(cat "$W/.launch-env")"
+rm -r "$W"
+
+W="$(mkproj done)"; mkdir -p "$W/.cct/auto-build/demo/state.json"
+kit_sup "$W"
+assert_same "SC-3: state.json is a directory → --resume" "demo --resume" "$(launches "$W")"
+rm -r "$W"
+W="$(mkproj done)"; mkdir -p "$W/.cct/auto-build/demo"; ln -s "$W/absent" "$W/.cct/auto-build/demo/state.json"
+kit_sup "$W"
+assert_same "SC-3: state.json is a link with no target → --resume" "demo --resume" "$(launches "$W")"
+rm -r "$W"
+
+W="$(mkproj done)"; kit_ledger "$W" parked other/root
+KIT_ROOT=other/root kit_sup "$W"
+assert_same "SC-4: CCT_AUTOBUILD_DIR names the ledger's root → --resume" "0|demo --resume" "$RC|$(launches "$W")"
+rm -r "$W"
+
+W="$(mkproj done)"
+printf '# before any ledger\necho "Error: not on the configured branch" >&2; exit 1\n' > "$W/.step-1"
+kit_sup "$W"
+assert_parked_at_once "SC-5: a first launch that ends before a ledger" "$W"
+kit_sup "$W"
+assert_same "SC-5: run again, it starts the run again and ends done" "0|done|demo;demo" "$RC|$(run_of "$W" .status)|$(launches "$W")"
+assert_same "SC-5: ...two attempts recorded" "2" "$(run_of "$W" .attempts)"
+rm -r "$W"
+
+W="$(mkproj done)"
+printf '# before any ledger\necho "HTTP 429"; exit 1\n' | tee "$W/.step-1" > "$W/.step-2"
+kit_sup "$W" --max-attempts 2
+assert_same "FR-14: launches without --resume are counted and capped" "5|failed|demo;demo" "$RC|$(run_of "$W" .status)|$(launches "$W")"
+rm -r "$W"
+
+echo "--- #629: a usage limit is waited out; a ledger that is gone is not started over (SC-6 to SC-8) ---"
+W="$(mkproj done)"; kit_park_step "$W" 1 build_session_error "$ESC_LIMIT"
+kit_sup "$W" --profile advisory
+assert_waited_out "SC-6: a first launch stopped by the limit" "$W"
+assert_same "SC-6: ...the second launch resumes" "demo;demo --resume" "$(launches "$W")"
+assert_same "SC-6: ...and the evidence is the record's detail" "$ESC_LIMIT" "$(run_of "$W" .last_usage_evidence)"
+rm -r "$W"
+
+# During the cooldown the driver's ledger is moved aside.
+printf '#!/usr/bin/env bash\nmv "$KIT_PROJ/.cct/auto-build/demo" "$KIT_PROJ/.aside"\n' > "$KIT/move-aside"
+chmod +x "$KIT/move-aside"
+for WAY in restored made; do
+  W="$(mkproj done)"; kit_park_step "$W" 1 build_session_error "$ESC_LIMIT"
+  KIT_SLEEP="$KIT/move-aside" kit_sup "$W" --profile advisory
+  assert_same "SC-7 ($WAY): the ledger is gone → parked, no second launch" "4|parked|1|demo" \
+    "$RC|$(run_of "$W" '"\(.status)|\(.attempts)"')|$(launches "$W")"
+  assert_has "SC-7 ($WAY): ...the reason names the path" "$(run_of "$W" .last_reason)" "$W/.cct/auto-build/demo/state.json"
+  assert_same "SC-7 ($WAY): ...and the notification carries the same text" "parked: $(run_of "$W" .last_reason)" "$(tail -1 "$W/.notes")"
+  kit_sup "$W" --profile advisory
+  assert_same "SC-7 ($WAY): run again unchanged → still parked, still one launch" "4|parked|1|demo" \
+    "$RC|$(run_of "$W" '"\(.status)|\(.attempts)"')|$(launches "$W")"
+  if [[ "$WAY" == restored ]]; then
+    mv "$W/.aside" "$W/.cct/auto-build/demo"
+    WANT="demo;demo --resume"
+  else
+    kit_park_step "$W" 2 review_breaker "stopped for the owner"
+    CCT_PROJECT_DIR="$W" bash "$KDRV" demo >/dev/null 2>&1 || true
+    WANT="demo;demo;demo --resume"
+  fi
+  kit_sup "$W" --profile advisory
+  assert_same "SC-7 ($WAY): the ledger is back → resumed to done" "0|done|$WANT" "$RC|$(run_of "$W" .status)|$(launches "$W")"
+  rm -r "$W"
+done
+
+# Found before the launch only: the launch itself loses the ledger.
+W="$(mkproj done)"; kit_ledger "$W" parked
+printf 'mv "$D" "$CCT_PROJECT_DIR/.aside"; exit 2\n' > "$W/.step-1"
+kit_sup "$W"; kit_sup "$W"
+assert_same "FR-3: a ledger found before a launch counts too" "4|demo --resume" "$RC|$(launches "$W")"
+KIT_CMD='echo ok' kit_sup "$W"
+assert_same "FR-5: CCT_SUPERVISOR_HARNESS_CMD runs as given over a ledger that is gone" "0|done|2" \
+  "$RC|$(run_of "$W" '"\(.status)|\(.attempts)"')"
+rm -r "$W"
+
+cat > "$KIT/routing.toml" <<'REG'
+schema_version = 1
+
+[route_classes.tier1_only]
+tier_order = ["tier1"]
+
+[[profiles]]
+id = "alpha"
+backend = "claude-code"
+provider = "anthropic-subscription"
+model = "sonnet"
+capability_tier = "tier1"
+priority = 10
+quota_pool = "poolA"
+roles = ["build"]
+tool_profile = "full-cct"
+credential_mode = "claude-login"
+data_policy = "approved-cloud"
+REG
+kit_routed() { # kit_routed <worktree> [args...]
+  CCT_ROUTING_REGISTRY="$KIT/routing.toml" CCT_ROUTING_STATE="$1/.routing-state.json" kit_sup "$@" --routing
+}
+W="$(mkproj done)"
+kit_routed "$W"
+assert_same "SC-8: routed, no driver ledger → started without --resume" "0|demo" "$RC|$(launches "$W")"
+kit_routed "$W"
+assert_same "SC-8: routed again → --resume" "0|demo;demo --resume" "$RC|$(launches "$W")"
+rm -r "$W"
+W="$(mkproj open)"
+kit_routed "$W"
+mv "$W/.cct/auto-build/demo/state.json" "$W/.aside"
+kit_routed "$W"
+assert_same "FR-3: routed, the ledger its first launch made is gone → parked, not launched" "4|parked|1|demo" \
+  "$RC|$(run_of "$W" '"\(.status)|\(.attempts)"')|$(launches "$W")"
+assert "FR-3: ...and no routed attempt is left started without a result" \
+  '[[ ! -e "$W/.cct/auto-build/demo/routing/started-2.json" ]]'
+mv "$W/.aside" "$W/.cct/auto-build/demo/state.json"
+kit_routed "$W"
+assert_same "FR-3: ...the ledger is back → resumed" "demo;demo --resume" "$(launches "$W")"
+rm -r "$W"
+
+echo "--- #629: a stop is read from the driver's record (SC-9 to SC-18) ---"
+W="$(mkproj done)"
+kit_park_step "$W" 1 incomplete_phase 'phase 1 is not finished; the build session said: AUTO-BUILD-INCOMPLETE: disk quota values are not specified'
+kit_sup "$W"
+assert_parked_at_once "SC-9: an incomplete_phase stop that quotes 'quota'" "$W"
+WANT="non-usage breaker: harness exit 4 — the driver parked with reason incomplete_phase, escalation esc-1"
+assert_same "SC-9: the reason names the driver's reason and escalation" "$WANT" "$(run_of "$W" .last_reason)"
+assert_same "SC-9: ...in the journal" "$WANT" "$(jq -r 'select(.event == "parked") | .detail' "$W/.cct/supervisor/demo/events.jsonl")"
+assert_same "SC-9: ...in the notification" "parked: $WANT" "$(cat "$W/.notes")"
+assert_has "SC-9: ...and on the printed line" "$(tail -1 "$W/.out")" "parked: $WANT"
+rm -r "$W"
+
+W="$(mkproj done)"; kit_park_step "$W" 1 build_session_error "$HIT_LIMIT"
+kit_sup "$W"
+assert_waited_out "SC-10: 'the session hit the usage limit'" "$W"
+assert_same "SC-10: ...the evidence is the record's detail" "$HIT_LIMIT" "$(run_of "$W" .last_usage_evidence)"
+rm -r "$W"
+# (SC-6 is the other form.)
+
+# <scenario> <reason> <detail>: a stop for a person, whatever its words.
+person_stop() {
+  local w; w="$(mkproj done)"
+  kit_park_step "$w" 1 "$2" "$3"
+  kit_sup "$w"
+  assert_parked_at_once "$1" "$w"
+  rm -r "$w"
+}
+person_stop "SC-11: an error result that quotes limit words" build_session_error \
+  'the session ended with an error result and did not complete (phase 1): "quota check: rate limit 429" — its result reads subtype=success, is_error=true'
+person_stop "SC-12: the limit words quoted under incomplete_phase" incomplete_phase "$ESC_LIMIT"
+person_stop "SC-12: the limit words after another opening" build_session_error "build session said: \"$ESC_LIMIT\""
+person_stop "SC-13: provider_unavailable without a limit" provider_unavailable "reviewer 'deepseek' failed healthcheck"
+
+W="$(mkproj done)"; kit_park_step "$W" 1 provider_unavailable "reviewer 'deepseek': HTTP 429 Too Many Requests"
+kit_sup "$W"
+assert_waited_out "SC-13: provider_unavailable on a rate limit" "$W"
+rm -r "$W"
+
+W="$(mkproj done)"; printf 'status milestone-paused; echo "phase 2: the rate limiter"; exit 3\n' > "$W/.step-1"
+kit_sup "$W"
+assert_parked_at_once "SC-14: a milestone pause that prints 'rate limiter'" "$W"
+assert_same "SC-14: ...and says so" "non-usage breaker: harness exit 3 — the driver paused at a milestone" "$(run_of "$W" .last_reason)"
+rm -r "$W"
+
+# <scenario> <step>: exit 4 over an older open limit record, with no stop
+# record of this launch.
+no_stop_record() {
+  local w; w="$(mkproj done)"
+  kit_ledger "$w" parked
+  kit_esc "$w" 1 build_session_error "$ESC_LIMIT" false
+  printf '%s\necho "usage limit"; exit 4\n' "$2" > "$w/.step-1"
+  kit_sup "$w"
+  assert_parked_at_once "SC-15: $1" "$w"
+  assert_has "SC-15: ...and says where it looked" "$(run_of "$w" .last_reason)" \
+    "no open escalation record of this launch was found in $w/.cct/auto-build/demo/escalations"
+  rm -r "$w"
+}
+no_stop_record "an older open limit record is the only one" ':'
+no_stop_record "the newest record is not valid JSON" 'echo "{not json" > "$D/escalations/esc-2.json"'
+no_stop_record "the newest record is resolved" 'record build_session_error "the session ended on a usage limit and more" true'
+
+W="$(mkproj done)"; kit_ledger "$W" parked
+for n in 1 2 3 4 5 6 7 8 9; do kit_esc "$W" "$n" review_breaker "decided" true; done
+kit_park_step "$W" 1 build_session_error "$ESC_LIMIT"
+kit_sup "$W"
+assert_waited_out "FR-9: the tenth escalation is higher than the ninth" "$W"
+rm -r "$W"
+
+for ST in parked milestone-paused terminated_policy; do
+  W="$(mkproj done)"; kit_ledger "$W" "$ST"
+  printf 'status %s; echo "Error: refused; the build session said: disk quota"; exit 1\n' "$ST" > "$W/.step-1"
+  kit_sup "$W"
+  assert_parked_at_once "SC-16: exit 1 over a ledger that reads $ST" "$W"
+  assert_same "SC-16: ...and says so" \
+    "non-usage breaker: harness exit 1 — the driver's ledger $W/.cct/auto-build/demo/state.json reads status $ST" "$(run_of "$W" .last_reason)"
+  rm -r "$W"
+done
+W="$(mkproj done)"; printf '# before any ledger\necho "disk quota"; exit 1\n' > "$W/.step-1"
+kit_sup "$W"
+assert_waited_out "SC-16: the same exit with no driver ledger, as before" "$W"
+rm -r "$W"
+
+W="$(mkproj done)"; printf 'status done; echo "phase 1: rate limit handling landed"; exit 0\n' > "$W/.step-1"
+kit_sup "$W"
+assert_same "SC-17: a landed run that prints 'rate limit' is done, with no cooldown" "0|done|1|0|null" \
+  "$RC|$(run_of "$W" '"\(.status)|\(.attempts)|\(.cooldowns)|\(.last_usage_evidence)"')"
+rm -r "$W"
+
+# The driver writes "the session $what (phase N)", so its source holds each
+# opening without the first two words.
+DRV_SRC="$REPO_DIR/scripts/auto-build-loop.sh"
+eval "$(sed -n '/^DRIVER_LIMIT_OPENINGS=(/,/^)/p' "$SUP")"
+assert_same "SC-18: the supervisor knows both openings" "2" "${#DRIVER_LIMIT_OPENINGS[@]}"
+for OPENING in "${DRIVER_LIMIT_OPENINGS[@]}"; do
+  assert_same "SC-18: the driver still writes '$OPENING'" "1" "$(grep -cF "what=\"${OPENING#the session }" "$DRV_SRC")"
+done
+assert "SC-18: ...right after 'the session'" 'grep -qF "\"the session \$what (phase" "$DRV_SRC"'
+rm -r "$KIT"
+
 echo ""
 echo "========================================="
 echo "  cooldown-supervisor tests: $PASS passed, $FAIL failed"

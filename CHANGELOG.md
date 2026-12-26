@@ -51,6 +51,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   been run with it: its tests use a stand-in for `claude`, and the first
   paid run is left to the owner, with its command and estimated cost in the
   new guide, `docs/harness-refinement.md` (#550).
+- **The evaluation cases for the refinement pilot's first behaviour.**
+  `specs/harness-pilot-target-cases/eval/` holds six cases for
+  `scripts/harness-probe.sh run`. Two targets ask whether the agent reads
+  the wiki index and the linked workflow page before raw sources; a fallback
+  case, where the wiki is silent, and the three existing `copyright-headers`
+  cases guard against regressions. All graders are free ones. No real
+  evaluation has been run with these cases: whether they load in the tool,
+  and whether master shows the weakness, stays open until the owner's first
+  paid run. `docs/harness-refinement.md` lists what is unproven and gives
+  the proposed command and its estimated cost (#550).
 - **A wiki page from an accepted skill edit.**
   `knowledge/wiki/workflows/auto-build-session-builds-every-task.md` records
   the change PR #614 made to the `auto-build-loop` skill: a build session
@@ -246,6 +256,20 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The cooldown supervisor can start a run, and leaves a person's stop to the
+  person (issue #629).** `scripts/cooldown-supervisor.sh` passed `--resume` on
+  every launch, which the driver refuses when the feature has no ledger; it now
+  launches the driver without it until there is one. A driver ledger it found
+  earlier and no longer finds parks the supervisor instead of starting the
+  feature over. And it reads a stop from the driver's escalation record, not
+  from words in the output: a stop that quoted a session saying "quota" was
+  waited out and the driver launched again. A session that ended on the usage
+  limit, and a reviewer whose provider error matches the usage-limit pattern,
+  are still waited out and resumed; a milestone pause and every other park stop
+  at once and say what decided it, and a landed run whose output mentions a
+  rate limit is no longer relaunched. With `--routing`, a failed launch is read
+  by the routing rules as before. See `docs/auto-build.md`, "Under the Cooldown
+  Supervisor". The other open items of issue #629 stay open there.
 - **`scripts/harness-probe.sh` writes its record with jq 1.6 too** (Debian
   12); that jq rejected a variable name, and a paid run left no record (#550).
 - **auto-build: a run lands only what a review saw (issue #629).** A phase run
@@ -467,6 +491,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Changed
 
+- **A review snapshot that fails says which step failed.** Seen: once, in a
+  full run of the driver suite, a run stopped with exit 4, and its reason was
+  lost because the suite deletes its projects. Guessed, not proven: the
+  review runner's copy of the project went through a pipe between two `tar`
+  processes, and a reader that stops early can make the writer fail although
+  every file arrived; that was reproduced only with a stand-in for `tar`.
+  What changed, whatever the cause was: `scripts/review-round-runner.sh` now
+  lists the files, writes the archive to a temporary file and reads it back,
+  one step after the other, with no pipe between the two `tar` runs. A step
+  that fails still stops the round with exit 4 before a reviewer runs, and
+  the runner now names the step, its exit status and the last 20 lines of its
+  error output, on stderr and in `snapshot-error.txt` in the review directory
+  (`.cct/review/` by default). While the copy is made it needs as much
+  temporary space again as the project's sources. In
+  `tests/test-auto-build-loop.sh`, an unexpected exit code now prints the
+  stop lines of the last captured output under the failure.
 - **The Runs list says `bypassed` for a phase a person accepted without a
   passing review.** A phase accepted through `/review-decide approve` (the
   state has `bypass_approved`, or its review summary has `bypass: true`)

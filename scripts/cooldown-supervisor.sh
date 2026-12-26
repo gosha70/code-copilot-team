@@ -4,7 +4,7 @@
 # A harness-NEUTRAL outer loop that keeps a long unattended build alive across
 # usage-limit pauses. It wraps the EXISTING driver/launchers — it does not embed
 # token-limit logic in any adapter — and:
-#   - runs the harness (default: scripts/auto-build-loop.sh <feature> --resume);
+#   - runs the harness (default: scripts/auto-build-loop.sh <feature>, with --resume once it has a ledger);
 #   - classifies each exit from STORED EVIDENCE (never infers success from
 #     silence): exit 6 (terminated_policy) -> TERMINAL, checked before the
 #     usage grep, never cooled down/relaunched/reclassified (#191 FR-8);
@@ -2519,10 +2519,11 @@ routing_iteration() {
            ${RT_ENV_API_KEY:+ANTHROPIC_API_KEY="$RT_ENV_API_KEY"} \
            ${RT_ENV_LLM:+CCT_ROUTING_LLM="$RT_ENV_LLM"} \
            CCT_ROUTING_USAGE_OUT="$RT_USAGE_TMP" \
-           bash -c "${CCT_SUPERVISOR_HARNESS_CMD:-bash \"$REPO_DIR/scripts/auto-build-loop.sh\" \"$FEATURE_ID\" --resume}" ) \
+           bash -c "${CCT_SUPERVISOR_HARNESS_CMD:-bash \"$REPO_DIR/scripts/auto-build-loop.sh\" \"$FEATURE_ID\" $LAUNCH_RESUME}" ) \
     >"$OUT" 2>&1
   CHILD_CODE=$?
   set -e
+  remember_driver_ledger
   # The side channel becomes DURABLE only now, after the child has
   # exited. During the run the authoritative path does not exist, so a
   # backend cannot append to it — and anything pre-seeded at that path
@@ -2636,9 +2637,73 @@ notify() { # notify <reason> <summary>
   return 0
 }
 
+# ── The driver's ledger (#629) ──────────────────────────────
+# Where scripts/auto-build-loop.sh keeps this feature's run, by the driver's
+# own rule. It is read here and never written.
+DRIVER_DIR="$WORKTREE/${CCT_AUTOBUILD_DIR:-.cct/auto-build}/$FEATURE_ID"
+DRIVER_STATE="$DRIVER_DIR/state.json"
+# The words session_cutoff_guard in scripts/auto-build-loop.sh puts at the
+# start of a build_session_error detail when a session ended on the account's
+# usage limit. The session's own text only ever follows them.
+DRIVER_LIMIT_OPENINGS=(
+  "the session ended on a usage limit "
+  "the session hit the usage limit "
+)
+
+# Any kind of file counts, a link with no target included: the driver is
+# never started afresh over something that is there.
+driver_ledger_there() { [[ -e "$DRIVER_STATE" || -L "$DRIVER_STATE" ]]; }
+
+# The run's status, or empty when the ledger is missing or does not parse.
+driver_status() {
+  jq -rs 'select(length == 1) | .[0].status? | strings' "$DRIVER_STATE" 2>/dev/null || true
+}
+
+# The highest escalation number in the driver's ledger; 0 when it has none.
+driver_top_escalation() {
+  local f n top=0
+  for f in "$DRIVER_DIR/escalations"/esc-*.json; do
+    n="${f##*/esc-}"; n="${n%.json}"
+    [[ "$n" =~ ^[1-9][0-9]*$ ]] || continue
+    if (( n > top )); then top="$n"; fi
+  done
+  echo "$top"
+}
+
+# Record in the supervisor's ledger that the driver's ledger has been found.
+remember_driver_ledger() {
+  driver_ledger_there || return 0
+  [[ "$(ledger_get '.driver_ledger_found == true')" == "true" ]] && return 0
+  ledger_set '.driver_ledger_found = true'
+}
+
+# How the next launch of the default command goes: LAUNCH_RESUME is --resume
+# when the driver has a ledger and empty when it has none yet. A ledger that
+# was found before and is gone parks: the feature is never started over.
+# Decided before a routed attempt is recorded as started, which a park would
+# leave without a result.
+LAUNCH_RESUME=""
+decide_launch() {
+  LAUNCH_RESUME=""
+  [[ -z "${CCT_SUPERVISOR_HARNESS_CMD:-}" ]] || return 0
+  if driver_ledger_there; then
+    LAUNCH_RESUME="--resume"
+    remember_driver_ledger
+    return 0
+  fi
+  if [[ "$(ledger_get '.driver_ledger_found == true')" == "true" ]]; then
+    local gone="the driver's ledger $DRIVER_STATE was there earlier in this supervised run and is gone, so the feature is not started again. The supervisor resumes the run once that ledger is back: restore it, or start the driver yourself to make one."
+    notify "parked" "$gone"
+    terminate "parked" 4 "$gone"
+  fi
+  journal "launch_without_resume" "the driver has no ledger at $DRIVER_STATE"
+  info "no driver ledger at $DRIVER_STATE — the next launch starts the run, without --resume"
+}
+
 # ── Harness command (FR-14) ─────────────────────────────────
-# Default: the existing driver in --resume mode, in the worktree, with the
-# unattended posture. Overridable wholesale for tests (a mock harness).
+# Default: the existing driver, in the worktree, with the unattended posture,
+# resuming when decide_launch found its ledger. Overridable wholesale for
+# tests (a mock harness).
 run_harness() { # run_harness <output-file> ; returns child exit code
   local out="$1"
   if [[ -n "${CCT_SUPERVISOR_HARNESS_CMD:-}" ]]; then
@@ -2649,7 +2714,7 @@ run_harness() { # run_harness <output-file> ; returns child exit code
   ( cd "$WORKTREE" \
     && CCT_PROJECT_DIR="$WORKTREE" CCT_AUTOBUILD_BACKEND="$BACKEND" \
        CCT_AUTOBUILD_PROFILE="$PROFILE" CCT_PROFILE="$PROFILE" \
-       bash "$REPO_DIR/scripts/auto-build-loop.sh" "$FEATURE_ID" --resume ) \
+       bash "$REPO_DIR/scripts/auto-build-loop.sh" "$FEATURE_ID" ${LAUNCH_RESUME:+"$LAUNCH_RESUME"} ) \
     >"$out" 2>&1
   return $?
 }
@@ -2669,19 +2734,81 @@ tasks_remaining() {
 }
 
 # ── Exit classification (FR-16) — evidence-driven, never silence ────
-# Sets globals KIND (usage|clean|breaker) and EVIDENCE (matched line, if usage).
+# Sets globals KIND (usage|clean|breaker|terminated), EVIDENCE (the matched
+# line or the driver's detail, if usage) and STOP_NOTE (what decided a park
+# that the driver's exit code or ledger decided).
 # NOT called in a subshell — a $() would discard the global assignments.
+# What the driver recorded decides before the output is searched: a stop for
+# a person quotes a session's own words, which may hold any word of the usage
+# pattern (#629).
 EVIDENCE=""
 KIND=""
+STOP_NOTE=""
+DRIVER_ESC_BEFORE=0   # the driver's highest escalation before the launch
+
+# Exit 4: the driver parked. Its record of this launch's stop decides.
+classify_driver_park() {
+  local n rec="" reason detail opening
+  KIND="breaker"
+  n="$(driver_top_escalation)"
+  if (( n > DRIVER_ESC_BEFORE )); then
+    rec="$(jq -cs 'select(length == 1) | .[0]
+                   | select(type == "object" and .resolved == false
+                            and (.reason | type == "string")
+                            and (.detail | type == "string"))' \
+             "$DRIVER_DIR/escalations/esc-$n.json" 2>/dev/null || true)"
+  fi
+  if [[ -z "$rec" ]]; then
+    STOP_NOTE="no open escalation record of this launch was found in $DRIVER_DIR/escalations"
+    return 0
+  fi
+  reason="$(jq -r '.reason' <<< "$rec")"
+  detail="$(jq -r '.detail' <<< "$rec")"
+  case "$reason" in
+    build_session_error)
+      for opening in "${DRIVER_LIMIT_OPENINGS[@]}"; do
+        if [[ "$detail" == "$opening"* ]]; then KIND="usage"; fi
+      done ;;
+    provider_unavailable)
+      if grep -qiE "$USAGE_PATTERN" <<< "$detail"; then KIND="usage"; fi ;;
+  esac
+  if [[ "$KIND" == "usage" ]]; then
+    EVIDENCE="$detail"
+  else
+    STOP_NOTE="the driver parked with reason $reason, escalation esc-$n"
+  fi
+}
+
 classify() { # classify <exit-code> <output-file>
-  local code="$1" out="$2" hit
+  local code="$1" out="$2" hit status
+  EVIDENCE=""
+  STOP_NOTE=""
   # #191 FR-8: exit 6 (terminated_policy) is TERMINAL — classified BEFORE
   # the usage grep so a policy termination whose output happens to contain
   # a usage-limit phrase can never be cooled down and relaunched.
   if [[ "$code" -eq 6 ]]; then
-    EVIDENCE=""
     KIND="terminated"
     return
+  fi
+  if [[ "$code" -eq 3 ]]; then
+    KIND="breaker"
+    STOP_NOTE="the driver paused at a milestone"
+    return
+  fi
+  if [[ "$code" -eq 4 ]]; then
+    classify_driver_park
+    return
+  fi
+  status="$(driver_status)"
+  if [[ "$code" -eq 0 ]]; then
+    if [[ "$status" == "done" ]]; then KIND="clean"; return; fi
+  else
+    case "$status" in
+      parked|milestone-paused|terminated_policy)
+        KIND="breaker"
+        STOP_NOTE="the driver's ledger $DRIVER_STATE reads status $status"
+        return ;;
+    esac
   fi
   hit="$(grep -iE "$USAGE_PATTERN" "$out" 2>/dev/null | tail -1 || true)"
   if [[ -n "$hit" ]]; then
@@ -2689,7 +2816,6 @@ classify() { # classify <exit-code> <output-file>
     KIND="usage"
     return
   fi
-  EVIDENCE=""
   if [[ "$code" -eq 0 ]]; then KIND="clean"; else KIND="breaker"; fi
 }
 
@@ -2758,6 +2884,8 @@ while true; do
     terminate "failed" 5 "wall-clock cap (${MAX_WALL_SEC}s) exceeded"
   fi
 
+  decide_launch
+
   if [[ "$ROUTING" == "1" ]]; then
     RT_CLEAN_FALLTHROUGH=0
     routing_iteration
@@ -2800,10 +2928,12 @@ while true; do
   journal "launch" "attempt $ATTEMPTS"
   info "launch attempt $ATTEMPTS ..."
 
+  DRIVER_ESC_BEFORE="$(driver_top_escalation)"
   set +e
   run_harness "$OUT"
   CHILD_CODE=$?
   set -e
+  remember_driver_ledger
   # Stream the child's output through (visibility) and keep a tail as evidence.
   cat "$OUT"
   classify "$CHILD_CODE" "$OUT"    # sets KIND + EVIDENCE (no subshell)
@@ -2853,8 +2983,9 @@ while true; do
       fi
       ;;
     breaker)
-      notify "parked" "non-usage breaker (exit $CHILD_CODE)"
-      terminate "parked" 4 "non-usage breaker: harness exit $CHILD_CODE"
+      PARK_REASON="non-usage breaker: harness exit $CHILD_CODE${STOP_NOTE:+ — $STOP_NOTE}"
+      notify "parked" "$PARK_REASON"
+      terminate "parked" 4 "$PARK_REASON"
       ;;
     terminated)
       # FR-8 (#191): the harness deliberately stopped at a policy boundary.

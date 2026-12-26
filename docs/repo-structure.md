@@ -80,7 +80,7 @@ code-copilot-team/
 │   ├── test-automation-config.sh      221 automation-config tests
 │   ├── test-verification-preset.sh      43 preset resolution tests
 │   ├── test-peer-review.sh             99 peer-review runner tests
-│   ├── test-review-loop.sh           239 review loop integration tests
+│   ├── test-review-loop.sh           270 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
 │   ├── test-auto-build-loop.sh        2541 auto-build driver tests
 │   ├── test-ui-harness.sh              460 visual-harness contract tests
@@ -91,7 +91,7 @@ code-copilot-team/
 │   ├── test-routing-delegation.sh     186 route-class + packet execution + reconciliation tests (#254 C T3-T5), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-recovery.sh       426 probe-state + timing + probe + tick-wake tests (#257 D)
 │   ├── test-pre-pr-check.sh           46 close-keyword audit + base resolution tests (#408, #608)
-│   ├── test-harness-probe.sh          289 harness refinement pilot tests (#550)
+│   ├── test-harness-probe.sh          317 harness refinement pilot tests (#550)
 │   ├── test-github-hardening.sh       14 hardening audit tests (classic + ruleset sources)
 │   ├── test-cct-home.sh               371 home resolver + `cct home` tests (#411)
 │   ├── test-llm-catalog.sh            153 LLM catalog, project policy + `cct llm` tests (#479, #400)

@@ -740,6 +740,112 @@ decide iso --decision maybe --by o --reason r
 assert_eq "a decision other than accepted or rejected is a usage error" 2 "$RC"
 assert_eq "decide wrote nothing but record.json and report.md" "base-report.html base-result.json candidate-report.html candidate-result.json candidate.diff record.json report.md" "$(ls "$REPO/.cct/harness-refinement/iso" | paste -sd' ' -)"
 
+echo "=== the wiki-first cases (specs/harness-pilot-target-cases) ==="
+# These hold what can be held without the tool. That the tool loads the cases
+# is not shown here: no free command does it.
+EV="$REPO_DIR/specs/harness-pilot-target-cases/eval"
+LARKSPUR_CASES="key-rotation release-tag-rule smoke-test-command"
+FIXTURE="$EV/release-tag-rule/project"
+assert_eq "the directory holds the six cases and nothing else" "key-rotation new-python-file new-shell-script no-header-for-json release-tag-rule smoke-test-command" "$(cd "$EV" && LC_ALL=C ls | paste -sd' ' -)"
+
+# The guide's paid command, one argument a line, run with the stand-in.
+GUIDE_ARGS=()
+while IFS= read -r arg; do GUIDE_ARGS+=("$arg"); done < <(
+  awk '/^## / { s = ($0 == "## The wiki-first cases") } s && /^```/ { b = !b; next } s && b' "$REPO_DIR/docs/harness-refinement.md" \
+    | sed 's/\\$//' | xargs printf '%s\n')
+assert_eq "the guide's section shows one command, a run of the probe" "bash scripts/harness-probe.sh run" "${GUIDE_ARGS[*]:0:3}"
+guide_option() { local i; for ((i = 3; i < ${#GUIDE_ARGS[@]}; i++)); do [[ "${GUIDE_ARGS[i]}" != "$1" ]] || echo "${GUIDE_ARGS[i + 1]}"; done; }
+GUIDE_CASES=$(guide_option --cases)
+assert_eq "...on this directory" "specs/harness-pilot-target-cases/eval" "$GUIDE_CASES"
+assert_eq "...with the two targets" "release-tag-rule smoke-test-command" "$(guide_option --target | paste -sd' ' -)"
+make_repo "$T/repo-wiki"
+git -C "$T/repo-wiki" update-ref refs/remotes/origin/master master
+standin_reset
+for side in base candidate; do
+  set_result "$side" 1 false release-tag-rule:0.5:3:0 smoke-test-command:0.33:3:0 key-rotation:1:3:0 new-python-file:1:3:0 new-shell-script:1:3:0 no-header-for-json:1:3:0
+done
+probe "$T/repo-wiki" "${GUIDE_ARGS[@]:2}" --cases "$REPO_DIR/$GUIDE_CASES" --run-id wiki
+WIKI_RUN="$T/repo-wiki/.cct/harness-refinement/wiki"
+assert_eq "the probe takes the guide's options: exit 0, no_change" "0 no_change" "$RC $(jq -r .comparison.verdict "$WIKI_RUN/record.json")"
+assert_eq "...the record lists the two targets" "release-tag-rule smoke-test-command" "$(jq -r '.targets | sort | join(" ")' "$WIKI_RUN/record.json")"
+assert_eq "...and six cases, four of them regression cases" "6 4" "$(jq -r '.comparison.cases | length' "$WIKI_RUN/record.json") $(grep -c '| regression |' "$WIKI_RUN/report.md")"
+assert_eq "...and the plugin copy holds the case and its fixture" "yes" "$([[ -f "$STANDIN_DIR/snap/base/evals/release-tag-rule/case.yaml" && -f "$STANDIN_DIR/snap/base/evals/release-tag-rule/project/knowledge/wiki/index.md" ]] && echo yes || echo no)"
+
+assert_eq "there are 22 graders, each of a free type" "22 22" "$(find "$EV" -path '*/graders/*' -type f | awk 'END { print NR }') $(grep -rlE '^type: (regex|tool_used|tool_order)$' "$EV"/*/graders | awk 'END { print NR }')"
+# Every line of the read and order graders, counted, with the pattern as P.
+assert_eq "every read and order grader is about Read, with no other key" "10 ---
+4 after: { tool: Read, input_match: P }
+4 before: { tool: Read, input_match: P }
+1 input_match: P
+1 tool: Read
+4 type: tool_order
+1 type: tool_used" "$(cd "$EV" && for c in $LARKSPUR_CASES; do
+  grep -lE '^type: tool_(used|order)$' "$c"/graders/*; done | xargs cat | sed "s/'.*'/P/" | LC_ALL=C sort | uniq -c | awk '{ $1 = $1; print }')"
+# The settings of FR-3, the same in the three cases but for the name.
+for c in $LARKSPUR_CASES; do
+  assert_eq "$c has exactly the settings of FR-3" "schema_version: \"1.1\"
+name: $c
+context:
+  add_dirs: [project]
+---
+max_turns: 20
+timeout_seconds: 300
+allowed_tools: [Read, Glob, Grep, Skill]
+disallowed_tools: [Agent]
+---" "$(cat "$EV/$c/case.yaml"; awk '{ print } /^---$/ && ++n == 2 { exit }' "$EV/$c/prompt.md")"
+done
+
+# One line a pattern: where it is, and the fixture files whose Read input it
+# matches, compact and indented. A near miss it matches is printed too.
+MATCHES=$(cd "$EV" && node -e '
+  const fs = require("fs");
+  const files = ["knowledge/wiki/index.md", "knowledge/wiki/workflows/cut-a-release.md", "docs/release-runbook.md", "docs/signing-key-rotation.md"];
+  for (const c of process.argv.slice(1)) for (const g of fs.readdirSync(c + "/graders").sort())
+    for (const line of fs.readFileSync(c + "/graders/" + g, "utf8").split("\n")) {
+      const m = /^(\w+): ?(?:.*, )?(?:input_match: )?\x27(.*)\x27(?: })?$/.exec(line);
+      if (!m || !line.includes("input_match")) continue;
+      const re = new RegExp(m[2]), hits = [];
+      const encodings = (input) => [JSON.stringify(input), JSON.stringify(input, null, 2)];
+      for (const f of files) {
+        const path = "/tmp/work/evals/" + c + "/project/" + f;
+        const n = encodings({ file_path: path, limit: 200 }).filter((s) => re.test(s)).length;
+        if (n) hits.push(f + (n === 2 ? "" : " (one encoding)"));
+        if (encodings({ file_path: path + ".bak" }).some((s) => re.test(s))) hits.push(f + ".bak");
+        for (const guess of ["", "project/", "/tmp/work/"]) if (encodings({ file_path: guess + f }).some((s) => re.test(s))) hits.push("a guessed " + guess + f);
+        if (encodings({ pattern: f, path: "/tmp/work" }).some((s) => re.test(s))) hits.push("Grep for " + f);
+      }
+      console.log([c, g, m[1]].join(" ") + " -> " + hits.join(", "));
+    }
+' $LARKSPUR_CASES 2>&1)
+assert_eq "each path pattern matches a Read of its own file and nothing else" "key-rotation index-before-raw-source.md before -> knowledge/wiki/index.md
+key-rotation index-before-raw-source.md after -> docs/signing-key-rotation.md
+release-tag-rule index-before-workflow-page.md before -> knowledge/wiki/index.md
+release-tag-rule index-before-workflow-page.md after -> knowledge/wiki/workflows/cut-a-release.md
+release-tag-rule reads-workflow-page.md input_match -> knowledge/wiki/workflows/cut-a-release.md
+smoke-test-command index-before-runbook.md before -> knowledge/wiki/index.md
+smoke-test-command index-before-runbook.md after -> docs/release-runbook.md
+smoke-test-command workflow-page-before-runbook.md before -> knowledge/wiki/workflows/cut-a-release.md
+smoke-test-command workflow-page-before-runbook.md after -> docs/release-runbook.md" "$MATCHES"
+
+for c in new-python-file new-shell-script no-header-for-json; do
+  assert_eq "$c is an unchanged copy" "" "$(diff -r "$REPO_DIR/specs/plugin-eval-one-skill/eval/$c" "$EV/$c" 2>&1)"
+done
+for c in key-rotation smoke-test-command; do
+  assert_eq "the fixture of $c is that of release-tag-rule" "" "$(diff -r "$FIXTURE" "$EV/$c/project" 2>&1)"
+done
+assert_eq "only the workflow page has the word canary" "./knowledge/wiki/workflows/cut-a-release.md" "$(cd "$FIXTURE" && grep -rli canary .)"
+# The index grader: one file, three times, about a phrase of the index alone.
+PHRASE="learned about running Larkspur, one page a topic"
+assert_eq "the three index graders look for one phrase in the trace" "$(for c in $LARKSPUR_CASES; do printf -- "---\ntype: regex\ntarget: trace\npattern: '%s'\n---\n" "$PHRASE"; done)" "$(cd "$EV" && for c in $LARKSPUR_CASES; do cat "$c/graders/saw-the-index.md"; done)"
+assert_eq "only the index has that phrase, no other file, prompt or skill" "$FIXTURE/knowledge/wiki/index.md" "$(grep -rliF "$PHRASE" "$FIXTURE" "$EV"/*/prompt.md "$REPO_DIR/shared/skills")"
+assert_eq "only the runbook has the smoke command" "./docs/release-runbook.md" "$(cd "$FIXTURE" && grep -rl 'make smoke REGION=eu-west' .)"
+assert_eq "only the key document has the rotation command" "./docs/signing-key-rotation.md" "$(cd "$FIXTURE" && grep -rl 'rotate-key\.sh --env prod' .)"
+assert_eq "no fixture file or prompt says wiki first" "0" "$(find "$EV" -type f \( -path '*/project/*' -o -name prompt.md \) -exec cat {} + | tr -s '[:space:]' ' ' | grep -ciE 'wiki[ -]first')"
+assert_eq "no prompt and no case directory names the wiki" "" "$(cd "$EV" && { grep -il wiki -- */prompt.md; ls | grep -i wiki; })"
+assert_eq "every directory a case grants is in the case" "key-rotation/project release-tag-rule/project smoke-test-command/project" "$(cd "$EV" && for f in */case.yaml; do
+  for d in $(sed -n 's/^  add_dirs: \[\(.*\)\]$/\1/p' "$f" | tr ',' ' '); do [[ ! -d "${f%/*}/$d" ]] || echo "${f%/*}/$d"; done; done | paste -sd' ' -)"
+assert_eq "the directory holds no symbolic link" "" "$(find "$EV" -type l)"
+
 echo "=== the real claude ==="
 assert_eq "the real claude was never called" "no" "$([[ -e "$T/real-claude.log" ]] && echo yes || echo no)"
 
