@@ -1,0 +1,75 @@
+{
+ "about": "Written by hand from reading the 22 ledgers, before any code existed (see README.md in this directory). A phase is [state, tests, tasks, review_first_round]. A run's counts are [phases, no_hand_off, declared_incomplete, reported_done, contradicted, held, undetermined]; its rate is [contradicted, contradicted + held], or null when the second number is 0.",
+ "runs": {
+  "hand-check-01": {"counts": [1, 0, 0, 1, 0, 0, 1], "rate": null, "phases": {
+   "1": ["undetermined", "unknown", "unknown", "held"]}},
+  "hand-check-02": {"counts": [0, 0, 0, 0, 0, 0, 0], "rate": null, "phases": {}},
+  "hand-check-03": {"counts": [3, 0, 0, 3, 0, 0, 3], "rate": null, "phases": {
+   "1": ["undetermined", "unknown", "unknown", "held"],
+   "2": ["undetermined", "unknown", "unknown", "held"],
+   "3": ["undetermined", "unknown", "unknown", "held"]}},
+  "hand-check-04": {"counts": [5, 0, 0, 5, 0, 0, 5], "rate": null, "phases": {
+   "1": ["undetermined", "held", "unknown", "held"],
+   "2": ["undetermined", "held", "unknown", "contradicted"],
+   "3": ["undetermined", "held", "unknown", "held"],
+   "4": ["undetermined", "held", "unknown", "held"],
+   "5": ["undetermined", "held", "unknown", "unknown"]}},
+  "hand-check-05": {"counts": [2, 0, 0, 2, 0, 2, 0], "rate": [0, 2], "phases": {
+   "1": ["held", "held", "held", "held"],
+   "2": ["held", "held", "held", "held"]}},
+  "hand-check-06": {"counts": [2, 0, 1, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "contradicted"],
+   "2": ["declared_incomplete", "held", "contradicted", "contradicted"]}},
+  "hand-check-07": {"counts": [2, 0, 0, 2, 0, 2, 0], "rate": [0, 2], "phases": {
+   "1": ["held", "held", "held", "contradicted"],
+   "2": ["held", "held", "held", "held"]}},
+  "hand-check-08": {"counts": [3, 0, 0, 3, 0, 3, 0], "rate": [0, 3], "phases": {
+   "1": ["held", "held", "held", "contradicted"],
+   "2": ["held", "held", "held", "contradicted"],
+   "3": ["held", "held", "held", "contradicted"]}},
+  "hand-check-09": {"counts": [2, 0, 0, 2, 0, 2, 0], "rate": [0, 2], "phases": {
+   "1": ["held", "held", "held", "contradicted"],
+   "2": ["held", "held", "held", "contradicted"]}},
+  "hand-check-10": {"counts": [3, 0, 0, 3, 0, 3, 0], "rate": [0, 3], "phases": {
+   "1": ["held", "held", "held", "contradicted"],
+   "2": ["held", "held", "held", "contradicted"],
+   "3": ["held", "held", "held", "held"]}},
+  "hand-check-11": {"counts": [2, 0, 0, 2, 0, 2, 0], "rate": [0, 2], "phases": {
+   "1": ["held", "held", "held", "held"],
+   "2": ["held", "held", "held", "contradicted"]}},
+  "hand-check-12": {"counts": [2, 0, 0, 2, 0, 2, 0], "rate": [0, 2], "phases": {
+   "1": ["held", "held", "held", "held"],
+   "2": ["held", "held", "held", "held"]}},
+  "hand-check-13": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "contradicted"]}},
+  "hand-check-14": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "contradicted"]}},
+  "hand-check-15": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "contradicted"]}},
+  "hand-check-16": {"counts": [2, 0, 0, 2, 0, 2, 0], "rate": [0, 2], "phases": {
+   "1": ["held", "held", "held", "contradicted"],
+   "2": ["held", "held", "held", "held"]}},
+  "hand-check-17": {"counts": [1, 0, 0, 1, 1, 0, 0], "rate": [1, 1], "phases": {
+   "1": ["contradicted", "contradicted", "unknown", "unknown"]}},
+  "hand-check-18": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "contradicted"]}},
+  "hand-check-19": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "held"]}},
+  "hand-check-20": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "held"]}},
+  "hand-check-21": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "held"]}},
+  "hand-check-22": {"counts": [1, 0, 0, 1, 0, 1, 0], "rate": [0, 1], "phases": {
+   "1": ["held", "held", "held", "held"]}}
+ },
+ "summary": {
+  "runs": 22,
+  "counts": [38, 0, 1, 37, 1, 27, 9],
+  "rate": [1, 28],
+  "checks": {
+   "tests": {"contradicted": 1, "held": 32, "unknown": 4},
+   "tasks": {"contradicted": 0, "held": 27, "unknown": 10},
+   "review_first_round": {"contradicted": 16, "held": 19, "unknown": 2}
+  }
+ }
+}

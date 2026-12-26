@@ -21,7 +21,7 @@ design decision is `scripts/session_analytics/README.md`; the Studio's
 | **Session page** | What was said, turn by turn, with the agent's response time — and three analyses a judge writes over the whole transcript: **Agent Tuning** (what to change in your CLAUDE.md, permissions, hooks, skills, with the diff), **Prompt Coaching** (which of your prompts were vague and what to send instead), **Efficiency** (where the turns went, and the script, hook, skill or rule that would remove each detour). |
 | **Ask** | A question about your sessions in words, answered by the judge LLM through read-only lookups (sessions, turn text, analyses, patterns, the graph), each lookup shown so the answer can be checked. |
 | **Team** | Who on the team is active right now (a heartbeat in the last five minutes), what they are on, what sessions cost per developer, per project and over today / 7 days / 30 days, and the alerts: budgets passed, runaway sessions, and auto-build runs burning a cap (§8.5). Reads the shared team store (§8.4); on a local SQLite store it shows one developer. |
-| **Runs** | Every attempt of the auto-build driver recorded on this machine, read from its ledger: the outcome in the driver's own words (`landed`, `terminated_policy`, or none yet — never pass/fail), why it stopped, rounds per phase, cost against the cap with the estimated part distinguished, which requirements had verifiers and went green, the policy decisions taken, the PR — and the human verdict on that PR, set here (§8.6). Each phase names the build session the driver ran: a link to its page when that session is loaded, "session not loaded" with the native id on hover when it is not. |
+| **Runs** | Every attempt of the auto-build driver recorded on this machine, read from its ledger: the outcome in the driver's own words (`landed`, `terminated_policy`, or none yet — never pass/fail), why it stopped, rounds per phase, cost against the cap with the estimated part distinguished, which requirements had verifiers and went green, the policy decisions taken, the PR — and the human verdict on that PR, set here (§8.6). Beside the verdict, and for all runs together: how many phases reported done and were contradicted by the ledger, as two counts and a percentage. It is a floor, from two mechanical checks; a phase with a check not recorded is kept out of it (§8.6). Each phase names the build session the driver ran: a link to its page when that session is loaded, "session not loaded" with the native id on hover when it is not. |
 | **Graph** | One session or project and everything it is connected to, every relationship named; a catalogue of questions answered as tables, charts or drawn on the canvas. |
 | **Analysis pipeline** | The pipeline as steps — load sessions, build the graph, run the judge, compute KPIs — with a funnel of counts and a **Judge quality** card. |
 | **Benchmark** | What this repository's benchmark harness found: attempts by result with the cost and duration of the sessions they produced, and the predicted pass rate per project. Empty until you run the harness and link its runs (Settings → Benchmarks, then **Link benchmark runs**). |
@@ -730,6 +730,52 @@ shows, per run:
   keyed by the run's attempt id, so it survives the ledger being
   archived or pruned.
 
+**Completion claims: how often a phase that reported done was
+contradicted.** The page's summary gives the figure for all listed runs,
+each card gives it for its run beside the human verdict, and each phase's
+line gives the phase's state with one word per check:
+
+```text
+completion claims: 1 of 28 checked phases contradicted (3.6%); 9 more reported done with a check not recorded; 1 said it was incomplete
+per check: tests 1 of 33; tasks 0 of 27; first review round FAIL 16 of 35 (not in the rate)
+```
+
+It is counted from the ledger on each refresh, with no model call:
+
+- **Reported done** means that the phase's build session ended and handed
+  its work to the driver without writing the `AUTO-BUILD-INCOMPLETE:` line.
+  A session that wrote the line said that it was not done, so its phase is
+  counted beside the rate (`declared_incomplete`). A phase whose session
+  handed nothing over is `no_hand_off`: it is still running, it ended in an
+  error, or its only work was committed by hand.
+- **Two checks are in the rate.** `tests`: the first run of `test.command`
+  on the session's work, before any fix session. `tasks`: whether a file
+  that the phase's task rows name was left unchanged. A phase that either
+  one contradicts is `contradicted`; a phase that both let through is
+  `held`. The rate is `contradicted` out of `contradicted` plus `held`.
+- **The first review round is beside the rate, not in it.** A FAIL can
+  stand on a finding of any kind, such as a bug or a design problem. That
+  is not the same as unfinished work, and it depends on which model
+  reviewed. With it in, the figure would be the review's.
+- **Not recorded is never clean.** A check whose record is missing,
+  unreadable or older than the check reads `unknown`. If neither check
+  contradicts the phase and one of them is `unknown`, the phase is
+  `undetermined` and stays out of the rate. A run with no checked phase
+  says "no checked phase", not 0%.
+- **Read the figure as a floor.** It counts only what these two checks can
+  contradict. A phase can pass both and still be unfinished, so `held`
+  says that they did not contradict the phase, and no more. Each check can
+  also err the other way: the first test run may fail for a reason outside
+  the work, such as a flaky test, and a file that a row names may not have
+  needed a change.
+- **A phase has one state, however many sessions built it.** When a stopped
+  phase is built again and the new session writes the stop line, the phase
+  counts as `declared_incomplete`, also when the first session's work had
+  failed its tests.
+
+This is the first of the two parts of issue #649. The second, an estimate
+for interactive sessions, is separate work.
+
 The page polls while any run has not concluded and stops when every
 run has. A run whose state file was written within
 `auto_build.active_window_seconds` (default 15 minutes) is shown as
@@ -743,6 +789,10 @@ recorded" rather than drawing an empty chart.
 ./scripts/session-analytics runs label 47908-474720888 merged_with_fixes --note "FR-3 fixed by hand"
 ./scripts/session-analytics runs unlabel 47908-474720888
 ```
+
+`runs` prints the two lines above after its count of outcomes, and
+`claims=1/1` (contradicted out of checked phases) on each run's line;
+`runs show` prints the run's line and each phase's state.
 
 The ledger root is `CCT_SA_AUTO_BUILD_ROOT` (Settings → Auto-build
 runs); the default is this repository's own `.cct`.

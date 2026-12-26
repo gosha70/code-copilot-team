@@ -1,0 +1,3603 @@
+{
+ "01-team-developer-aliases": {
+  "events.jsonl": [
+   {
+    "ts": "2026-09-09T16:22:19Z",
+    "event": "init",
+    "detail": "profile=unattended"
+   },
+   {
+    "ts": "2026-09-09T16:30:51Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-09-09T16:31:38Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-09-09T16:31:39Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "spark",
+   "findings": [
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "team-developer-aliases",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-01",
+   "feature_id": "team-developer-aliases",
+   "profile": "unattended",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-01",
+   "current_phase": 1,
+   "updated": "2026-09-09T16:31:46Z",
+   "totals": {
+    "started_epoch": 1788970923,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010"
+    }
+   }
+  }
+ },
+ "02-harness-studio-nav-aborted-2227": {
+  "events.jsonl": [
+   {
+    "ts": "2026-10-29T02:27:27Z",
+    "event": "init",
+    "detail": "profile=unattended"
+   }
+  ],
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-02",
+   "feature_id": "harness-studio-nav",
+   "profile": "unattended",
+   "status": "preflight",
+   "outcome": null,
+   "disposition_reason": null,
+   "branch": "feature/hand-check-02",
+   "current_phase": 0,
+   "updated": "2026-10-29T02:27:27Z",
+   "totals": {
+    "started_epoch": 1793240843,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {}
+  }
+ },
+ "03-harness-studio-nav": {
+  "events.jsonl": [
+   {
+    "ts": "2026-10-29T02:31:32Z",
+    "event": "init",
+    "detail": "profile=unattended"
+   },
+   {
+    "ts": "2026-10-29T02:32:29Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-10-29T02:32:37Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-10-29T02:32:38Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-10-29T02:34:00Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-10-29T02:34:14Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 1 round(s)"
+   },
+   {
+    "ts": "2026-10-29T02:34:14Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-10-29T02:35:19Z",
+    "event": "phase_commit",
+    "detail": "phase 3: 0000000000000000000000000000000000000030"
+   },
+   {
+    "ts": "2026-10-29T02:35:29Z",
+    "event": "review_pass",
+    "detail": "phase 3 after 1 round(s)"
+   },
+   {
+    "ts": "2026-10-29T02:35:30Z",
+    "event": "phase_done",
+    "detail": "phase 3"
+   },
+   {
+    "ts": "2026-10-29T02:35:36Z",
+    "event": "terminated_policy",
+    "detail": "pr_config: (left out of the fixture)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "harness-studio-nav",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "harness-studio-nav",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "phase-3/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-3/review/loop-summary.json": {
+   "feature_id": "harness-studio-nav",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-03",
+   "feature_id": "harness-studio-nav",
+   "profile": "unattended",
+   "status": "terminated_policy",
+   "outcome": "terminated_policy",
+   "disposition_reason": "pr_config",
+   "branch": "feature/hand-check-03",
+   "current_phase": 3,
+   "updated": "2026-10-29T02:35:36Z",
+   "totals": {
+    "started_epoch": 1793241088,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010"
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020"
+    },
+    "3": {
+     "title": "phase 3",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000030",
+      "0000000000000000000000000000000000000031"
+     ],
+     "build_commit": "0000000000000000000000000000000000000030"
+    }
+   }
+  },
+  "termination.json": {
+   "outcome": "terminated_policy",
+   "reason": "pr_config",
+   "phase": 3,
+   "created": "2026-10-29T02:35:36Z",
+   "detail": "(left out of the fixture)",
+   "history": null
+  }
+ },
+ "04-agentic-records": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-08T03:14:20Z",
+    "event": "init",
+    "detail": "profile=unattended"
+   },
+   {
+    "ts": "2026-12-08T03:36:11Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-08T03:36:11Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-08T03:36:35Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-08T03:36:35Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-08T03:52:54Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-08T03:52:54Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-08T04:00:49Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-08T04:00:49Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-08T04:20:35Z",
+    "event": "phase_tests",
+    "detail": "phase 3 attempt 1 rc=0 (log: phase-3/test-1.log)"
+   },
+   {
+    "ts": "2026-12-08T04:20:35Z",
+    "event": "phase_commit",
+    "detail": "phase 3: 0000000000000000000000000000000000000030"
+   },
+   {
+    "ts": "2026-12-08T04:20:52Z",
+    "event": "review_pass",
+    "detail": "phase 3 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-08T04:20:52Z",
+    "event": "phase_done",
+    "detail": "phase 3"
+   },
+   {
+    "ts": "2026-12-08T04:44:56Z",
+    "event": "phase_tests",
+    "detail": "phase 4 attempt 1 rc=0 (log: phase-4/test-1.log)"
+   },
+   {
+    "ts": "2026-12-08T04:44:56Z",
+    "event": "phase_commit",
+    "detail": "phase 4: 0000000000000000000000000000000000000040"
+   },
+   {
+    "ts": "2026-12-08T04:45:13Z",
+    "event": "review_pass",
+    "detail": "phase 4 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-08T04:45:14Z",
+    "event": "phase_done",
+    "detail": "phase 4"
+   },
+   {
+    "ts": "2026-12-08T04:52:11Z",
+    "event": "phase_tests",
+    "detail": "phase 5 attempt 1 rc=0 (log: phase-5/test-1.log)"
+   },
+   {
+    "ts": "2026-12-08T04:52:11Z",
+    "event": "phase_commit",
+    "detail": "phase 5: 0000000000000000000000000000000000000050"
+   },
+   {
+    "ts": "2026-12-08T04:56:35Z",
+    "event": "terminated_policy",
+    "detail": "git_anomaly: (left out of the fixture)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "agentic-records",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "agentic-records",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "phase-3/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-3/review/loop-summary.json": {
+   "feature_id": "agentic-records",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "phase-4/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-4/review/loop-summary.json": {
+   "feature_id": "agentic-records",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-04",
+   "feature_id": "agentic-records",
+   "profile": "unattended",
+   "status": "terminated_policy",
+   "outcome": "terminated_policy",
+   "disposition_reason": "git_anomaly",
+   "branch": "feature/hand-check-04",
+   "current_phase": 5,
+   "updated": "2026-12-08T04:56:35Z",
+   "totals": {
+    "started_epoch": 1796699424,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021",
+      "0000000000000000000000000000000000000022"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0
+    },
+    "3": {
+     "title": "phase 3",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000030",
+      "0000000000000000000000000000000000000031"
+     ],
+     "build_commit": "0000000000000000000000000000000000000030",
+     "test_rc": 0
+    },
+    "4": {
+     "title": "phase 4",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000040",
+      "0000000000000000000000000000000000000041"
+     ],
+     "build_commit": "0000000000000000000000000000000000000040",
+     "test_rc": 0
+    },
+    "5": {
+     "title": "phase 5",
+     "status": "building",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000050"
+     ],
+     "build_commit": "0000000000000000000000000000000000000050",
+     "test_rc": 0
+    }
+   }
+  },
+  "termination.json": {
+   "outcome": "terminated_policy",
+   "reason": "git_anomaly",
+   "phase": 5,
+   "created": "2026-12-08T04:56:35Z",
+   "detail": "(left out of the fixture)",
+   "history": null
+  }
+ },
+ "05-wiki-studio-0-11": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-23T04:45:45Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-23T04:50:12Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T04:50:12Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-23T04:50:12Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T04:50:23Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-23T04:50:23Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-23T04:56:41Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T04:56:42Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-23T04:56:42Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T04:56:50Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-23T04:56:50Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-23T04:57:46Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "wiki-studio-0-11",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "wiki-studio-0-11",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-05",
+   "feature_id": "wiki-studio-0-11",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-05",
+   "current_phase": 2,
+   "updated": "2026-12-23T04:57:46Z",
+   "totals": {
+    "started_epoch": 1798001144,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "06-visual-local-consistency": {
+  "escalations/esc-1.json": {
+   "id": "esc-1",
+   "reason": "test_failure",
+   "phase": 1,
+   "created": "2026-12-23T05:00:33Z",
+   "resolved": true,
+   "history": null,
+   "detail": "(left out of the fixture)"
+  },
+  "events.jsonl": [
+   {
+    "ts": "2026-12-23T04:41:03Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-23T04:54:29Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T04:54:29Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-23T04:54:29Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T05:00:33Z",
+    "event": "parked",
+    "detail": "test_failure: (left out of the fixture)"
+   },
+   {
+    "ts": "2026-12-23T05:03:26Z",
+    "event": "resumed",
+    "detail": "test_failure cleared: tests green after manual fix"
+   },
+   {
+    "ts": "2026-12-23T05:08:28Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 3 round(s)"
+   },
+   {
+    "ts": "2026-12-23T05:08:29Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-23T05:12:54Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T05:12:54Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-23T05:12:55Z",
+    "event": "task_check_noted",
+    "detail": "phase 2 does not build its whole task group; (the rest is left out of the fixture)"
+   },
+   {
+    "ts": "2026-12-23T05:23:22Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 4 round(s)"
+   },
+   {
+    "ts": "2026-12-23T05:23:22Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-23T05:24:29Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "visual-local-consistency",
+   "verdict": "PASS",
+   "rounds_completed": 3,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "visual-local-consistency",
+   "verdict": "PASS",
+   "rounds_completed": 4,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-06",
+   "feature_id": "visual-local-consistency",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-06",
+   "current_phase": 2,
+   "updated": "2026-12-23T05:24:29Z",
+   "totals": {
+    "started_epoch": 1798002139,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [
+    "esc-1"
+   ],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021",
+      "0000000000000000000000000000000000000022",
+      "0000000000000000000000000000000000000023"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "noted",
+     "accepted_cuts": [],
+     "task_gaps": {
+      "untouched": [
+       "task 6: claude_code/.claude/agents/visual-reviewer.md",
+       "task 8: adapters/claude-code/.claude/agents/visual-reviewer.md",
+       "task 8: adapters/claude-code/plugin/agents/visual-reviewer.md"
+      ],
+      "session_note": "AUTO-BUILD-INCOMPLETE: (the session's words are left out of the fixture)"
+     }
+    }
+   }
+  }
+ },
+ "07-release-map-generator": {
+  "escalations/esc-1.json": {
+   "id": "esc-1",
+   "reason": "review_breaker",
+   "phase": 1,
+   "created": "2026-12-23T05:00:48Z",
+   "resolved": true,
+   "history": {
+    "fix_sessions": 4
+   },
+   "detail": "(left out of the fixture)"
+  },
+  "events.jsonl": [
+   {
+    "ts": "2026-12-23T04:42:01Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-23T04:52:05Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T04:52:05Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-23T04:52:06Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T05:00:48Z",
+    "event": "parked",
+    "detail": "review_breaker: (left out of the fixture)"
+   },
+   {
+    "ts": "2026-12-23T05:03:01Z",
+    "event": "resumed",
+    "detail": "review breaker retry approved (phase 1)"
+   },
+   {
+    "ts": "2026-12-23T05:03:14Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 5 round(s)"
+   },
+   {
+    "ts": "2026-12-23T05:03:14Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-23T05:06:23Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T05:06:24Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-23T05:06:24Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T05:06:32Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-23T05:06:33Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-23T05:06:53Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "release-map-generator",
+   "verdict": "PASS",
+   "rounds_completed": 5,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "release-map-generator",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-07",
+   "feature_id": "release-map-generator",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-07",
+   "current_phase": 2,
+   "updated": "2026-12-23T05:06:54Z",
+   "totals": {
+    "started_epoch": 1798002181,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [
+    "esc-1"
+   ],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012",
+      "0000000000000000000000000000000000000013",
+      "0000000000000000000000000000000000000014"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "08-ide-review-view": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-23T05:30:02Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-23T05:54:29Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T05:54:29Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-23T05:54:30Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T06:09:44Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T06:09:44Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-23T06:31:43Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T06:31:43Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-23T06:31:44Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T06:39:52Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T06:39:52Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-23T06:59:14Z",
+    "event": "phase_tests",
+    "detail": "phase 3 attempt 1 rc=0 (log: phase-3/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T06:59:14Z",
+    "event": "phase_commit",
+    "detail": "phase 3: 0000000000000000000000000000000000000030"
+   },
+   {
+    "ts": "2026-12-23T06:59:15Z",
+    "event": "task_check_passed",
+    "detail": "phase 3: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T07:08:02Z",
+    "event": "review_pass",
+    "detail": "phase 3 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T07:08:03Z",
+    "event": "phase_done",
+    "detail": "phase 3"
+   },
+   {
+    "ts": "2026-12-23T07:12:39Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "ide-review-view",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "ide-review-view",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "phase-3/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-3/review/loop-summary.json": {
+   "feature_id": "ide-review-view",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-08",
+   "feature_id": "ide-review-view",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-08",
+   "current_phase": 3,
+   "updated": "2026-12-23T07:12:39Z",
+   "totals": {
+    "started_epoch": 1798003800,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021",
+      "0000000000000000000000000000000000000022"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "3": {
+     "title": "phase 3",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000030",
+      "0000000000000000000000000000000000000031",
+      "0000000000000000000000000000000000000032"
+     ],
+     "build_commit": "0000000000000000000000000000000000000030",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "09-auto-build-guidance-inbox": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-23T05:37:54Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-23T07:37:23Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T07:37:23Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-23T07:37:23Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T08:45:09Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T08:45:09Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-23T10:06:51Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T10:06:52Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-23T10:06:52Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T10:42:23Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T10:42:23Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-23T11:15:33Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "auto-build-guidance-inbox",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "auto-build-guidance-inbox",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-09",
+   "feature_id": "auto-build-guidance-inbox",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-09",
+   "current_phase": 2,
+   "updated": "2026-12-23T11:15:33Z",
+   "totals": {
+    "started_epoch": 1798004273,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021",
+      "0000000000000000000000000000000000000022"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "10-visual-parity-mode": {
+  "escalations/esc-1.json": {
+   "id": "esc-1",
+   "reason": "origin_gate",
+   "phase": 1,
+   "created": "2026-12-23T05:56:37Z",
+   "resolved": true,
+   "history": {
+    "origin_check_exit": 4
+   },
+   "detail": "(left out of the fixture)"
+  },
+  "events.jsonl": [
+   {
+    "ts": "2026-12-23T05:38:04Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-23T05:49:04Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T05:49:04Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-23T05:49:05Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T05:56:37Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T05:56:38Z",
+    "event": "parked",
+    "detail": "origin_gate: (left out of the fixture)"
+   },
+   {
+    "ts": "2026-12-23T06:01:48Z",
+    "event": "resumed",
+    "detail": "origin gate cleared (exit 0)"
+   },
+   {
+    "ts": "2026-12-23T06:02:46Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-23T06:18:20Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T06:18:20Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-23T06:18:21Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T06:22:25Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T06:22:26Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-23T06:29:33Z",
+    "event": "phase_tests",
+    "detail": "phase 3 attempt 1 rc=0 (log: phase-3/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T06:29:33Z",
+    "event": "phase_commit",
+    "detail": "phase 3: 0000000000000000000000000000000000000030"
+   },
+   {
+    "ts": "2026-12-23T06:29:34Z",
+    "event": "task_check_passed",
+    "detail": "phase 3: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T06:29:55Z",
+    "event": "review_pass",
+    "detail": "phase 3 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-23T06:29:56Z",
+    "event": "phase_done",
+    "detail": "phase 3"
+   },
+   {
+    "ts": "2026-12-23T06:31:48Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "visual-parity-mode",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "visual-parity-mode",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "phase-3/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-3/review/loop-summary.json": {
+   "feature_id": "visual-parity-mode",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-10",
+   "feature_id": "visual-parity-mode",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-10",
+   "current_phase": 3,
+   "updated": "2026-12-23T06:31:49Z",
+   "totals": {
+    "started_epoch": 1798005764,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [
+    "esc-1"
+   ],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "3": {
+     "title": "phase 3",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000030",
+      "0000000000000000000000000000000000000031"
+     ],
+     "build_commit": "0000000000000000000000000000000000000030",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "11-review-followups-623-627": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-23T22:36:13Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-23T22:51:12Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T22:51:13Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-23T22:51:13Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T22:51:21Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-23T22:51:22Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-23T23:13:44Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-23T23:13:44Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-23T23:13:45Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-23T23:22:36Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-23T23:22:37Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-23T23:28:55Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "review-followups-623-627",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "review-followups-623-627",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-11",
+   "feature_id": "review-followups-623-627",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-11",
+   "current_phase": 2,
+   "updated": "2026-12-23T23:28:55Z",
+   "totals": {
+    "started_epoch": 1798065372,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021",
+      "0000000000000000000000000000000000000022"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "12-increment-spec-artifacts": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T03:28:24Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T03:39:03Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T03:39:04Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-24T03:39:04Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T03:39:21Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-24T03:39:22Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-24T03:45:23Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T03:45:24Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-24T03:45:25Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T03:45:35Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-24T03:45:35Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-24T03:48:54Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "increment-spec-artifacts",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "increment-spec-artifacts",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-12",
+   "feature_id": "increment-spec-artifacts",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-12",
+   "current_phase": 2,
+   "updated": "2026-12-24T03:48:55Z",
+   "totals": {
+    "started_epoch": 1798082902,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "13-driver-unattended-stops": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T03:53:11Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T05:18:35Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T05:18:35Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-24T05:18:36Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T08:27:14Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 3 round(s)"
+   },
+   {
+    "ts": "2026-12-24T08:27:15Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-24T09:02:03Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "driver-unattended-stops",
+   "verdict": "PASS",
+   "rounds_completed": 3,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-13",
+   "feature_id": "driver-unattended-stops",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-13",
+   "current_phase": 1,
+   "updated": "2026-12-24T09:02:04Z",
+   "totals": {
+    "started_epoch": 1798084390,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012",
+      "0000000000000000000000000000000000000013"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "14-review-followups-633-634": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T18:18:19Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T19:57:19Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T19:57:19Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-24T19:57:20Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T21:24:23Z",
+    "event": "review_fix_tests",
+    "detail": "phase 1 round 1 attempt 1 rc=0 (log: phase-1/test-fix-1.log)"
+   },
+   {
+    "ts": "2026-12-24T23:46:51Z",
+    "event": "review_fix_tests",
+    "detail": "phase 1 round 2 attempt 1 rc=0 (log: phase-1/test-fix-2.log)"
+   },
+   {
+    "ts": "2026-12-24T23:47:00Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 3 round(s)"
+   },
+   {
+    "ts": "2026-12-24T23:47:00Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-25T00:23:18Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "review-followups-633-634",
+   "verdict": "PASS",
+   "rounds_completed": 3,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-14",
+   "feature_id": "review-followups-633-634",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-14",
+   "current_phase": 1,
+   "updated": "2026-12-25T00:23:18Z",
+   "totals": {
+    "started_epoch": 1798136294,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012",
+      "0000000000000000000000000000000000000013"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "15-harness-refinement-pilot": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T19:42:00Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T20:02:44Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T20:02:44Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-24T20:02:45Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T20:07:19Z",
+    "event": "review_fix_tests",
+    "detail": "phase 1 round 1 attempt 1 rc=0 (log: phase-1/test-fix-1.log)"
+   },
+   {
+    "ts": "2026-12-24T20:07:33Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-24T20:07:34Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-24T20:08:20Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "harness-refinement-pilot",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-15",
+   "feature_id": "harness-refinement-pilot",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-15",
+   "current_phase": 1,
+   "updated": "2026-12-24T20:08:20Z",
+   "totals": {
+    "started_epoch": 1798141318,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "16-vscode-review-companion": {
+  "escalations/esc-1.json": {
+   "id": "esc-1",
+   "reason": "review_breaker",
+   "phase": 1,
+   "created": "2026-12-24T20:19:04Z",
+   "resolved": true,
+   "history": {
+    "fix_sessions": 4
+   },
+   "detail": "(left out of the fixture)"
+  },
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T19:50:28Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T20:09:02Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T20:09:03Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-24T20:09:03Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T20:13:13Z",
+    "event": "review_fix_tests",
+    "detail": "phase 1 round 1 attempt 1 rc=0 (log: phase-1/test-fix-1.log)"
+   },
+   {
+    "ts": "2026-12-24T20:16:02Z",
+    "event": "review_fix_tests",
+    "detail": "phase 1 round 2 attempt 1 rc=0 (log: phase-1/test-fix-2.log)"
+   },
+   {
+    "ts": "2026-12-24T20:18:55Z",
+    "event": "review_fix_tests",
+    "detail": "phase 1 round 3 attempt 1 rc=0 (log: phase-1/test-fix-3.log)"
+   },
+   {
+    "ts": "2026-12-24T20:19:04Z",
+    "event": "parked",
+    "detail": "review_breaker: (left out of the fixture)"
+   },
+   {
+    "ts": "2026-12-24T20:24:09Z",
+    "event": "resumed",
+    "detail": "review breaker retry approved (phase 1)"
+   },
+   {
+    "ts": "2026-12-24T20:24:19Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 5 round(s)"
+   },
+   {
+    "ts": "2026-12-24T20:24:20Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-24T20:30:24Z",
+    "event": "phase_tests",
+    "detail": "phase 2 attempt 1 rc=0 (log: phase-2/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T20:30:24Z",
+    "event": "phase_commit",
+    "detail": "phase 2: 0000000000000000000000000000000000000020"
+   },
+   {
+    "ts": "2026-12-24T20:30:24Z",
+    "event": "task_check_passed",
+    "detail": "phase 2: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T20:30:35Z",
+    "event": "review_pass",
+    "detail": "phase 2 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-24T20:30:36Z",
+    "event": "phase_done",
+    "detail": "phase 2"
+   },
+   {
+    "ts": "2026-12-24T20:31:12Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "vscode-review-companion",
+   "verdict": "PASS",
+   "rounds_completed": 5,
+   "bypass": false
+  },
+  "phase-2/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-2/review/loop-summary.json": {
+   "feature_id": "vscode-review-companion",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-16",
+   "feature_id": "vscode-review-companion",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-16",
+   "current_phase": 2,
+   "updated": "2026-12-24T20:31:12Z",
+   "totals": {
+    "started_epoch": 1798143849,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [
+    "esc-1"
+   ],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012",
+      "0000000000000000000000000000000000000013",
+      "0000000000000000000000000000000000000014"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    },
+    "2": {
+     "title": "phase 2",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000020",
+      "0000000000000000000000000000000000000021"
+     ],
+     "build_commit": "0000000000000000000000000000000000000020",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "17-hill-chart-cut-status": {
+  "escalations/esc-1.json": {
+   "id": "esc-1",
+   "reason": "test_failure",
+   "phase": 1,
+   "created": "2026-12-24T03:23:55Z",
+   "resolved": true,
+   "history": {
+    "fix_sessions": 3
+   },
+   "detail": "(left out of the fixture)"
+  },
+  "escalations/esc-2.json": {
+   "id": "esc-2",
+   "reason": "git_anomaly",
+   "phase": 1,
+   "created": "2026-12-24T20:29:55Z",
+   "resolved": false,
+   "history": null,
+   "detail": "(left out of the fixture)"
+  },
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T03:18:10Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T03:21:00Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=1 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T03:22:05Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 2 rc=1 (log: phase-1/test-2.log)"
+   },
+   {
+    "ts": "2026-12-24T03:22:57Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 3 rc=1 (log: phase-1/test-3.log)"
+   },
+   {
+    "ts": "2026-12-24T03:23:55Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 4 rc=1 (log: phase-1/test-4.log)"
+   },
+   {
+    "ts": "2026-12-24T03:23:55Z",
+    "event": "parked",
+    "detail": "test_failure: (left out of the fixture)"
+   },
+   {
+    "ts": "2026-12-24T20:28:22Z",
+    "event": "resumed",
+    "detail": "test_failure cleared: tests green after manual fix"
+   },
+   {
+    "ts": "2026-12-24T20:29:55Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T20:29:55Z",
+    "event": "parked",
+    "detail": "git_anomaly: (left out of the fixture)"
+   }
+  ],
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-17",
+   "feature_id": "hill-chart-cut-status",
+   "profile": "advisory",
+   "status": "parked",
+   "outcome": null,
+   "disposition_reason": null,
+   "branch": "feature/hand-check-17",
+   "current_phase": 1,
+   "updated": "2026-12-24T20:29:55Z",
+   "totals": {
+    "started_epoch": 1798144082,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [
+    "esc-1",
+    "esc-2"
+   ],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "building",
+     "fix_sessions": 3,
+     "commits": [],
+     "test_rc": 0
+    }
+   }
+  }
+ },
+ "18-docs-site-gate": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T20:41:12Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T20:55:18Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T20:55:18Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-24T20:55:19Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T21:02:08Z",
+    "event": "review_fix_tests",
+    "detail": "phase 1 round 1 attempt 1 rc=0 (log: phase-1/test-fix-1.log)"
+   },
+   {
+    "ts": "2026-12-24T21:02:29Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 2 round(s)"
+   },
+   {
+    "ts": "2026-12-24T21:02:29Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-24T21:03:26Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "FAIL",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "blocking"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "docs-site-gate",
+   "verdict": "PASS",
+   "rounds_completed": 2,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-18",
+   "feature_id": "docs-site-gate",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-18",
+   "current_phase": 1,
+   "updated": "2026-12-24T21:03:26Z",
+   "totals": {
+    "started_epoch": 1798144870,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011",
+      "0000000000000000000000000000000000000012"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "19-driver-incomplete-and-manual-commit": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-24T21:28:18Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-24T23:29:23Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-24T23:29:24Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-24T23:29:25Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-24T23:29:34Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-24T23:29:34Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-25T00:06:58Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "driver-incomplete-and-manual-commit",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-19",
+   "feature_id": "driver-incomplete-and-manual-commit",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-19",
+   "current_phase": 1,
+   "updated": "2026-12-25T00:06:58Z",
+   "totals": {
+    "started_epoch": 1798147692,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "20-harness-pilot-target-cases": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-25T20:51:51Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-25T20:58:49Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-25T20:58:49Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-25T20:58:50Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-25T20:59:00Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-25T20:59:01Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-25T21:00:08Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "harness-pilot-target-cases",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-20",
+   "feature_id": "harness-pilot-target-cases",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-20",
+   "current_phase": 1,
+   "updated": "2026-12-25T21:00:08Z",
+   "totals": {
+    "started_epoch": 1798231910,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "21-supervisor-launch-and-stops": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-25T21:25:29Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-25T21:49:12Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-25T21:49:12Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-25T21:49:12Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-25T21:49:24Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-25T21:49:24Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-25T21:59:56Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "warning"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "supervisor-launch-and-stops",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-21",
+   "feature_id": "supervisor-launch-and-stops",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-21",
+   "current_phase": 1,
+   "updated": "2026-12-25T21:59:56Z",
+   "totals": {
+    "started_epoch": 1798233928,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ },
+ "22-review-snapshot-evidence": {
+  "events.jsonl": [
+   {
+    "ts": "2026-12-25T21:39:31Z",
+    "event": "init",
+    "detail": "profile=advisory"
+   },
+   {
+    "ts": "2026-12-25T22:40:26Z",
+    "event": "phase_tests",
+    "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"
+   },
+   {
+    "ts": "2026-12-25T22:40:26Z",
+    "event": "phase_commit",
+    "detail": "phase 1: 0000000000000000000000000000000000000010"
+   },
+   {
+    "ts": "2026-12-25T22:40:27Z",
+    "event": "task_check_passed",
+    "detail": "phase 1: every file its task rows name was changed"
+   },
+   {
+    "ts": "2026-12-25T22:40:47Z",
+    "event": "review_pass",
+    "detail": "phase 1 after 1 round(s)"
+   },
+   {
+    "ts": "2026-12-25T22:40:47Z",
+    "event": "phase_done",
+    "detail": "phase 1"
+   },
+   {
+    "ts": "2026-12-25T23:22:44Z",
+    "event": "landing_tests",
+    "detail": "final head rc=0 (log: landing-test.log)"
+   }
+  ],
+  "phase-1/review/findings-round-1.json": {
+   "round": 1,
+   "verdict": "PASS",
+   "reviewer_provider": "deepseek",
+   "findings": [
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    },
+    {
+     "severity": "note"
+    }
+   ]
+  },
+  "phase-1/review/loop-summary.json": {
+   "feature_id": "review-snapshot-evidence",
+   "verdict": "PASS",
+   "rounds_completed": 1,
+   "bypass": false
+  },
+  "state.json": {
+   "schema_version": 1,
+   "attempt_id": "hand-check-22",
+   "feature_id": "review-snapshot-evidence",
+   "profile": "advisory",
+   "status": "done",
+   "outcome": "landed",
+   "disposition_reason": null,
+   "branch": "feature/hand-check-22",
+   "current_phase": 1,
+   "updated": "2026-12-25T23:22:45Z",
+   "totals": {
+    "started_epoch": 1798234770,
+    "cost_usd": 0,
+    "cost_estimated_usd": 0
+   },
+   "caps": {},
+   "escalations": [],
+   "pr": {},
+   "phases": {
+    "1": {
+     "title": "phase 1",
+     "status": "done",
+     "fix_sessions": 0,
+     "commits": [
+      "0000000000000000000000000000000000000010",
+      "0000000000000000000000000000000000000011"
+     ],
+     "build_commit": "0000000000000000000000000000000000000010",
+     "test_rc": 0,
+     "task_check": "passed",
+     "accepted_cuts": []
+    }
+   }
+  }
+ }
+}

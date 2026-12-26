@@ -3,7 +3,13 @@
 // driver's own words (never pass/fail), the cost split into metered and
 // estimated against the cap, the verifier state, and when to poll.
 
-import type { AutoBuildRun, AutoBuildRuns, RunVerdict } from "@/lib/api";
+import type {
+  AutoBuildRun,
+  AutoBuildRuns,
+  ClaimCheck,
+  CompletionClaims,
+  RunVerdict,
+} from "@/lib/api";
 
 export type RunsPageState = "no-root" | "empty" | "runs";
 
@@ -187,7 +193,56 @@ export function phasesLine(run: AutoBuildRun): string {
   return `${p.done} of ${planned} planned phase${p.planned === 1 ? "" : "s"} done${cap}`;
 }
 
-/** "phase 1: US1 … — done; 1 review round, PASS; 0 fix sessions; 2 commits". */
+// ── completion claims (#649) ─────────────────────────────────────────
+// The words of rate_line, checks_line and phase_text in
+// api/completion_claims.py: the Runs tab and the terminal read the same.
+
+const CLAIM_CHECK_LABEL: Record<ClaimCheck, string> = {
+  tests: "tests",
+  tasks: "tasks",
+  review_first_round: "first review round",
+};
+
+/** "completion claims: 1 of 28 checked phases contradicted (3.6%); 9 more
+ *  reported done with a check not recorded" — the rate as its two counts,
+ *  then every phase it leaves out. For one run and for all runs. */
+export function claimsLine(c: CompletionClaims): string {
+  const checked = c.contradicted + c.held;
+  const share = checked
+    ? `${((100 * c.contradicted) / checked).toFixed(1)}%`
+    : "no checked phase";
+  let line = `completion claims: ${c.contradicted} of ${checked} checked phase${checked === 1 ? "" : "s"} contradicted (${share})`;
+  if (c.undetermined)
+    line += `; ${c.undetermined} more reported done with a check not recorded`;
+  if (c.declared_incomplete)
+    line += `; ${c.declared_incomplete} said ${c.declared_incomplete === 1 ? "it was" : "they were"} incomplete`;
+  if (c.no_hand_off) line += `; ${c.no_hand_off} without a hand-off`;
+  return line;
+}
+
+/** "per check: tests 1 of 33; tasks 0 of 27; first review round FAIL 16
+ *  of 35 (not in the rate)" — unknown is in neither number. */
+export function claimChecksLine(c: CompletionClaims): string {
+  const ratio = (check: ClaimCheck) => {
+    const words = c.checks[check];
+    return `${words.contradicted} of ${words.contradicted + words.held}`;
+  };
+  return (
+    `per check: ${CLAIM_CHECK_LABEL.tests} ${ratio("tests")}; ` +
+    `${CLAIM_CHECK_LABEL.tasks} ${ratio("tasks")}; ` +
+    `${CLAIM_CHECK_LABEL.review_first_round} FAIL ${ratio("review_first_round")} (not in the rate)`
+  );
+}
+
+function claimText(claim: AutoBuildRun["phases"]["items"][number]["claim"]): string {
+  const words = (Object.keys(CLAIM_CHECK_LABEL) as ClaimCheck[])
+    .map((check) => `${CLAIM_CHECK_LABEL[check]} ${claim.checks[check]}`)
+    .join(", ");
+  return `completion claim: ${claim.state} (${words})`;
+}
+
+/** "phase 1: US1 … — done; 1 review round, PASS; 0 fix sessions; 2 commits;
+ *  completion claim: held (tests held, tasks held, first review round held)". */
 export function phaseLine(p: AutoBuildRun["phases"]["items"][number]): string {
   const review =
     p.rounds === null
@@ -195,7 +250,8 @@ export function phaseLine(p: AutoBuildRun["phases"]["items"][number]): string {
       : `${p.rounds} review round${p.rounds === 1 ? "" : "s"}, ${p.review_verdict ?? "no verdict"}`;
   return (
     `phase ${p.n ?? "?"}: ${p.title ?? "untitled"} — ${p.status ?? "unknown"}; ${review}; ` +
-    `${p.fix_sessions} fix session${p.fix_sessions === 1 ? "" : "s"}; ${p.commits} commit${p.commits === 1 ? "" : "s"}`
+    `${p.fix_sessions} fix session${p.fix_sessions === 1 ? "" : "s"}; ${p.commits} commit${p.commits === 1 ? "" : "s"}; ` +
+    claimText(p.claim)
   );
 }
 
