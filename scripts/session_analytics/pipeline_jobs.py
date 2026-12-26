@@ -29,7 +29,7 @@ from . import constants as C
 from .config import load_config
 from .judge.contracts import PARSE_OK
 from .judge.rubric import load_rubric
-from .relational.db import Database, apply_ddl
+from .relational.db import SQLITE_MODE_RW, Database
 from .session_filter import keep_clause, noise_clause
 
 _log = logging.getLogger(__name__)
@@ -331,9 +331,11 @@ def status(dsn: str, kuzu_path: str, cfg: Any = None) -> dict[str, Any]:
     # The flag lets a page say "not reachable" instead of "0 sessions".
     store_reachable = False
     try:
-        db = Database.connect(dsn)
+        # This is polled by a page: it never creates the store nor applies
+        # the schema. Not SQLITE_MODE_RO, which cannot roll back the journal
+        # a killed writer leaves and would call a healthy store unreachable.
+        db = Database.connect(dsn, sqlite_mode=SQLITE_MODE_RW)
         try:
-            apply_ddl(db, cfg=cfg)
             # `sessions` is the count worth showing — the same figure the
             # Dashboard and the Sessions page use — and `excluded_noise`
             # is what the funnel's first cell says was left out (#307).
