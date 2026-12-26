@@ -4446,7 +4446,7 @@ refresh_live_caps() {
     tmp=$(mktemp)
     if jq --argjson c "$live_cost" '.caps.cost_usd = $c' "$CONFIG_SNAPSHOT" > "$tmp" 2>/dev/null; then
         mv "$tmp" "$CONFIG_SNAPSHOT"
-        journal "cap_updated" "cost cap \$$CAP_COST -> \$$live_cost (live config, phase gate)"
+        journal "cap_updated" "cost cap \$$CAP_COST -> \$$live_cost (live config)"
         echo "[auto-build] cost cap updated from live config: \$$CAP_COST -> \$$live_cost" >&2
         CAP_COST="$live_cost"
         state_set '.caps.max_cost_usd = ($c | tonumber)' --arg c "$CAP_COST"
@@ -5544,7 +5544,7 @@ phase_task_gaps() {
     # differ from the history base at HEAD: an attempt the owner reverted
     # counts for nothing. A third argument leaves the earlier attempts out
     # (issue #629: work committed by hand): "since-base" counts only what
-    # changed since <base_ref>, the diff the phase's review gets; "by-hand"
+    # changed since <base_ref>; "by-hand"
     # counts of that only the files some commit by hand changed.
     local n="$1" base="$2" only="${3:-}" rows changed cuts id cell f bn any=0 hb c subj live
     rows=$(phase_owner_rows "$n")
@@ -5790,11 +5790,11 @@ hand_work_gaps() {  # <n> <base> -> why the commits since <base> are not the pha
     return 0
 }
 
-# hand_commit_problem <n> <base> <HEAD when the attempt's build session started>:
+# hand_commit_problem <base> <HEAD when the attempt's build session started>:
 # why the commits by hand cannot be the commit of a phase whose build session
 # left nothing to commit (rc 0, with the way on), else nothing (rc 1).
 hand_commit_problem() {
-    local n="$1" base="$2" started="$3" head why earlier
+    local base="$1" started="$2" head why
     # First, also when HEAD moved: with the phase start gone, a commit on top
     # of HEAD helps nothing.
     ! lost_start_problem "$base" || return 0
@@ -5808,12 +5808,6 @@ hand_commit_problem() {
         printf '%s' "$why"
         [[ "$why" != "a merge commit"* ]] \
             || printf '. Take the merge out of %s (keep the phase'"'"'s own commits), then --resume; when the branch is already pushed (profiles pr and merge), that needs your own force push before --resume, because the driver never force-pushes' "$BRANCH_NAME"
-        return 0
-    fi
-    earlier=$(gaps_only_in "$(phase_task_gaps "$n" "$base" since-base | gap_lines)" "$(phase_task_gaps "$n" "$base" | gap_lines)")
-    if [[ -n "$earlier" ]]; then
-        printf 'files its task rows name were changed only by an earlier attempt, before the phase start %s, so the phase'"'"'s review would not show them: %s. To have them built again and reviewed, revert that attempt'"'"'s commits on %s and start the phase on a fresh ledger (move %s away, then --start-phase %s); or change each of these files in a commit by hand, then --resume, and the review shows that change only' \
-            "${base:0:12}" "$earlier" "$BRANCH_NAME" "${LEDGER_DIR#"$PROJECT_DIR"/}" "$n"
         return 0
     fi
     return 1
@@ -5880,21 +5874,208 @@ resume_hand_work() {
     record_hand_work "$n" "$hand" "no build session runs; the review covers every commit since the phase start ${base:0:12}"
 }
 
-write_review_context() {  # <n> -> path of the phase's review context (nothing when there is no task group and no guidance)
-    local n="$1" base group cuts f gblock
+# ── What a run lands was reviewed (issue #629) ───────────────
+# A phase's review starts at the phase start. Two things can lie before it
+# that no review covered: an earlier attempt at the same phase (a rerun on a
+# fresh ledger), and changes made on the branch after this run's last review.
+# The review then starts before them. What changes after the last phase's
+# review is reviewed before the run lands, and a completed phase is skipped
+# only while the branch still has its commits.
+
+last_done_phase() {  # -> "<phase><TAB><commit>": the completed phase that finished last, and the commit it was reviewed at
+    [[ -f "${STATE:-}" ]] || return 0
+    jq -r '[.phases // {} | to_entries[] | select(.value.status == "done" and ((.value.last_reviewed_ref // "") != ""))]
+           | sort_by([(.value.finished.epoch // 0), (.key | tonumber)]) | last // empty
+           | "\(.key)\t\(.value.last_reviewed_ref)"' "$STATE" 2>/dev/null || true
+}
+
+reviewed_head() {  # -> the commit the run's last review ended at
+    # A ledger from before the field, or a commit this repository does not
+    # have (a diff from it would be empty): the last completed phase's.
+    local r
+    r=$(state_get '.reviewed_head // empty' 2>/dev/null)
+    [[ -n "$r" ]] && git -C "$PROJECT_DIR" cat-file -e "$r^{commit}" 2>/dev/null || r=$(last_done_phase | cut -f2)
+    printf '%s' "$r"
+}
+
+changed_since_review() {  # <reviewed commit> <commit>: rc 0 when the tree outside the spec directory differs, or cannot be compared
+    ! git -C "$PROJECT_DIR" diff --quiet "$1" "$2" -- . ":(exclude)$SPEC_REL" 2>/dev/null
+}
+
+earlier_attempt_start() {  # <n> <base> -> the parent of the first phase commit, before <base>, of an attempt at phase n that no review record of the phase follows
+    local n="$1" base="$2" hb c subj first=""
+    hb=$(phase_history_base)
+    [[ -n "$hb" ]] || return 0
+    while IFS=$'\t' read -r c subj; do
+        if [[ "$subj" == "feat($FEATURE_ID): phase $n "*"[auto-build]"* ]]; then
+            [[ -n "$first" ]] || first="$c"
+        elif [[ "$subj" == "docs($FEATURE_ID): phase $n review artifact [auto-build]"* ]]; then
+            first=""
+        fi
+    done < <(git -C "$PROJECT_DIR" log --reverse --format='%H%x09%s' "$hb..$base" 2>/dev/null || true)
+    [[ -z "$first" ]] || git -C "$PROJECT_DIR" rev-parse -q --verify "$first^" 2>/dev/null || true
+}
+
+phase_review_start() {  # <n> <base>: records where the phase's review starts, once (.phases[n].review_base_ref)
+    local n="$1" base="$2" attempt last start why=""
+    [[ -z "$(state_get ".phases[\"$n\"].review_base_ref // empty")" ]] || return 0
+    attempt=$(earlier_attempt_start "$n" "$base")
+    last=$(reviewed_head)
+    [[ -z "$last" ]] || changed_since_review "$last" "$base" || last=""
+    start="$base"
+    if [[ -n "$attempt" ]]; then
+        start="$attempt"
+        why="an earlier attempt at this phase is on $BRANCH_NAME before the phase start, and no review record of the phase follows it"
+    fi
+    if [[ -n "$last" ]] && { [[ -z "$attempt" ]] || git -C "$PROJECT_DIR" merge-base --is-ancestor "$last" "$attempt" 2>/dev/null; }; then
+        start="$last"
+        why="the tree outside $SPEC_REL changed after the run's last review, at ${last:0:12}, and before this phase started"
+    fi
+    [[ "$start" != "$base" ]] || why=""
+    state_set '.phases[$p].review_base_ref = $r | if $w == "" then . else .phases[$p].review_base_why = $w end' \
+        --arg p "$n" --arg r "$start" --arg w "$why"
+    [[ -n "$why" ]] || return 0
+    journal "review_start_moved" "phase $n: the review starts at $start, before the phase start $base: $why"
+    echo "[auto-build] phase $n: the review starts at ${start:0:12}, before the phase start ${base:0:12}: $why" >&2
+}
+
+branch_tip_with() {  # <commit> -> the branch's last commit, by its reflog, that has <commit> in its history; else nothing
+    local c
+    while IFS= read -r c; do
+        git -C "$PROJECT_DIR" merge-base --is-ancestor "$1" "$c" 2>/dev/null || continue
+        printf '%s' "$c"
+        return 0
+    done < <(git -C "$PROJECT_DIR" log -g --format=%H "refs/heads/$BRANCH_NAME" -- 2>/dev/null || true)
+}
+
+# done_phase_problem: why a phase the ledger has as done cannot be skipped
+# (rc 0, with the way on), else nothing (rc 1). Each commit between the
+# phase's start and the commit it was reviewed at must be in the history of
+# the run's branch, or the branch must have a commit with the same change
+# (git cherry: a rebase or a cherry-pick that changes nothing keeps it).
+done_phase_problem() {
+    local k ref base missing old found tip push=""
+    tip="refs/heads/$BRANCH_NAME"
+    git -C "$PROJECT_DIR" rev-parse -q --verify "$tip^{commit}" >/dev/null 2>&1 || tip=HEAD
+    [[ "${CAN_PUSH:-false}" != "true" ]] \
+        || push=" If the branch as it is now is already pushed, force-push the old history yourself before (4): the driver never force-pushes."
+    while IFS=$'\t' read -r k ref base; do
+        [[ -n "$k" && "$ref" != "-" ]] || continue
+        if ! git -C "$PROJECT_DIR" cat-file -e "$ref^{commit}" 2>/dev/null; then
+            printf '%s' "phase $k is done in this run's ledger, but this repository does not have ${ref:0:12}, the commit the phase was reviewed at, so the driver cannot tell whether $BRANCH_NAME still has the phase's work. Bring that commit back with a fetch from a repository that has it, then --resume"
+            return 0
+        fi
+        git -C "$PROJECT_DIR" merge-base --is-ancestor "$ref" "$tip" 2>/dev/null && continue
+        if [[ "$base" != "-" ]] && git -C "$PROJECT_DIR" cat-file -e "$base^{commit}" 2>/dev/null; then
+            missing=$(git -C "$PROJECT_DIR" cherry "$tip" "$ref" "$base" 2>/dev/null | sed -n 's/^+ //p') || missing="$ref"
+        else
+            missing=$(git -C "$PROJECT_DIR" cherry "$tip" "$ref" 2>/dev/null | sed -n 's/^+ //p') || missing="$ref"
+        fi
+        [[ -n "$missing" ]] || continue
+        old=$(branch_tip_with "$ref")
+        found="the branch's last commit that has ${ref:0:12}, where phase $k was reviewed"
+        [[ -n "$old" ]] || { old="$ref"; found="where phase $k was reviewed"; }
+        printf '%s' "phase $k is done in this run's ledger, but $BRANCH_NAME has neither its commits $(hand_commit_list "$missing") nor commits that make the same changes, as after a reset, or a rebase or an amend that changed them. To go on, put the old history back: (1) 'git branch <name>' keeps the branch as it is now; (2) 'git checkout -B $BRANCH_NAME ${old:0:12}' ($found); (3) 'git cherry-pick' each commit that only the kept branch has and that you still want, not its copies of commits the old history already has; (4) --resume (attended profiles). Work amended into one of the phase's commits needs 'git cherry-pick -n' and a commit of its own in (3).$push"
+        return 0
+    done < <(jq -r '.phases // {} | to_entries[] | select(.value.status == "done")
+                    | [.key, (.value.last_reviewed_ref // (.value.commits // [] | last) // .value.build_commit // "-"), (.value.phase_base_ref // "-")] | @tsv' "$STATE" 2>/dev/null | sort -n)
+    return 1
+}
+
+# review_since_last_review: before the run lands, what changed outside the
+# spec directory since the run's last review gets its own review.
+REVIEW_NOTE=""
+review_since_last_review() {
+    local k last cur dir rec said _lr_rc=0
+    last=$(reviewed_head)
+    k=$(last_done_phase | cut -f1)
+    [[ -n "$last" && -n "$k" ]] || return 0
+    cur=$(git -C "$PROJECT_DIR" rev-parse HEAD)
+    changed_since_review "$last" "$cur" || return 0
+    CURRENT_PHASE="$k"
+    dir="$LEDGER_DIR/phase-$k/landing-review-${last:0:12}"
+    # A review of this range that ended, but whose entry was not committed
+    # (a git failure, a crash), is kept beside the one that runs now.
+    [[ ! -d "$dir/review" ]] || mv "$dir/review" "$(unique_sibling "$dir/review-earlier")"
+    echo "[auto-build] landing: the tree outside $SPEC_REL changed after the run's last review (${last:0:12}); reviewing ${last:0:12}..${cur:0:12} before the run lands" >&2
+    journal "landing_review" "the tree outside $SPEC_REL changed after the run's last review; reviewing $last..$cur before the run lands"
+    set_status "in-review"
+    REVIEW_NOTE="This review is of what changed on $BRANCH_NAME after the run's last review, not of phase $k: the phase's own work was reviewed before. Any task group given here is context only: do not report a task as not built."
+    run_review_loop "$k" "$last" "$dir"
+    REVIEW_NOTE=""
+    cur=$(git -C "$PROJECT_DIR" rev-parse HEAD)  # the review's own fix commits are in its range
+    if [[ "$(jq -r '.bypass // false' "$dir/review/loop-summary.json" 2>/dev/null)" == "true" ]]; then
+        said="accepted by a person through /review-decide approve; the reviewer's findings are in ${dir#"$PROJECT_DIR"/}/review"
+    else
+        rec="$SPEC_DIR/collaboration/build-review-landing-${last:0:12}.md"
+        # The directory run_review_loop has the runner write to: the spec
+        # directory's build-review.md is an earlier review when that is elsewhere.
+        ( cd "$PROJECT_DIR" && cp "${CCT_REVIEW_COLLAB_DIR:-$SPEC_DIR/collaboration}/build-review.md" "$rec" ) \
+            || dispose "git_anomaly" "the landing review could not be copied to ${rec#"$PROJECT_DIR"/} — refusing to land without its record" \
+                "$(jq -n --arg h "$cur" '{parked_head: $h}')"
+        said="reviewed to PASS before the run landed (see ${rec#"$PROJECT_DIR"/})"
+    fi
+    {
+        echo ""
+        echo "### Changes after the last phase's review ($(now_iso))"
+        echo "What changed on $BRANCH_NAME between ${last:0:12}, the run's last review, and ${cur:0:12} was $said."
+    } >> "$SUMMARY_MD"
+    driver_commit "docs($FEATURE_ID): landing review artifact [auto-build]" "$SPEC_DIR" || _lr_rc=$?
+    if [[ $_lr_rc -ge 2 ]]; then
+        dispose "git_anomaly" "the landing review artifact could not be committed (git failure — see stderr above)" \
+            "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
+    fi
+    reviewed_head_set
+    journal "landing_reviewed" "$last..$cur: $said"
+    echo "[auto-build] landing: ${last:0:12}..${cur:0:12} was $said" >&2
+}
+
+reviewed_head_set() {  # [<commit>] the run's last review now ends at HEAD
+    # With <commit>, only what came after it was reviewed: when the tree
+    # changed between the last review and <commit> (a commit by hand at a stop
+    # between a phase's review and its end), the last review stays, and the
+    # next one starts there.
+    local last
+    if [[ -n "${1:-}" ]]; then
+        last=$(state_get '.reviewed_head // empty' 2>/dev/null)
+        [[ -z "$last" ]] || ! changed_since_review "$last" "$1" || return 0
+    fi
+    state_set '.reviewed_head = $sha' --arg sha "$(git -C "$PROJECT_DIR" rev-parse HEAD)"
+}
+
+review_start_note() {  # <n> <review's base> -> a paragraph for the reviewer when the review is not of the phase's own range
+    # A recovery review of the phase starts elsewhere and gets none.
+    local why
+    if [[ -n "${REVIEW_NOTE:-}" ]]; then
+        echo "$REVIEW_NOTE"
+        return 0
+    fi
+    why=$(state_get ".phases[\"$1\"] | select(.review_base_ref == \"$2\") | .review_base_why // empty" 2>/dev/null)
+    [[ -n "$why" ]] || return 0
+    echo "The diff of this review starts before the phase's start, because $why. Review all of it."
+}
+
+write_review_context() {  # <n> <review's base> -> path of the phase's review context (nothing when there is no task group, no guidance and no note)
+    local n="$1" base group cuts f gblock note
+    note=$(review_start_note "$n" "$2")
     base=$(state_get ".phases[\"$n\"].phase_base_ref // empty" 2>/dev/null)
     group=$(tasks_md_at "${base:-HEAD}" | phase_group_text "$n")
     gblock=$(guidance_block "$n" review)
-    [[ -n "$group" || -n "$gblock" ]] || return 0
+    [[ -n "$group" || -n "$gblock" || -n "$note" ]] || return 0
     f="$LEDGER_DIR/phase-$n/review-context.md"
     mkdir -p "$LEDGER_DIR/phase-$n"
     if [[ -z "$group" ]]; then
-        printf '%s\n' "$gblock" > "$f" || return 0
+        {
+            [[ -z "$note" ]] || printf '%s\n' "$note"
+            [[ -z "$note" || -z "$gblock" ]] || echo
+            [[ -z "$gblock" ]] || printf '%s\n' "$gblock"
+        } > "$f" || return 0
         printf '%s' "$f"
         return 0
     fi
     cuts=$(phase_accepted_cuts "$n")
     {
+        [[ -z "$note" ]] || printf '%s\n\n' "$note"
         echo "The phase's task group, as $SPEC_REL/tasks.md had it when the phase started:"
         echo
         printf '%s\n' "$group"
@@ -6140,17 +6321,23 @@ phase_review_record_rel() {
     fi
 }
 
+review_bypassed() {  # <ledger directory of a review loop>: rc 0 when a person accepted that review
+    [[ "$(jq -r '.bypass // false' "$1/review/loop-summary.json" 2>/dev/null)" == "true" ]]
+}
+
 # What the summary and the PR body say about a phase's review. A phase
 # whose archived loop-summary.json carries bypass=true was NOT reviewed
-# to PASS; it was accepted by a human, and the line says so.
+# to PASS; it was accepted by a human, and the line says so. The ledger's
+# bypass_approved does not tell: an approval of a later review filed under
+# the phase (a recovery's, or the one before landing) sets it too.
 phase_review_line() {
-    local n="$1" summary="$LEDGER_DIR/phase-$n/review/loop-summary.json"
+    local n="$1"
     local artifact earlier=""
     artifact=$(phase_review_record_rel "$n") || return 1
     # A rerun record says where the earlier run's review of the phase is.
     [[ "$artifact" == *"/build-review-phase-$n-rerun-"* ]] \
         && earlier="; an earlier run's review of this phase is kept in $SPEC_REL/collaboration/build-review-phase-$n.md"
-    if [[ -f "$summary" && "$(jq -r '.bypass // false' "$summary" 2>/dev/null)" == "true" ]]; then
+    if review_bypassed "$LEDGER_DIR/phase-$n"; then
         local esc when
         esc=$(state_get ".phases[\"$n\"].bypass_approved // empty")
         when=$(jq -r '.resolved_at // empty' "$LEDGER_DIR/escalations/${esc:-none}.json" 2>/dev/null)
@@ -6422,7 +6609,7 @@ run_advisory_pass() {
         ( cd "$PROJECT_DIR" && CCT_REVIEW_DIR="$scratch" CCT_REVIEW_COLLAB_DIR="$scratch/collab" \
             CCT_REVIEW_BASE_REF="$base_ref" CCT_REVIEW_MAX_ROUNDS=1 CCT_REVIEW_ADVISORY=true \
             CCT_REVIEW_DIFF_MAX_LINES="$REVIEW_DIFF_MAX_LINES" \
-            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n")" \
+            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n" "$base_ref")" \
             bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >/dev/null 2>&1 || true
         local frf
         frf=$(ls "$scratch"/findings-round-*.json 2>/dev/null | sort -V | tail -1)
@@ -6588,7 +6775,7 @@ run_review_loop() {
             CCT_REVIEW_TIMEOUT_SEC="${CCT_REVIEW_TIMEOUT_SEC:-$REVIEW_LOOP_TIMEOUT_SEC}" \
             CCT_REVIEW_MAX_ROUNDS="${CCT_REVIEW_MAX_ROUNDS:-$REVIEW_MAX_ROUNDS}" \
             CCT_REVIEW_DIFF_MAX_LINES="$REVIEW_DIFF_MAX_LINES" \
-            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n")" \
+            CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n" "$base_ref")" \
             CCT_REVIEW_COLLAB_DIR="${CCT_REVIEW_COLLAB_DIR:-$SPEC_DIR/collaboration}" \
             bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >&2 || rc=$?
         local round
@@ -6887,6 +7074,9 @@ phase_gate() {
         echo "### Phase $n complete — $title ($(now_iso))"
         echo "$review_line"
         phase_task_line "$n"
+        local _rs_why
+        _rs_why=$(state_get ".phases[\"$n\"].review_base_why // empty" 2>/dev/null)
+        [[ -z "$_rs_why" ]] || echo "Review range: from $(state_get ".phases[\"$n\"].review_base_ref | .[0:12]"), before the phase start, because $_rs_why."
         local _hand_list
         _hand_list=$(state_get ".phases[\"$n\"].hand_commits // [] | map(.[0:12]) | join(\", \")" 2>/dev/null)
         [[ -z "$_hand_list" ]] || echo "Commits by hand: $_hand_list (reviewed as part of the phase)."
@@ -6949,6 +7139,7 @@ run_phase() {
                               started: {epoch: ($now | tonumber), cost_usd: .totals.cost_usd,
                                         cost_estimated_usd: (.totals.cost_estimated_usd // 0)}})' \
         --arg n "$n" --arg title "$title" --arg base "$base_ref" --arg now "$(now_epoch)"
+    phase_review_start "$n" "$base_ref"
     set_status "building"
 
     # Build session — skip if this phase's build commit already exists (resume).
@@ -7032,7 +7223,7 @@ run_phase() {
             _hand=""
             [[ $_pc_rc -eq 1 ]] && _hand=$(hand_commits_since "$base_ref")
             if [[ -n "$_hand" ]]; then
-                if _ga_why=$(hand_commit_problem "$n" "$base_ref" "$attempt_head"); then
+                if _ga_why=$(hand_commit_problem "$base_ref" "$attempt_head"); then
                     dispose "git_anomaly" "$_ga_detail; the commits by hand since the phase start$(hand_commit_names "$base_ref" "$_hand") are not taken as its work: $_ga_why" "null"
                 fi
                 record_hand_work "$n" "$_hand" "the build session changed nothing, so they are the phase's commit; the review covers every commit since the phase start ${base_ref:0:12}"
@@ -7068,7 +7259,10 @@ run_phase() {
     # Review rounds over the whole phase diff
     set_status "in-review"
     if [[ ! -d "$LEDGER_DIR/phase-$n/review" ]]; then
-        run_review_loop "$n" "$base_ref" "$phase_dir"
+        local review_base
+        review_base=$(state_get ".phases[\"$n\"].review_base_ref // empty")
+        run_review_loop "$n" "${review_base:-$base_ref}" "$phase_dir"
+        reviewed_head_set
     fi
 
     # Phase gate: origin re-check + artifact commit
@@ -7103,6 +7297,7 @@ run_phase() {
                | .phases[$p].finished = {epoch: ($now | tonumber), cost_usd: .totals.cost_usd,
                                          cost_estimated_usd: (.totals.cost_estimated_usd // 0)}' \
         --arg p "$n" --arg sha "$(git -C "$PROJECT_DIR" rev-parse HEAD)" --arg now "$(now_epoch)"
+    reviewed_head_set HEAD
     journal "phase_done" "phase $n"
     report_phase_spend "$n"
 
@@ -7771,6 +7966,7 @@ resume_parked() {
                     refuse_resume "could not commit the recovery review artifact (git failure) — the coverage escalation stays unresolved; fix the repository state, then --resume"
                 fi
                 journal "coverage_recovery_reviewed" "delta ${cg_parked:0:8}..${cg_cur:0:8} passed review"
+                reviewed_head_set "$cg_parked"
             fi
             resolve_escalation "$esc_file" "coverage gate retry after manual fix (phase $phase)"
             ;;
@@ -7835,6 +8031,7 @@ resume_parked() {
                         refuse_resume "could not commit the artifact-recovery review (git failure) — the escalation stays unresolved; fix the repository state, then --resume"
                     fi
                     journal "artifact_recovery_reviewed" "delta ${ga_parked:0:8}..${ga_cur:0:8} passed review"
+                    reviewed_head_set "$ga_parked"
                 fi
             fi
             # Issue #629: a stop before the phase commit, and the phase's
@@ -8002,8 +8199,10 @@ compose_pr_body() {
         # into "reviewed to PASS".
         # Counted from the ledger: DONE_COUNT is this run's phases, and a
         # --start-phase run would otherwise go negative.
-        local bypassed reviewed completed p rec
-        bypassed=$(jq -r '[.phases | to_entries[] | select(.value.status == "done" and ((.value.bypass_approved // "") != "")) | .key] | sort_by(tonumber) | .[]' "$STATE" 2>/dev/null)
+        local bypassed="" reviewed completed p rec later="" d
+        for p in $(jq -r '[.phases | to_entries[] | select(.value.status == "done") | .key] | sort_by(tonumber) | .[]' "$STATE" 2>/dev/null); do
+            if review_bypassed "$LEDGER_DIR/phase-$p"; then bypassed="$bypassed$p"$'\n'; fi
+        done
         completed=$(jq -r '[.phases[] | select(.status == "done")] | length' "$STATE" 2>/dev/null)
         [[ "$completed" =~ ^[0-9]+$ ]] || completed="$DONE_COUNT"
         reviewed=$(( completed - $(printf '%s\n' "$bypassed" | grep -c .) ))
@@ -8019,6 +8218,22 @@ compose_pr_body() {
                 rec=$(phase_review_record_rel "$p") || return 1
                 echo "- phase $p: bypassed (escalation $(state_get ".phases[\"$p\"].bypass_approved")) — \`$rec\`"
             done
+        fi
+        # The reviews filed under a phase that are not the phase's own.
+        for d in "$LEDGER_DIR"/phase-*/*/; do
+            d="${d%/}"
+            review_bypassed "$d" || continue
+            p="${d%/*}"; p="${p##*/phase-}"
+            case "${d##*/}" in
+                landing-review-*) rec="what changed after the last phase's review, from \`${d##*-}\`" ;;
+                *) rec="what was committed at a stop in phase $p" ;;
+            esac
+            later="$later- $rec; the findings are in the run ledger, \`phase-$p/${d##*/}/review\`"$'\n'
+        done
+        if [[ -n "$later" ]]; then
+            echo
+            echo "Not reviewed to PASS, but accepted by a person (\`/review-decide approve\`):"
+            printf '%s' "$later"
         fi
         echo
         echo "- Automation summary: \`specs/$FEATURE_ID/automation-summary.md\`"
@@ -8320,6 +8535,20 @@ if [[ "$RESUME" == "true" && ! -f "$STATE" ]]; then
     echo "Error: --resume but no ledger at $STATE." >&2
     exit 1
 fi
+# Issue #629: a completed phase is skipped only while the branch has it.
+# Before admission (which runs test.command) and before anything is written
+# to the ledger; a run that is done exited at step 0.
+if [[ "$RESUME" == "true" ]] && _dp_why=$(done_phase_problem); then
+    refuse_resume "$_dp_why"
+fi
+# A start without --resume never runs over a ledger that exists: init_ledger
+# refuses it, but the attended path reaches init_ledger only when there is
+# no ledger, so the refusal is made here, before anything runs.
+if [[ "$RESUME" != "true" && "$DRY_RUN" != "true" && -f "$STATE" ]]; then
+    echo "Error: ledger already exists for '$FEATURE_ID' ($STATE)." >&2
+    echo "Use --resume to continue, or remove the ledger dir to start over." >&2
+    exit 1
+fi
 
 # ── 3. Worktree prune — runs BEFORE admission (which may create a
 #    throwaway worktree) so a stale registration from a prior crash
@@ -8527,6 +8756,15 @@ while IFS=$'\t' read -r n title ms; do
     run_phase "$n" "$title" "$ms"
     DONE_COUNT=$((DONE_COUNT + 1))
 done < "$LEDGER_DIR/phases.tsv"
+
+# Issue #629: what changed since the run's last review is reviewed first.
+review_since_last_review
+
+# As at the phase gate (#503): a review since the last gate, this one or a
+# resume's recovery review, can have crossed a cap. It is not repeated when
+# the run is resumed, because the ledger has where it ended.
+refresh_live_caps
+check_caps
 
 # Landing test gate (#403): test.command must pass on the final head
 # before anything is finalized, pushed or opened as a PR.

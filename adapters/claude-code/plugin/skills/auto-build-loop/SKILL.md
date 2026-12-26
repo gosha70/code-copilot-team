@@ -167,10 +167,9 @@ gating reviewer + N advisory (non-gating) reviewers**:
    between: they become the phase's commit (`hand_work_taken`,
    `hand_commits`), and the review covers every commit since the phase start.
    It still parks, with the reason, when HEAD moved during the
-   attempt, a task row's file was changed only by an earlier attempt, or a
-   rebase or amend took the phase start out of the branch's history (the
-   detail says how to put the old history back; never rebase or amend the
-   branch of a stopped run).
+   attempt, or a rebase or amend took the phase start out of the branch's
+   history (the detail says how to put the old history back; never rebase or
+   amend the branch of a stopped run).
    **Task check** (#609): before review, the phase's changed files are
    compared with the File(s) column of its group's task rows. A file never
    changed, or the session's `AUTO-BUILD-INCOMPLETE:` line, stops the phase
@@ -185,7 +184,12 @@ gating reviewer + N advisory (non-gating) reviewers**:
    group and the accepted cuts; an omitted task without one is blocking.
 5. **Review**: driver initializes `.cct/review/state.json` and invokes
    `review-round-runner.sh` with `CCT_REVIEW_BASE_REF=<phase-base>` so the
-   whole phase diff is reviewed. FAIL → fix session + `test.command` (a
+   whole phase diff is reviewed. The base is the phase start, or earlier
+   (`review_base_ref`, `review_start_moved`) when an earlier attempt at the
+   phase that no review record follows is on the branch, or when the tree
+   outside the spec directory changed after the run's last review
+   (`reviewed_head`). What changed after the last phase's review gets a
+   review of its own before the landing test gate (`landing_review`). FAIL → fix session + `test.command` (a
    failure gets one test-fix session, not counted against
    `build.max_fix_sessions_per_phase`, then parks `test_failure`;
    `review_fix_tests`) + driver commit + `commit_ref` injection into
@@ -257,6 +261,13 @@ re-derives resolution from human-produced artifacts, per reason:
 | `pr_config` | set `pr.closes` in `automation.json` (commit it) or add an `issue:` to `plan.md` | a close target is derivable |
 | `pr_precheck` / `pr_error` | fix what the log names (a stray close keyword, a closed or merged PR, linked issues that differ from the targets) | the PR step re-runs at finalize and re-gates |
 | `merge_blocked` | enable branch protection on the base, or change `merge.*` | the snapshot's merge block is refreshed and auto-merge re-armed |
+
+**Completed phases** are checked first, on every `--resume`: each one's
+commits, or commits that make the same changes, must be on the run's branch.
+After a reset, or a rebase or amend that changed them, the resume is refused
+(exit 1, nothing changed) with the steps that put the old history back. A
+start without `--resume` over a ledger that exists is refused too: move the
+ledger directory away to rerun a phase with `--start-phase`.
 
 Unresolved: `--resume` prints exactly what is still needed and exits 1 with
 no side effects. On resolution the escalation is marked `resolved`, journaled,
