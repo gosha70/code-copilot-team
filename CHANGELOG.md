@@ -256,6 +256,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **An auto-build run writes its report with jq 1.6 too** (Debian 12); that jq
+  refused two variable names in `scripts/lib/run-report.sh`, and the run had no
+  `run-report.md`.
 - **The cooldown supervisor can start a run, and leaves a person's stop to the
   person (issue #629).** `scripts/cooldown-supervisor.sh` passed `--resume` on
   every launch, which the driver refuses when the feature has no ledger; it now

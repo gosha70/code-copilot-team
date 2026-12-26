@@ -11328,6 +11328,10 @@ assert_eq "#570: ...nothing is left uncommitted" "0" "$(rr_tree "$P")"
 
 # The same ledger gives the same text; one without the new fields says so.
 RR_LIB="$SCRIPT_DIR/../scripts/lib/run-report.sh"
+# jq 1.6 (Debian 12) refuses a program with a variable named after a keyword,
+# and there is then no report. A newer jq accepts it, so the names are read.
+RR_JQ_KEYWORDS='__loc__|and|as|catch|def|elif|else|end|foreach|if|import|include|label|module|or|reduce|then|try'
+assert_eq "#570: no variable of the report has the name of a jq keyword" "" "$(grep -noE "[$]($RR_JQ_KEYWORDS)([^A-Za-z0-9_]|\$)" "$RR_LIB")"
 rr_full() { ( source "$RR_LIB"; rr_render "$P/$RR_LEDGER" "$RR_LEDGER" "$P/specs/demo-feat" "${1:-full}" ); }
 assert_eq "#570: rendering again gives the same text" "$(cat "$R")" "$(rr_full)"
 _t=$(mktemp)

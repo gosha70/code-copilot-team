@@ -33,7 +33,7 @@ rr_docs() {
 }
 
 rr_render() {
-    local ledger="$1" name="$2" spec="$3" mode="$4" as="${5:-}" f
+    local ledger="$1" name="$2" spec="$3" mode="$4" how="${5:-}" f
     jq -e 'type == "object"' "$ledger/state.json" >/dev/null 2>&1 \
         || { echo "run-report: no readable state.json in $ledger" >&2; return 1; }
     local evidence records
@@ -47,7 +47,7 @@ rr_render() {
     records=$(for f in "$spec"/collaboration/*.md; do [[ -e "$f" ]] && basename "$f"; done)
     local unread=0
     declare -F rg_pending >/dev/null && unread=$(rg_pending "$ledger" | grep -c . || true)
-    jq -rn --arg mode "$mode" --arg as "$as" --arg name "$name" \
+    jq -rn --arg mode "$mode" --arg how "$how" --arg name "$name" \
         --arg evidence "$evidence" --arg records "$records" --arg unread "$unread" \
         --rawfile events <(cat "$ledger/events.jsonl" 2>/dev/null || true) \
         --slurpfile state "$ledger/state.json" \
@@ -74,8 +74,8 @@ rr_render() {
     def where_detail: if $mode == "committed" then " (detail in the ledger copy)" else "" end;
 
     $state[0] as $s
-    | (if $as == "landed" then "done" else $s.status end) as $status
-    | (if $as == "landed" then "landed" else $s.outcome end) as $outcome
+    | (if $how == "landed" then "done" else $s.status end) as $status
+    | (if $how == "landed" then "landed" else $s.outcome end) as $outcome
     | ($term[0][0].doc // null) as $t
     | ($escs[0] | sort_by(.file | ltrimstr("esc-") | rtrimstr(".json") | tonumber? // 0)) as $e
     | [$e[] | select(.doc != null and .doc.resolved != true)] as $open
@@ -85,12 +85,12 @@ rr_render() {
     | [($s.phases // {}) | to_entries | sort_by(.key | tonumber? // 0)[] | .key as $n | .value as $p
         | ($reviews[0][$n] // null) as $r
         | (if $p.finished != null then $p.finished
-           else {epoch: $now, cost_usd: ($tot.cost_usd // 0), cost_estimated_usd: ($tot.cost_estimated_usd // 0)} end) as $end
+           else {epoch: $now, cost_usd: ($tot.cost_usd // 0), cost_estimated_usd: ($tot.cost_estimated_usd // 0)} end) as $fin
         | {n: $n, p: $p, r: $r,
-           cost: (if ($p.started.cost_usd | num) and ($end.cost_usd | num)
-                  then (($end.cost_usd + $end.cost_estimated_usd) | units) - (($p.started.cost_usd + $p.started.cost_estimated_usd) | units)
+           cost: (if ($p.started.cost_usd | num) and ($fin.cost_usd | num)
+                  then (($fin.cost_usd + $fin.cost_estimated_usd) | units) - (($p.started.cost_usd + $p.started.cost_estimated_usd) | units)
                   else null end),
-           time: (if ($p.started.epoch | num) and ($end.epoch | num) then $end.epoch - $p.started.epoch else null end)}] as $ph
+           time: (if ($p.started.epoch | num) and ($fin.epoch | num) then $fin.epoch - $p.started.epoch else null end)}] as $ph
     | ([$results[0][0].doc.frs // {} | to_entries[]] | map({key, value: .value}) | from_entries) as $res
     | ([$contract[0][0].doc | .. | objects | .fr? | strings] + ($res | keys) | unique) as $frs
     | [$frs[] | {fr: ., state: (if $res[.] == null then "not run" elif $res[.].green then "green" else "failed" end)}] as $ver
