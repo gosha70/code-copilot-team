@@ -190,14 +190,9 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
 
     started = False
 
-    def finish_start() -> None:
-        """Create the store and apply the idempotent DDL, once for this app.
-        The start does it; when the store could not be reached then (a
-        PostgreSQL server still coming up), the next request does. Once it
-        succeeded, no read creates the store or applies the schema again."""
+    def start_store() -> None:
+        """Create the store and apply the idempotent DDL."""
         nonlocal started
-        if started:
-            return
         conn = Database.connect(dsn)
         try:
             apply_ddl(conn, cfg=startup_cfg)
@@ -205,12 +200,24 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             conn.close()
         started = True
 
-    # Every route's open, reading or writing. It never creates the store after
-    # the start: one that went missing while the app runs is reported, not
-    # replaced by an empty one. Not SQLITE_MODE_RO: that cannot roll back the
-    # journal a killed writer leaves, and the routes that write use this too.
+    def finish_start() -> None:
+        """For the three routes the pages ask whether the store is there: a
+        start that did not reach it (a PostgreSQL server still coming up) is
+        finished when it does answer. Once done, by the start or here, no
+        read creates the store or applies the schema. A failure is not the
+        request's: a store that takes no DDL may still be read."""
+        if started:
+            return
+        try:
+            start_store()
+        except Exception as exc:  # noqa: BLE001 — the route reports what it finds
+            _log.debug("the start is still not finished: %s", exc)
+
+    # Every route's open, reading or writing. It never creates the store: one
+    # that went missing while the app runs is reported, not replaced by an
+    # empty one. Not SQLITE_MODE_RO: that cannot roll back the journal a
+    # killed writer leaves, and the routes that write use this too.
     def db() -> Database:
-        finish_start()
         return Database.connect(dsn, sqlite_mode=SQLITE_MODE_RW)
 
     # Schema readiness (E9 outcomes, #92): every CLI command runs apply_ddl,
@@ -218,13 +225,13 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     # (pre-#92) DB would 500 on endpoints touching the new benchmark_result
     # table. So the start creates the store and applies the DDL. A briefly
     # unreachable DB is logged, not fatal (matching the old startup behavior —
-    # requests surface connection errors as before, and the first one that
-    # reaches the store finishes the start).
+    # requests surface connection errors as before, and finish_start()
+    # catches up).
     # A store from before the current schema is a different case (#371 A1):
     # the refusal carries the remedy, and an API started over that store
     # would fail on its first query instead of saying so. It escapes.
     try:
-        finish_start()
+        start_store()
     except SchemaMismatch:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -366,7 +373,8 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # and 132 sessions. Report what the app can actually DO, and let
         # the UI say precisely which part is missing.
         # A store that is absent or has no tables is not ready, and asking
-        # does not make it so: no schema is applied here.
+        # does not make it so once the start is finished.
+        finish_start()
         store_ok, sessions = False, 0
         try:
             _probe = db()
@@ -582,10 +590,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # config here silently ignored a --db override and reported on a
         # different store than every other endpoint.
         cfg = _cfg()
-        try:
-            finish_start()
-        except Exception as exc:  # noqa: BLE001 — status() reports a store that does not answer
-            _log.debug("the store is still not ready: %s", exc)
+        finish_start()
         return pj.status(dsn, kuzu_path or cfg.kuzu_path, cfg=cfg)
 
     def _load_selection(sel: Optional["LoadSelection"]):

@@ -2,7 +2,7 @@
 
 A store is created, and its schema applied, by a start or by a write. Each test
 here compares what is on disk before and after a read: T1 to T9 hold the reads,
-G1 to G6 hold what must keep working beside them
+G1 to G7 hold what must keep working beside them
 (specs/session-analytics-read-only-opens/spec.md, FR-10).
 
 Every store is made in a temporary directory of the test's own.
@@ -376,28 +376,42 @@ class TestWhatStays(_ApiCase):
         self.assertEqual(self.get(LISTING).status_code, 503)
         self.assertEqual(on_disk(self.dir), before)
 
-    def test_g6_a_start_that_did_not_reach_the_store_is_finished_by_the_next_read(self) -> None:
+    def test_g6_a_start_that_did_not_reach_the_store_is_finished_later(self) -> None:
         # Here the store's directory is missing at the start; for a person it
         # is a PostgreSQL server that comes up after the API.
-        for path in READS:
+        for path in (CONFIG, STATUS, LISTING):
             with self.subTest(read=path):
                 self.clear()
                 self.dir.rmdir()
                 self.start()
                 self.assertFalse(self.reachable(STATUS))
-                self.assertEqual(self.get(LISTING).status_code, 503)
                 self.assertFalse(self.dir.exists())
 
                 self.dir.mkdir()
+                self.assertEqual(self.get(KPIS).status_code, 500)
+                self.assertEqual(on_disk(self.dir), {})
                 answer = self.get(path)
                 self.assertEqual(answer.status_code, 200, answer.text)
                 self.assertEqual(tables_and_version(self.store)[1], dbmod._SCHEMA_VERSION)
                 self.assertTrue(self.reachable(STATUS))
+                self.assertEqual(self.get(KPIS).status_code, 200)
 
                 # Finished once: from now on a missing store stays missing.
                 self.clear()
                 self.get(path)
                 self.assertEqual(on_disk(self.dir), {})
+
+    def test_g7_a_store_that_takes_no_schema_is_still_read(self) -> None:
+        # A PostgreSQL role that may not create tables, for example.
+        self.put_loaded()
+        with mock.patch("session_analytics.api.server.apply_ddl", side_effect=RuntimeError("permission denied")):
+            self.start()
+            for path in READS:
+                with self.subTest(read=path):
+                    self.assertEqual(self.get(path).status_code, 200)
+            self.assertTrue(self.reachable(CONFIG))
+            self.assertTrue(self.reachable(STATUS))
+            self.assertEqual(self.get(LISTING).json()["new"], 0)
 
 
 class TestBesideAWriter(_ApiCase):

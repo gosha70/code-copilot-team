@@ -75,8 +75,7 @@ one, and an older store still gains its tables, at the start.
   For a store whose schema is older but that has the tables it reads, it
   returns the counts and `store_reachable` true, and leaves the store as it
   was.
-- **FR-2.** After a start that reached the store (FR-7), the API's
-  per-request open (`db()` in `api/server.py`) never
+- **FR-2.** The API's per-request open (`db()` in `api/server.py`) never
   creates a SQLite store. This is one opener for every route, reading or
   writing; a route that writes still writes to a store that exists.
 - **FR-3.** `GET /api/config` applies no schema. Its readiness block reports
@@ -111,8 +110,11 @@ one, and an older store still gains its tables, at the start.
   logged and the app still starts. This is where `serve` and `start` create
   a store for a person who has none, and where an older store gains its
   missing tables. When the store could not be reached at the start, the
-  first request that opens it later finishes the start, once: it creates and
-  applies the schema, as a poll does today. After that no read does.
+  next `GET /api/config`, `/api/pipeline/status` or `/api/pipeline/sessions`
+  that reaches it finishes the start, once: it creates the store and applies
+  the schema, as those three do today. After that no read does. When the
+  schema cannot be applied to a store that answers (a PostgreSQL role that
+  may not create tables), the three go on and read it.
   `mcp/server.py` `run()` keeps the same step for the MCP server.
 - **FR-8.** `relational/db.py` and `graph/schema.py` are not changed. The
   open mode used is the existing `SQLITE_MODE_RW`, which `Database.connect`
@@ -127,8 +129,8 @@ one, and an older store still gains its tables, at the start.
 - **FR-10.** New tests, in one new module that imports
   `session_analytics.tests` before anything else of the package. Each of T1
   to T9 fails on master `19ed7b1`, because there the read creates or changes
-  the store; G1 to G5 pass on master and guard what must not break. G6 came
-  with the final code review (decision 3). A test
+  the store; G1 to G5 pass on master and guard what must not break. G6 and G7
+  came with the final code review (decision 3). A test
   that needs `fastapi` and `httpx`, `kuzu` or `mcp` is skipped with a reason
   where the package is missing, as the suite's other tests are.
   - T1. `status()` on an absent store: the directory stays empty,
@@ -175,10 +177,12 @@ one, and an older store still gains its tables, at the start.
     committing; no signal is raised) and left its journal behind,
     `/api/dashboard/kpis` answers 200 and status says `store_reachable`
     true.
-  - G6. With the store's directory missing at the start, each of the six
-    reads, once the directory is there, creates the store at the current
-    schema and answers 200; the store removed after that is not created
-    again.
+  - G6. With the store's directory missing at the start, each of the config,
+    the status and the session list, once the directory is there, creates the
+    store at the current schema and answers 200, and a data route does not;
+    the store removed after that is not created again.
+  - G7. When applying the schema fails on a store that holds a session, the
+    six reads answer 200 and the store is reported reachable.
 - **FR-11.** No existing test changes. The whole Session Analytics suite
   passed, untouched, against the planner's prototype of this change (2,189
   passed), so a test of the existing suite that fails during the build
@@ -246,8 +250,8 @@ package was read. Besides the six fixed here:
 ## Success Criteria
 
 - **SC-1.** T1 to T9 fail on master `19ed7b1` and pass on the branch; G1 to
-  G5 pass on both. G6 passes on the branch and fails when any of the three
-  places that finish a late start stops doing it.
+  G5 pass on both. G6 and G7 pass on the branch; G6 fails when any of the
+  three routes that finish a late start stops doing it.
 - **SC-2.** `test.command` passes.
 - **SC-3.** `git diff master -- scripts/session_analytics/relational
   scripts/session_analytics/graph studio` is empty.
@@ -265,7 +269,7 @@ package was read. Besides the six fixed here:
 | Older, repairable in place (schema 15) | Gains its tables at the start. | The same. |
 | Older, not repairable | The API does not start and prints the remedy. | The same. |
 | Removed, or left as an empty file, while the API runs | The first read of a data route is a 500. The next status poll, banner or session list creates an empty store, and within one refresh the pages show "0 sessions" for a store they made. | Nothing is created by looking. The banner says "No database yet"; the Dashboard shows the request's error; the Learn page says "not reachable"; the Analysis page shows the steps with no session count and lists every session as new, with "Load sessions" and "Run all" on. Loading creates the store, as does `session-analytics ingest` or a restart, and the pages follow at their next refresh. |
-| Not openable at the start, openable later (a PostgreSQL server still coming up) | The next status poll creates the schema. | The first request that reaches the store finishes the start, once. After that no read creates or changes it (G6). |
+| Not openable at the start, openable later (a PostgreSQL server still coming up) | The next status poll creates the schema. | The same poll finishes the start, once. After that no read creates or changes the store (G6). |
 | Opened well at the start, its tables gone later (a PostgreSQL schema dropped while the API runs) | The next status poll creates the schema. | The pages say not reachable and the session list answers 503: `session-analytics ingest` or a restart gives it its tables. |
 | Not a database, or a file the process may not read | Status and config say not reachable; data routes are a 500. | The same. |
 | Being written by another process | Reads answer; one that meets a writer holding the file exclusively waits for it, up to the five seconds Python gives SQLite by default. | The same (G4). |
@@ -297,8 +301,8 @@ package was read. Besides the six fixed here:
    point where `serve` and `start` give a person a store and bring an older
    one up, and it is a start, not a read. Removing it would break the fresh
    install.
-3. **A start that did not reach the store is finished by the first request
-   that does, once.** That is a start completed late and not a read that
+3. **A start that did not reach the store is finished by the next poll that
+   does, once.** That is a start completed late and not a read that
    changes the store. The first version of this plan left it out, and the
    final code review showed what it cost: a PostgreSQL server that comes up
    after the API would have needed a restart, where today a poll is enough.
