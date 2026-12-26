@@ -142,7 +142,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_an.add_argument("--workers", type=int, default=None, help="Parallel judge workers.")
     p_an.add_argument("--overwrite", action="store_true", help="Re-label already-labeled turns.")
     p_an.add_argument("--session-id", type=int, default=None, help="Limit to one session id.")
-    p_an.add_argument("--limit", type=int, default=None, help="Max turns to label this run.")
+    p_an.add_argument("--limit", type=int, default=None,
+                      help="Max turns to label this run: for each copilot, or in all with --judge.")
     p_an.add_argument(
         "--rubric-name", default=None,
         help="Write labels under this rubric_name instead of the packaged one, so a "

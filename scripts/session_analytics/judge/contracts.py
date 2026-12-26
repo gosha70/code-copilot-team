@@ -25,6 +25,7 @@ class Rubric:
 
     name: str
     bool_labels: tuple[str, ...]
+    claim_labels: tuple[str, ...]
     sentiment_values: tuple[str, ...]
     quality_min: int
     quality_max: int
@@ -50,7 +51,9 @@ class TurnLabels:
     ``bool_labels`` maps each rubric bool label → True/False/None (None =
     judge could not decide / inapplicable). ``sentiment`` is one of the
     rubric's enum values or None. ``interaction_quality`` is an int in the
-    rubric band or None.
+    rubric band or None. ``claim_labels`` maps the rubric's claim labels
+    (#649) the way ``bool_labels`` does; it is empty for an answer that
+    was not parsed.
     """
 
     bool_labels: Mapping[str, Optional[bool]]
@@ -60,6 +63,7 @@ class TurnLabels:
     judge_id: str = ""
     judge_model: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
+    claim_labels: Mapping[str, Optional[bool]] = field(default_factory=dict)
 
 
 class JudgeTransportError(RuntimeError):

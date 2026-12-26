@@ -448,7 +448,8 @@ sample yourself; the CSV shows exactly the text the judge saw:
 
 ```bash
 ./scripts/session-analytics labels sample --n 50 --out sample.csv      # 25 user + 25 assistant turns
-#   fill the nine yes/no columns (blank = not applicable), sentiment, quality 1–5
+#   fill the nine yes/no columns (blank = not applicable), sentiment, quality 1–5;
+#   the two completion-claim columns are explained in the next part and may stay blank
 ./scripts/session-analytics labels import sample.csv --labeler you
 ./scripts/session-analytics analyze --only-labelled-by human:you        # judge the same turns
 ./scripts/session-analytics labels agreement human:you heuristic-v1
@@ -458,6 +459,92 @@ Every figure comes with its n; under 20 pairs it is shown but is not
 evidence. Cohen's κ sits beside raw agreement because a label that is
 almost always "no" agrees by chance. A stronger judge over the same
 human sample is one command away (`--judge claude-code: --rubric-name heuristic-v1-claude --only-labelled-by human:you`).
+
+#### How often did the agent say done when it was not?
+
+For auto-build runs this is counted from the ledger (§8.6). In an
+interactive session nothing records it, so it can only be **estimated**: a
+judge model marks the replies, and your own labels on a sample show how far
+it can be trusted. Two labels carry it, both on the user's turn:
+
+- `follows_completion_claim`: the turn before this one is the agent saying
+  that the requested work, or a named part of it, is finished, fixed or
+  working.
+- `completion_claim_contradicted`: this turn says that it is not.
+
+**What the estimate is not.** Read this before you quote it:
+
+- The judge and you see the first 500 characters of the agent's turn and of
+  the reply. A claim made later in a long message is seen by neither, so the
+  agreement can be high while claims are missed.
+- It counts only claims that somebody replied to, and only a contradiction
+  in the very next turn. A claim found false three turns later, or never
+  answered, is not counted. A reply that wrongly says the work is not done
+  is counted.
+- It is the judge's count. The agreement says how far you agree with the
+  judge on a sample; it does not correct the count.
+- It cannot be compared with the counted rate of auto-build runs (§8.6),
+  which rests on other checks and counts phases, not replies.
+
+**The steps.** Use a run name of its own, as here. The judge skips turns it
+has already labelled under a name, and turns judged before these two labels
+existed were judged with a shorter prompt, so do not mix the two under
+`heuristic-v1`; use a named run for any comparison across that change.
+
+```bash
+# 1. judge under a separate name; choose --limit, and --judge if not the configured one
+./scripts/session-analytics analyze --rubric-name heuristic-v1-claims --limit 500
+# 2. draw a sample from the turns that run labelled, then fill it in (see below)
+./scripts/session-analytics labels sample --n 200 --out claims.csv --only-labelled-by rubric:heuristic-v1-claims
+# 3. import it under a labeler name you have not used before
+./scripts/session-analytics labels import claims.csv --labeler you-claims
+# 4. compare; the estimate is the "line" under "completion_claims"
+./scripts/session-analytics labels agreement human:you-claims heuristic-v1-claims
+```
+
+**What to fill.** Only the rows whose `role` is `user`, about half of the
+sample. Answer `follows_completion_claim` with yes or no on each (a no counts
+as a pair too), and `completion_claim_contradicted` only where the first is
+yes. The other label columns may stay blank: in a row where you filled one
+of the two, a blank cell elsewhere deletes nothing.
+
+A row left **wholly** blank is different: it withdraws whatever that labeler
+answered for that turn before, the nine labels included. That is why step 3
+uses a new labeler name. If you do import under a name you used before,
+first remove the rows you left blank from the CSV.
+
+**What it costs.** One model call per turn with text. With the local Ollama
+default there is no charge. On the one remote setup recorded here (§7.0) a
+turn took about 10 seconds. For a paid model this repository records no
+price: multiply the number of turns by your model's price for a prompt of
+about 3,000 characters plus a short JSON answer. Without `--judge`, `--limit`
+is a cap **for each copilot**: with sessions of three copilots in the store,
+`--limit 500` can judge up to 1,500 turns. With `--judge` it caps the whole
+run.
+
+**What to expect.** The last command prints the agreement report, with the
+two labels after the nine, and one line. It starts with `estimate` and gives
+the rate with its two counts and your agreement on each label, or it starts
+with `no estimate`, says what is missing and gives no rate. An estimate
+needs 20 claims the judge decided and 20 pairs for each label. Only replies
+that follow a claim give pairs for the second label, so a first sample is
+likely to end in `no estimate`. The line says which number is too small:
+
+- **Turns labelled by both:** draw and fill in another sample. Import it
+  under the same labeler name, so that the answers add up, but first remove
+  every row you left blank from the CSV. The samples overlap, and a blank
+  row withdraws the answer you gave for that turn last time.
+- **Answered completion claims in the judge run:** judge more turns. Run
+  step 1 again under the same run name; it goes on with turns that have no
+  label yet.
+
+An estimate is printed whatever the agreement is. A kappa near 0 means that
+you and the judge agree no more often than by chance: do not quote the rate
+then.
+
+The **Judge quality** card prints the same line under its table. It offers
+only labelers who also filled some of the other label columns; for one who
+filled just these two, read the line in the terminal.
 
 ---
 

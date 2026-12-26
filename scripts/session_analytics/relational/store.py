@@ -311,6 +311,9 @@ def _delete_children(db: Database, session_id: int) -> None:
         f"DELETE FROM heuristic_label WHERE turn_id IN ({turn_subq})", (session_id,)
     )
     db.execute(
+        f"DELETE FROM {C.TBL_HEURISTIC_CLAIM_LABEL} WHERE turn_id IN ({turn_subq})", (session_id,)
+    )
+    db.execute(
         f"DELETE FROM copilot_tool_result WHERE tool_call_id IN ({tcall_subq})",
         (session_id,),
     )

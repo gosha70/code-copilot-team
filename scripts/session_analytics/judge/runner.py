@@ -3,7 +3,8 @@
 # Selects turns that have no successful heuristic_label for the rubric,
 # runs the judge (optionally across worker threads — the judges are
 # I/O-bound on HTTP / subprocess), and writes one heuristic_label row per
-# turn. Turn rows are never mutated. Idempotent:
+# turn, with its heuristic_claim_label row (#649) when the answer parsed.
+# Turn rows are never mutated. Idempotent:
 # ON CONFLICT(turn_id, rubric_name) DO UPDATE.
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
+from .. import constants as C
 from ..ingest.redaction import OutboundPolicy
 from ..relational.db import Database
 from .contracts import PARSE_OK, Rubric, TurnContext, TurnJudge, TurnLabels
@@ -192,7 +194,8 @@ def _write_label(db: Database, ctx: TurnContext, rubric: Rubric, labels: TurnLab
     # Bool columns come from the rubric (validated identifiers, matching the
     # DDL). Build the column list dynamically so rubric + schema stay aligned.
     bool_cols = list(rubric.bool_labels)
-    for c in bool_cols:
+    claim_cols = list(rubric.claim_labels)
+    for c in bool_cols + claim_cols:
         if not c.isidentifier():  # defensive — config could be hand-edited
             raise ValueError(f"invalid label column: {c!r}")
     cols = bool_cols + [
@@ -219,6 +222,18 @@ def _write_label(db: Database, ctx: TurnContext, rubric: Rubric, labels: TurnLab
         ON CONFLICT (turn_id, rubric_name) DO UPDATE SET {updates}
         """,
         values,
+    )
+    if labels.parse_status != PARSE_OK:
+        return   # no answer: an earlier claim row stays as it is
+    cols = claim_cols + ["created_at"]
+    all_cols = ["turn_id", "rubric_name"] + cols
+    db.execute(
+        f"""
+        INSERT INTO {C.TBL_HEURISTIC_CLAIM_LABEL} ({", ".join(all_cols)})
+        VALUES ({", ".join("?" for _ in all_cols)})
+        ON CONFLICT (turn_id, rubric_name) DO UPDATE SET {", ".join(f"{c}=excluded.{c}" for c in cols)}
+        """,
+        [ctx.turn_id, rubric.name] + [labels.claim_labels.get(c) for c in claim_cols] + [_now_iso()],
     )
 
 

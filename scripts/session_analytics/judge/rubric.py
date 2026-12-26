@@ -18,6 +18,7 @@ def _base_rubric() -> Rubric:
     return Rubric(
         name=str(data["name"]),
         bool_labels=tuple(data["bool_labels"]),
+        claim_labels=tuple(data["claim_labels"]),
         sentiment_values=tuple(data["sentiment_values"]),
         quality_min=int(data["quality_min"]),
         quality_max=int(data["quality_max"]),

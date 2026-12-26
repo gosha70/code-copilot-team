@@ -84,6 +84,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   request, with no model call and nothing stored. This is the first of the
   two parts of issue #649; the second is an estimate for interactive
   sessions. See `docs/session-analytics-cookbook.md`, section 8.6.
+- **An estimate of how often an agent's "done" is contradicted in an
+  interactive session.** The judge and a person can now label two more things
+  on a user turn: that it follows the agent saying the work is finished
+  (`follows_completion_claim`), and that it says otherwise
+  (`completion_claim_contradicted`). `labels sample` and `labels import` carry
+  the two columns, and `labels agreement`, `GET /api/judge/agreement` and the
+  Studio's Judge quality card show their agreement like that of the other
+  labels, with one line: the estimated rate with its counts and both kappas,
+  or `no estimate` and what is missing. Below 20 decided claims, or 20 pairs
+  for either label, no rate is given. A schema-15 store gains two tables in
+  place (schema 16) and loses nothing. The judge's prompt asks for two more
+  keys, so use a named run for a comparison across this change. This is the
+  second of the two parts of issue #649. No figure comes with it: the number
+  is the owner's to produce, with a judge run and their own labels, by the
+  procedure in the [cookbook](docs/session-analytics-cookbook.md), §7.1, which
+  also says what the estimate leaves out.
 - **`/cooldown`, the cooldown report and the cycle retro read a `cut` scope
   as cut by decision (issue #630).** `/cooldown` sets the cut scopes aside
   before it suggests an outcome, names only `uphill` and `downhill` scopes as

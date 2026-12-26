@@ -565,7 +565,7 @@ class TestLegacyExpectationTablesGone(LedgerCase):
             self.assertIn(name, tables)
         from session_analytics.relational import db as db_mod
         self.assertFalse([f for f in db_mod._DDL_FILES if "expectation" in f.rsplit("/", 1)[-1]])
-        self.assertEqual(db_mod._SCHEMA_VERSION, 15)
+        self.assertEqual(db_mod._SCHEMA_VERSION, 16)
 
     def test_the_expectations_command_stores_one_run_in_the_run_table(self) -> None:
         from session_analytics.tests.support import packaged_config

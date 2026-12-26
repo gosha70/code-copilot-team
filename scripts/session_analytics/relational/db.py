@@ -99,6 +99,7 @@ _DDL_FILES = (
     "ddl/postgres/015_agent_record.sql",
     "ddl/postgres/016_run.sql",
     "ddl/postgres/017_evaluation.sql",
+    "ddl/postgres/018_claim_label.sql",
 )
 # 3: + local_heartbeat (Slice B1, #187)
 # 4: + trace search index (E10 Slice B, #65). NOTE that apply_ddl creates
@@ -188,7 +189,15 @@ _DDL_FILES = (
 #    pre-15 store is refused (_NULLABLE_COLUMNS) and must be recreated,
 #    then `session-analytics ingest --full`. No migration, by the owner's
 #    ruling on #371.
-_SCHEMA_VERSION = 15
+# 16: + heuristic_claim_label and human_claim_label (#649, the two
+#    completion-claim labels). TWO NEW TABLES and no column on any
+#    existing one, so create-if-absent is the whole migration and a
+#    schema-15 store gains them in place. They are not columns on
+#    heuristic_label and human_label, which would have forced the recreate
+#    that 11's note describes and deleted the labels a person typed. A
+#    turn labelled before 16 has no row in either and counts as not
+#    labelled.
+_SCHEMA_VERSION = 16
 
 _PK_SQL = {
     DIALECT_POSTGRES: "BIGSERIAL PRIMARY KEY",
