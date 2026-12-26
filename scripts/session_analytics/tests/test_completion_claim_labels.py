@@ -376,6 +376,20 @@ class TestSampleAndImport(ClaimCase):
             self.assertEqual(self.rows(C.TBL_HUMAN_LABEL), self.labels)
             self.assertEqual(self.rows(C.TBL_HUMAN_CLAIM_LABEL), self.claims)
 
+    def test_an_altered_label_column_is_refused_and_never_reads_as_a_blank_row(self) -> None:
+        # Read as unknown, the filled cells would leave the row blank, and a
+        # blank row deletes the nine answered before.
+        for alter in (str.upper, lambda c: c + " "):
+            names = {alter(c): c for c in CLAIM_LABELS}
+            cut = [c for c in hl.sample_columns() if c not in CLAIM_LABELS]
+            row = self.row(0, **{a: "yes" for a in names})
+            with self.subTest(names=list(names)), self.assertRaisesRegex(
+                    hl.HumanLabelImportError, "altered column names"):
+                self.import_rows([row], columns=[*cut, *names])
+            self.assertEqual(self.rows(C.TBL_HUMAN_LABEL), self.labels)
+        extra = [*hl.sample_columns(), "my notes"]
+        self.assertEqual(self.counts(self.import_rows([self.row(2, **claim("no"))], columns=extra)), (0, 1, 0, 0))
+
     def test_a_bad_cell_is_refused_with_its_line(self) -> None:
         with self.assertRaisesRegex(
                 hl.HumanLabelImportError, f"^line 3: {CONTRADICTED} must be true/false/blank, got 'maybe'$"):

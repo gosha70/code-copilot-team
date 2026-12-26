@@ -517,9 +517,10 @@ first remove the rows you left blank from the CSV.
 default there is no charge. On the one remote setup recorded here (§7.0) a
 turn took about 10 seconds. For a paid model this repository records no
 price: multiply the number of turns by your model's price for a prompt of
-about 3,000 characters plus a short JSON answer. The number of turns is at
-most your `--limit`; the judge step of the Analysis pipeline page shows it
-as "up to … turns in this run".
+about 3,000 characters plus a short JSON answer. Without `--judge`, `--limit`
+is a cap **for each copilot**: with sessions of three copilots in the store,
+`--limit 500` can judge up to 1,500 turns. With `--judge` it caps the whole
+run.
 
 **What to expect.** The last command prints the agreement report, with the
 two labels after the nine, and one line. It starts with `estimate` and gives
@@ -527,8 +528,19 @@ the rate with its two counts and your agreement on each label, or it starts
 with `no estimate`, says what is missing and gives no rate. An estimate
 needs 20 claims the judge decided and 20 pairs for each label. Only replies
 that follow a claim give pairs for the second label, so a first sample is
-likely to end in `no estimate`. The line says how many pairs there are; the
-answer is a larger sample, imported under the same labeler name.
+likely to end in `no estimate`. The line says which number is too small:
+
+- **Turns labelled by both:** draw and fill in another sample. Import it
+  under the same labeler name, so that the answers add up, but first remove
+  every row you left blank from the CSV. The samples overlap, and a blank
+  row withdraws the answer you gave for that turn last time.
+- **Answered completion claims in the judge run:** judge more turns. Run
+  step 1 again under the same run name; it goes on with turns that have no
+  label yet.
+
+An estimate is printed whatever the agreement is. A kappa near 0 means that
+you and the judge agree no more often than by chance: do not quote the rate
+then.
 
 The **Judge quality** card prints the same line under its table. It offers
 only labelers who also filled some of the other label columns; for one who

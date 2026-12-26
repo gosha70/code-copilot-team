@@ -165,6 +165,12 @@ def import_labels(db: Database, fp: TextIO, *, labeler: str) -> dict[str, Any]:
     has_labels = bool(present.intersection(bool_cols + ["sentiment", "interaction_quality"]))
     has_claims = bool(present.intersection(claim_cols))
     needed = ["session_ref", "sequence_num"] + (claim_cols if has_claims else [])
+    # A label column under an altered name would read as blank, and a blank row
+    # deletes answers.
+    names = {*needed, *bool_cols, *claim_cols, "sentiment", "interaction_quality"}
+    altered = sorted(h for h in present - names if h and h.strip().lower() in names)
+    if altered:
+        raise HumanLabelImportError(f"CSV has altered column names: {', '.join(map(repr, altered))}")
     missing = [c for c in needed if c not in present]
     if missing:
         raise HumanLabelImportError(f"CSV is missing columns: {', '.join(missing)}")
