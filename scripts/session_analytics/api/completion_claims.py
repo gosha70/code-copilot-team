@@ -121,8 +121,9 @@ def _tasks_word(entry: dict[str, Any]) -> str:
 
 
 def _review_word(number: Optional[str], stops: StopRecords, first_round: Any) -> str:
-    # A loop that was started again overwrote round 1. A stop record that
-    # cannot be read may be the one that says so.
+    # A loop that was started again overwrote round 1, so a readable round 1
+    # does not show that it is the first. A stop record that cannot be read
+    # may be the one that says so, for any phase: its phase is inside it.
     restarted = any(r is None or _names_phase(r, number) for r in stops.kept_terminations) or any(
         r is None or (_names_phase(r, number) and r.get("reason") == C.STOP_REASON_REVIEW_INCONCLUSIVE)
         for r in stops.escalations)
