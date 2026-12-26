@@ -17,6 +17,9 @@ DRIVER="$SCRIPT_DIR/../scripts/auto-build-loop.sh"
 COUNTS_FILE="$SCRIPT_DIR/test-counts.env"
 # shellcheck source=/dev/null
 source "$COUNTS_FILE"
+# scripts/cooldown-supervisor.sh gives the driver these, and the driver's
+# test.command inherits them: every run in here is meant to have its own.
+unset CCT_PROJECT_DIR CCT_AUTOBUILD_BACKEND CCT_AUTOBUILD_PROFILE CCT_PROFILE
 PASS=0
 FAIL=0
 SKIPPED=0

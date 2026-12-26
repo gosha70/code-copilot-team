@@ -64,9 +64,9 @@ Three rules, one idea: a review starts where the last review ended, and a
 completed phase is skipped only while the branch still has it.
 
 A prototype of this design was run in a copy outside the repository; what
-it showed is under "What was tried". Its patch and the scenarios it was run
-with are kept beside this plan in `prototype/`, as a record of what was
-tried and a starting point. They are not the specification: `spec.md` is.
+it showed is under "What was tried". Its patch was the starting point of the
+build and was taken out of this directory after it (it is in the history, in
+the commit that added this plan). It is not the specification: `spec.md` is.
 
 ### Where a phase's review starts (FR-1 to FR-4, FR-12)
 
@@ -212,8 +212,7 @@ the suite's mocks, in a copy outside the repository:
   replaces or re-fixtures (SC-3, SC-7). About 1,900 of the 2,384 assertions
   passed with both; the others fail in a cut section with both drivers,
   because the cut leaves out setup the sections share, and were not judged.
-  No scenario met the refusal of FR-17. The table is in
-  `prototype/README.md`.
+  No scenario met the refusal of FR-17.
 
 Not tried: the whole suite; Linux; the `merge` and `unattended` profiles; the
 Pi and Codex backends; a real reviewer; the force push the messages leave to

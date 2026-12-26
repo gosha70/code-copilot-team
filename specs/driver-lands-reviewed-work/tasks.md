@@ -15,12 +15,9 @@ Rules for the build session and every fix session:
 - Change no file under a `.claude/` directory. Nothing here needs one.
 - Change no script but `scripts/auto-build-loop.sh`. Other groups are working
   in `scripts/cooldown-supervisor.sh` and in the harness probe.
-- `specs/driver-lands-reviewed-work/prototype/` has a patch of the driver
-  that was run against every situation of the spec, and the scenarios it was
-  run with. Start from it: `git apply --check` it first, and if it no longer
-  applies, carry it over by hand. Then read every hunk against `spec.md`,
-  which decides where the two differ. Leave the files in `prototype/` as
-  they are.
+- The build started from a prototype's patch in this directory, taken out
+  after the build. Every hunk was to be read against `spec.md`, which decides
+  where the two differ.
 - A message that tells the owner what to do is code. The two messages of
   FR-7 are given word for word in the spec; keep them so. For each, the test
   takes the command from the driver's output, runs it as printed, and goes on
