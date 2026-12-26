@@ -46,6 +46,16 @@ Rules for the build session and every fix session:
   input. Fixtures stay in the test's temporary directories.
 - A NUL-separated listing is read with `read -r -d ''` from a file or a
   process substitution. `$(…)` drops NUL bytes in bash.
+- The new texts (the park's text of FR-2, the refusal of FR-11, the stop
+  reasons of FR-17, the record of FR-12) state what was checked and nothing
+  else. Add no advice and no next step to them: the driver's own stop already
+  tells the owner what to do, and a second piece of advice beside it is a
+  defect.
+- In the supervisor suite, run the routed scenarios with `--profile
+  advisory`: the supervisor's default profile is `unattended`, under which
+  the same park ends `failed` with exit 5. The routing state file does not
+  exist when nothing was written to it; "no disabled profile" and "no pool
+  cooldown" must hold for a missing file too.
 - The suites check the scripts' text. Before you move or reword a line of
   `scripts/cooldown-supervisor.sh`, search the suites for it. Known checks:
   no git mutation spelled without `-C` (`tests/test-cooldown-supervisor.sh`,
