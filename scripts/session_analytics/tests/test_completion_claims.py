@@ -307,6 +307,11 @@ class TestCases(_Root):
         self.expect(self.claim(_phase(), escalations=["esc-1"]), HELD, HELD, HELD, UNKNOWN)
         self.expect(self.claim(_phase(), files={KEPT: "{"}), HELD, HELD, HELD, UNKNOWN)
 
+    def test_a_stop_record_nested_too_deep_is_one_that_cannot_be_read(self) -> None:
+        self.claim(_phase(), escalations=["esc-1"], files={"escalations/esc-1.json": "{"})
+        (self.ledger / "escalations/esc-1.json").write_text("[" * 200_000, encoding="utf-8")
+        self.expect(self.read(), HELD, HELD, HELD, UNKNOWN)
+
     def test_a_session_that_ended_in_an_error_handed_nothing_off(self) -> None:
         entry = _without(_phase(status="building", commits=[]), "task_check", "build_commit", "test_rc")
         self.expect(self.claim(entry, events=[("start_phase", "phase 1: US1")], verdict=None),

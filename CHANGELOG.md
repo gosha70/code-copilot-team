@@ -79,8 +79,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   a review finding is not proof that work was unfinished. A session that
   wrote the `AUTO-BUILD-INCOMPLETE:` line did not report done and is counted
   apart. A check that a ledger did not record is unknown, never clean, and
-  keeps the phase out of the rate. The figure is a floor: a phase can pass
-  both checks and still be unfinished. It is derived from the ledgers on each
+  keeps the phase out of the rate. Read the figure as a floor: a phase can
+  pass both checks and still be unfinished. It is derived from the ledgers on each
   request, with no model call and nothing stored. This is the first of the
   two parts of issue #649; the second is an estimate for interactive
   sessions. See `docs/session-analytics-cookbook.md`, section 8.6.

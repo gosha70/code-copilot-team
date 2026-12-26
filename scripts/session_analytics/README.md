@@ -1664,8 +1664,12 @@ A record that is missing, unreadable or older than the check is `unknown`,
 never `held`, and an `undetermined` phase is in neither side of the rate.
 One kept termination or listed escalation that cannot be read makes
 `review_first_round` `unknown` for every phase of the run, because the phase
-it names is inside it. The rate is a floor: it counts what two mechanical
-checks can contradict, and a phase that passes both can still be unfinished.
+it names is inside it. For the same reason, a session's stop line that only
+an unreadable record holds is not seen, and the phase counts as one that
+reported done. Read the rate as a floor: it counts what two mechanical checks
+can contradict, and a phase that passes both can still be unfinished. A first
+test run that failed for a reason outside the work, such as a flaky test,
+counts as a contradiction too.
 `runs`, `runs show` and the Studio's Runs tab print the rate only with its
 two counts. The HTML snapshot does not carry these fields.
 

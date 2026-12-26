@@ -762,11 +762,16 @@ It is counted from the ledger on each refresh, with no model call:
   contradicts the phase and one of them is `unknown`, the phase is
   `undetermined` and stays out of the rate. A run with no checked phase
   says "no checked phase", not 0%.
-- **The figure is a floor.** It counts only what these two checks can
+- **Read the figure as a floor.** It counts only what these two checks can
   contradict. A phase can pass both and still be unfinished, so `held`
-  says that they did not contradict the phase, and no more. The task check
-  can also err the other way: a file that a row names may not have needed
-  a change.
+  says that they did not contradict the phase, and no more. Each check can
+  also err the other way: the first test run may fail for a reason outside
+  the work, such as a flaky test, and a file that a row names may not have
+  needed a change.
+- **A phase has one state, however many sessions built it.** When a stopped
+  phase is built again and the new session writes the stop line, the phase
+  counts as `declared_incomplete`, also when the first session's work had
+  failed its tests.
 
 This is the first of the two parts of issue #649. The second, an estimate
 for interactive sessions, is separate work.
