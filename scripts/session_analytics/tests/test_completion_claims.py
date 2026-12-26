@@ -298,6 +298,11 @@ class TestCases(_Root):
                                files={"escalations/esc-1.json": _stop("review_inconclusive")}),
                     HELD, HELD, HELD, UNKNOWN)
 
+    def test_a_review_inconclusive_escalation_naming_another_phase_changes_nothing(self) -> None:
+        self.expect(self.claim(_phase(), verdict="FAIL", escalations=["esc-1"],
+                               files={"escalations/esc-1.json": _stop("review_inconclusive", phase=2)}),
+                    HELD, HELD, HELD, CONTRADICTED)
+
     def test_a_stop_record_that_cannot_be_read_makes_the_first_round_unknown(self) -> None:
         self.expect(self.claim(_phase(), escalations=["esc-1"]), HELD, HELD, HELD, UNKNOWN)
         self.expect(self.claim(_phase(), files={KEPT: "{"}), HELD, HELD, HELD, UNKNOWN)
