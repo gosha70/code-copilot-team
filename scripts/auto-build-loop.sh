@@ -6208,6 +6208,44 @@ phase_review_record_owned() {
     [[ -n "$(git -C "$PROJECT_DIR" status --porcelain -- "$rel" 2>/dev/null)" ]]
 }
 
+# The two parts that the records of a review a person accepted share.
+review_record_front_matter() {  # <phase> <archived review directory>
+    echo "---"
+    echo "feature_id: $FEATURE_ID"
+    echo "phase: $1"
+    echo "status: $(jq -r 'if .bypass == true then "bypassed" else (.verdict // "unknown") end' "$2/loop-summary.json")"
+    echo "verdict: $(jq -r '.verdict // "unknown"' "$2/loop-summary.json")"
+    echo "bypass: $(jq -r '.bypass // false' "$2/loop-summary.json")"
+    echo "bypass_approved: $(state_get ".phases[\"$1\"].bypass_approved // empty")"
+    echo "---"
+}
+review_record_findings() {  # <findings file, or empty when there is none>
+    if [[ -n "$1" ]]; then
+        echo "## Findings ($(basename "$1"))"
+        echo
+        jq -r '.findings[]? | "- [\(.severity)] \(.id): \(.description) (file: \(.file))"' "$1"
+    else
+        echo "No findings file was written before the breaker tripped."
+    fi
+}
+
+# compose_recovery_review_record <phase> <review ledger directory> <from> <to>:
+# the record of a recovery review a person accepted, on stdout. No
+# build-review.md is about it: the runner writes one only on PASS.
+compose_recovery_review_record() {
+    local n="$1" rdir="$2/review" range="${3:0:12}..${4:0:12}"
+    review_record_front_matter "$n" "$rdir"
+    echo
+    echo "# Review record — what was committed at a stop in phase $n, $range"
+    echo
+    echo "This review is of what was committed at the stop, not of the phase's own"
+    echo "work. It was not reviewed to PASS; it was accepted by a person through"
+    echo "/review-decide approve. The review's state is in the run ledger,"
+    echo "\`${rdir#"$PROJECT_DIR"/}\`."
+    echo
+    review_record_findings "$(ls "$rdir"/findings-round-*.json 2>/dev/null | sort -V | tail -1)"
+}
+
 archive_phase_review_artifact() {
     # archive_phase_review_artifact <phase> <pass|bypass>
     local n="$1" mode="${2:-pass}" src="$SPEC_DIR/collaboration/build-review.md"
@@ -6254,27 +6292,14 @@ archive_phase_review_artifact() {
     local findings
     findings=$(ls "$rdir"/findings-round-*.json 2>/dev/null | sort | tail -1)
     if ! {
-        echo "---"
-        echo "feature_id: $FEATURE_ID"
-        echo "phase: $n"
-        echo "status: $(jq -r 'if .bypass == true then "bypassed" else (.verdict // "unknown") end' "$rdir/loop-summary.json")"
-        echo "verdict: $(jq -r '.verdict // "unknown"' "$rdir/loop-summary.json")"
-        echo "bypass: $(jq -r '.bypass // false' "$rdir/loop-summary.json")"
-        echo "bypass_approved: $(state_get ".phases[\"$n\"].bypass_approved // empty")"
-        echo "---"
+        review_record_front_matter "$n" "$rdir"
         echo
         echo "# Review record — phase $n"
         echo
         echo "Composed by auto-build-loop from the archived review state; the"
         echo "runner wrote no build-review.md before the breaker tripped."
         echo
-        if [[ -n "$findings" ]]; then
-            echo "## Findings ($(basename "$findings"))"
-            echo
-            jq -r '.findings[]? | "- [\(.severity)] \(.id): \(.description) (file: \(.file))"' "$findings"
-        else
-            echo "No findings file was written before the breaker tripped."
-        fi
+        review_record_findings "$findings"
     } > "$dst"; then
         rm -f "$dst" 2>/dev/null
         journal "phase_review_archive_failed" "phase $n: could not write the composed review record to $dst"
@@ -8013,15 +8038,28 @@ resume_parked() {
                     fi
                     echo "[auto-build] artifact recovery: reviewing delta ${ga_parked:0:8}..${ga_cur:0:8} before the parked step reruns" >&2
                     CURRENT_PHASE="$phase"
-                    local _ga_esc _ga_attempt _ga_delta
+                    local _ga_esc _ga_attempt _ga_delta _ga_dir _ga_said="passed review"
                     _ga_esc=$(basename "$esc_file" .json)
                     _ga_attempt=$(state_get '.attempt_id // empty' 2>/dev/null || true)
                     _ga_attempt=${_ga_attempt:-$ATTEMPT_ID}
                     _ga_delta="$SPEC_DIR/collaboration/build-review-phase-$phase-artifact-recovery-$_ga_attempt-$_ga_esc.md"
-                    run_review_loop "$phase" "$ga_parked" \
-                        "$LEDGER_DIR/phase-$phase/artifact-recovery-$_ga_esc"
-                    if [[ -f "$SPEC_DIR/collaboration/build-review.md" ]]; then
-                        cp "$SPEC_DIR/collaboration/build-review.md" "$_ga_delta" \
+                    _ga_dir="$LEDGER_DIR/phase-$phase/artifact-recovery-$_ga_esc"
+                    # A review of this stop that ended, but whose record was
+                    # not committed, is kept beside the one that runs now: the
+                    # record is made from the review that ends here.
+                    [[ ! -d "$_ga_dir/review" ]] || mv "$_ga_dir/review" "$(unique_sibling "$_ga_dir/review-earlier")"
+                    run_review_loop "$phase" "$ga_parked" "$_ga_dir"
+                    if review_bypassed "$_ga_dir"; then
+                        _ga_said="was accepted by a person through /review-decide approve, not reviewed to PASS"
+                        compose_recovery_review_record "$phase" "$_ga_dir" "$ga_parked" "$ga_cur" > "$_ga_delta" || {
+                            rm -f "$_ga_delta"
+                            refuse_resume "could not write the artifact-recovery review record to ${_ga_delta#"$PROJECT_DIR"/} — the escalation stays unresolved; fix the repository state, then --resume"
+                        }
+                        journal "artifact_recovery_archived" "phase $phase: record of the accepted delta review composed at ${_ga_delta#"$PROJECT_DIR"/}"
+                    elif ( cd "$PROJECT_DIR" && [[ -f "${CCT_REVIEW_COLLAB_DIR:-$SPEC_DIR/collaboration}/build-review.md" ]] ); then
+                        # The directory run_review_loop has the runner write
+                        # to, as for the landing review's record.
+                        ( cd "$PROJECT_DIR" && cp "${CCT_REVIEW_COLLAB_DIR:-$SPEC_DIR/collaboration}/build-review.md" "$_ga_delta" ) \
                             || refuse_resume "could not archive the artifact-recovery review to ${_ga_delta#"$PROJECT_DIR"/} — the escalation stays unresolved; fix the repository state, then --resume"
                         journal "artifact_recovery_archived" "phase $phase: delta review archived at ${_ga_delta#"$PROJECT_DIR"/}"
                     fi
@@ -8030,7 +8068,7 @@ resume_parked() {
                     if [[ $_ga_commit_rc -ge 2 ]]; then
                         refuse_resume "could not commit the artifact-recovery review (git failure) — the escalation stays unresolved; fix the repository state, then --resume"
                     fi
-                    journal "artifact_recovery_reviewed" "delta ${ga_parked:0:8}..${ga_cur:0:8} passed review"
+                    journal "artifact_recovery_reviewed" "delta ${ga_parked:0:8}..${ga_cur:0:8} $_ga_said"
                     reviewed_head_set "$ga_parked"
                 fi
             fi

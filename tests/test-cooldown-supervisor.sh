@@ -683,6 +683,116 @@ assert_same "SC-17: a landed run that prints 'rate limit' is done, with no coold
   "$RC|$(run_of "$W" '"\(.status)|\(.attempts)|\(.cooldowns)|\(.last_usage_evidence)"')"
 rm -r "$W"
 
+echo "--- #629: with --routing, the routing rules get the driver's record, not a person's stop ---"
+routing_of() { # routing_of <worktree> <filter> — "none" when nothing was written
+  if [[ -f "$1/.routing-state.json" ]]; then jq -r "$2" "$1/.routing-state.json"; else echo none; fi
+}
+routed_result() { jq -r "$2" "$1/.cct/auto-build/demo/routing/result-1.json"; }
+routed_stop_events() { # what the journal says was read instead of the output
+  jq -r 'select(.event == "routing_driver_stop") | .detail' "$1/.cct/supervisor/demo/events.jsonl"
+}
+# <name> <worktree> <note>: one launch, parked, with the note wherever the
+# reason is shown, and nothing written against the profile or its pool.
+assert_routed_person_stop() {
+  local want="routing_unknown_failure: $3; the launch's output is not searched for a provider failure — no retry, no failover"
+  assert_same "$1: parks after one launch (exit | status | launches)" "4|parked|1" \
+    "$RC|$(run_of "$2" .status)|$(grep -c '' "$2/.launches")"
+  assert_same "$1: ...the reason says what decided it" "$want" "$(run_of "$2" .last_reason)"
+  assert_same "$1: ...in the journal" "$want" "$(jq -r 'select(.event == "parked") | .detail' "$2/.cct/supervisor/demo/events.jsonl")"
+  assert_same "$1: ...in the notification" "routing: $want" "$(cat "$2/.notes")"
+  assert_has "$1: ...and on the printed line" "$(tail -1 "$2/.out")" "parked: $want"
+  assert_same "$1: ...no profile is disabled and no pool is cooling" "none" \
+    "$(routing_of "$2" '[((.profiles // {}), (.pools // {})) | .[] | .state | select(. == "disabled" or . == "cooldown")] | join(",") | if . == "" then "none" else . end')"
+}
+
+W="$(mkproj done)"
+kit_park_step "$W" 1 incomplete_phase 'phase 1 is not finished; the build session said: AUTO-BUILD-INCOMPLETE: the rate limit value is not specified'
+kit_routed "$W" --profile advisory
+assert_routed_person_stop "routed: incomplete_phase that quotes 'rate limit'" "$W" \
+  "the driver parked with reason incomplete_phase, escalation esc-1"
+assert_same "routed: ...the attempt keeps a complete record (class | action | legacy evidence)" "unknown|park|null" \
+  "$(routed_result "$W" '"\(.result.failure_class)|\(.decision.action)|\(.legacy_usage_fallback)"')"
+assert "routed: ...with its checkpoint, and a transcript that is the whole output" \
+  '[[ -f "$W/.cct/auto-build/demo/routing/checkpoint-1.json" ]] && grep -q "PARK: incomplete_phase — .*rate limit" "$W/.cct/auto-build/demo/routing/transcript-1.log"'
+assert_same "routed: ...and one journal entry says what was read" \
+  "the driver parked with reason incomplete_phase, escalation esc-1" "$(routed_stop_events "$W")"
+kit_routed "$W" --profile advisory
+assert_same "routed: started again after the owner's decision, it resumes to done" "0|done|demo;demo --resume" \
+  "$RC|$(run_of "$W" .status)|$(launches "$W")"
+assert "routed: ...and no attempt was reported indeterminate" \
+  '! grep -q routing_attempt_indeterminate "$W/.cct/supervisor/demo/events.jsonl"'
+rm -r "$W"
+
+W="$(mkproj done)"
+kit_park_step "$W" 1 review_breaker 'high: an unauthorized caller reaches the handler'
+kit_routed "$W" --profile advisory
+assert_routed_person_stop "routed: review_breaker that quotes 'unauthorized'" "$W" \
+  "the driver parked with reason review_breaker, escalation esc-1"
+rm -r "$W"
+
+W="$(mkproj done)"
+kit_park_step "$W" 1 incomplete_phase 'the build session said: the text for "usage limit reached" is not specified'
+kit_routed "$W" --profile advisory
+assert_routed_person_stop "routed: incomplete_phase that quotes 'usage limit reached'" "$W" \
+  "the driver parked with reason incomplete_phase, escalation esc-1"
+rm -r "$W"
+
+W="$(mkproj done)"
+kit_park_step "$W" 1 incomplete_phase 'the rate limit value is not specified'
+kit_routed "$W" --profile unattended
+assert_same "routed: the same stop under --profile unattended ends failed, as every such park" "5|failed|demo" \
+  "$RC|$(run_of "$W" .status)|$(launches "$W")"
+rm -r "$W"
+
+W="$(mkproj done)"; printf 'status milestone-paused; echo "phase 2: the rate limiter"; exit 3\n' > "$W/.step-1"
+kit_routed "$W" --profile advisory
+assert_routed_person_stop "routed: a milestone pause that prints 'rate limiter'" "$W" "the driver paused at a milestone"
+rm -r "$W"
+
+W="$(mkproj done)"; kit_ledger "$W" parked
+printf 'status parked; echo "Error: refused; the build session said: rate limit"; exit 1\n' > "$W/.step-1"
+kit_routed "$W" --profile advisory
+assert_routed_person_stop "routed: exit 1 over a ledger that reads parked" "$W" \
+  "the driver's ledger $W/.cct/auto-build/demo/state.json reads status parked"
+rm -r "$W"
+
+W="$(mkproj done)"; kit_ledger "$W" parked
+kit_esc "$W" 1 provider_unavailable "HTTP 429 Too Many Requests" false
+printf 'echo "rate limit"; exit 4\n' > "$W/.step-1"
+kit_routed "$W" --profile advisory
+assert_routed_person_stop "routed: exit 4 with only an older open record" "$W" \
+  "no open escalation record of this launch was found in $W/.cct/auto-build/demo/escalations"
+rm -r "$W"
+
+W="$(mkproj done)"; kit_park_step "$W" 1 build_session_error "$ESC_LIMIT"
+kit_routed "$W" --profile advisory
+assert_same "routed: a session that ended on the usage limit still cools its pool (class | pool)" "quota_exhausted|cooldown" \
+  "$(routed_result "$W" .result.failure_class)|$(routing_of "$W" '.pools.poolA.state')"
+assert_same "routed: ...its legacy evidence is the record's detail" "$ESC_LIMIT" "$(routed_result "$W" .legacy_usage_fallback)"
+rm -r "$W"
+
+W="$(mkproj done)"; kit_park_step "$W" 1 provider_unavailable "reviewer 'deepseek': HTTP 429 Too Many Requests"
+kit_routed "$W" --profile advisory
+assert_same "routed: a reviewer's 429 is retried once and the run ends done" "rate_limited|0|done|demo;demo --resume" \
+  "$(routed_result "$W" .result.failure_class)|$RC|$(run_of "$W" .status)|$(launches "$W")"
+rm -r "$W"
+
+W="$(mkproj done)"
+printf 'echo "phase 1: the page says: hit your usage limit"\npark provider_unavailable %q\n' \
+  "reviewer 'deepseek': HTTP 429 Too Many Requests" > "$W/.step-1"
+kit_routed "$W" --profile advisory
+assert_same "routed: the provider's own error decides, not words quoted before it (class | pool state)" "rate_limited|none" \
+  "$(routed_result "$W" .result.failure_class)|$(routing_of "$W" '.pools.poolA.state // "none"')"
+assert_same "routed: ...and the journal says whose detail was read" \
+  "the driver parked with reason provider_unavailable, escalation esc-1: its detail is read, not the launch's output" "$(routed_stop_events "$W")"
+rm -r "$W"
+
+W="$(mkproj done)"; printf '# before any ledger\necho "HTTP 429 rate limit"; exit 1\n' > "$W/.step-1"
+kit_routed "$W" --profile advisory
+assert_same "routed: exit 1 with no driver ledger is still read from its output" "rate_limited|0|demo;demo|" \
+  "$(routed_result "$W" .result.failure_class)|$RC|$(launches "$W")|$(routed_stop_events "$W")"
+rm -r "$W"
+
 # The driver writes "the session $what (phase N)", so its source holds each
 # opening without the first two words.
 DRV_SRC="$REPO_DIR/scripts/auto-build-loop.sh"

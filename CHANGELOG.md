@@ -287,6 +287,27 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **Five known defects of the auto-build driver, its supervisor and the
+  harness probe.**
+  - With `--routing`, the cooldown supervisor reads a driver stop from the
+    driver's record. A stop for a person that quoted "rate limit",
+    "unauthorized" or "usage limit reached" was launched again, disabled the
+    profile or cooled its quota pool; it now parks at once and changes neither.
+    A session that ended on the usage limit and a reviewer's provider error are
+    still acted on.
+  - The scope check of a delegated packet reads every changed path as it is. An
+    allowed file whose name has a non-ASCII letter, a quote or a backslash was
+    refused. A file moved out of a place the packet may not touch was accepted,
+    and so was a worktree whose changes could not be listed. A moved file now
+    counts as a removal and an addition toward the 400-line budget.
+  - The record of a hand-made fix whose review the owner accepted said
+    `verdict: PASS`: it was a copy of an earlier review. It now says
+    `status: bypassed`, names the approval and lists the reviewer's findings.
+  - `scripts/harness-probe.sh` exports a commit through a file instead of a
+    pipe, which could fail a complete export, and a failed export names its
+    step and exit status in the record.
+  - The review instructions said the reviewer's snapshot is made with `cp -R`;
+    it is made with `tar` from a list of files.
 - **An auto-build run writes its report with jq 1.6 too** (Debian 12); that jq
   refused two variable names in `scripts/lib/run-report.sh`, and the run had no
   `run-report.md`.
@@ -302,8 +323,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   are still waited out and resumed; a milestone pause and every other park stop
   at once and say what decided it, and a landed run whose output mentions a
   rate limit is no longer relaunched. With `--routing`, a failed launch is read
-  by the routing rules as before. See `docs/auto-build.md`, "Under the Cooldown
-  Supervisor". The other open items of issue #629 stay open there.
+  by the routing rules, from the driver's record when the driver left one. See
+  `docs/auto-build.md`, "Under the Cooldown Supervisor". The other open items of
+  issue #629 stay open there.
 - **`scripts/harness-probe.sh` writes its record with jq 1.6 too** (Debian
   12); that jq rejected a variable name, and a paid run left no record (#550).
 - **auto-build: a run lands only what a review saw (issue #629).** A phase run

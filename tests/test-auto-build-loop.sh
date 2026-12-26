@@ -13741,6 +13741,81 @@ done
 rm -f "$S629_HAND_SCRIPT" "$S629_REQ" "$S629_CAP" "$S629_REQS" "$S629_KEEP"
 export MOCK_CLAUDE_SCRIPT="$DEFAULT_SCRIPT"
 
+echo "=== driver-known-defects: the record of a recovery review ==="
+# ══════════════════════════════════════════════════════════════
+# Phase 1 is built and reviewed to PASS, the test before landing stops the
+# run, and the owner commits a fix, which gets a review of its own.
+KD_COL="specs/demo-feat/collaboration"
+KD_LED=".cct/auto-build/demo-feat"
+kd_stopped_project() {   # sets P: stopped as esc-1, the owner's fix committed
+    P=$(setup_project); single_phase "$P"
+    cat > "$P/project-test.sh" << KD
+#!/usr/bin/env bash
+[[ "\$(jq -r '.phases["1"].status // empty' $KD_LED/state.json 2>/dev/null)" != "done" || -f fixed.flag ]]
+KD
+    git -C "$P" commit -qam "fixture: the test before landing fails until fixed.flag exists"
+    run_driver "$P"
+    KD_STOP="$RC $(jq -r '.reason' "$P/$KD_LED/escalations/esc-1.json" 2>/dev/null)"
+    KD_FROM=$(git -C "$P" rev-parse HEAD)
+    echo fixed > "$P/fixed.flag"
+    git -C "$P" add -A && git -C "$P" commit -q -m "owner: the fix"
+    KD_REC="$KD_COL/build-review-phase-1-artifact-recovery-$(jq -r '.attempt_id' "$P/$KD_LED/state.json")-esc-1.md"
+}
+kd_event() { jq -r --arg e "$1" 'select(.event == $e) | .detail' "$P/$KD_LED/events.jsonl"; }
+
+kd_stopped_project
+assert_eq "recovery record: the test before landing stops the run" "4 test_failure" "$KD_STOP"
+KD_PHASE_SUM=$(cksum < "$P/$KD_COL/build-review-phase-1.md")
+REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_driver "$P" --resume
+assert_eq "recovery record: the review of the owner's fix trips the breaker" "4 review_breaker" \
+    "$RC $(jq -r '.reason' "$P/$KD_LED/escalations/esc-2.json" 2>/dev/null)"
+KD_TO=$(git -C "$P" rev-parse HEAD)
+fake_review_decide "$P" approve
+run_driver "$P" --resume
+assert_exit "recovery record: approved, the run lands" 0 "$RC"
+KD_TEXT=$(git -C "$P" show "feature/demo-feat:$KD_REC" 2>/dev/null)
+assert_eq "recovery record: its front matter says a person accepted the review" \
+    "---|feature_id: demo-feat|phase: 1|status: bypassed|verdict: FAIL|bypass: true|bypass_approved: esc-2|---" \
+    "$(head -8 <<< "$KD_TEXT" | paste -sd'|' -)"
+assert_eq "recovery record: ...and nothing in it says PASS as a verdict" "0" "$(grep -c 'verdict: PASS' <<< "$KD_TEXT")"
+assert_contains "recovery record: ...its heading names what was reviewed" "$KD_TEXT" \
+    "# Review record — what was committed at a stop in phase 1, ${KD_FROM:0:12}..${KD_TO:0:12}"
+assert_contains "recovery record: ...it says who accepted it" "$(tr '\n' ' ' <<< "$KD_TEXT")" \
+    "not reviewed to PASS; it was accepted by a person through /review-decide approve"
+assert_contains "recovery record: ...where the review's state is" "$KD_TEXT" "$KD_LED/phase-1/artifact-recovery-esc-1/review"
+assert_eq "recovery record: ...and the last round's finding, on one line" "1" \
+    "$(grep -c '^- \[blocking\] .*: Missing check (file: demo.sh)$' <<< "$KD_TEXT")"
+assert_eq "recovery record: it is a copy of no build-review.md" "1 1" \
+    "$(cmp -s "$P/$KD_REC" "$P/$KD_COL/build-review-phase-1.md"; echo $?) $(cmp -s "$P/$KD_REC" "$P/$KD_COL/build-review.md"; echo $?)"
+assert_eq "recovery record: the phase's own record is as it was" "$KD_PHASE_SUM" "$(cksum < "$P/$KD_COL/build-review-phase-1.md")"
+assert_eq "recovery record: the journal says a person accepted the review" \
+    "delta ${KD_FROM:0:8}..${KD_TO:0:8} was accepted by a person through /review-decide approve, not reviewed to PASS" \
+    "$(kd_event artifact_recovery_reviewed)"
+assert_eq "recovery record: ...and that the record was composed" \
+    "phase 1: record of the accepted delta review composed at $KD_REC" "$(kd_event artifact_recovery_archived)"
+rm -r "$P"
+
+# The runner writes to CCT_REVIEW_COLLAB_DIR when that is set. The ledger
+# also holds a recovery review of the same stop whose record could not be
+# committed: it is kept, and is not the review the record is about.
+kd_stopped_project
+mkdir -p "$P/$KD_LED/phase-1/artifact-recovery-esc-1/review"
+echo '{"verdict": "FAIL", "bypass": true}' > "$P/$KD_LED/phase-1/artifact-recovery-esc-1/review/loop-summary.json"
+KD_DIR=$(mktemp -d)
+KD_PROF="$KD_DIR/profile.toml"
+sed 's/Looks good\./The fix is right./' "$PASS_PROFILE" > "$KD_PROF"
+CCT_REVIEW_COLLAB_DIR="$KD_DIR" REVIEW_PROFILE="$KD_PROF" run_driver "$P" --resume
+assert_exit "recovery record: a recovery review that passes lands the run" 0 "$RC"
+assert_contains "recovery record: ...its record holds the recovery reviewer's report" \
+    "$(git -C "$P" show "feature/demo-feat:$KD_REC" 2>/dev/null)" "The fix is right."
+assert_eq "recovery record: ...its record is the build-review.md the runner wrote" \
+    "$(cat "$KD_DIR/build-review.md" 2>/dev/null || echo none)" "$(git -C "$P" show "feature/demo-feat:$KD_REC" 2>/dev/null)"
+assert_contains "recovery record: ...the journal says it passed" "$(kd_event artifact_recovery_reviewed)" "passed review"
+assert_eq "recovery record: ...and the earlier review of the stop is kept beside it" "true" \
+    "$(jq -r '.bypass' "$P/$KD_LED/phase-1/artifact-recovery-esc-1/review-earlier/loop-summary.json" 2>/dev/null)"
+rm -r "$P" "$KD_DIR"
+# end of driver-known-defects
+
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"
 echo "========================================="

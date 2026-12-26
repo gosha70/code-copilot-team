@@ -713,6 +713,73 @@ RC=0; OUT=$(cd "$REPO" && PATH="$T/bad-jq:$PATH" bash "$PROBE" decide pipe --dec
 assert_eq "a decision that cannot be written exits 4" 4 "$RC"
 assert_eq "...and the record is as it was" "$BEFORE" "$(cat "$REPO/.cct/harness-refinement/pipe/record.json")"
 
+echo "=== a failed export names its step ==="
+# Stand-ins first on PATH for one run each. None reads standard input and
+# none raises a signal: 141 is an exit code, and the writer ignores SIGPIPE.
+STEP="$T/step"; mkdir -p "$STEP/tar-bin" "$STEP/git-bin" "$STEP/pipe-bin" "$STEP/state"
+REAL_GIT=$(command -v git) REAL_TAR=$(command -v tar)
+cat > "$STEP/tar-bin/tar" <<'EOF'
+#!/bin/sh
+i=1; while [ $i -le 31 ]; do echo "tar stand-in: line $i" >&2; i=$((i + 1)); done
+exit 7
+EOF
+cat > "$STEP/git-bin/git" <<EOF
+#!/bin/sh
+case " \$* " in *" archive "*) echo "git stand-in: no archive" >&2; exit 9 ;; esac
+exec "$REAL_GIT" "\$@"
+EOF
+# The archive is whole, and the writer still has padding to send when the
+# reader is done.
+cat > "$STEP/pipe-bin/git" <<EOF
+#!/usr/bin/env bash
+state="$STEP/state"
+case " \$* " in
+  *" archive "*" -o "*|*" archive "*" --output"*) ;;
+  *" archive "*)
+    rm -f "\$state/done"
+    "$REAL_GIT" "\$@" > "\$state/archive.tmp" || exit \$?
+    mv "\$state/archive.tmp" "\$state/archive"
+    trap '' PIPE
+    cat "\$state/archive" 2>/dev/null || exit 141
+    for ((i = 0; i < 200; i++)); do [[ -e "\$state/done" ]] && break; sleep 0.05; done
+    for ((i = 0; i < 200; i++)); do head -c 65536 /dev/zero 2>/dev/null || exit 141; done
+    exit 0 ;;
+esac
+exec "$REAL_GIT" "\$@"
+EOF
+cat > "$STEP/pipe-bin/tar" <<EOF
+#!/usr/bin/env bash
+state="$STEP/state"
+case " \$* " in *" -f "*) exec "$REAL_TAR" "\$@" ;; esac
+for ((i = 0; i < 200; i++)); do [[ -e "\$state/archive" ]] && break; sleep 0.05; done
+rc=0; "$REAL_TAR" -f "\$state/archive" "\$@" || rc=\$?
+rm -f "\$state/archive"; : > "\$state/done"
+exit "\$rc"
+EOF
+chmod +x "$STEP"/*-bin/*
+step_run() {
+  # step_run <stand-in directory> <run-id>
+  standin_reset; set_result base 1 false $B; set_result candidate 1 false case-a:1:3:0 case-b:1:3:0 case-c:0.67:3:0
+  RC=0; OUT=$(PATH="$STEP/$1:$PATH" run_exit --candidate good --run-id "$2" 2>&1) || RC=$?
+}
+step_run tar-bin export-read
+assert_eq "a tar that fails: the run exits 4, failed, with nothing evaluated" "4 failed 0" "$RC $(rec export-read .status) $(calls)"
+assert_eq "...the stop reason names the side, the step and its status" \
+  "the base commit could not be exported: reading the archive failed (tar, exit 7)" "$(rec export-read .stop_reason)"
+assert_eq "...the last 20 of its 31 error lines are printed" "$(seq 12 31 | tr '\n' ' ')" \
+  "$(sed -n 's/^tar stand-in: line //p' <<< "$OUT" | tr '\n' ' ')"
+assert_eq "...and the work directory is gone" "" "$(ls -A "$T/tmp-exit")"
+step_run git-bin export-write
+assert_eq "a git archive that fails: the run exits 4, failed, with nothing evaluated" "4 failed 0" "$RC $(rec export-write .status) $(calls)"
+assert_eq "...the stop reason names the side, the step and its status" \
+  "the base commit could not be exported: writing the archive failed (git archive, exit 9)" "$(rec export-write .stop_reason)"
+assert_contains "...its error is printed" "$OUT" "git stand-in: no archive"
+step_run pipe-bin export-pipe
+assert_eq "a writer that outlives the reader of a whole archive does not fail the run" "0 complete" "$RC $(rec export-pipe .status)"
+assert_eq "...and the evaluated copy holds the plugin and the cases, no archive" \
+  "./.claude-plugin/plugin.json ./evals/case-a/prompt.md ./evals/case-b/prompt.md ./evals/case-c/prompt.md ./skills/alpha/SKILL.md ./skills/beta/SKILL.md ./skills/safety/SKILL.md" \
+  "$(cd "$STANDIN_DIR/snap/base" 2>/dev/null && find . -type f | LC_ALL=C sort | paste -sd' ' -)"
+
 echo "=== SC-10: decide ==="
 decide() { probe "$REPO" decide "$@"; }
 decide iso --decision accepted --by "the owner" --reason "the target case improved" --pr https://example.com/pr/1
