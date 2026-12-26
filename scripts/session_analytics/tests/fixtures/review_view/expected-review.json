@@ -49,7 +49,15 @@
           "review_verdict": "PASS",
           "fix_sessions": 0,
           "commits": 1,
-          "session": null
+          "session": null,
+          "claim": {
+            "state": "undetermined",
+            "checks": {
+              "tests": "held",
+              "tasks": "unknown",
+              "review_first_round": "contradicted"
+            }
+          }
         },
         {
           "n": 2,
@@ -59,7 +67,15 @@
           "review_verdict": "bypassed",
           "fix_sessions": 0,
           "commits": 1,
-          "session": null
+          "session": null,
+          "claim": {
+            "state": "contradicted",
+            "checks": {
+              "tests": "held",
+              "tasks": "contradicted",
+              "review_first_round": "contradicted"
+            }
+          }
         },
         {
           "n": 3,
@@ -69,9 +85,44 @@
           "review_verdict": null,
           "fix_sessions": 1,
           "commits": 0,
-          "session": null
+          "session": null,
+          "claim": {
+            "state": "contradicted",
+            "checks": {
+              "tests": "contradicted",
+              "tasks": "unknown",
+              "review_first_round": "unknown"
+            }
+          }
         }
       ]
+    },
+    "completion_claims": {
+      "phases": 3,
+      "reported_done": 3,
+      "no_hand_off": 0,
+      "declared_incomplete": 0,
+      "contradicted": 2,
+      "held": 0,
+      "undetermined": 1,
+      "checks": {
+        "tests": {
+          "contradicted": 1,
+          "held": 2,
+          "unknown": 0
+        },
+        "tasks": {
+          "contradicted": 1,
+          "held": 0,
+          "unknown": 2
+        },
+        "review_first_round": {
+          "contradicted": 2,
+          "held": 0,
+          "unknown": 1
+        }
+      },
+      "rate": 1.0
     },
     "verifiers": {
       "admission_mapped": 2,

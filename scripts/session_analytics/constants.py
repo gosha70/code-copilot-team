@@ -379,8 +379,10 @@ TASK_CHECK_STATES = {
     "skipped": GATE_INCONCLUSIVE,
     "owner_resolved": GATE_BYPASSED,
 }
+TASK_CHECK_PASSED = "passed"
 TASK_CHECK_OWNER_RESOLVED = "owner_resolved"
 REVIEW_VERDICT_PASS = "PASS"
+REVIEW_VERDICT_FAIL = "FAIL"
 #: What a phase accepted on a human bypass says in place of a reviewer verdict (FR-4).
 REVIEW_VERDICT_BYPASSED = "bypassed"
 STATE_BYPASS_APPROVED_KEY = "bypass_approved"
@@ -443,6 +445,32 @@ REVIEW_PAGE_PREFIX = "/runs/"
 #: test exit code as "rc=<n>".
 LEDGER_EVENT_PHASE_PATTERN = r"^phase (\d+)\b"
 LEDGER_EVENT_RC_PATTERN = r"\brc=(-?\d+)\b"
+
+# ── Completion claims (#649): did a phase that reported done hold up? ────
+#: What a check says about a phase's hand-off. A record that is missing,
+#: unreadable or older than the check is unknown, never held.
+CLAIM_HELD = "held"
+CLAIM_CONTRADICTED = "contradicted"
+CLAIM_UNKNOWN = "unknown"
+CLAIM_WORDS = (CLAIM_CONTRADICTED, CLAIM_HELD, CLAIM_UNKNOWN)
+#: The state of a phase: held and contradicted as above, or one of these.
+CLAIM_NO_HAND_OFF = "no_hand_off"
+CLAIM_DECLARED_INCOMPLETE = "declared_incomplete"
+CLAIM_UNDETERMINED = "undetermined"
+#: The states of a phase that reported done; the first two make the rate.
+CLAIM_REPORTED_DONE_STATES = (CLAIM_CONTRADICTED, CLAIM_HELD, CLAIM_UNDETERMINED)
+CLAIM_STATES = (CLAIM_NO_HAND_OFF, CLAIM_DECLARED_INCOMPLETE, *CLAIM_REPORTED_DONE_STATES)
+#: The three checks. The first review round is shown beside the rate, not in it.
+CLAIM_CHECK_TESTS = "tests"
+CLAIM_CHECK_TASKS = "tasks"
+CLAIM_CHECK_REVIEW = "review_first_round"
+CLAIM_CHECKS = (CLAIM_CHECK_TESTS, CLAIM_CHECK_TASKS, CLAIM_CHECK_REVIEW)
+#: The phase_tests event of a build session's own work, before any fix
+#: session. The exit code is missing from the match when it is not a number.
+LEDGER_EVENT_FIRST_ATTEMPT_PATTERN = r"^phase [0-9]+ attempt 1 rc=(?:(-?[0-9]+)(?!\S))?"
+LEDGER_FIRST_FINDINGS = f"{LEDGER_REVIEW_DIR}/{LEDGER_FINDINGS_PREFIX}1.json"
+#: The stop after which a resumed run starts the phase's review loop again at round 1.
+STOP_REASON_REVIEW_INCONCLUSIVE = "review_inconclusive"
 #: The human verdict on the PR a run produced (#190 §12). Absence = no
 #: verdict yet; nothing derives one.
 VERDICT_MERGED_UNMODIFIED = "merged_unmodified"
