@@ -28,6 +28,7 @@ from ..mcp.tools import _parse_ts
 from ..relational import runs as runs_store
 from ..relational.db import Database, now_iso
 from ..sources.auto_build import ledger_run_key
+from . import completion_claims
 
 _PHASE_KEY_RE = re.compile(C.PHASE_KEY_PATTERN)
 
@@ -71,7 +72,7 @@ def parse_events(fh) -> list[dict[str, Any]]:
                 continue
             if isinstance(row, dict) and row.get("event"):
                 out.append({"ts": row.get("ts"), "event": str(row["event"]), "detail": row.get("detail")})
-    except OSError:
+    except (OSError, ValueError):  # ValueError: a line that is not UTF-8
         pass
     return out
 
@@ -245,10 +246,16 @@ def phase_bypassed(entry: dict[str, Any], summary: Any) -> bool:
 
 def _phases(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
     """Per-phase facts from the state plus each phase's review summary."""
+    from . import run_review
+
     out: list[dict[str, Any]] = []
     raw = state.get("phases") or {}
     if not isinstance(raw, dict):
         return out
+    # What a completion claim stands on (#649) is read through the review
+    # view's opener, so nothing outside the ledger can make a check hold.
+    events = run_review._events_inside(ledger, C.LEDGER_EVENTS_FILE)
+    stops = _stop_records(state, ledger)
     for key in sorted(raw, key=_phase_order):
         entry = raw.get(key) or {}
         if not isinstance(entry, dict):
@@ -265,6 +272,8 @@ def _phases(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
         # to a verdict, so no surface may print the summary's word for it.
         if phase_bypassed(entry, summary):
             review_verdict = C.REVIEW_VERDICT_BYPASSED
+        first_round = run_review._json_inside(
+            ledger, f"{C.LEDGER_PHASE_DIR_PREFIX}{key}/{C.LEDGER_FIRST_FINDINGS}") if readable else None
         commits = entry.get("commits") or []
         out.append({
             "n": _int(key),
@@ -275,6 +284,7 @@ def _phases(state: dict[str, Any], ledger: Path) -> list[dict[str, Any]]:
             "fix_sessions": _int(entry.get("fix_sessions")) or 0,
             "commits": len(commits) if isinstance(commits, list) else 0,
             "session": _phase_session(ledger, key) if readable else None,
+            "claim": completion_claims.classify(key if readable else None, entry, events, stops, first_round),
         })
     return out
 
@@ -311,18 +321,39 @@ def _escalation(state: dict[str, Any], ledger: Path) -> dict[str, Any]:
     entries = state.get("escalations") or []
     if not isinstance(entries, list) or not entries:
         return {}
-    last = entries[-1]
-    if isinstance(last, dict):
-        return last
-    if not isinstance(last, str) or "/" in last or last in (".", ".."):
-        return {}
+    return _escalation_record(entries[-1], ledger) or {}
+
+
+def _escalation_record(entry: Any, ledger: Path) -> Optional[dict[str, Any]]:
+    """One entry of the state's escalation list as its record, or None."""
+    if isinstance(entry, dict):
+        return entry
+    if not isinstance(entry, str) or "/" in entry or entry in (".", ".."):
+        return None
     # A parked run's disposition is shown on its review page, so this one
     # read goes through the review view's opener: a symlinked or
     # hard-linked escalation adds nothing from outside the ledger (SC-5).
     from . import run_review
 
-    data = run_review._json_inside(ledger, f"{C.LEDGER_ESCALATIONS_DIR}/{last}.json")
-    return data if isinstance(data, dict) else {}
+    data = run_review._json_inside(ledger, f"{C.LEDGER_ESCALATIONS_DIR}/{entry}.json")
+    return data if isinstance(data, dict) else None
+
+
+def _stop_records(state: dict[str, Any], ledger: Path) -> completion_claims.StopRecords:
+    """Every record of a stop in the ledger, whole: the escalations the
+    state lists, termination.json and the kept terminations."""
+    from . import run_review
+
+    def inside(name: str) -> Optional[dict[str, Any]]:
+        data = run_review._json_inside(ledger, name)
+        return data if isinstance(data, dict) else None
+
+    entries = state.get("escalations")
+    return completion_claims.StopRecords(
+        escalations=[_escalation_record(e, ledger) for e in entries] if isinstance(entries, list) else [],
+        kept_terminations=[inside(path.name) for path, _ in _kept_terminations(ledger)],
+        termination=inside(C.LEDGER_TERMINATION_FILE),
+    )
 
 
 def _probe(ledger: Path) -> Optional[dict[str, Any]]:
@@ -343,6 +374,17 @@ def _probe(ledger: Path) -> Optional[dict[str, Any]]:
     }
 
 
+def _kept_terminations(ledger: Path) -> list[tuple[Path, int]]:
+    """The termination-<epoch>.json files with their epoch. A file that
+    merely starts with the prefix carries no epoch and is not one."""
+    try:
+        kept = list(ledger.glob(C.LEDGER_KEPT_TERMINATION_GLOB))
+    except OSError:
+        return []
+    dated = ((path, _int(path.stem[len(C.LEDGER_KEPT_TERMINATION_PREFIX):])) for path in kept)
+    return [(path, epoch) for path, epoch in dated if epoch is not None]
+
+
 def _earlier_terminations(ledger: Path) -> list[dict[str, Any]]:
     """FR-2: the terminations this run already had, oldest first. The
     driver moves termination.json aside under a dated name when the run
@@ -353,17 +395,11 @@ def _earlier_terminations(ledger: Path) -> list[dict[str, Any]]:
     Ordered by `created` ascending, with the epoch the driver stamped
     into the file name standing in when a record does not carry one —
     otherwise a record without `created` sorts before every dated one
-    and reads as the oldest. A file that merely starts with the prefix
-    carries no epoch, is not one of these, and is skipped."""
+    and reads as the oldest."""
     rows: list[tuple[str, int, dict[str, Any]]] = []
-    try:
-        kept = list(ledger.glob(C.LEDGER_KEPT_TERMINATION_GLOB))
-    except OSError:
-        return []
-    for path in kept:
-        epoch = _int(path.stem[len(C.LEDGER_KEPT_TERMINATION_PREFIX):])
+    for path, epoch in _kept_terminations(ledger):
         data = _read_json(path)
-        if epoch is None or not isinstance(data, dict):
+        if not isinstance(data, dict):
             continue
         rows.append((_str(data.get("created")) or _iso(epoch) or "", epoch, {
             "reason": _str(data.get("reason")),
@@ -499,6 +535,7 @@ def read_run(ledger: Path, root: Path, *, now: datetime, active_window_seconds: 
             "current": _int(state.get("current_phase")),
             "items": phases,
         },
+        "completion_claims": completion_claims.count(p["claim"] for p in phases),
         "verifiers": _verifiers(state, ledger),
         "policy_decisions": [e for e in events if e["event"] in C.POLICY_EVENTS],
         "escalations": len(state.get("escalations") or []),
@@ -647,6 +684,7 @@ def list_runs(db: Database, cfg: AutoBuildConfig, *, now: Optional[datetime] = N
             "no_outcome": no_outcome,
             "by_verdict": by_verdict,
             "unlabelled": unlabelled,
+            "completion_claims": completion_claims.total(r["completion_claims"] for r in scan.runs),
         },
         "skipped": scan.skipped,
         "duplicates": scan.duplicates,
@@ -826,6 +864,8 @@ def render_list(payload: dict[str, Any]) -> list[str]:
     parts = [f"{k}: {v}" for k, v in sorted(s["by_outcome"].items())]
     parts.append(f"no outcome yet: {s['no_outcome']}")
     lines.append(f"  {s['total']} run(s) — " + ", ".join(parts) + f"; live: {s['live']}")
+    lines.append(f"  {completion_claims.rate_line(s['completion_claims'])}")
+    lines.append(f"  {completion_claims.checks_line(s['completion_claims'])}")
     for run in payload["runs"]:
         verdict = run["verdict"]["verdict"] if run["verdict"] else "no verdict"
         earlier = len(run["earlier_terminations"])
@@ -833,7 +873,7 @@ def render_list(payload: dict[str, Any]) -> list[str]:
             f"  {run['key']}  {run['feature_id']}  {run['profile']}  "
             f"outcome={run['outcome'] or 'none'}  status={run['status']}"
             + (f"  reason={run['disposition']['reason']}" if run["disposition"]["reason"] else "")
-            + f"  {_cost_line(run)}  verdict={verdict}"
+            + f"  {_cost_line(run)}  claims={completion_claims.short(run['completion_claims'])}  verdict={verdict}"
             + (f"  resumed after {earlier} termination{'' if earlier == 1 else 's'}" if earlier else "")
         )
     if payload["skipped"]:
@@ -863,7 +903,8 @@ def render_run(run: dict[str, Any]) -> list[str]:
     for p in ph["items"]:
         rounds = f"{p['rounds']} round(s), review {p['review_verdict']}" if p["rounds"] is not None else "no review yet"
         lines.append(f"    phase {p['n']}: {p['title']} — {p['status']}; {rounds}; "
-                     f"{p['fix_sessions']} fix session(s); {p['commits']} commit(s)")
+                     f"{p['fix_sessions']} fix session(s); {p['commits']} commit(s); "
+                     f"{completion_claims.phase_text(p['claim'])}")
     for entry in run["fallbacks"]:
         lines.append(f"  {_fallback_line(entry)}")
     lines.append(f"  {_probe_line(run)}")
@@ -877,6 +918,7 @@ def render_run(run: dict[str, Any]) -> list[str]:
     lines.append("  scores: none recorded")
     if run["pr"]["number"]:
         lines.append(f"  PR #{run['pr']['number']}: {run['pr']['url']}")
+    lines.append(f"  {completion_claims.rate_line(run['completion_claims'])}")
     v = run["verdict"]
     lines.append(f"  verdict: {v['verdict']} ({v['set_at']})" + (f" — {v['note']}" if v["note"] else "") if v else "  verdict: none")
     return lines

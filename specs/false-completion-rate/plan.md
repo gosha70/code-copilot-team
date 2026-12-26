@@ -170,8 +170,8 @@ stops with a message when the directory is missing.
   visible and on the safe side. The hand-check fixture pins today's text.
 - **Small numbers.** One run has one to five phases; a per-run percentage of
   "1 of 1 (100.0%)" is correct and loud. The counts are always beside it.
-- **The Studio lines are not looked at in a browser in this build.** They are
-  text in existing cards, covered by the states check and the type-check; the
+- **The Studio lines were looked at once in a browser, by the builder.** They
+  are text in existing cards, covered by the states check and the type-check; the
   browser gate of `tests/release/ui_checks.sh` is not part of `test.command`.
 - **Editing `.ts`, `.tsx`, `.mjs` or `.json` files may trigger a formatter**
   that rewrites unrelated lines. The build keeps its diff to the lines it

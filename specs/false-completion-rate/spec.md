@@ -112,6 +112,8 @@ changes.
   verdict is any other value, and when the loop was started again for this
   phase: a kept `termination-<epoch>.json` names the phase, or an escalation
   the state lists has reason `review_inconclusive` and names the phase. A
+  kept termination or a listed escalation that cannot be read gives `unknown`
+  for every phase, because its phase is inside it. A
   phase accepted on a person's bypass keeps the word its first round gives.
 - **FR-7 (files)** A phase key that is not all digits reads no file and
   matches no event, as today: FR-1.2 decides its hand-off, and its `tests`

@@ -151,7 +151,7 @@ def _json_inside(base: Path, rel: str) -> Optional[Any]:
     try:
         with fh:
             return json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # the last: nested too deep
         return None
 
 
