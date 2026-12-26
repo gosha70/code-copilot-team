@@ -188,29 +188,43 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         _log.exception("unhandled error in %s", where, exc_info=exc)
         return HTTPException(status_code=500, detail=C.MSG_INTERNAL_ERROR)
 
-    # Every route's open, reading or writing. It never creates the store: one
-    # that went missing while the app runs is reported, not replaced by an
-    # empty one. Not SQLITE_MODE_RO: that cannot roll back the journal a
-    # killed writer leaves, and the routes that write use this too.
+    started = False
+
+    def finish_start() -> None:
+        """Create the store and apply the idempotent DDL, once for this app.
+        The start does it; when the store could not be reached then (a
+        PostgreSQL server still coming up), the next request does. Once it
+        succeeded, no read creates the store or applies the schema again."""
+        nonlocal started
+        if started:
+            return
+        conn = Database.connect(dsn)
+        try:
+            apply_ddl(conn, cfg=startup_cfg)
+        finally:
+            conn.close()
+        started = True
+
+    # Every route's open, reading or writing. It never creates the store after
+    # the start: one that went missing while the app runs is reported, not
+    # replaced by an empty one. Not SQLITE_MODE_RO: that cannot roll back the
+    # journal a killed writer leaves, and the routes that write use this too.
     def db() -> Database:
+        finish_start()
         return Database.connect(dsn, sqlite_mode=SQLITE_MODE_RW)
 
     # Schema readiness (E9 outcomes, #92): every CLI command runs apply_ddl,
     # but the serve path opens bare per-request connections — an upgraded
     # (pre-#92) DB would 500 on endpoints touching the new benchmark_result
-    # table. Create the store and apply the idempotent DDL once, here at app
-    # creation, in the creating mode db() does not use; no read does either
-    # later. A briefly unreachable DB is logged, not fatal (matching the old
-    # startup behavior — requests surface connection errors as before).
+    # table. So the start creates the store and applies the DDL. A briefly
+    # unreachable DB is logged, not fatal (matching the old startup behavior —
+    # requests surface connection errors as before, and the first one that
+    # reaches the store finishes the start).
     # A store from before the current schema is a different case (#371 A1):
     # the refusal carries the remedy, and an API started over that store
     # would fail on its first query instead of saying so. It escapes.
     try:
-        _conn = Database.connect(dsn)
-        try:
-            apply_ddl(_conn, cfg=startup_cfg)
-        finally:
-            _conn.close()
+        finish_start()
     except SchemaMismatch:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -568,6 +582,10 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # config here silently ignored a --db override and reported on a
         # different store than every other endpoint.
         cfg = _cfg()
+        try:
+            finish_start()
+        except Exception as exc:  # noqa: BLE001 — status() reports a store that does not answer
+            _log.debug("the store is still not ready: %s", exc)
         return pj.status(dsn, kuzu_path or cfg.kuzu_path, cfg=cfg)
 
     def _load_selection(sel: Optional["LoadSelection"]):
@@ -604,6 +622,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             LoadSelection(copilots=[copilot] if copilot else None, since=since, limit=limit)
         )
         try:
+            finish_start()
             return discover_sessions(dsn=dsn, copilots=copilots, selection=selection, create=False)
         except Exception as exc:  # noqa: BLE001 — an unreadable root or store is a 503, not a crash
             _log.warning("discover sessions failed: %s", exc)

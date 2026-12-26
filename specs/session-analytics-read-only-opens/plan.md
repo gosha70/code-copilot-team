@@ -83,7 +83,7 @@ added to `relational/db.py`.
 | `scripts/session_analytics/api/server.py` | `db()` opens non-creating; the app-creation step opens in the creating mode itself instead of through `db()`; `/api/config` no longer calls `apply_ddl`; the session-list route asks `discover_sessions` not to create; the similar step refuses an absent graph path before any open. The comments beside each say what is now true | FR-2, FR-3, FR-4, FR-5, FR-7 |
 | `scripts/session_analytics/ingest/pipeline.py` | `discover_sessions` gains the keyword argument: when set, a non-creating open and no `apply_ddl`, and for an absent or 0-byte SQLite file a listing with nothing loaded and nothing written at that path | FR-4 |
 | `scripts/session_analytics/mcp/server.py` | `_db()` opens non-creating | FR-6 |
-| `scripts/session_analytics/tests/test_read_never_creates.py` (new) | T1 to T9, G1 to G5 | FR-10 |
+| `scripts/session_analytics/tests/test_read_never_creates.py` (new) | T1 to T9, G1 to G6 | FR-10 |
 | `CHANGELOG.md` | one entry at the end of the "Fixed" list of `[Unreleased]` | FR-12 |
 
 Not changed, and checked by SC-3: `scripts/session_analytics/relational/`,
@@ -136,8 +136,9 @@ passes on the prototype in 4 min 54 s with no existing test changed.
 
 - **A route that today works only because a read made the store.** The six
   reads were the only ones that created a schema; the others already failed
-  on an empty file. The suite found no dependent test. Residual: decision 3
-  of the spec (a failed start is no longer finished by a poll).
+  on an empty file. The suite found no dependent test. A start
+  that did not reach the store is finished by the next request (decision 3
+  of the spec).
 - **The check of the file and the listing are not one step.** A store that
   appears between them is listed as not loaded once; the next refresh of the
   list corrects it, and a load of a session already stored is skipped as up

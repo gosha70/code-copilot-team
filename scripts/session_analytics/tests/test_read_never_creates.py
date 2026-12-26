@@ -2,7 +2,7 @@
 
 A store is created, and its schema applied, by a start or by a write. Each test
 here compares what is on disk before and after a read: T1 to T9 hold the reads,
-G1 to G5 hold what must keep working beside them
+G1 to G6 hold what must keep working beside them
 (specs/session-analytics-read-only-opens/spec.md, FR-10).
 
 Every store is made in a temporary directory of the test's own.
@@ -283,7 +283,7 @@ class TestApiReads(_ApiCase):
 
     def test_t6_no_read_changes_a_store_put_in_place_later(self) -> None:
         self.start()
-        for put, readable in ((self.put_empty, False), (self.put_old, True)):
+        for put, readable in ((self.put_empty, False), (self.put_old, True), (self.put_loaded, True)):
             for path in READS:
                 with self.subTest(store=put.__name__, read=path):
                     self.clear()
@@ -375,6 +375,29 @@ class TestWhatStays(_ApiCase):
         before = on_disk(self.dir)
         self.assertEqual(self.get(LISTING).status_code, 503)
         self.assertEqual(on_disk(self.dir), before)
+
+    def test_g6_a_start_that_did_not_reach_the_store_is_finished_by_the_next_read(self) -> None:
+        # Here the store's directory is missing at the start; for a person it
+        # is a PostgreSQL server that comes up after the API.
+        for path in READS:
+            with self.subTest(read=path):
+                self.clear()
+                self.dir.rmdir()
+                self.start()
+                self.assertFalse(self.reachable(STATUS))
+                self.assertEqual(self.get(LISTING).status_code, 503)
+                self.assertFalse(self.dir.exists())
+
+                self.dir.mkdir()
+                answer = self.get(path)
+                self.assertEqual(answer.status_code, 200, answer.text)
+                self.assertEqual(tables_and_version(self.store)[1], dbmod._SCHEMA_VERSION)
+                self.assertTrue(self.reachable(STATUS))
+
+                # Finished once: from now on a missing store stays missing.
+                self.clear()
+                self.get(path)
+                self.assertEqual(on_disk(self.dir), {})
 
 
 class TestBesideAWriter(_ApiCase):

@@ -541,12 +541,15 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   under "Load sessions" created the database when it was missing and added
   tables to an older one; the other pages that read it and the MCP tools left
   an empty file, and "Find similar sessions" made an empty graph before it
-  said that the graph is not built yet. None of them does now. Starting the API (or the
-  MCP server) still creates the store and brings an older one up to date. If
-  the store goes missing while the API runs, the pages say that it is not
-  reachable instead of "0 sessions", and the list under "Load sessions" shows
-  every session as new. Loading creates the store, and so does
-  `session-analytics ingest` or a restart.
+  said that the graph is not built yet. None of them does now. Starting the
+  API (or the MCP server) still creates the store and brings an older one up
+  to date; if the API could not reach the store when it started, the first
+  request that does finishes this. If a SQLite file goes missing while the API
+  runs, the pages say that the store is not reachable instead of "0 sessions",
+  and the list under "Load sessions" shows every session as new: loading
+  creates the store. If the tables of a PostgreSQL database are dropped while
+  the API runs, the list is refused, and `session-analytics ingest` or a
+  restart creates them again.
 
 ### Changed
 
