@@ -1261,7 +1261,8 @@ rt_packet_evaluate() {
       break
     fi
     total=$((total + adds + dels))
-    baselines=$(git -C "$PKT_WT" show "$PKT_BASE:$nfile" 2>/dev/null | wc -l | tr -d ' ')
+    # an added path is not in the base: no lines, and no abort under pipefail
+    baselines=$({ git -C "$PKT_WT" show "$PKT_BASE:$nfile" 2>/dev/null || true; } | wc -l | tr -d ' ')
     if [[ "${baselines:-0}" -gt 0 && $((dels * 100)) -gt $((baselines * RC_REWRITE_FRACTION_PCT)) ]]; then
       [[ -z "$EVAL_REWRITE" ]] && EVAL_REWRITE="'$nfile': $dels of $baselines base lines replaced (> ${RC_REWRITE_FRACTION_PCT}% — RC_REWRITE_FRACTION_PCT)"
     fi
@@ -1332,6 +1333,8 @@ rt_delegate_round_result() {
     local kept="the packet worktree could not be reverted and still holds changes: $PKT_WT"
     git -C "$PKT_WT" reset --hard "$PKT_BASE" >/dev/null 2>&1 || revert="$kept"
     git -C "$PKT_WT" clean -fd >/dev/null 2>&1 || revert="$kept"
+    # clean leaves a nested repository where it is, and exits 0
+    [[ -z "$(git -C "$PKT_WT" status --porcelain 2>/dev/null || echo unread)" ]] || revert="$kept"
     if [[ -s "$PKT_DIR/$PKT_ART" ]]; then
       git -C "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || revert="$kept"
     fi

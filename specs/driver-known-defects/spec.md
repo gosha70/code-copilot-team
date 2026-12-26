@@ -206,7 +206,9 @@ change covers both.
 - **FR-7** The changed paths are read as they are, whatever bytes they hold
   (a non-ASCII letter, a double quote, a backslash, a space), and compared
   that way with the protected patterns and the allowlist. The base content
-  that the rewrite check counts is read by the same path.
+  that the rewrite check counts is read by the same path; a path that is not
+  in the base has none, and does not end the supervisor (on the reconcile path
+  it did, with exit 128, for any file the reconciler added).
 - **FR-8** A rename or a copy is never one entry: a moved file is a removal
   of the old path and an addition of the new one. Both paths go through the
   scope check, and both count in full toward the changed-line budget and the
@@ -219,7 +221,8 @@ change covers both.
   `EVAL_VIOLATION` says that the changes in the packet worktree could not be
   listed, no verifier runs, and nothing is verified.
 - **FR-11** The delegate round's refusal says `diff reverted` only when every
-  command that reverts the packet worktree succeeded. Otherwise it says that
+  command that reverts the packet worktree succeeded and git then shows no
+  change in it (`git clean` leaves a nested repository). Otherwise it says that
   the worktree could not be reverted and still holds changes, and names the
   worktree's path. Both forms keep the words `scope is terminal even when
   verifiers pass`.
@@ -373,6 +376,11 @@ advisory`, with the suite's stand-in driver:
   `packet_scope_violation` saying the changes could not be listed; no
   verifier ran; the message does not say `diff reverted`, names the packet
   worktree, and keeps `scope is terminal even when verifiers pass`.
+- **SC-15a (fails on master)** a reconciler that accepts and adds an allowed
+  file, with a plain name and with one git would quote: exit 0,
+  `accepted_with_changes`, and the file is in the promoted worktree. A packet
+  that makes a nested repository outside the allowlist is refused, and the
+  message does not say `diff reverted`. Both came with the final code review.
 - **SC-16** the existing scope violation (`evil.py`) still says `diff
   reverted`.
 

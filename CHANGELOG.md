@@ -299,7 +299,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
     allowed file whose name has a non-ASCII letter, a quote or a backslash was
     refused. A file moved out of a place the packet may not touch was accepted,
     and so was a worktree whose changes could not be listed. A moved file now
-    counts as a removal and an addition toward the 400-line budget.
+    counts as a removal and an addition toward the 400-line budget. A
+    reconciler that adds a file no longer ends the supervisor without a word.
   - The record of a hand-made fix whose review the owner accepted said
     `verdict: PASS`: it was a copy of an earlier review. It now says
     `status: bypassed`, names the approval and lists the reviewer's findings.

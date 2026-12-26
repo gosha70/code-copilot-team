@@ -8047,7 +8047,8 @@ resume_parked() {
                     # A review of this stop that ended, but whose record was
                     # not committed, is kept beside the one that runs now: the
                     # record is made from the review that ends here.
-                    [[ ! -d "$_ga_dir/review" ]] || mv "$_ga_dir/review" "$(unique_sibling "$_ga_dir/review-earlier")"
+                    [[ ! -d "$_ga_dir/review" ]] || mv "$_ga_dir/review" "$(unique_sibling "$_ga_dir/review-earlier")" \
+                        || refuse_resume "could not set aside the earlier artifact-recovery review in ${_ga_dir#"$PROJECT_DIR"/} — the escalation stays unresolved; fix the repository state, then --resume"
                     run_review_loop "$phase" "$ga_parked" "$_ga_dir"
                     if review_bypassed "$_ga_dir"; then
                         _ga_said="was accepted by a person through /review-decide approve, not reviewed to PASS"

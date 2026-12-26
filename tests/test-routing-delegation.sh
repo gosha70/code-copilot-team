@@ -586,6 +586,14 @@ assert_eq "unlisted: ...it does not claim a revert that failed" "0" "$(grep -c '
 assert "unlisted: ...it names the worktree that still holds the changes" \
     grep -q "could not be reverted and still holds changes: .*/$(basename "$DDIR")/wt; scope is terminal even when verifiers pass" "$TMP/locked/out.log"
 
+# git clean exits 0 and leaves a nested repository where it is
+delegate_fixture nested
+E_NEST=$(edit_script nested.sh "$MAGIC_ALL"'git init -q lib9; echo evil > lib9/evil.py')
+printf '%s|-|0\n' "$E_NEST" > "$TMP/nested/mock/t2loc.spec"
+sup_del nested bounded-fix
+assert_eq "nested repository: refused, and no revert is claimed while it is there" "5 0 1" \
+    "$SUP_RC $(grep -c 'diff reverted' "$TMP/nested/out.log") $(grep -c 'could not be reverted and still holds changes' "$TMP/nested/out.log")"
+
 # ── protected test file: generic pattern, even inside no allowlist
 delegate_fixture prot
 E_TEST=$(edit_script prot-test.sh 'printf "MAGIC1\nMAGIC2\nMAGIC3\n" >> src/target.py; mkdir -p tests; echo x > tests/test_sneak.py')
@@ -982,6 +990,18 @@ sup_rec rc2 bounded-fix
 assert_eq "accepted_with_changes: derived from the reconciler's diff" \
     "accepted_with_changes" "$(jq -r '.provisional["bounded-fix"].verdict' "$TMP/rc2/led/dfeat/run.json")"
 assert_eq "accepted_with_changes: exit 0" "0" "$SUP_RC"
+# a file the reconciler ADDS has no lines in the base to compare with; its name
+# is read as it is here too
+rec_adds() {  # <fixture> <label> <file name under src/util>
+    rprep "$1"
+    printf 'mkdir -p src/util; printf "x\\ny\\n" > %q\n' "src/util/$3" > "$TMP/$1-add.sh"
+    printf '%s|%s|0\n' "$TMP/$1-add.sh" "$TMP/verdict-acc.out" > "$TMP/$1/mock/t1main.spec"
+    sup_rec "$1" bounded-fix
+    assert_eq "accepted_with_changes: the reconciler adds $2, and it is promoted" "0 accepted_with_changes yes" \
+        "$SUP_RC $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/$1/led/dfeat/run.json") $([[ -f "$(ls -d "$TMP/$1/wr/.cct/auto-build/dfeat/routing/delegate-"* | head -1)/wt/src/util/$3" ]] && echo yes)"
+}
+rec_adds rc2add1 "an allowed file" 'plain.py'
+rec_adds rc2add2 "one whose name git would quote" 'café.py'
 
 # ── rejected: the packet's diff is reverted
 rprep rc3

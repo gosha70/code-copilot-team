@@ -88,7 +88,7 @@ code-copilot-team/
 │   ├── test-routing-failover.sh       260 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-tasks.sh          160 task metadata + floor + task-addressed explain tests (#254 C)
 │   ├── test-routing-packet.sh         102 immutable delegation-packet tests (#254 C T2)
-│   ├── test-routing-delegation.sh     203 route-class + packet execution + reconciliation tests (#254 C T3-T5), profiles that name an LLM catalog target (#400)
+│   ├── test-routing-delegation.sh     206 route-class + packet execution + reconciliation tests (#254 C T3-T5), profiles that name an LLM catalog target (#400)
 │   ├── test-routing-recovery.sh       426 probe-state + timing + probe + tick-wake tests (#257 D)
 │   ├── test-pre-pr-check.sh           46 close-keyword audit + base resolution tests (#408, #608)
 │   ├── test-harness-probe.sh          326 harness refinement pilot tests (#550)
