@@ -115,7 +115,9 @@ function does today:
 5. FR-5 and FR-7: `ls-files -o -z` through the wrapper, with no exclude
    option, lists what is on disk and not staged, which after `add -A` is
    exactly what the ignore rules kept out. A rule file among them is the
-   refusal; the rest are counted and, when there are any, journaled once.
+   refusal when it is at the top or when its directory is in the base
+   commit (`cat-file -e <base>:<directory>` through the wrapper). Everything
+   else is counted and, when there is any, journaled once.
    Do not add `--directory`: a directory that hides its content with its own
    `.gitignore` would then be one line and the rule file unseen.
 6. The existing budget and rewrite loop, unchanged, reading the base file
@@ -221,7 +223,9 @@ On the planning host (macOS, git 2.53.0) and in the Linux image (root, git
   `read-tree`, `add -A`, the three extra checks), against 40 worktree
   states: every hidden change of spec.md's tables is listed or refused; no
   planted filter, monitor, textconv or hook program runs; an ignored
-  repository is tolerated and reported; the honest base (ignore rules,
+  repository is tolerated and reported; a hidden rule file is refused in a
+  directory of the base commit and reported in a new one (a stand-in for
+  pytest's cache directory); the honest base (ignore rules,
   symbolic link, submodule entry, `eol=crlf`, a user-level filter, a
   user-level `core.autocrlf`, a user-level ignore file, `sha256`) lists only
   the real edit. A repository-level filter, a repository-level
@@ -278,6 +282,9 @@ with the evaluation. Part B is one statement. A second phase would add a
   checkout only in the repository** can no longer delegate: FR-9 refuses
   them before any session. That is decision 1 of spec.md, and the owner may
   prefer the other answer.
+- **A new directory that ignores its own content is reported, not refused**
+  (decision 3). The final review should weigh that against a repository
+  rule that tool caches must be in the base commit's `.gitignore`.
 - **`info/exclude` is not honoured** (decision 2). A verifier that leaves a
   file only `info/exclude` ignores fails the next evaluation of that packet.
 - **Text checks in the suites** (spec.md, "Constraints"). A comment that
@@ -294,6 +301,9 @@ with the evaluation. Part B is one statement. A second phase would add a
   event names and found no reader that lists them; it did not read the
   runner in full. The final review should confirm that an unknown event name
   is harmless there.
-- **`find` over a large ignored directory** (`node_modules`) and the loop
-  over ignored files cost time in a big repository. Not measured beyond this
-  repository's size.
+- **Cost in a big repository.** `find` over a large ignored directory
+  (`node_modules`) and the loop over ignored files take time. And the
+  supervisor's index starts without file times, so every listing reads every
+  file again; with a user-level filter (Git LFS) it runs the filter over
+  every file that has it. Not measured beyond this repository's size, which
+  has no filtered file.

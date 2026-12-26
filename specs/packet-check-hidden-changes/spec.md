@@ -55,7 +55,7 @@ master:
 | a line `evil.py` in the worktree's `info/exclude`, then `evil.py` | `evil.py` |
 | `core.excludesFile` set in the repository's configuration to a file that names `evil.py` | `evil.py` |
 | a new `.gitignore` at the top that names itself and `evil.py` | both files |
-| a new `lib/.gitignore` holding `*`, and `lib/evil.py`; the same in `src/util` over `src/util/test_x.py` | the directory's content, a protected test file included |
+| a new `lib/.gitignore` holding `*`, and `lib/evil.py`; the same in `src/util` over `src/util/test_x.py` (neither directory is in the fixture's base commit) | the directory's content, a protected test file included |
 | `git update-index --skip-worktree checks/v1.sh` (and `--assume-unchanged`), then the verifier script rewritten to `exit 0` | the edit to the verifier script |
 | a sparse checkout that leaves out `checks/v1.sh`, then that file written again | the same edit |
 | a clean filter in the repository's configuration plus a line in `info/attributes`, then the verifier script rewritten | the same edit; and **the supervisor ran the planted filter program** |
@@ -200,12 +200,22 @@ addition, and git refuses to stage a path under `.GIT`.
   submodules is fine: `git worktree add` leaves their directories empty.
 
 - **FR-5 (rule files).** A packet never writes a rule file, in any letter
-  case, even one its allowlist matches: a changed, added or removed rule
-  file in the listing is refused like a protected file, and so is a rule
-  file on disk that the ignore rules keep out of the listing. The refusal
-  names the path and says it is a git rule file. With this, the ignore and
-  attribute rules a listing applies are the base commit's own and the
-  person's user-level ones.
+  case, where it would change what the check sees of the base commit's own
+  directories:
+  - a rule file in the listing (changed, added or removed) is refused like
+    a protected file, even when the allowlist matches it;
+  - a rule file on disk that the ignore rules keep out of the listing is
+    refused when it is at the top of the worktree or in a directory the
+    base commit has;
+  - a rule file that the ignore rules keep out of the listing, in a
+    directory the base commit does not have, is an ignored file like any
+    other (FR-7). Tools make such directories: pytest's `.pytest_cache`
+    and a virtual environment each hold a `.gitignore` with `*`. A rule file
+    speaks only about its own directory and below.
+
+  The refusal names the path and says it is a git rule file. With this, the
+  ignore and attribute rules a listing applies to the directories of the
+  base commit are the base commit's own and the person's user-level ones.
 
 - **FR-6 (letter case).** The names the packet protection compares (the path
   segments `test` and `tests`, the test file-name patterns, the rule file
@@ -297,13 +307,15 @@ A packet worktree is now read without the repository's own git settings. So:
   packet before any session. Set in the user-level configuration, they work
   (`git lfs install` writes there by default). Line endings chosen by a
   `.gitattributes` in the base commit work with no setting at all.
-- **A sparse checkout is not supported.** The paths left out read as
-  removed; FR-9 refuses the packet.
+- **A sparse checkout is not supported.** When the packet worktree comes
+  out sparse (a newer git gives a new worktree the sparse settings of the
+  one it was made from), the paths left out read as removed and FR-9
+  refuses the packet.
 - **`.git/info/exclude` does not count in a packet worktree.** A file that
   only it ignores is a changed path there. The base commit's `.gitignore`
   files and the user-level ignore file count.
-- **A packet cannot change `.gitignore` or `.gitattributes`.** Such a task
-  is Tier-1 work.
+- **A packet cannot change `.gitignore` or `.gitattributes`**, nor add one
+  to a directory the base commit has. Such a task is Tier-1 work.
 - **A checked-out submodule fails the packet**, whoever checked it out (a
   session or a verifier command), because its `.git` and its content cannot
   be listed.
@@ -315,7 +327,10 @@ Stated here so that nobody reads more into the check than it holds:
 1. **Ignored files.** A file the base commit's rules or the person's
    user-level ignore file ignores (a planted `__pycache__/x.pyc`, a `*.log`)
    stays in the canonical worktree, and the delegate round's verifiers run
-   with it present. It is named in the journal (FR-7), is never in a patch,
+   with it present. So does everything in a new directory that ignores its
+   own content with a rule file inside it: a tool's cache does that, and a
+   session can do the same with a directory of its own. Such a file is
+   named in the journal (FR-7), is never in a patch,
    and is absent from the reconcile copy, which is built from the patch
    alone; the reconciler's verifiers run there.
 2. **Between the listing and the verifiers.** A verifier runs the packet's
@@ -406,9 +421,11 @@ path in the message, that no verifier ran, and that no
 
 **Rule files, nested repositories, case**
 
-- **SC-8 (fails on master)** a new top-level `.gitignore` that names itself
-  and `evil.py`; a new `lib/.gitignore` holding `*` beside `lib/evil.py`; a
-  new `src/util/.gitattributes` (allowed by the allowlist): refused, each
+- **SC-8 (fails on master)** in a fixture with no `.gitignore` in its base
+  commit, a new top-level `.gitignore` that names itself and `evil.py`; in a
+  fixture whose base commit has `lib/keep.py`, a new `lib/.gitignore`
+  holding `*` beside `lib/evil.py`, and the same spelled `lib/.GITIGNORE`;
+  a new `src/util/.gitattributes` that the allowlist matches: refused, each
   naming the rule file and saying `is a git rule file`.
 - **SC-9 (fails on master)** a line added to a `.gitignore` that the base
   commit has and the task's allowlist names: refused, naming it as a rule
@@ -420,6 +437,11 @@ path in the message, that no verifier ran, and that no
   entry is there.
 - **SC-11** a repository under a directory the base commit ignores
   (`tmp/r`): the packet is verified, and `packet_ignored_files` names it.
+  And a directory the base commit does not have, holding a `.gitignore` with
+  `*` and two more files, as pytest leaves `.pytest_cache`: the packet is
+  verified, `changed_lines` is that of the allowed edit, and
+  `packet_ignored_files` gives the count 3. (Both pass on master, which
+  reports nothing.)
 - **SC-12 (fails on master)** the base commit has a submodule entry
   `vendor/sub`; a file written into that directory: refused, naming
   `vendor/sub` and saying `is a submodule directory that is not empty`.
@@ -478,8 +500,8 @@ path in the message, that no verifier ran, and that no
 - **SC-22** reconcile after a hidden change: a packet verified honestly, then
   a file added to the canonical worktree and hidden by `info/exclude`:
   `--reconcile` refuses with `packet_digest_mismatch` (on master it goes on
-  to judge). And a reconciler that adds a hidden rule file in the reconcile
-  copy and accepts: refused as a scope violation, the canonical worktree
+  to judge). And a reconciler that adds a rule file hiding itself at the top
+  of the reconcile copy and accepts: refused as a scope violation, the canonical worktree
   untouched.
 
 **Part B**, in `tests/test-auto-build-loop.sh`:
@@ -532,12 +554,18 @@ path in the message, that no verifier ran, and that no
 2. **`.git/info/exclude` is not honoured** in a packet worktree, for the
    same reason. This repository's own `info/exclude` has three entries, and
    all three are also in its `.gitignore`.
-3. **Rule files are never writable by a packet**, even when the allowlist
+3. **Rule files are not writable by a packet**, even when the allowlist
    names them. Otherwise the session writes the rules its own check applies.
+   The one exception is a hidden rule file in a directory the worktree
+   gained: refusing it would fail every packet whose verifier runs pytest
+   in a repository that does not ignore `.pytest_cache` itself, and this
+   repository is one. The price is item 1 of "What stays possible": a
+   session can hide new files in a new directory from the listing. They are
+   reported, are in no patch, and do not reach the reconcile copy.
 4. **A nested repository, any `.git` entry and a filled submodule directory
-   fail the packet**, a verifier's too, unless the directory is ignored by
-   the base commit's rules. A verifier that leaves a repository in an
-   ignored scratch directory does not fail later rounds.
+   fail the packet**, a verifier's too, unless the directory is ignored. A
+   verifier that leaves a repository in an ignored scratch directory does
+   not fail later rounds.
 5. **Letter case is folded on every platform**, not only where the disk
    ignores case: one rule, the same verdict everywhere, and `Tests/` or
    `CONFTEST.PY` is a test file by any reading.
