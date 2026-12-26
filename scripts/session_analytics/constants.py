@@ -467,6 +467,7 @@ CLAIM_CHECK_REVIEW = "review_first_round"
 CLAIM_CHECKS = (CLAIM_CHECK_TESTS, CLAIM_CHECK_TASKS, CLAIM_CHECK_REVIEW)
 #: The phase_tests event of a build session's own work, before any fix
 #: session. The exit code is missing from the match when it is not a number.
+#: Not anchored at the end: the log path follows the code in the detail.
 LEDGER_EVENT_FIRST_ATTEMPT_PATTERN = r"^phase [0-9]+ attempt 1 rc=(?:(-?[0-9]+)(?!\S))?"
 LEDGER_FIRST_FINDINGS = f"{LEDGER_REVIEW_DIR}/{LEDGER_FINDINGS_PREFIX}1.json"
 #: The stop after which a resumed run starts the phase's review loop again at round 1.
