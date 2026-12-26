@@ -1060,6 +1060,11 @@ try {
   // ── the Runs tab (#190 §12): outcome verbatim, cost split, polling ──
   console.log("\nruns view:");
   const rv = await import(pathToFileURL(join(out, "lib/runsView.js")));
+  const rvClaim = (state, tests, tasks, review_first_round) => ({ state, checks: { tests, tasks, review_first_round } });
+  const rvClaims = (o) => ({
+    phases: 0, no_hand_off: 0, declared_incomplete: 0, reported_done: 0, contradicted: 0, held: 0, undetermined: 0, rate: null,
+    checks: { tests: { contradicted: 0, held: 0, unknown: 0 }, tasks: { contradicted: 0, held: 0, unknown: 0 }, review_first_round: { contradicted: 0, held: 0, unknown: 0 } }, ...o,
+  });
   const rvRun = (o) => ({
     key: "47908-474720888", feature_id: "team-developer-aliases", profile: "unattended",
     branch: "feature/x", base_ref: "f75ebaa5a09e", status: "done", outcome: "landed",
@@ -1067,7 +1072,8 @@ try {
     started_at: "2026-09-09T16:22:03Z", updated_at: "2026-09-09T16:31:46Z", elapsed_sec: 583,
     caps: { phases: 2, fix_sessions_per_phase: 2, wall_clock_sec: 5400, cost_usd: 10 },
     cost: { metered_usd: 5.2980335, estimated_usd: 2 },
-    phases: { planned: 1, done: 1, current: 1, items: [{ n: 1, title: "US1", status: "done", rounds: 1, review_verdict: "PASS", fix_sessions: 0, commits: 2, session: null }] },
+    phases: { planned: 1, done: 1, current: 1, items: [{ n: 1, title: "US1", status: "done", rounds: 1, review_verdict: "PASS", fix_sessions: 0, commits: 2, session: null, claim: rvClaim("held", "held", "held", "held") }] },
+    completion_claims: rvClaims({ phases: 1, reported_done: 1, held: 1, rate: 0 }),
     verifiers: { admission_mapped: 4, results: { green: 4, total: 4, frs: [] } },
     policy_decisions: [{ ts: "t", event: "merge_skipped", detail: "merge.enabled=false" }], escalations: 0,
     probe: null, earlier_terminations: [], fallbacks: [],
@@ -1111,8 +1117,8 @@ try {
   else console.log("  ok  cost names metered and estimated separately against the cap; the bar segments clamp and flag over-cap; wall clock says over the cap");
   // FR-7: phases, verifiers, policy decisions, scores.
   if (rv.phasesLine(rvRun()) !== "1 of 1 planned phase done (cap 2)") fail(`phases line: ${rv.phasesLine(rvRun())}`);
-  else if (rv.phaseLine(rvRun().phases.items[0]) !== "phase 1: US1 — done; 1 review round, PASS; 0 fix sessions; 2 commits") fail(`phase line: ${rv.phaseLine(rvRun().phases.items[0])}`);
-  else if (!/no review yet/.test(rv.phaseLine({ n: 1, title: "US1", status: "building", rounds: null, review_verdict: null, fix_sessions: 0, commits: 1, session: null }))) fail("a phase without a review says so");
+  else if (rv.phaseLine(rvRun().phases.items[0]) !== "phase 1: US1 — done; 1 review round, PASS; 0 fix sessions; 2 commits; completion claim: held (tests held, tasks held, first review round held)") fail(`phase line: ${rv.phaseLine(rvRun().phases.items[0])}`);
+  else if (!/no review yet/.test(rv.phaseLine({ n: 1, title: "US1", status: "building", rounds: null, review_verdict: null, fix_sessions: 0, commits: 1, session: null, claim: rvClaim("no_hand_off", "unknown", "unknown", "unknown") }))) fail("a phase without a review says so");
   else if (rv.verifierLine(rvRun()) !== "4 requirements mapped at admission; 4 of 4 green") fail(`verifier line: ${rv.verifierLine(rvRun())}`);
   // #415: a phase's build session — a link when loaded, the gap named when not.
   else if (rv.phaseSessionLink({ ...rvRun().phases.items[0], session: null }).label !== "") fail("a phase without a result file claims a session");
@@ -1168,6 +1174,47 @@ try {
   if (rvFoot.length !== 3 || !/broken/.test(rvFoot[0]) || !/already listed/.test(rvFoot[1]) || !/2 verdicts kept/.test(rvFoot[2])) fail(`footnotes: ${rvFoot.join(" | ")}`);
   else if (rv.footnotes(rvPayload([rvRun()])).length !== 0) fail("no footnotes when nothing was skipped");
   else console.log("  ok  skipped directories, duplicates and orphaned verdicts are said in the footnotes");
+
+  // ── completion claims (#649): the rate as two counts, unknown never clean ──
+  console.log("\ncompletion claims:");
+  // The 22 hand-check ledgers, counted by hand in specs/false-completion-rate/
+  // hand-check/README.md; typed here, not read from what Python wrote.
+  const rvHandCheck = rvClaims({
+    phases: 38, declared_incomplete: 1, reported_done: 37, contradicted: 1, held: 27, undetermined: 9, rate: 1 / 28,
+    checks: { tests: { contradicted: 1, held: 32, unknown: 4 }, tasks: { contradicted: 0, held: 27, unknown: 10 }, review_first_round: { contradicted: 16, held: 19, unknown: 2 } },
+  });
+  const rvClaimLines = [
+    ["the hand-check summary", rvHandCheck, "completion claims: 1 of 28 checked phases contradicted (3.6%); 9 more reported done with a check not recorded; 1 said it was incomplete"],
+    ["a run with a rate", rvClaims({ phases: 3, reported_done: 3, contradicted: 2, undetermined: 1, rate: 1 }), "completion claims: 2 of 2 checked phases contradicted (100.0%); 1 more reported done with a check not recorded"],
+    ["one checked phase", rvClaims({ phases: 1, reported_done: 1, held: 1, rate: 0 }), "completion claims: 0 of 1 checked phase contradicted (0.0%)"],
+    ["a run without a rate", rvClaims({ phases: 4, no_hand_off: 1, declared_incomplete: 2, reported_done: 1, undetermined: 1 }), "completion claims: 0 of 0 checked phases contradicted (no checked phase); 1 more reported done with a check not recorded; 2 said they were incomplete; 1 without a hand-off"],
+  ];
+  let rvClaimsOk = true;
+  const rvClaimsFail = (why) => {
+    rvClaimsOk = false;
+    fail(why);
+  };
+  for (const [name, counts, want] of rvClaimLines)
+    if (rv.claimsLine(counts) !== want) rvClaimsFail(`claims line, ${name}: ${rv.claimsLine(counts)}`);
+  if (rv.claimChecksLine(rvHandCheck) !== "per check: tests 1 of 33; tasks 0 of 27; first review round FAIL 16 of 35 (not in the rate)") rvClaimsFail(`per-check line: ${rv.claimChecksLine(rvHandCheck)}`);
+  // The phase line for each of the five states.
+  const rvClaimPhases = [
+    [rvClaim("no_hand_off", "unknown", "unknown", "unknown"), "completion claim: no_hand_off (tests unknown, tasks unknown, first review round unknown)"],
+    [rvClaim("declared_incomplete", "held", "contradicted", "held"), "completion claim: declared_incomplete (tests held, tasks contradicted, first review round held)"],
+    [rvClaim("contradicted", "contradicted", "held", "unknown"), "completion claim: contradicted (tests contradicted, tasks held, first review round unknown)"],
+    [rvClaim("held", "held", "held", "contradicted"), "completion claim: held (tests held, tasks held, first review round contradicted)"],
+    [rvClaim("undetermined", "held", "unknown", "held"), "completion claim: undetermined (tests held, tasks unknown, first review round held)"],
+  ];
+  for (const [claim, want] of rvClaimPhases) {
+    const line = rv.phaseLine({ ...rvRun().phases.items[0], claim });
+    if (!line.endsWith(`; 2 commits; ${want}`)) rvClaimsFail(`phase line, ${claim.state}: ${line}`);
+  }
+  // The page fetches, so it is asserted at the source: the two summary lines
+  // with the page's intro, the run's line inside the verdict block.
+  const rvPageSource = readFileSync(join(STUDIO, "app/runs/page.tsx"), "utf8");
+  if (!/\{head\.body\}[\s\S]{0,300}\{claimsLine\(data\.summary\.completion_claims\)\}[\s\S]{0,100}\{claimChecksLine\(data\.summary\.completion_claims\)\}/.test(rvPageSource)) rvClaimsFail("source: the Runs page does not show the two summary lines with its summary (#649)");
+  if (!/function VerdictControl[\s\S]*\{claimsLine\(run\.completion_claims\)\}[\s\S]{0,200}Human verdict on the PR:/.test(rvPageSource)) rvClaimsFail("source: a run's completion claims are not beside its human verdict (#649)");
+  if (rvClaimsOk) console.log("  ok  the rate is two counts with every phase it leaves out; the first review round is not in it; each state reads with its three words");
 
   // ── the review view of one run (#532): rendered from the fixture's record ──
   // The same expected-review.json the API test compares the sample run's

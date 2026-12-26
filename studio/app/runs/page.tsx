@@ -5,6 +5,8 @@ import { useEffect, useState } from "react";
 import { api, AutoBuildRun, AutoBuildRuns, RunVerdict } from "@/lib/api";
 import {
   VERDICT_OPTIONS,
+  claimChecksLine,
+  claimsLine,
   costLine,
   costSegments,
   dispositionLine,
@@ -79,6 +81,12 @@ export default function RunsPage() {
 
       <Card>
         <p className="text-sm text-slate-700">{head.body}</p>
+        {state === "runs" && (
+          <div className="text-sm text-slate-700 mt-2">
+            <p>{claimsLine(data.summary.completion_claims)}</p>
+            <p>{claimChecksLine(data.summary.completion_claims)}</p>
+          </div>
+        )}
         {state === "no-root" && (
           <p className="text-sm mt-2">
             <Link href="/settings" className="text-blue-700 hover:underline">
@@ -338,6 +346,9 @@ function VerdictControl({
 
   return (
     <div className="mt-3 pt-3 border-t border-slate-100 text-sm">
+      <p className="text-xs text-slate-600 mb-1">
+        {claimsLine(run.completion_claims)}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-slate-500">Human verdict on the PR:</span>
         <span className="font-medium">{verdictLine(run)}</span>

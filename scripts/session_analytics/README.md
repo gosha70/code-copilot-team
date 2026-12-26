@@ -1634,6 +1634,41 @@ the word `bypassed`, never the summary's verdict, so the Runs list,
 `runs show` and the HTML snapshot cannot print a reviewer verdict for it.
 The review view below shows the same phase's review gate as `bypassed`.
 
+**Completion claims** (issue #649, the first of its two parts; the second is
+an estimate for interactive sessions). `api/completion_claims.py` says for
+each phase whether its build session reported done and whether the ledger
+contradicts that. Each item of `phases.items` has `claim: {state, checks}`,
+each run has `completion_claims`, and the list's `summary` has
+`completion_claims` summed over the runs it returns. Nothing is stored and no
+model is called.
+
+- `state` is one of `no_hand_off` (no build session handed its work to the
+  driver), `declared_incomplete` (the session wrote the
+  `AUTO-BUILD-INCOMPLETE:` line), `contradicted`, `held` and `undetermined`.
+  The last three are the phases that reported done.
+- `checks` has one of `contradicted`, `held` or `unknown` for each of three
+  checks: `tests` (the first run of `test.command` on the session's work),
+  `tasks` (a file the phase's task rows name was left unchanged) and
+  `review_first_round` (the verdict of review round 1).
+- `state` stands on `tests` and `tasks` only: `contradicted` when either
+  contradicts, `held` when both hold, `undetermined` when neither
+  contradicts and one is `unknown`. The first review round is counted beside
+  the rate: a FAIL can stand on a finding of any kind, which is not proof
+  that the work was unfinished, and it depends on the reviewer model.
+- `completion_claims` has `phases`, `reported_done`, one count per state,
+  `rate` (`contradicted / (contradicted + held)`, null when no phase was
+  checked) and `checks`, the three words counted per check over the phases
+  that reported done.
+
+A record that is missing, unreadable or older than the check is `unknown`,
+never `held`, and an `undetermined` phase is in neither side of the rate.
+One kept termination or listed escalation that cannot be read makes
+`review_first_round` `unknown` for every phase of the run, because the phase
+it names is inside it. The rate is a floor: it counts what two mechanical
+checks can contradict, and a phase that passes both can still be unfinished.
+`runs`, `runs show` and the Studio's Runs tab print the rate only with its
+two counts. The HTML snapshot does not carry these fields.
+
 ### The review view of one run (issue #532, ide-review-view)
 
 Two more read-only routes, in `api/run_review.py`, back the Studio page

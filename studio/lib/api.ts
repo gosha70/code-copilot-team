@@ -1606,7 +1606,31 @@ export interface RunPhase {
     session_id: string | null;
     store_id: number | null;
   } | null;
+  /** #649: whether the phase reported done, and what the ledger's checks
+   *  say about that hand-off. */
+  claim: { state: ClaimState; checks: Record<ClaimCheck, ClaimWord> };
 }
+
+/** A record that is missing, unreadable or older than the check is unknown. */
+export type ClaimWord = "contradicted" | "held" | "unknown";
+export type ClaimCheck = "tests" | "tasks" | "review_first_round";
+/** contradicted, held and undetermined are the phases that reported done. */
+export type ClaimState =
+  | "no_hand_off"
+  | "declared_incomplete"
+  | "contradicted"
+  | "held"
+  | "undetermined";
+
+/** The counts of one run's phases, or of every listed run's together. */
+export type CompletionClaims = Record<ClaimState, number> & {
+  phases: number;
+  reported_done: number;
+  /** contradicted / (contradicted + held); null when no phase was checked. */
+  rate: number | null;
+  /** Over the phases that reported done. */
+  checks: Record<ClaimCheck, Record<ClaimWord, number>>;
+};
 
 export interface AutoBuildRun {
   /** The backend a routed run recorded; null for an unrouted run. */
@@ -1665,6 +1689,7 @@ export interface AutoBuildRun {
   };
   cost: { metered_usd: number; estimated_usd: number };
   phases: { planned: number | null; done: number; current: number | null; items: RunPhase[] };
+  completion_claims: CompletionClaims;
   verifiers: {
     admission_mapped: number | null;
     results: { green: number; total: number; frs: { fr: string; green: boolean }[] } | null;
@@ -1694,6 +1719,7 @@ export interface AutoBuildRuns {
     no_outcome: number;
     by_verdict: Record<RunVerdict, number>;
     unlabelled: number;
+    completion_claims: CompletionClaims;
   };
   skipped: { ledger: string; reason: string }[];
   duplicates: number;

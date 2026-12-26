@@ -69,6 +69,21 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `./scripts/wiki promote`, so it comes with the promote's audit archive
   under `knowledge/wiki/.audit/proposals/`. It was a trial of wiki-studio's
   accepted-edit record (gosha70/wiki-studio issue 203).
+- **How often an auto-build phase that reported done was contradicted.** The
+  Studio's Runs tab, `session-analytics runs` and `GET /api/runs` now count,
+  per run and for all runs, the phases whose build session handed over its
+  work as done and that the ledger contradicts: the first test run failed,
+  or a file the phase's task rows name was left unchanged. The rate is always
+  printed with its two counts, beside the human verdict on the run's PR. The
+  first review round's FAIL is counted beside the rate and not in it, because
+  a review finding is not proof that work was unfinished. A session that
+  wrote the `AUTO-BUILD-INCOMPLETE:` line did not report done and is counted
+  apart. A check that a ledger did not record is unknown, never clean, and
+  keeps the phase out of the rate. The figure is a floor: a phase can pass
+  both checks and still be unfinished. It is derived from the ledgers on each
+  request, with no model call and nothing stored. This is the first of the
+  two parts of issue #649; the second is an estimate for interactive
+  sessions. See `docs/session-analytics-cookbook.md`, section 8.6.
 - **`/cooldown`, the cooldown report and the cycle retro read a `cut` scope
   as cut by decision (issue #630).** `/cooldown` sets the cut scopes aside
   before it suggests an outcome, names only `uphill` and `downhill` scopes as
