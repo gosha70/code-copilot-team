@@ -597,6 +597,13 @@ ANALYSIS_PARSE_ANSWER_TRUNCATED = "answer_truncated"
 # from: `rubric:<rubric_name>` (a judge run) or `human:<labeler>`; a bare
 # name means a rubric. The prefixes cross CLI / API / Studio.
 TBL_HUMAN_LABEL = "human_label"
+#: The two completion-claim labels (#649), from the judge and from a person.
+#: Tables of their own: a column on heuristic_label or human_label would
+#: force a store recreate, which deletes what a person typed.
+TBL_HEURISTIC_CLAIM_LABEL = "heuristic_claim_label"
+TBL_HUMAN_CLAIM_LABEL = "human_claim_label"
+LABEL_FOLLOWS_CLAIM = "follows_completion_claim"
+LABEL_CLAIM_CONTRADICTED = "completion_claim_contradicted"
 
 # Session tags (Studio): the two a person sets by hand. "analyzed" is
 # derived from session_analysis and is never stored as a flag.

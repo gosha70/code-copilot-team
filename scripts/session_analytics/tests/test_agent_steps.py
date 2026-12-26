@@ -359,7 +359,7 @@ class TestStudioRule(StepCase):
         self.assertEqual([t["role"] for t in detail["turns"]], ["user", "assistant", "user"])
 
 
-class TestSchemaVersion15(StepCase):
+class TestSchemaVersion16(StepCase):
     def _store_with_not_null_is_error(self) -> str:
         path = self.tmp / "v14.db"
         conn = sqlite3.connect(path)
@@ -374,8 +374,8 @@ class TestSchemaVersion15(StepCase):
         conn.close()
         return f"sqlite:///{path}"
 
-    def test_version_is_15_and_the_tables_exist(self) -> None:
-        self.assertEqual(dbmod._SCHEMA_VERSION, 15)
+    def test_version_is_16_and_the_tables_exist(self) -> None:
+        self.assertEqual(dbmod._SCHEMA_VERSION, 16)
         self.assertIn("ddl/postgres/015_agent_record.sql", dbmod._DDL_FILES)
         db = Database.connect(self.dsn)
         try:
@@ -383,7 +383,7 @@ class TestSchemaVersion15(StepCase):
             for table in (C.TBL_AGENT_RECORD, C.TBL_AGENT_STEP):
                 self.assertTrue(dbmod._has_table(db, table), table)
             self.assertFalse(dbmod._column_not_null(db, "copilot_tool_result", "is_error"))
-            self.assertEqual(db.query("SELECT MAX(version) FROM schema_version"), [(15,)])
+            self.assertEqual(db.query("SELECT MAX(version) FROM schema_version"), [(16,)])
         finally:
             db.close()
 
@@ -613,6 +613,7 @@ NARROW_INTEGER_COLUMNS = {
     "copilot_tool_result.output_length": "len(text) of one result",
     "trace_document.sequence_num": "a turn position",
     "human_label.sequence_num": "a turn position",
+    "human_claim_label.sequence_num": "a turn position",
     "human_label.interaction_quality": "a judge rubric rating, 1 to 5",
     "heuristic_label.interaction_quality": "a judge rubric rating, 1 to 5",
     "session_analysis.transcript_chars": "len(text) of one transcript",

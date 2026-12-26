@@ -1,7 +1,8 @@
 # session_analytics.judge.human_labels — the 50-turn hand-label loop (#313).
 #
 # ``sample`` writes a CSV of random turns for a person to label; ``import``
-# reads it back into human_label. The turn text in the sample is the SAME
+# reads it back into human_label, and the two completion-claim labels (#649)
+# into human_claim_label. The turn text in the sample is the SAME
 # 500-char content_preview the judge is shown (runner._select_turns reads
 # nothing else), so the person and the model judge identical evidence —
 # handing the person the full archived text would compare two different
@@ -27,9 +28,9 @@ _FALSE = {"false", "f", "no", "n", "0"}
 
 def sample_columns() -> list[str]:
     rubric = load_rubric()
-    return list(_KEY_COLUMNS) + list(_TEXT_COLUMNS) + list(rubric.bool_labels) + [
-        "sentiment", "interaction_quality",
-    ]
+    return list(_KEY_COLUMNS) + list(_TEXT_COLUMNS) + list(rubric.bool_labels) + list(
+        rubric.claim_labels
+    ) + ["sentiment", "interaction_quality"]
 
 
 def write_sample(
@@ -121,24 +122,53 @@ def _cell_bool(value: str, *, column: str, line: int) -> Optional[bool]:
     raise HumanLabelImportError(f"line {line}: {column} must be true/false/blank, got {value!r}")
 
 
+def _upsert(db: Database, table: str, key: dict[str, Any], values: dict[str, Any]) -> None:
+    cols = list(key) + list(values)
+    db.execute(
+        f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)}) "
+        f"ON CONFLICT ({', '.join(key)}) DO UPDATE SET {', '.join(f'{c}=excluded.{c}' for c in values)}",
+        list(key.values()) + list(values.values()),
+    )
+
+
+def _withdraw(db: Database, table: str, key: dict[str, Any]) -> bool:
+    """Delete the labeler's row for the turn; whether there was one."""
+    where = " AND ".join(f"{c} = ?" for c in key)
+    params = list(key.values())
+    if db.query_one(f"SELECT 1 FROM {table} WHERE {where}", params) is None:
+        return False
+    db.execute(f"DELETE FROM {table} WHERE {where}", params)
+    return True
+
+
 def import_labels(db: Database, fp: TextIO, *, labeler: str) -> dict[str, Any]:
-    """Read a filled-in sample back into human_label under ``labeler``.
+    """Read a filled-in sample back into human_label and, for the two
+    completion-claim labels, human_claim_label, under ``labeler``.
 
     Blank cells stay NULL. A row whose turn no longer exists (the store
     was re-ingested and the session dropped) is reported, not written.
     Re-importing the same file overwrites that labeler's rows, and a row
     left entirely blank WITHDRAWS an earlier answer for that turn — a
     person clearing a label must not leave the old one counting.
+
+    Nothing else deletes an answer. A row that fills only one table's
+    cells leaves the other table's row as it is, and a table none of whose
+    columns are in the CSV (a sample from before the claim labels, or one
+    cut down to them) is not touched, not even by a blank row.
     """
     if not labeler.strip():
         raise HumanLabelImportError("labeler must not be empty")
     rubric = load_rubric()
     reader = csv.DictReader(fp)
-    missing = [c for c in ("session_ref", "sequence_num") if c not in (reader.fieldnames or [])]
+    present = set(reader.fieldnames or [])
+    bool_cols, claim_cols = list(rubric.bool_labels), list(rubric.claim_labels)
+    has_labels = bool(present.intersection(bool_cols + ["sentiment", "interaction_quality"]))
+    has_claims = bool(present.intersection(claim_cols))
+    needed = ["session_ref", "sequence_num"] + (claim_cols if has_claims else [])
+    missing = [c for c in needed if c not in present]
     if missing:
         raise HumanLabelImportError(f"CSV is missing columns: {', '.join(missing)}")
-    written, skipped, unlabelled, withdrawn = 0, 0, 0, 0
-    bool_cols = list(rubric.bool_labels)
+    written, claims_written, skipped, unlabelled, withdrawn = 0, 0, 0, 0, 0
     for i, row in enumerate(reader, start=2):
         try:
             session_ref, seq = int(row["session_ref"]), int(row["sequence_num"])
@@ -150,7 +180,8 @@ def import_labels(db: Database, fp: TextIO, *, labeler: str) -> dict[str, Any]:
         if exists is None:
             skipped += 1
             continue
-        bools = [_cell_bool(row.get(c, ""), column=c, line=i) for c in bool_cols]
+        bools = {c: _cell_bool(row.get(c, ""), column=c, line=i) for c in bool_cols}
+        claims = {c: _cell_bool(row.get(c, ""), column=c, line=i) for c in claim_cols}
         sentiment = (row.get("sentiment") or "").strip().upper() or None
         if sentiment and sentiment not in rubric.sentiment_values:
             raise HumanLabelImportError(
@@ -167,32 +198,27 @@ def import_labels(db: Database, fp: TextIO, *, labeler: str) -> dict[str, Any]:
                 raise HumanLabelImportError(
                     f"line {i}: interaction_quality must be {rubric.quality_min}–{rubric.quality_max}"
                 )
-        if all(b is None for b in bools) and sentiment is None and quality is None:
-            had = db.query_one(
-                f"SELECT 1 FROM {C.TBL_HUMAN_LABEL} WHERE session_ref = ? AND sequence_num = ? AND labeler = ?",
-                (session_ref, seq, labeler),
-            )
-            if had is not None:
-                db.execute(
-                    f"DELETE FROM {C.TBL_HUMAN_LABEL} WHERE session_ref = ? AND sequence_num = ? AND labeler = ?",
-                    (session_ref, seq, labeler),
-                )
+        key = {"session_ref": session_ref, "sequence_num": seq, "labeler": labeler}
+        labelled = any(v is not None for v in [*bools.values(), sentiment, quality])
+        claimed = any(v is not None for v in claims.values())
+        if not labelled and not claimed:
+            had_labels = has_labels and _withdraw(db, C.TBL_HUMAN_LABEL, key)
+            had_claims = has_claims and _withdraw(db, C.TBL_HUMAN_CLAIM_LABEL, key)
+            if had_labels or had_claims:
                 withdrawn += 1
             else:
                 unlabelled += 1
             continue
-        cols = ["session_ref", "sequence_num", "labeler"] + bool_cols + [
-            "sentiment", "interaction_quality", "created_at",
-        ]
-        updates = ", ".join(f"{c}=excluded.{c}" for c in bool_cols + ["sentiment", "interaction_quality", "created_at"])
-        db.execute(
-            f"INSERT INTO {C.TBL_HUMAN_LABEL} ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)}) "
-            f"ON CONFLICT (session_ref, sequence_num, labeler) DO UPDATE SET {updates}",
-            [session_ref, seq, labeler] + bools + [sentiment, quality, now_iso()],
-        )
-        written += 1
+        if labelled:
+            _upsert(db, C.TBL_HUMAN_LABEL, key, {
+                **bools, "sentiment": sentiment, "interaction_quality": quality, "created_at": now_iso(),
+            })
+            written += 1
+        if claimed:
+            _upsert(db, C.TBL_HUMAN_CLAIM_LABEL, key, {**claims, "created_at": now_iso()})
+            claims_written += 1
     db.commit()
     return {
-        "labeler": labeler, "written": written, "withdrawn": withdrawn,
+        "labeler": labeler, "written": written, "claims_written": claims_written, "withdrawn": withdrawn,
         "skipped_missing_turn": skipped, "left_blank": unlabelled,
     }

@@ -454,7 +454,7 @@ class TestApi(RegistryResetTestCase):
         self.assertEqual(self.client.get("/api/pipeline/status").json()["counts"]["labels"], 4)
         rep = self.client.get("/api/judge/agreement", params={"a": "heuristic-v1", "b": "rubric:rerun"}).json()
         self.assertEqual(rep["turns_shared"], 4)
-        self.assertEqual(len(rep["labels"]), 9)
+        self.assertEqual(len(rep["labels"]), 11)   # the nine and the two claim labels (#649)
         self.assertEqual(
             self.client.get("/api/judge/agreement", params={"a": "robot:x", "b": "rerun"}).status_code, 400
         )

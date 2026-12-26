@@ -35,6 +35,7 @@ def parse_labels(
     bools: dict[str, Optional[bool]] = {}
     for label in rubric.bool_labels:
         bools[label] = _coerce_bool(obj.get(label))
+    claims = {label: _coerce_bool(obj.get(label)) for label in rubric.claim_labels}
 
     sentiment = _coerce_sentiment(obj.get("sentiment"), rubric)
     quality = _coerce_quality(obj.get("interaction_quality"), rubric)
@@ -46,6 +47,7 @@ def parse_labels(
         parse_status=PARSE_OK,
         judge_id=judge_id,
         judge_model=judge_model,
+        claim_labels=claims,
     )
 
 
