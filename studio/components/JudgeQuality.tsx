@@ -7,6 +7,8 @@ import { Card } from "@/components/ui";
 // fetches the runs and the agreement report and owns the A/B choice.
 // Every figure is shown with its n, and a row under the pair floor is
 // greyed and said so — a 100% agreement over six turns is not evidence.
+// The completion-claim line (#649) is printed as the report gives it:
+// the report decides whether there is a rate to show.
 
 export default function JudgeQuality({
   runs,
@@ -88,7 +90,9 @@ export default function JudgeQuality({
       </div>
       {!report ? (
         <p className="text-sm text-slate-500">{error ? "Could not compute agreement." : "Computing…"}</p>
-      ) : report.turns_shared === 0 ? (
+      ) : report.turns_shared === 0 && report.labels.every((l) => l.n === 0) ? (
+        // A person can type the two completion-claim labels and none of the
+        // others: those turns are pairs, but not in turns_shared.
         <p className="text-sm text-slate-600">
           These two sources share no turns ({report.turns_a.toLocaleString()} and{" "}
           {report.turns_b.toLocaleString()} labelled). Run the second over the first&apos;s turns.
@@ -143,6 +147,7 @@ export default function JudgeQuality({
               </tr>
             </tbody>
           </table>
+          <p className="text-sm text-slate-700 mt-3">{report.completion_claims.line}</p>
           <p className="text-xs text-slate-500 mt-2">{report.basis}</p>
         </>
       )}

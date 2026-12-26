@@ -1,7 +1,8 @@
 # Tests for the two completion-claim labels of interactive sessions (#649
 # part 2, completion-claim-label): the rubric and the parse, the two tables
 # on an older store, the judge's and the person's rows, what the import
-# deletes, the agreement, and the estimate with its line.
+# deletes, the agreement, the estimate with its line, and the commands the
+# cookbook shows for it.
 #
 # The judges here are canned: no test calls a model.
 
@@ -10,11 +11,14 @@ from __future__ import annotations
 import csv
 import io
 import json
+import shlex
 import unittest
+from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from session_analytics import constants as C
 from session_analytics.adapters import claude_code
+from session_analytics.cli import _build_parser
 from session_analytics.ingest.pipeline import ingest
 from session_analytics.judge import agreement as agr
 from session_analytics.judge import human_labels as hl
@@ -599,6 +603,28 @@ class TestEstimate(ComparisonCase):
         })
         report = self.report()
         self.assertEqual((report["claims"], report["decided"], report["contradicted"]), (3, 2, 1))
+
+
+class TestCookbookCommands(unittest.TestCase):
+    """The commands of the cookbook's section, read from the document."""
+
+    COOKBOOK = Path(__file__).resolve().parents[3] / "docs" / "session-analytics-cookbook.md"
+    HEADING = "#### How often did the agent say done when it was not?\n"
+    PROGRAM = "./scripts/session-analytics"
+
+    def test_each_command_parses_and_they_name_the_same_run_file_and_person(self) -> None:
+        text = self.COOKBOOK.read_text(encoding="utf-8")
+        section = text.split(self.HEADING, 1)[1].split("\n---\n", 1)[0]
+        commands = [shlex.split(line, comments=True) for line in section.splitlines()
+                    if line.startswith(self.PROGRAM)]
+        self.assertEqual(len(commands), section.count(self.PROGRAM), "a command outside a line of its own")
+        parser = _build_parser()
+        judge, sample, load, compare = [parser.parse_args(argv[1:]) for argv in commands]
+        self.assertEqual(judge.subcommand, "analyze")
+        self.assertEqual([a.labels_cmd for a in (sample, load, compare)], ["sample", "import", "agreement"])
+        self.assertEqual(sample.only_labelled_by, f"rubric:{judge.rubric_name}")
+        self.assertEqual(load.csv, sample.out)
+        self.assertEqual((compare.a, compare.b), (f"human:{load.labeler}", judge.rubric_name))
 
 
 if __name__ == "__main__":

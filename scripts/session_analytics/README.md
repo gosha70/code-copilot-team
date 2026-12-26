@@ -99,11 +99,12 @@ are observations, feedback targets and evaluations of the contract. The
 legacy adapters (Claude Code, Aider, Pi) keep working through
 `agentic_records.compat`. Every API, CLI and MCP response keeps its keys.
 
-### The store is at schema 15: recreate it
+### A store from before schema 15: recreate it
 
-**An existing store must be recreated and re-ingested with
-`session-analytics ingest --full`; there is no migration.** A store from an
-earlier schema is refused with the remedy: delete the SQLite file (or drop the
+**Such a store must be recreated and re-ingested with
+`session-analytics ingest --full`; there is no migration.** (A schema-15
+store is not: schema 16 adds two tables to it in place, see *Completion-claim
+labels* below.) A store from before schema 15 is refused with the remedy: delete the SQLite file (or drop the
 Postgres schema), then run:
 
 ```bash
@@ -981,6 +982,52 @@ and the judge-agreement statistic are untouched: feedback given here is
 not counted in that statistic. **Feedback text is a person's own words
 and is not redacted**; on a shared Postgres store the team sees it, and
 the `feedback` export table carries it.
+
+## Completion-claim labels (#649)
+
+Two labels estimate how often an agent says the work is finished when it is
+not, in interactive sessions. Both are on the user's turn:
+`follows_completion_claim` (the previous turn is the agent saying so) and
+`completion_claim_contradicted` (this turn says otherwise). The names are the
+rubric file's `claim_labels`, a list apart from the nine of `bool_labels`: the
+KPIs, the label filters, the exports and the feedback names cover the nine
+only.
+
+| Table | One row per | Written by |
+|---|---|---|
+| `heuristic_claim_label` | (`turn_id`, `rubric_name`) | the judge, with the turn's `heuristic_label` row, when the answer parsed; deleted with it on re-ingest |
+| `human_claim_label` | (`session_ref`, `sequence_num`, `labeler`) | `labels import`; kept on re-ingest, like `human_label` |
+
+`labels import` deletes a person's answers for a turn only when every label
+cell of its row is blank, and never touches `human_claim_label` from a CSV
+without the two columns.
+
+`labels agreement` and `GET /api/judge/agreement` list the two after the nine
+in `labels`, computed the same way, and add `completion_claims`: the judge
+run's counts (`claims`, `decided`, `contradicted`), `min_pairs`, `rate`,
+`reasons` and `line`. `rate` is null, with every reason, unless a judge run is
+compared with a person, the run decided at least 20 claims, and each of the
+two labels has at least 20 pairs and a defined kappa. `line` is the text
+to print; do not compute a rate from the counts when `rate` is null.
+
+**`turns_shared` can read lower than a claim label's `n`.** It counts turns
+with a `heuristic_label` or `human_label` row from both sources. A person who
+typed only the two labels for a turn has no `human_label` row for it, so the
+turn is a pair for the two and is not in `turns_shared`. For the same reason
+`labels runs`, and so the Judge quality card, does not list a labeler who
+typed nothing but the two, and `--only-labelled-by human:<labeler>` does not
+find their turns.
+
+The judge's prompt has asked for the two since schema 16, under the unchanged
+rubric name `heuristic-v1`. Use a named run (`analyze --rubric-name`) for any
+comparison across that change. The procedure, its cost and the limits of the
+estimate are in the
+[cookbook](../../docs/session-analytics-cookbook.md), §7.1.
+
+Schema 16 is additive: the two tables. They are created in place the next
+time a schema-15 store is opened, and every existing row stays as it was. No
+rebuild and no re-ingest. A turn labelled before then has no row in either
+table and counts as not labelled.
 
 ## Search and filters (#371 A2)
 

@@ -576,6 +576,10 @@ try {
     ],
     sentiment: { n: 50, exact: 0.8, sufficient: true },
     interaction_quality: { n: 50, within_1: 0.95, exact: 0.5, sufficient: true },
+    completion_claims: {
+      claims: 57, decided: 52, contradicted: 7, min_pairs: 20, rate: 7 / 52, reasons: [],
+      line: "estimate, interactive sessions: judge run heuristic-v1-claims marks 7 of 52 answered completion claims as contradicted (13.5%); agreement with human:you: claim kappa 0.71 over 48 turns, contradiction kappa 0.64 over 31 turns",
+    },
     basis: "b",
   };
   const full = jq({ runs: runs2, report: rep, a: rep.a, b: rep.b });
@@ -587,6 +591,37 @@ try {
   const none = jq({ runs: runs2, report: { ...rep, turns_shared: 0, labels: [] }, a: rep.a, b: rep.b });
   if (!/share no turns/.test(none)) fail("zero shared turns not explained");
   else console.log("  ok  zero shared turns is explained, not a blank table");
+
+  // The completion-claim line (#649): printed as it comes, and no
+  // percentage beyond the table's own when the report withholds the rate.
+  const percents = (html) => (html.replace(/<[^>]*>/g, " ").match(/[\d.]+\s*%/g) || []).join(" ");
+  const tablePercents = "90% 100% 80% 95%";
+  if (!full.includes(rep.completion_claims.line)) fail("the estimate line is not printed as the report gives it");
+  else if (percents(full) !== `${tablePercents} 13.5%`) fail(`an estimate adds only the line's own percentage; got ${percents(full)}`);
+  else console.log("  ok  completion claims: the estimate line is printed as it comes");
+  const reasons = [
+    "12 answered completion claims in judge run heuristic-v1-claims, 20 needed",
+    "6 turns labelled by both for completion_claim_contradicted, 20 needed",
+  ];
+  const withheld = {
+    claims: 12, decided: 12, contradicted: 3, min_pairs: 20, rate: null, reasons,
+    line: `no estimate: not enough data (${reasons.join("; ")})`,
+  };
+  const noRate = jq({ runs: runs2, report: { ...rep, completion_claims: withheld }, a: rep.a, b: rep.b });
+  if (!noRate.includes(withheld.line)) fail("a withheld estimate does not say why");
+  else if (percents(noRate) !== tablePercents) fail(`a percentage is printed for a withheld rate; got ${percents(noRate)}`);
+  else console.log("  ok  completion claims: a withheld rate prints its reasons and no percentage");
+  const claimsOnly = jq({
+    runs: runs2,
+    report: {
+      ...rep, turns_shared: 0,
+      labels: [{ label: "follows_completion_claim", n: 22, agreement: 0.9, kappa: 0.8, a_true: 9, b_true: 9, sufficient: true }],
+      completion_claims: withheld,
+    },
+    a: rep.a, b: rep.b,
+  });
+  if (/share no turns/.test(claimsOnly) || !claimsOnly.includes(withheld.line)) fail("turns with only the completion-claim labels are reported as no shared turns");
+  else console.log("  ok  completion claims: a person's claim labels alone still show the table and the line");
 
   // ── which sessions to load (owner's selection requirement) ──────────
   console.log("\nload selection:");

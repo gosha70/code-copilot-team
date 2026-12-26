@@ -2032,6 +2032,18 @@ export interface LabelAgreement {
   b_true: number;
   sufficient: boolean;
 }
+/** How often a reply contradicts the agent saying the work is finished
+ *  (#649). `line` is the one text to print: `rate` is null, with every
+ *  reason, unless enough labels of a person stand beside the judge's. */
+export interface CompletionClaimEstimate {
+  claims: number | null;
+  decided: number | null;
+  contradicted: number | null;
+  min_pairs: number;
+  rate: number | null;
+  reasons: string[];
+  line: string;
+}
 export interface AgreementReport {
   a: string;
   b: string;
@@ -2040,6 +2052,7 @@ export interface AgreementReport {
   turns_shared: number;
   min_pairs: number;
   labels: LabelAgreement[];
+  completion_claims: CompletionClaimEstimate;
   sentiment: { n: number; exact: number | null; sufficient: boolean };
   interaction_quality: { n: number; within_1: number | null; exact: number | null; sufficient: boolean };
   basis: string;
