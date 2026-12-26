@@ -419,7 +419,9 @@ def status(dsn: str, kuzu_path: str, cfg: Any = None) -> dict[str, Any]:
             from .graph.schema import GraphDatabase
             from .graph import query as gq
 
-            g = GraphDatabase.connect(kuzu_path)
+            # Read-only: a status read never creates the store, nor opens
+            # the user's for writing.
+            g = GraphDatabase.connect_read_only(kuzu_path)
             try:
                 nodes = gq.node_counts(g)
                 counts["graph_nodes"] = sum(int(v or 0) for v in nodes.values())

@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 from session_analytics import constants as C
+from session_analytics.tests.suite_home import DEVELOPER_HOME
 from session_analytics.threads import (
     RelationCandidate,
     Relation,
@@ -428,7 +429,7 @@ class TestRealTranscriptsWhenPresent(unittest.TestCase):
     )
 
     def test_real_corpus_chain(self) -> None:
-        base = Path.home() / ".claude" / "projects" / "-Users-gosha-dev-repo-code-copilot-team"
+        base = DEVELOPER_HOME / ".claude" / "projects" / "-Users-gosha-dev-repo-code-copilot-team"
         paths = [base / f"{s}.jsonl" for s in self.STEMS]
         if not all(p.exists() for p in paths):
             self.skipTest("the reference transcripts are not on this machine")
@@ -2045,7 +2046,10 @@ class TestThreadsCliContract(unittest.TestCase):
         import os
         import subprocess
         repo = Path(__file__).resolve().parents[3]
-        env = {**os.environ, "PYTHONPATH": f"{repo / 'scripts'}{os.pathsep}{repo}"}
+        # The child reads the checkout's .env; the environment wins over it,
+        # so the graph named here is never the developer's.
+        env = {**os.environ, "PYTHONPATH": f"{repo / 'scripts'}{os.pathsep}{repo}",
+               "CCT_SA_KUZU_PATH": str(Path(os.environ["HOME"]) / "no-graph")}
         env.update(env_extra or {})
         return subprocess.run(
             [sys.executable, "-m", "session_analytics", "threads", *args],

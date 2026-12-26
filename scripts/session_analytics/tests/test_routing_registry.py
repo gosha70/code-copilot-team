@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.routing_registry import registry_summary
 
 TEMPLATE = (

@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.mcp.tools import session_clusters
 
 _KUZU = importlib.util.find_spec("kuzu") is not None

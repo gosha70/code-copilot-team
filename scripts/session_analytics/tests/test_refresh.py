@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics import constants as C
 from session_analytics import refresh
 from session_analytics.refresh import (

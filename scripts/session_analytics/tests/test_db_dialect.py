@@ -11,6 +11,7 @@ from __future__ import annotations
 import unittest
 from importlib import resources
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.relational import db
 
 

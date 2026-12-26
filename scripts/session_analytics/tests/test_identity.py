@@ -275,9 +275,7 @@ class TestUpsertSqlIsTheRealStatement(unittest.TestCase):
 
 class TestEnvFileLayer(unittest.TestCase):
     def test_dot_env_reaches_developer_id_env(self) -> None:
-        # R-2: the .env layer regression guard. Patch parse_env_file, NOT
-        # config.ENV_FILE — parse_env_file binds its default argument at
-        # import time, so an ENV_FILE patch silently proves nothing.
+        # R-2: the .env layer regression guard.
         from session_analytics import config as config_mod
 
         with mock.patch.object(

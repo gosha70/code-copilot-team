@@ -466,9 +466,10 @@ class PricingConfig:
 # ── .env file I/O (shared by CLI setup + the Studio config page) ────────
 
 
-def parse_env_file(path: Path = ENV_FILE) -> dict[str, str]:
+def parse_env_file(path: Optional[Path] = None) -> dict[str, str]:
     """Parse a minimal ``KEY=VALUE`` .env (stdlib only). Ignores comments
-    and blank lines; strips surrounding quotes."""
+    and blank lines; strips surrounding quotes. Default: ``ENV_FILE``."""
+    path = path or ENV_FILE
     out: dict[str, str] = {}
     if not path.is_file():
         return out
@@ -484,9 +485,10 @@ def parse_env_file(path: Path = ENV_FILE) -> dict[str, str]:
     return out
 
 
-def write_env_file(values: Mapping[str, str], path: Path = ENV_FILE) -> None:
+def write_env_file(values: Mapping[str, str], path: Optional[Path] = None) -> None:
     """Write the analyzer's keys to ``.env`` (creating it), preserving any
-    unrelated keys already present."""
+    unrelated keys already present. Default: ``ENV_FILE``."""
+    path = path or ENV_FILE
     existing = parse_env_file(path)
     existing.update({k: v for k, v in values.items() if v is not None})
     lines = [

@@ -137,6 +137,42 @@ class TestGraphBuildLive(RegistryResetTestCase):
         self.assertIsNotNone(read)
         self.assertEqual(read["errors"], 1)
 
+    def test_the_pipeline_status_reads_the_graph_and_never_writes_it(self) -> None:
+        # The Analysis page polls it: an absent store stays absent, its
+        # directory too, and an existing one is not opened for writing.
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from session_analytics import pipeline_jobs as pj
+        from session_analytics.graph.builder import build
+        from session_analytics.graph.schema import GraphDatabase
+
+        def graph_step(status):
+            return next(s for s in status["steps"] if s["id"] == pj.STEP_GRAPH)
+
+        dsn = self.sqlite_dsn()
+        ingest(dsn=dsn, copilots=[C.COPILOT_CLAUDE_CODE], root=CLAUDE_CODE_ROOT, full=True)
+        graph = Path(tempfile.mkdtemp(prefix="cct-sa-kuzu-")) / "home" / "g"
+
+        absent = pj.status(dsn, str(graph))
+        self.assertFalse(graph.parent.exists())
+        self.assertEqual(absent["counts"]["graph_nodes"], 0)
+        self.assertFalse(graph_step(absent)["done"])
+
+        rel = Database.connect(dsn)
+        try:
+            build(rel, str(graph), rebuild=True)
+        finally:
+            rel.close()
+        before = (graph.read_bytes(), graph.stat().st_mtime_ns)
+        with mock.patch.object(GraphDatabase, "connect", side_effect=AssertionError("opened for writing")):
+            built = pj.status(dsn, str(graph))
+        self.assertEqual((graph.read_bytes(), graph.stat().st_mtime_ns), before)
+        self.assertEqual(set(built["counts"]), set(absent["counts"]))
+        self.assertGreater(built["counts"]["graph_nodes"], 0)
+        self.assertTrue(graph_step(built)["done"])
+
     def test_rebuild_is_idempotent(self) -> None:
         import tempfile
         from pathlib import Path

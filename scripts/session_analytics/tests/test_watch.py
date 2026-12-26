@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import unittest
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.watch import run_watch
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import random
 import unittest
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.embedding.clusters import (
     MIN_CLUSTER_SIZE,
     Cluster,

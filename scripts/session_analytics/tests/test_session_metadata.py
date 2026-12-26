@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import session_analytics.tests  # noqa: F401 - the suite's own home
 from session_analytics.contracts import RawSession
 from session_analytics.relational import store
 from session_analytics.relational.db import Database, apply_ddl
