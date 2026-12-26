@@ -23,6 +23,7 @@ from ..config import load_config, saved_dsn
 from ..relational.db import (
     DIALECT_POSTGRES,
     DIALECT_SQLITE,
+    SQLITE_MODE_RW,
     Database,
     SchemaMismatch,
     apply_ddl,
@@ -187,24 +188,53 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         _log.exception("unhandled error in %s", where, exc_info=exc)
         return HTTPException(status_code=500, detail=C.MSG_INTERNAL_ERROR)
 
+    started = False
+
+    def start_store() -> None:
+        """Create the store and apply the idempotent DDL."""
+        nonlocal started
+        conn = Database.connect(dsn)
+        try:
+            apply_ddl(conn, cfg=startup_cfg)
+        finally:
+            conn.close()
+        started = True
+
+    def finish_start() -> None:
+        """For the three routes the pages ask whether the store is there: a
+        start that did not reach it (a PostgreSQL server still coming up) is
+        finished when it does answer. Once done, by the start or here, no
+        read creates the store or applies the schema. A store that takes no
+        DDL may still be read, so that failure is not the request's. One that
+        predates the schema is refused with its remedy, as at the start."""
+        if started:
+            return
+        try:
+            start_store()
+        except SchemaMismatch:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the route reports what it finds
+            _log.debug("the start is still not finished: %s", exc)
+
+    # Every route's open, reading or writing. It never creates the store: one
+    # that went missing while the app runs is reported, not replaced by an
+    # empty one. Not SQLITE_MODE_RO: that cannot roll back the journal a
+    # killed writer leaves, and the routes that write use this too.
     def db() -> Database:
-        return Database.connect(dsn)
+        return Database.connect(dsn, sqlite_mode=SQLITE_MODE_RW)
 
     # Schema readiness (E9 outcomes, #92): every CLI command runs apply_ddl,
     # but the serve path opens bare per-request connections — an upgraded
     # (pre-#92) DB would 500 on endpoints touching the new benchmark_result
-    # table. Apply the idempotent DDL once at app creation; a briefly
+    # table. So the start creates the store and applies the DDL. A briefly
     # unreachable DB is logged, not fatal (matching the old startup behavior —
-    # requests surface connection errors as before).
+    # requests surface connection errors as before, and finish_start()
+    # catches up).
     # A store from before the current schema is a different case (#371 A1):
     # the refusal carries the remedy, and an API started over that store
     # would fail on its first query instead of saying so. It escapes.
     try:
-        _conn = db()
-        try:
-            apply_ddl(_conn, cfg=startup_cfg)
-        finally:
-            _conn.close()
+        start_store()
     except SchemaMismatch:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -345,11 +375,13 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # configured" while the very same page showed a healthy store
         # and 132 sessions. Report what the app can actually DO, and let
         # the UI say precisely which part is missing.
+        # A store that is absent or has no tables is not ready, and asking
+        # does not make it so once the start is finished.
         store_ok, sessions = False, 0
         try:
+            finish_start()
             _probe = db()
             try:
-                apply_ddl(_probe, cfg=cfg)
                 row = _probe.query_one("SELECT COUNT(*) FROM copilot_session")
                 sessions = int((row or (0,))[0] or 0)
                 store_ok = True
@@ -561,7 +593,7 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
         # config here silently ignored a --db override and reported on a
         # different store than every other endpoint.
         cfg = _cfg()
-        return pj.status(dsn, kuzu_path or cfg.kuzu_path, cfg=cfg)
+        return pj.status(dsn, kuzu_path or cfg.kuzu_path, cfg=cfg, before_read=finish_start)
 
     def _load_selection(sel: Optional["LoadSelection"]):
         """Request → IngestSelection; a bad ``since`` is a 400, not a
@@ -586,7 +618,9 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
     ) -> dict[str, Any]:
         """What "Load sessions" would read under these filters — newest
         first, with sizes and whether each is already loaded — so the
-        user picks BEFORE gigabytes of transcripts are parsed."""
+        user picks BEFORE gigabytes of transcripts are parsed. Looking
+        never creates the store: while its file is missing or empty,
+        everything is listed as not loaded."""
         from .._register import register_all
         from ..ingest.pipeline import discover_sessions
 
@@ -595,7 +629,8 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             LoadSelection(copilots=[copilot] if copilot else None, since=since, limit=limit)
         )
         try:
-            return discover_sessions(dsn=dsn, copilots=copilots, selection=selection)
+            finish_start()
+            return discover_sessions(dsn=dsn, copilots=copilots, selection=selection, create=False)
         except Exception as exc:  # noqa: BLE001 — an unreadable root or store is a 503, not a crash
             _log.warning("discover sessions failed: %s", exc)
             raise HTTPException(status_code=503, detail=f"could not list sessions: {exc}") from None
@@ -816,18 +851,25 @@ def create_app(dsn: str, kuzu_path: str = "", ui_port: int = C.DEFAULT_UI_PORT):
             return msg
 
         def _similar() -> str:
+            from pathlib import Path as _P
+
             from ..embedding.similar_runner import GraphNotReadyError, KuzuEdgeStore, run_similar
             from ..graph.schema import GraphDatabase
             from ..relational.db import Database as _DB
 
             cfg = _cfg()
+            # Checked BEFORE any open: GraphDatabase.connect makes the graph
+            # and its parent directory, which is the graph step's job.
+            not_built = "the graph is not built yet — run Build knowledge graph first"
+            if not _P(graph_path).exists():
+                raise RuntimeError(f"{not_built} (nothing at {graph_path})")
             conn = _DB.connect(store)
             try:
                 gdb = GraphDatabase.connect(graph_path)
                 try:
                     st = run_similar(conn, cfg.similarity, KuzuEdgeStore(gdb))
                 except GraphNotReadyError as exc:
-                    raise RuntimeError(f"the graph is not built yet — run Build knowledge graph first ({exc})") from None
+                    raise RuntimeError(f"{not_built} ({exc})") from None
                 finally:
                     gdb.close()
             finally:

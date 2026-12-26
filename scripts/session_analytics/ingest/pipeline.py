@@ -21,6 +21,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping, Optional, Sequence
@@ -38,7 +40,15 @@ from ..registry import get_adapter, named_source, selected_ids, usable_source
 from ..relational import runs as runs_store
 from ..relational import store
 from ..heartbeat import ingest_heartbeats
-from ..relational.db import Database, apply_ddl
+from ..relational.db import (
+    SQLITE_MEMORY,
+    SQLITE_MODE_RW,
+    SQLITE_PREFIX,
+    Database,
+    apply_ddl,
+    is_sqlite_dsn,
+    sqlite_target,
+)
 from . import incremental, redaction, run_guard, scrub
 from ..contracts import SessionRef
 from .project_key import ProjectKeyResolver
@@ -520,12 +530,31 @@ def _detect_lineage(db: Database, record: AgentRecord, session_pk: int, ref: Ses
         db.rollback()
 
 
+def _holds_nothing_yet(dsn: str) -> bool:
+    """Whether ``dsn`` is a SQLite store that certainly has no session: its
+    file does not exist or has 0 bytes, or it is in memory, where every open
+    starts a new one. Any other store has to be asked."""
+    if not is_sqlite_dsn(dsn):
+        return False
+    target = sqlite_target(dsn)
+    if target == SQLITE_MEMORY:
+        return True
+    try:
+        found = os.stat(target)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False  # the open says what is wrong
+    return stat.S_ISREG(found.st_mode) and found.st_size == 0
+
+
 def discover_sessions(
     *,
     dsn: str,
     copilots: Optional[Sequence[str]] = None,
     root: Optional[Path] = None,
     selection: Optional[IngestSelection] = None,
+    create: bool = True,
 ) -> dict:
     """What "Load sessions" WOULD read, so a person can choose first.
 
@@ -533,13 +562,22 @@ def discover_sessions(
     its size and whether the store already has it up to date (the same
     gate the load uses). Nothing is parsed. The list is capped at
     DISCOVER_LIST_CAP rows; ``total`` and ``total_bytes`` cover them all.
+
+    ``create=False`` is for a page that only looks: the store is neither
+    created nor given the schema. A SQLite file that is absent or empty lists
+    everything as not loaded, and any other store that cannot be read raises.
     """
     selected = selected_ids(copilots)
     selection = selection or IngestSelection()
     rows: list[dict] = []
-    db = Database.connect(dsn)
+    if not create and _holds_nothing_yet(dsn):
+        # Compare against an empty store in memory, which may be given the
+        # schema: nothing is opened or written at the path.
+        dsn, create = SQLITE_PREFIX, True
+    db = Database.connect(dsn, sqlite_mode="" if create else SQLITE_MODE_RW)
     try:
-        apply_ddl(db)
+        if create:
+            apply_ddl(db)
         # The store's own row id, so a loaded row can link to its session
         # page — the load table otherwise dead-ends at "loaded" and the
         # session is lost to the person who just loaded it.
