@@ -57,16 +57,23 @@ write, never by a read.**
 - An absent or table-less store then fails inside the read. Each read
   already has a path for a store that does not answer, and that path is
   reused, not extended: `status()` catches and reports `store_reachable`
-  false; the readiness probe of `/api/config` does the same; the session
-  list answers 503; the data routes answer 500 as they do today on their
-  first read of such a store.
+  false; the readiness probe of `/api/config` does the same; the data
+  routes answer 500 as they do today on their first read of such a store.
+- The session list is the one read with a rule of its own, because the
+  Studio's "Load sessions" waits for it: for a SQLite file that is absent or
+  has 0 bytes it answers that nothing is loaded, without opening or making
+  anything at that path. Every other unreadable store is a 503, as today.
+  This keeps the way a person recovers today (remove the store, load again
+  from the page) without the read creating anything.
 - The similar step checks that something exists at the graph path before it
   opens anything, as the command line's `similar` does.
 
-No new function, constant or module outside the tests. One keyword argument is
+No new module outside the tests, and no new public name. One keyword argument is
 added to `discover_sessions` so that the route can ask for the non-creating
 behaviour while `ingest --list` keeps its own; its name is the builder's
-choice, and its default keeps today's behaviour.
+choice, and its default keeps today's behaviour. A small private helper
+beside it for "this SQLite file is absent or empty" is allowed; nothing is
+added to `relational/db.py`.
 
 ## Files
 
@@ -74,9 +81,9 @@ choice, and its default keeps today's behaviour.
 |---|---|---|
 | `scripts/session_analytics/pipeline_jobs.py` | `status()` opens non-creating and no longer calls `apply_ddl`; the import that becomes unused goes | FR-1 |
 | `scripts/session_analytics/api/server.py` | `db()` opens non-creating; the app-creation step opens in the creating mode itself instead of through `db()`; `/api/config` no longer calls `apply_ddl`; the session-list route asks `discover_sessions` not to create; the similar step refuses an absent graph path before any open. The comments beside each say what is now true | FR-2, FR-3, FR-4, FR-5, FR-7 |
-| `scripts/session_analytics/ingest/pipeline.py` | `discover_sessions` gains the keyword argument: when set, a non-creating open and no `apply_ddl` | FR-4 |
+| `scripts/session_analytics/ingest/pipeline.py` | `discover_sessions` gains the keyword argument: when set, a non-creating open and no `apply_ddl`, and for an absent or 0-byte SQLite file a listing with nothing loaded and nothing written at that path | FR-4 |
 | `scripts/session_analytics/mcp/server.py` | `_db()` opens non-creating | FR-6 |
-| `scripts/session_analytics/tests/test_read_never_creates.py` (new) | T1 to T8, G1 to G5 | FR-10 |
+| `scripts/session_analytics/tests/test_read_never_creates.py` (new) | T1 to T9, G1 to G5 | FR-10 |
 | `CHANGELOG.md` | one entry at the end of the "Fixed" list of `[Unreleased]` | FR-12 |
 
 Not changed, and checked by SC-3: `scripts/session_analytics/relational/`,
@@ -88,19 +95,25 @@ Session Analytics suite is not in `tests/test-counts.env`, and
 
 The new module is the proof; the existing suite is the regression net.
 
-1. **The defect, per read (T1 to T8).** Each test builds its store in its
+1. **The defect, per read (T1 to T8), and the whole path (T9).** Each test builds its store in its
    own temporary directory and compares what is on disk before and after the
    read: the directory listing for an absent store; size, modification time
    and a hash of the bytes for one that exists. An older store is made by
    creating a current one, dropping the two claim-label tables and stamping
    15. Each fails on master because the read creates or changes the store.
+   T9 follows what a person does: the store goes missing (removed, or an
+   empty file) while the API runs, the list still shows the sessions to
+   load and creates nothing, the load creates the store, the dashboard
+   counts the session. It names one fixture session through a configured
+   source root, as the existing list test does.
 2. **Both dialects (T4).** PostgreSQL cannot be run in the suite, so
    `status()` is given a PostgreSQL DSN and a stand-in `psycopg` module
    (placed in `sys.modules` for the test) whose connection records every
    statement. The test holds that the DSN arrives as given and that nothing
    but `SELECT` is sent. On master it fails on the first `CREATE TABLE`.
 3. **What must not break (G1 to G3).** Creating the app still creates a
-   store and brings an older one up; the load step still creates one.
+   store and brings an older one up; a file that is not a database is still
+   a 503 from the session list and is not touched.
 4. **Real processes (G4, G5).** A writer is a separate Python process
    started by the test: it opens the test's store, sets the journal mode,
    shrinks its page cache so the transaction spills to the file, begins an
@@ -115,17 +128,20 @@ The new module is the proof; the existing suite is the regression net.
    checks it).
 6. **The whole suite**, then the doc checks, as `test.command` runs them.
 
-Measured by the planner on a prototype kept outside the repository: T1 to T8
+Measured by the planner on a prototype kept outside the repository: T1 to T9
 fail and G1 to G5 pass on master; all pass on the prototype; the whole suite
-passes on the prototype in 4 min 47 s with no existing test changed.
+passes on the prototype in 4 min 54 s with no existing test changed.
 
 ## Risks
 
 - **A route that today works only because a read made the store.** The six
   reads were the only ones that created a schema; the others already failed
   on an empty file. The suite found no dependent test. Residual: decision 3
-  of the spec (a failed start is no longer finished by a poll, and the
-  Studio's load buttons stay off while its session list cannot be read).
+  of the spec (a failed start is no longer finished by a poll).
+- **The check of the file and the listing are not one step.** A store that
+  appears between them is listed as not loaded once; the next refresh of the
+  list corrects it, and a load of a session already stored is skipped as up
+  to date.
 - **A check before an open is not atomic.** In the similar step, a graph
   removed between the check and the open is created empty. The command line
   has the same order; the step must open for writing, so a non-creating open
@@ -134,6 +150,11 @@ passes on the prototype in 4 min 47 s with no existing test changed.
   the test never sleeps a fixed time to wait for it; the waiting writer
   holds its transaction for two seconds, well inside SQLite's five-second
   wait. A slow machine makes the test slower, not wrong.
+- **A run of the new tests on the unfixed code may not exit.** There the
+  similar step creates a graph in a job thread, and kuzu 0.11.3's exit
+  handler can then wait for ever after the summary is printed (seen when
+  the output goes to a pipe). The summary is complete when it happens. With
+  the fix no test of the module creates a graph, and the run exits.
 - **`chmod` is not used by any test**, so the suite behaves the same as
   root.
 - **Other groups.** Group G changes the driver scripts and adds its

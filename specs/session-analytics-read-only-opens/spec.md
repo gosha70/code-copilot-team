@@ -81,10 +81,18 @@ one, and an older store still gains its tables, at the start.
 - **FR-3.** `GET /api/config` applies no schema. Its readiness block reports
   `store_reachable` false for a store that is absent or has no tables.
 - **FR-4.** `GET /api/pipeline/sessions` lists without creating the store
-  and without applying the schema. When the store cannot be opened it
-  answers 503 with the reason, as it does today for a store it cannot read.
-  The command line's `ingest --list` is not changed: it still creates the
-  store (see "Found and not included").
+  and without applying the schema. Two cases are certain to mean "nothing
+  is loaded": a SQLite DSN whose file does not exist, and one whose file has
+  0 bytes. In both the route answers 200 with every discovered session not
+  loaded (`loaded` false, `store_id` null, `new` equal to `total`), and
+  leaves the path as it found it: no file made, the empty file not touched.
+  Any other store that cannot be read (a file that is not a database, a
+  server that does not answer, a store without the tables for another
+  reason) answers 503 with the reason, as today. So the Studio's "Load
+  sessions" stays usable when the store went missing, and pressing it
+  creates the store (the load step creates, as today). The command line's
+  `ingest --list` is not changed: it still creates the store (see "Found
+  and not included").
 - **FR-5.** The "Find similar sessions" step, when nothing exists at the
   graph path, fails before it opens the graph. The message starts as today:
   "the graph is not built yet — run Build knowledge graph first". Nothing is
@@ -115,7 +123,7 @@ one, and an older store still gains its tables, at the start.
 
 - **FR-10.** New tests, in one new module that imports
   `session_analytics.tests` before anything else of the package. Each of T1
-  to T8 fails on master `19ed7b1`, because there the read creates or changes
+  to T9 fails on master `19ed7b1`, because there the read creates or changes
   the store; G1 to G5 pass on master and guard what must not break. A test
   that needs `fastapi` and `httpx`, `kuzu` or `mcp` is skipped with a reason
   where the package is missing, as the suite's other tests are.
@@ -131,8 +139,7 @@ one, and an older store still gains its tables, at the start.
   - T5. API, store removed after the app was created: after each of
     `/api/config`, `/api/pipeline/status`, `/api/pipeline/sessions`,
     `/api/dashboard/kpis`, `/api/sessions` and `/api/runs` the directory is
-    still empty; config and status say `store_reachable` false; the session
-    list answers 503.
+    still empty; config and status say `store_reachable` false.
   - T6. API, an empty file, and separately a schema 15 store, put in place
     after the app was created: the same six reads leave size, modification
     time and bytes unchanged.
@@ -140,14 +147,21 @@ one, and an older store still gains its tables, at the start.
     yet" in its message, and the directory holds only the relational store.
   - T8. An MCP tool called through `build_server` on an absent store: the
     directory stays empty.
+  - T9. The whole path, once with the store removed and once with it
+    replaced by an empty file after the app was created, with one fixture
+    session under a configured source root: the session list answers 200
+    with that session not loaded and no store id, and the path is as it was
+    (absent, or the same empty file with the same modification time);
+    status says `store_reachable` false; `POST /api/pipeline/run/ingest`
+    ends done; the dashboard then answers 200 and counts the session; the
+    list then shows it loaded.
   - G1. Creating the app on an absent store creates it at the current schema
     version; the dashboard answers 200 with no sessions, and config and
     status say `store_reachable` true.
   - G2. Creating the app on a schema 15 store brings it to the current
     version in place, with the two claim-label tables.
-  - G3. With the store removed after the start, the load step
-    (`POST /api/pipeline/run/ingest`) creates it again at the current
-    schema, and the dashboard then answers 200.
+  - G3. The session list over a file that is not a database answers 503 and
+    leaves the file's bytes as they were.
   - G4. Real processes. While another process holds a write transaction
     large enough to spill to the file, in rollback-journal mode and in WAL
     mode, `/api/dashboard/kpis` answers 200 and status says
@@ -170,7 +184,8 @@ one, and an older store still gains its tables, at the start.
   `CHANGELOG.md`, in plain words: which reads no longer create a store or
   apply the schema, that starting the API still does both, and what a person
   sees and does when the store is missing while the API runs (the pages say
-  it is not reachable; `session-analytics ingest` or a restart creates it).
+  it is not reachable; the list under "Load sessions" shows every session
+  as new, and loading creates the store).
 
 ## Constraints
 
@@ -222,13 +237,13 @@ package was read. Besides the six fixed here:
 
 ## Success Criteria
 
-- **SC-1.** T1 to T8 fail on master `19ed7b1` and pass on the branch; G1 to
+- **SC-1.** T1 to T9 fail on master `19ed7b1` and pass on the branch; G1 to
   G5 pass on both.
 - **SC-2.** `test.command` passes.
 - **SC-3.** `git diff master -- scripts/session_analytics/relational
   scripts/session_analytics/graph studio` is empty.
 - **SC-4.** Every row of the table in "What happens today" has a test among
-  T1 to T8 that holds the store unchanged after that read.
+  T1 to T9 that holds the store unchanged after that read.
 
 ## What a person sees, before and after
 
@@ -240,7 +255,8 @@ package was read. Besides the six fixed here:
 | Current schema, with or without sessions | Pages show it. | The same. |
 | Older, repairable in place (schema 15) | Gains its tables at the start. | The same. |
 | Older, not repairable | The API does not start and prints the remedy. | The same. |
-| Removed, or left as an empty file, while the API runs; or not openable at the start and openable later | The first read of a data route is a 500. The next status poll, banner or session list creates an empty store, and within one refresh the pages show "0 sessions" for a store they made. | Nothing is created. The banner says "No database yet" and names `session-analytics start`; the Dashboard shows the request's error; the Analysis page shows the steps with no session count, and its session list says it could not list, so its load buttons stay off; the Learn page says "not reachable". `session-analytics ingest` or a restart creates the store, and the pages follow at their next refresh. |
+| Removed, or left as an empty file, while the API runs | The first read of a data route is a 500. The next status poll, banner or session list creates an empty store, and within one refresh the pages show "0 sessions" for a store they made. | Nothing is created by looking. The banner says "No database yet"; the Dashboard shows the request's error; the Learn page says "not reachable"; the Analysis page shows the steps with no session count and lists every session as new, with "Load sessions" and "Run all" on. Loading creates the store, as does `session-analytics ingest` or a restart, and the pages follow at their next refresh. |
+| Not openable at the start, openable later (a PostgreSQL server still coming up) | The next status poll creates the schema. | The pages say not reachable and the session list answers 503 until the store has its tables: `session-analytics ingest` or a restart gives it them. |
 | Not a database, or a file the process may not read | Status and config say not reachable; data routes are a 500. | The same. |
 | Being written by another process | Reads answer; one that meets a writer holding the file exclusively waits for it, up to the five seconds Python gives SQLite by default. | The same (G4). |
 | Left with a journal by a writer that was killed | The first read rolls the journal back and answers. | The same (G5). |
@@ -271,25 +287,23 @@ package was read. Besides the six fixed here:
    point where `serve` and `start` give a person a store and bring an older
    one up, and it is a start, not a read. Removing it would break the fresh
    install.
-3. **A read no longer finishes a start that failed, and the Studio alone
-   cannot recover a store that went missing.** Today, if the store could not
-   be opened when the app was created (a PostgreSQL server still coming up,
-   a directory made later), or was removed afterwards, the next status poll
-   creates the schema. After this change the pages report the store as not
-   reachable. The Studio's own "Load sessions" is not a way out: its buttons
-   wait for the session list, and that list is one of the reads that now
-   fails. The ways out are `session-analytics ingest` from the command line
-   (which the message for a store that must be recreated already asks for)
-   or a restart (which the banner names). This is the price of FR-1, FR-3
-   and FR-4, and it is named in the CHANGELOG entry. Making the list answer
-   "nothing is loaded" for a missing store would keep the Studio's button
-   alive; it is left out because it needs a rule for each way a store can be
-   missing (no file, an empty file, a server that is down), and only the
-   first is certain.
+3. **A read no longer finishes a start that failed.** Today, if the store
+   could not be opened when the app was created (a PostgreSQL server still
+   coming up), the next status poll creates the schema. After this change
+   the pages report the store as not reachable, and the session list
+   answers 503, until `session-analytics ingest` or a restart. A missing or
+   empty SQLite file is different and keeps its way out in the Studio: the
+   session list shows everything as new and "Load sessions" creates the
+   store (FR-4, as the orchestrating session required after reading the
+   first version of this plan, which had left those buttons off). The
+   Analysis page needs no change for it: its load buttons depend on the
+   list and on nothing that reads `store_reachable`.
 4. **`GET /api/pipeline/sessions` is included, `ingest --list` is not.** The
    route is a page read; the command is used before a store exists. One
    function serves both, so it gains one keyword argument that the route
-   sets.
+   sets. How "nothing is loaded" is computed for a missing or empty file is
+   the builder's choice, as long as nothing is written at the store's path;
+   comparing against an empty in-memory store is the smallest way found.
 5. **The MCP server is included.** It has the same shape as the API (the
    schema once at the start, then one creating open per call) and the same
    one-word fix.

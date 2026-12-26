@@ -44,6 +44,12 @@ Rules for the build session and every fix session:
   `[Unreleased]` (just before the "Changed" heading) and touch no other
   line: another group adds its entry at the start of the same list. Write
   no Markdown link in it.
+- When you run the new module before the source changes, to see T1 to T9
+  fail, the run can print its summary line and then not exit (kuzu's exit
+  handler, after the unfixed similar step created a graph). The summary
+  line is the result. Send the output to a file, not a pipe, and if the
+  process is still there after the summary, stop that one process by its
+  id. After the fix this does not happen.
 - No existing test should need a change (FR-11). If one fails, look for the
   cause in your change first.
 - Before you finish: run the new module under both runners, then
@@ -53,9 +59,9 @@ Rules for the build session and every fix session:
 
 | # | [P] | Task | File(s) | Owner | Done |
 |---|-----|------|---------|-------|------|
-| 1 | | The new test module with T1 to T8 and G1 to G5 (FR-10), written first and run to see T1 to T8 fail and G1 to G5 pass before any source file changes | `scripts/session_analytics/tests/test_read_never_creates.py` | build | [ ] |
+| 1 | | The new test module with T1 to T9 and G1 to G5 (FR-10), written first and run to see T1 to T9 fail and G1 to G5 pass before any source file changes | `scripts/session_analytics/tests/test_read_never_creates.py` | build | [ ] |
 | 2 | | `status()` opens the store without creating it and applies no schema (FR-1); drop the import that becomes unused | `scripts/session_analytics/pipeline_jobs.py` | build | [ ] |
 | 3 | | `db()` opens without creating (FR-2); the app-creation step opens in the creating mode itself (FR-7); `/api/config` applies no schema (FR-3); the similar step refuses an absent graph path before any open, with the message of FR-5; the comments beside each changed line say what is now true | `scripts/session_analytics/api/server.py` | build | [ ] |
-| 4 | | `discover_sessions` takes a keyword argument, default as today, that makes it open without creating and skip `apply_ddl`; the session-list route sets it; `ingest --list` does not (FR-4) | `scripts/session_analytics/ingest/pipeline.py`, `scripts/session_analytics/api/server.py` | build | [ ] |
+| 4 | | `discover_sessions` takes a keyword argument, default as today, that makes it open without creating and skip `apply_ddl`, and, for a SQLite file that is absent or has 0 bytes, list every session as not loaded without opening or writing anything at that path (comparing against an empty in-memory store is enough); any other unreadable store still raises, so the route still answers 503; the session-list route sets the argument; `ingest --list` does not (FR-4) | `scripts/session_analytics/ingest/pipeline.py`, `scripts/session_analytics/api/server.py` | build | [ ] |
 | 5 | | The MCP server's `_db()` opens without creating; `run()` is not changed (FR-6, FR-7) | `scripts/session_analytics/mcp/server.py` | build | [ ] |
 | 6 | | The CHANGELOG entry (FR-12) | `CHANGELOG.md` | build | [ ] |

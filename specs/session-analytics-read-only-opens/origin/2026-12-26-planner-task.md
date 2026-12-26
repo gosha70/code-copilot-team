@@ -42,3 +42,19 @@ creates, never applies DDL on a read" instead and argue it.
 complete fix; one phase if it fits; tests that fail on master. The CHANGELOG
 entry goes at the end of the `[Unreleased]` "Fixed" list. The pull request
 closes no issue. Nobody merges but the owner.
+
+## Correction after the first version of the plan (2026-12-26)
+
+Also the orchestrating session's words, in short. The first version left
+the Studio's "Load sessions" off while the store was missing, because the
+session list answered 503. That regresses a feature to remove a side effect,
+which the repository's rules forbid, and removing the store and loading
+again is something the owner does. Two ways a store can be missing are
+certain: a SQLite DSN whose file does not exist, and one whose file has 0
+bytes. In both nothing is loaded, so the session-list route lists with
+nothing loaded and answers 200, without creating or touching anything. A
+server that is down, a file that is not a database, and any other failure
+stay a 503 as today. Check that nothing else on the Analysis page keeps the
+button off when `store_reachable` is false, and that pressing it then
+creates the store, also from the 0-byte file. Add the test that walks the
+whole path.
