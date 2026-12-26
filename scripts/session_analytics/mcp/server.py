@@ -11,7 +11,7 @@ from typing import Any, Optional
 from ..config import load_config
 from .. import constants as C
 from ..ingest.redaction import OutboundPolicy
-from ..relational.db import Database
+from ..relational.db import SQLITE_MODE_RW, Database
 from . import resources, tools
 
 SERVER_NAME = "session-analytics"
@@ -33,8 +33,9 @@ def build_server(dsn: str, kuzu_path: str = "", idle_cutoff_seconds: Optional[in
 
     server = FastMCP(SERVER_NAME)
 
+    # A tool never creates the store; ``run`` does, once, at startup.
     def _db() -> Database:
-        return Database.connect(dsn)
+        return Database.connect(dsn, sqlite_mode=SQLITE_MODE_RW)
 
     # Every answer here goes to an MCP client, off the machine: the
     # outbound floor (#457) leaves out opted-out projects' sessions and
