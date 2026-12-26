@@ -1266,6 +1266,301 @@ assert_eq "the setup failure names the snapshot" "1" \
 rm -rf "$P" "$MKTEMP_SHIM_DIR"
 
 # ══════════════════════════════════════════════════════════════
+echo "=== the snapshot is copied in steps, and a failed step is named ==="
+# ══════════════════════════════════════════════════════════════
+
+# One stop of an unattended run was seen whose reason was never read; the
+# guess, not proven, is a broken pipe between the snapshot's two tar
+# processes. These tests model that guess and a failure of each step with
+# stand-ins put first on PATH for one runner call. No stand-in raises a
+# signal: 141 is an exit code, and the writer ignores SIGPIPE.
+STEP_DIR=$(mktemp -d)
+mkdir -p "$STEP_DIR/pipe-bin" "$STEP_DIR/lose-bin" "$STEP_DIR/write-bin" \
+    "$STEP_DIR/full-bin" "$STEP_DIR/list-bin" "$STEP_DIR/state"
+REAL_TAR=$(command -v tar)
+REAL_GIT=$(command -v git)
+
+# What a tar call does, whatever the spelling: sets TAR_MODE (create or
+# extract), TAR_ARCHIVE ("-" is a pipe) and TAR_DEST (the -C directory).
+cat > "$STEP_DIR/tar-call.sh" << 'SH'
+TAR_MODE=other TAR_ARCHIVE=- TAR_DEST=.
+_want=""
+for _a in "$@"; do
+    case "$_want" in
+        dest)    TAR_DEST="$_a"; _want=""; continue ;;
+        archive) TAR_ARCHIVE="$_a"; _want=""; continue ;;
+        skip)    _want=""; continue ;;
+    esac
+    case "$_a" in
+        -C) _want=dest ;;
+        -T|--exclude) _want=skip ;;
+        --*) ;;
+        -*)
+            case "$_a" in *c*) TAR_MODE=create ;; *x*) TAR_MODE=extract ;; esac
+            case "$_a" in *f) _want=archive ;; esac
+            ;;
+    esac
+done
+SH
+
+# The guess: the reader stops at the end of the archive, and the writer
+# then has padding left to send.
+cat > "$STEP_DIR/pipe-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+state="$STEP_DIR/state"
+wait_for() {
+    local i
+    for ((i = 0; i < 200; i++)); do
+        [[ -e "\$1" ]] && return 0
+        sleep 0.05
+    done
+    return 1
+}
+if [[ "\$TAR_MODE" == "create" && "\$TAR_ARCHIVE" == "-" ]]; then
+    "$REAL_TAR" "\$@" > "\$state/archive.tmp" || exit \$?
+    mv "\$state/archive.tmp" "\$state/archive"
+    trap '' PIPE
+    cat "\$state/archive" 2>/dev/null || exit 141
+    wait_for "\$state/done"
+    for ((n = 0; n < 200; n++)); do
+        head -c 65536 /dev/zero 2>/dev/null || exit 141
+    done
+    exit 0
+fi
+if [[ "\$TAR_MODE" == "extract" && "\$TAR_ARCHIVE" == "-" ]]; then
+    wait_for "\$state/archive" || exit 1
+    size=\$(wc -c < "\$state/archive" | tr -d ' ')
+    head -c "\$size" > "\$state/received"
+    rc=0; "$REAL_TAR" "\$@" < "\$state/received" || rc=\$?
+    : > "\$state/done"
+    exit "\$rc"
+fi
+exec "$REAL_TAR" "\$@"
+SH
+
+# A copy that really lost a file.
+cat > "$STEP_DIR/lose-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+[[ "\$TAR_MODE" == "extract" ]] || exec "$REAL_TAR" "\$@"
+"$REAL_TAR" "\$@"
+rm -f "\$TAR_DEST/src/tracked.txt"
+for ((i = 1; i <= 31; i++)); do echo "lost-file: line \$i" >&2; done
+exit 7
+SH
+
+# A writer that fails without a word.
+cat > "$STEP_DIR/write-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+[[ "\$TAR_MODE" == "create" ]] && exit 9
+exec "$REAL_TAR" "\$@"
+SH
+
+# A writer on a full disk: no file beside the workspace keeps what is
+# written to it. The file it names carries a UTF-8 letter and an escape
+# sequence.
+cat > "$STEP_DIR/full-bin/tar" << SH
+#!/usr/bin/env bash
+source "$STEP_DIR/tar-call.sh"
+[[ "\$TAR_MODE" == "create" ]] || exec "$REAL_TAR" "\$@"
+printf 'tar: caf\303\251\033[31m.txt: No space left on device\n' >&2
+for f in "\${TAR_ARCHIVE%/*}"/*; do
+    if [[ -f "\$f" ]]; then : > "\$f"; fi
+done
+exit 1
+SH
+
+# A git that cannot list the files.
+cat > "$STEP_DIR/list-bin/git" << SH
+#!/usr/bin/env bash
+for a in "\$@"; do
+    if [[ "\$a" == "ls-files" ]]; then
+        echo "fatal: stand-in index is unreadable" >&2
+        exit 128
+    fi
+done
+exec "$REAL_GIT" "\$@"
+SH
+
+# A reviewer that records what it sees in and beside its working directory.
+cat > "$STEP_DIR/spy.sh" << SH
+#!/usr/bin/env bash
+find . -type f | sed 's#^\./##' | LC_ALL=C sort > "$STEP_DIR/seen.txt"
+ls -A .. > "$STEP_DIR/beside.txt"
+printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'
+SH
+chmod +x "$STEP_DIR"/*-bin/* "$STEP_DIR/spy.sh"
+cat > "$STEP_DIR/providers.toml" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "$STEP_DIR/spy.sh"
+timeout_sec = 60
+healthcheck = "true"
+TOML
+
+# One round of project $1 with the stand-ins of directory $2 (none when
+# empty); sets RC, leaves the runner's stderr in $STEP_DIR/err.log.
+run_step_round() {
+    rm -f "$STEP_DIR/seen.txt" "$STEP_DIR/beside.txt" "$STEP_DIR"/state/*
+    RC=0; PATH="${2:+$STEP_DIR/$2:}$PATH" CCT_PROVIDER_PROFILE="$STEP_DIR/providers.toml" \
+        bash "$RUNNER" "$1" > /dev/null 2> "$STEP_DIR/err.log" || RC=$?
+}
+# Back to round 0 with a clean tree: a PASS leaves collaboration artifacts,
+# and the runner refuses a project with uncommitted files.
+start_over() {
+    write_state "$1" 0
+    rm -f "$1/.cct/review"/findings-round-*
+    git -C "$1" add -A && git -C "$1" commit -q --allow-empty -m "start over"
+}
+# "none" when no reviewer ran and no findings were written.
+review_traces() {
+    local traces
+    traces="$(ls "$STEP_DIR/seen.txt" "$1"/.cct/review/findings-round-* 2>/dev/null || true)"
+    echo "${traces:-none}"
+}
+fatal_line() { grep -F 'could not snapshot the project' "$STEP_DIR/err.log" || true; }
+
+P=$(setup_project)
+write_state "$P" 0
+mkdir -p "$P/src"
+echo "tracked" > "$P/src/tracked.txt"
+echo "spaced" > "$P/src/a file.txt"
+git -C "$P" add src && git -C "$P" commit -q -m "sources"
+SNAP_RECORD="$P/.cct/review/snapshot-error.txt"
+
+run_step_round "$P" pipe-bin
+assert_exit "a reader that stops at the archive's end does not fail the round" 0 "$RC"
+assert_eq "the reviewer saw every tracked file" \
+    "$(git -C "$P" ls-files | LC_ALL=C sort)" "$(cat "$STEP_DIR/seen.txt" 2>/dev/null)"
+assert_eq "the reviewer saw nothing beside its workspace" \
+    "workspace" "$(cat "$STEP_DIR/beside.txt" 2>/dev/null)"
+
+start_over "$P"
+run_step_round "$P" lose-bin
+assert_exit "a snapshot that lost a file is RUNNER_ERROR" 4 "$RC"
+assert_eq "no reviewer ran on the incomplete snapshot" "none" "$(review_traces "$P")"
+assert_eq "the message names the reading step and its status" \
+    "[review-runner] FATAL: could not snapshot the project: reading the archive (exit 7) -- RUNNER_ERROR (code 4)" \
+    "$(fatal_line)"
+assert_eq "the message carries the last 20 of the step's 31 error lines" \
+    "$(seq 12 31 | tr '\n' ' ')" \
+    "$(sed -n 's/^\[review-runner\] lost-file: line //p' "$STEP_DIR/err.log" | tr '\n' ' ')"
+assert_eq "the record in the review directory holds the same text" \
+    "$(sed -n '/FATAL: could not snapshot the project: /,$p' "$STEP_DIR/err.log")" \
+    "$(cat "$SNAP_RECORD" 2>/dev/null || echo "no record")"
+
+run_step_round "$P" ""
+assert_exit "the next round without the stand-in passes" 0 "$RC"
+assert_eq "the next round leaves no stale record" "absent" \
+    "$([[ -e "$SNAP_RECORD" ]] && echo present || echo absent)"
+
+start_over "$P"
+run_step_round "$P" write-bin
+assert_exit "an archive that cannot be written is RUNNER_ERROR" 4 "$RC"
+assert_eq "no reviewer ran without an archive" "none" "$(review_traces "$P")"
+assert_eq "the message names the writing step and says it wrote no error output" \
+    "[review-runner] FATAL: could not snapshot the project: writing the archive (exit 9) -- RUNNER_ERROR (code 4)
+[review-runner] writing the archive wrote no error output" \
+    "$(sed -n '/could not snapshot the project/,$p' "$STEP_DIR/err.log")"
+
+start_over "$P"
+run_step_round "$P" full-bin
+assert_exit "a full disk under the snapshot is RUNNER_ERROR" 4 "$RC"
+assert_eq "the message carries the step's words from a full disk, without control characters" \
+    "[review-runner] $(printf 'tar: caf\303\251[31m.txt: No space left on device')" \
+    "$(tail -n 1 "$STEP_DIR/err.log")"
+
+# The record's path is a directory here, so the record cannot be written
+# (chmod would not stop root).
+start_over "$P"
+rm -f "$SNAP_RECORD"
+mkdir "$SNAP_RECORD"
+run_step_round "$P" list-bin
+rmdir "$SNAP_RECORD"
+assert_exit "a file list that fails is RUNNER_ERROR, record or no record" 4 "$RC"
+assert_eq "no reviewer ran without a file list" "none" "$(review_traces "$P")"
+assert_eq "the message names the listing step and its status" \
+    "[review-runner] FATAL: could not snapshot the project: listing the files (exit 128) -- RUNNER_ERROR (code 4)" \
+    "$(fatal_line)"
+assert_eq "the message carries git's own words" "1" \
+    "$(grep -cF '[review-runner] fatal: stand-in index is unreadable' "$STEP_DIR/err.log" || true)"
+rm -rf "$P"
+
+# A project that is not a repository takes the other path of the snapshot.
+P=$(mktemp -d)
+mkdir -p "$P/.cct/review"
+echo "plain" > "$P/plain.txt"
+write_state "$P" 0
+run_step_round "$P" write-bin
+assert_exit "an archive that cannot be written is RUNNER_ERROR without a repository too" 4 "$RC"
+assert_eq "no reviewer ran on the project that is not a repository" "none" "$(review_traces "$P")"
+assert_eq "the message names the writing step there too" \
+    "[review-runner] FATAL: could not snapshot the project: writing the archive (exit 9) -- RUNNER_ERROR (code 4)" \
+    "$(fatal_line)"
+run_step_round "$P" pipe-bin
+assert_exit "a project that is not a repository passes under the same reader" 0 "$RC"
+assert_eq "the reviewer saw the file of the project that is not a repository" "plain.txt" \
+    "$(grep -x 'plain.txt' "$STEP_DIR/seen.txt" 2>/dev/null || true)"
+assert_eq "nothing is left beside that workspace either" \
+    "workspace" "$(cat "$STEP_DIR/beside.txt" 2>/dev/null)"
+rm -rf "$P" "$STEP_DIR"
+
+# ══════════════════════════════════════════════════════════════
+echo "=== a failed exit code in the driver suite names the stop ==="
+# ══════════════════════════════════════════════════════════════
+
+# assert_exit is cut out of the driver suite and run in a shell of its own,
+# so this suite's function of the same name cannot stand in for it.
+DRIVER_ASSERT=$(mktemp)
+sed -n '/^assert_exit() {/,/^}/p' "$SCRIPT_DIR/test-auto-build-loop.sh" > "$DRIVER_ASSERT"
+
+# What it prints for exit code $1 where 0 was expected, then its counts.
+# OUTPUT is $2, or unset when there is no $2.
+driver_assert_exit() {
+    bash -c '
+        set -uo pipefail
+        source "$1"
+        PASS=0 FAIL=0
+        unset OUTPUT
+        if [[ $# -gt 2 ]]; then OUTPUT="$3"; fi
+        assert_exit sample 0 "$2"
+        echo "pass $PASS fail $FAIL"
+    ' _ "$DRIVER_ASSERT" "$@" 2>&1 || true
+}
+FAILED_LINE="  FAIL: sample (expected exit 0, got 4)"
+
+assert_eq "a failed exit code shows the PARK line" \
+    "$FAILED_LINE
+    last captured output: [auto-build] PARK: sample stop
+pass 0 fail 1" \
+    "$(driver_assert_exit 4 $'first\n[auto-build] PARK: sample stop\nlast')"
+assert_eq "a failed exit code shows the runner's FATAL line, in the output's order" \
+    "$FAILED_LINE
+    last captured output: [review-runner] FATAL: sample
+    last captured output: [auto-build] PARK: sample stop
+pass 0 fail 1" \
+    "$(driver_assert_exit 4 $'first\n[review-runner] FATAL: sample\n[auto-build] PARK: sample stop')"
+assert_eq "without either line it shows the last 5 lines" \
+    "$FAILED_LINE
+$(printf '    last captured output: l%s\n' 3 4 5 6 7)
+pass 0 fail 1" \
+    "$(driver_assert_exit 4 $'l1\nl2\nl3\nl4\nl5\nl6\nl7')"
+assert_eq "an empty OUTPUT adds nothing" \
+    "$FAILED_LINE
+pass 0 fail 1" "$(driver_assert_exit 4 "")"
+assert_eq "an unset OUTPUT adds nothing and is no error" \
+    "$FAILED_LINE
+pass 0 fail 1" "$(driver_assert_exit 4)"
+assert_eq "an expected exit code prints its PASS line only" \
+    "  PASS: sample (exit 0)
+pass 1 fail 0" "$(driver_assert_exit 0 '[auto-build] PARK: sample stop')"
+rm -f "$DRIVER_ASSERT"
+
+# ══════════════════════════════════════════════════════════════
 echo "=== openai-compatible adapter: a reasoning model must answer, not think (#190 run 3) ==="
 # ══════════════════════════════════════════════════════════════
 

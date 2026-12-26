@@ -605,6 +605,13 @@ RUNNER_FINGERPRINT=$(provider_fingerprint)
 # Snapshot SETUP failures are infrastructure, never a verdict: under raw
 # `set -e` a failed mktemp/mkdir exited 1, which the driver reads as
 # FAIL/INVALID review content. Guard both to RUNNER_ERROR (code 4).
+#
+# A snapshot step that fails leaves its message in SNAPSHOT_ERROR_FILE. One
+# left by an earlier round goes first, so the file never describes a
+# snapshot other than the last one.
+SNAPSHOT_ERROR_FILE="$REVIEW_DIR/snapshot-error.txt"
+SNAPSHOT_ERROR_LINES=20
+rm -f "$SNAPSHOT_ERROR_FILE" 2>/dev/null || true
 if ! SNAPSHOT_DIR=$(mktemp -d 2>/dev/null) || [[ -z "$SNAPSHOT_DIR" || ! -d "$SNAPSHOT_DIR" ]]; then
     echo "[review-runner] FATAL: could not create the snapshot directory -- RUNNER_ERROR (code 4)" >&2
     exit 4
@@ -639,31 +646,74 @@ PRE_REVIEW_STATUS=$(git -C "$PROJECT_DIR" status --porcelain 2>/dev/null || echo
 # needs the project's sources, not its build products. A tracked file
 # deleted from the working tree is skipped (it has no content to
 # review), never a failure.
+#
+# HOW: three steps (list the files, write the archive to a file, read that
+# file), each finished before the next starts, so each step's exit status is
+# its own. With a pipe between the two tar processes, a reader that stops at
+# the archive's end while the writer still has padding to send gives the
+# writer a broken pipe, and the snapshot fails although every file arrived.
+# That was reproduced only with a stand-in tar; no stop seen in a real run
+# has been traced to it. A step that exits non-zero always fails the
+# snapshot: nothing here decides that a reported failure did not matter.
+# Each step's stderr is held in a variable, not in a file: a full disk
+# under the snapshot would lose the very text that says so.
 if ! mkdir -p "$SNAPSHOT_DIR/workspace" 2>/dev/null; then
     echo "[review-runner] FATAL: could not create the snapshot workspace -- RUNNER_ERROR (code 4)" >&2
     exit 4
 fi
 _rr_snapshot_list() {
     # NUL-separated, existing, non-.git paths: tracked + untracked-unignored.
-    git -C "$PROJECT_DIR" ls-files -z --cached --others --exclude-standard 2>/dev/null \
+    # A name that cannot be written ends the list with an error: a short
+    # list would be a snapshot that lacks files.
+    git -C "$PROJECT_DIR" ls-files -z --cached --others --exclude-standard \
         | while IFS= read -r -d '' _p; do
             [[ "$_p" == .git || "$_p" == .git/* ]] && continue
             [[ -e "$PROJECT_DIR/$_p" || -L "$PROJECT_DIR/$_p" ]] || continue
-            printf '%s\0' "$_p"
+            printf '%s\0' "$_p" || exit 1
         done
 }
-_rr_snapshot_ok=true
+# Reports the failed step $1 with its exit status $2 and the end of its
+# stderr $3, on stderr and in SNAPSHOT_ERROR_FILE, and exits 4.
+# Nothing in here may end the script with another code (`set -e`).
+_rr_snapshot_fail() {
+    local step="$1" status="$2" err="$3" text
+    text="[review-runner] FATAL: could not snapshot the project: $step (exit $status) -- RUNNER_ERROR (code 4)"
+    if [[ -n "$err" ]]; then
+        # A file name in the output can hold any byte: LC_ALL=C because it
+        # need not be valid UTF-8, and control characters other than newline
+        # and tab are dropped, so none reaches a terminal. A pipe and no
+        # here-string, which needs a temporary file.
+        text="$text
+[review-runner] error output of $step (the last $SNAPSHOT_ERROR_LINES lines):
+$(printf '%s\n' "$err" | tail -n "$SNAPSHOT_ERROR_LINES" \
+    | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed 's/^/[review-runner] /' || true)"
+    else
+        text="$text
+[review-runner] $step wrote no error output"
+    fi
+    printf '%s\n' "$text" >&2 || true
+    { printf '%s\n' "$text" > "$SNAPSHOT_ERROR_FILE"; } 2>/dev/null || true
+    exit 4
+}
+_rr_file_list="$SNAPSHOT_DIR/files.list"
+_rr_archive="$SNAPSHOT_DIR/project.tar"
 if git -C "$PROJECT_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    _rr_snapshot_list | tar -C "$PROJECT_DIR" --null -T - -cf - 2>/dev/null \
-        | tar -C "$SNAPSHOT_DIR/workspace" -xf - 2>/dev/null || _rr_snapshot_ok=false
+    # The braces let a list file that cannot be opened report it as well.
+    _rr_step_err=$({ _rr_snapshot_list > "$_rr_file_list"; } 2>&1) \
+        || _rr_snapshot_fail "listing the files" "$?" "$_rr_step_err"
+    _rr_step_err=$(tar -C "$PROJECT_DIR" --null -T "$_rr_file_list" -cf "$_rr_archive" 2>&1) \
+        || _rr_snapshot_fail "writing the archive" "$?" "$_rr_step_err"
 else
     # Not a repository: there are no ignore rules to honour, so the
     # whole tree is the project (the pre-#190 behaviour).
-    tar -C "$PROJECT_DIR" --exclude './.git' --exclude './.git/*' -cf - . 2>/dev/null \
-        | tar -C "$SNAPSHOT_DIR/workspace" -xf - 2>/dev/null || _rr_snapshot_ok=false
+    _rr_step_err=$(tar -C "$PROJECT_DIR" --exclude './.git' --exclude './.git/*' -cf "$_rr_archive" . 2>&1) \
+        || _rr_snapshot_fail "writing the archive" "$?" "$_rr_step_err"
 fi
-if [[ "$_rr_snapshot_ok" != "true" ]]; then
-    echo "[review-runner] FATAL: could not snapshot the project -- RUNNER_ERROR (code 4)" >&2
+_rr_step_err=$(tar -C "$SNAPSHOT_DIR/workspace" -xf "$_rr_archive" 2>&1) \
+    || _rr_snapshot_fail "reading the archive" "$?" "$_rr_step_err"
+# The reviewer must find nothing beside its workspace.
+if ! rm -f "$_rr_file_list" "$_rr_archive" 2>/dev/null; then
+    echo "[review-runner] FATAL: could not remove the snapshot's working files -- RUNNER_ERROR (code 4)" >&2
     exit 4
 fi
 if [[ -e "$SNAPSHOT_DIR/workspace/.git" ]]; then

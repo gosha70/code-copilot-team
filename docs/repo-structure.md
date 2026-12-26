@@ -80,7 +80,7 @@ code-copilot-team/
 │   ├── test-automation-config.sh      221 automation-config tests
 │   ├── test-verification-preset.sh      43 preset resolution tests
 │   ├── test-peer-review.sh             99 peer-review runner tests
-│   ├── test-review-loop.sh           239 review loop integration tests
+│   ├── test-review-loop.sh           270 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
 │   ├── test-auto-build-loop.sh        2384 auto-build driver tests
 │   ├── test-ui-harness.sh              460 visual-harness contract tests

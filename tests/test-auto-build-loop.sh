@@ -29,6 +29,12 @@ assert_exit() {
     else
         echo "  FAIL: $name (expected exit $expected, got $actual)"
         FAIL=$((FAIL + 1))
+        # The project is deleted with the run, so name its stop here. OUTPUT
+        # is the most recent capture, not necessarily this command's.
+        if [[ -n "${OUTPUT:-}" ]]; then
+            { grep -F -e 'PARK:' -e '[review-runner] FATAL' <<< "$OUTPUT" \
+                || tail -n 5 <<< "$OUTPUT"; } | sed 's/^/    last captured output: /'
+        fi
     fi
 }
 
