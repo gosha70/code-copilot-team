@@ -609,7 +609,7 @@ session() {  # <fixture> <script body> — one round of the stand-in session: th
 refused() {  # <fixture> <label> <what the refusal says after "round 1: ">
     local d; d=$(packet_dir "$1")
     assert_eq "$2: refused by name, before any verifier, with no outcome" "5 yes no no" \
-        "$SUP_RC $(has "$TMP/$1/out.log" "packet_scope_violation: round 1: $3") $([[ -e "$d/verifiers-1.txt" ]] && echo yes || echo no) $([[ -e "$d/packet-outcome.json" ]] && echo yes || echo no)"
+        "$SUP_RC $(has "$TMP/$1/out.log" "packet_scope_violation: round 1: $3") $([[ ! -d "$d" || -e "$d/verifiers-1.txt" ]] && echo yes || echo no) $([[ -e "$d/packet-outcome.json" ]] && echo yes || echo no)"
 }
 commit_all() { ( cd "$TMP/$1/wr" && git add -A && git -c user.email=t@t -c user.name=t commit -qm "$2" ) >/dev/null 2>&1; }
 allow_also() {  # <fixture> <path> — one more entry in the task's allowlist
@@ -753,6 +753,10 @@ base_with_rules igcache
 session igcache 'mkdir -p .pytest_cache/v; echo "*" > .pytest_cache/.gitignore; echo x > .pytest_cache/README.md; echo x > .pytest_cache/v/last'
 assert_eq "ignored: a new directory that ignores its own content does not fail the packet" "0 packet_verified 3" "$(packet_outcome igcache)"
 assert "ignored: ...and the journal counts its three files" grep -q "^3 " <<< "$(event_text igcache packet_ignored_files)"
+base_with_rules igrefused
+session igrefused 'echo x > run.log; echo evil > evil.py'
+refused igrefused "ignored: a file outside the allowlist beside an ignored one" "$NOT_ALLOWED"
+assert "ignored: ...and the journal of the refused packet names the ignored file" grep -qF "run.log" <<< "$(event_text igrefused packet_ignored_files)"
 
 # ── protected names in another letter case
 delegate_fixture casecf

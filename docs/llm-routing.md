@@ -217,7 +217,8 @@ one, or a file either includes), `info/exclude`, `info/attributes`, hooks
 or a file-system monitor, and it runs no program they name. It does read
 your user-level git configuration, and the `.gitignore` and
 `.gitattributes` files in the worktree. Packet delegation needs git 2.29 or
-later.
+later; an older git cannot make that directory, and a new packet is refused
+as `packet_artifact_invalid` before any session.
 
 Besides a path outside the allowlist, these fail the packet as
 `packet_scope_violation`, by name:
@@ -237,7 +238,8 @@ with their number and up to five of the paths. They are in no hash, no patch
 and no promotion.
 
 A refusal says `diff reverted` only when a new listing finds nothing left.
-Otherwise it names the worktree that still holds changes. A revert touches
+Ignored files may still be there: a revert does not remove them. Otherwise
+the refusal names the worktree that still holds changes. A revert touches
 no branch, index or file outside the packet worktree.
 
 **What a repository must be like.**

@@ -1379,10 +1379,18 @@ rt_delegate_worktree() {
 PKT_UNLISTED="the changes in the packet worktree could not be listed"
 rt_packet_evaluate() {
   EVAL_VIOLATION=""; EVAL_CHANGED_LINES=0; EVAL_REWRITE=""
-  local rec raw p why
+  local rec raw p why hidden
   if ! rt_packet_list "$PKT_WT"; then
     EVAL_VIOLATION="$PKT_UNLISTED"
     return 0
+  fi
+  # ignored files are journaled whatever the verdict; a hidden rule file
+  # is refused only after the listed paths have been checked
+  rt_packet_ignored "$PKT_WT"
+  hidden="$EVAL_VIOLATION"; EVAL_VIOLATION=""
+  if [[ ${#PKT_IGNORED[@]} -gt 0 ]]; then
+    printf -v why "'%s', " "${PKT_IGNORED[@]:0:5}"
+    journal "packet_ignored_files" "${#PKT_IGNORED[@]} file(s) in the packet worktree are ignored and not in the listing; up to five of them: ${why%, }"
   fi
   rt_packet_unlistable "$PKT_WT"
   [[ -z "$EVAL_VIOLATION" ]] || return 0
@@ -1409,11 +1417,7 @@ rt_packet_evaluate() {
     fi
   done
 
-  rt_packet_ignored "$PKT_WT"
-  if [[ ${#PKT_IGNORED[@]} -gt 0 ]]; then
-    printf -v why "'%s', " "${PKT_IGNORED[@]:0:5}"
-    journal "packet_ignored_files" "${#PKT_IGNORED[@]} file(s) in the packet worktree are ignored and not in the listing; up to five of them: ${why%, }"
-  fi
+  EVAL_VIOLATION="$hidden"
   [[ -z "$EVAL_VIOLATION" ]] || return 0
 
   # cumulative changed-line budget + rewrite detection vs the packet
