@@ -177,7 +177,8 @@ scripts/cooldown-supervisor.sh <feature> --routing --reconcile <task-id>
   files are never writable), a cumulative changed-line budget, then
   the packet's own verifiers. A moved file is a removal of the old path
   and an addition of the new one, both checked and both counted, and a
-  worktree whose changes cannot be listed is refused. The model's
+  worktree whose changes cannot be listed is refused. "What the scope
+  check reads", below, has the details. The model's
   self-report is evidence, never a verdict. Bounded repair
   (`RC_MAX_REPAIR_ROUNDS`) with three named thrash reasons; availability
   failures ride B's failover machinery without consuming a repair round.
@@ -203,6 +204,89 @@ scripts/cooldown-supervisor.sh <feature> --routing --reconcile <task-id>
   task's route class, safety-floor evaluation, and the EFFECTIVE
   candidate legality — the same legality `--delegate` and the
   selector enforce, still pure configuration resolution.
+
+#### What the scope check reads
+
+The session of a packet runs as your user, so it can write the packet
+worktree's own git state and the repository's. The supervisor therefore
+lists, hashes, patches and reverts a packet worktree through a git
+directory of its own, which it makes new each time in the packet's run
+directory. It does not read the worktree's `.git` file, index, HEAD or
+refs, replaced objects, the repository's configuration (or a per-worktree
+one, or a file either includes), `info/exclude`, `info/attributes`, hooks
+or a file-system monitor, and it runs no program they name. It does read
+your user-level git configuration, and the `.gitignore` and
+`.gitattributes` files in the worktree. Packet delegation needs git 2.29 or
+later.
+
+Besides a path outside the allowlist, these fail the packet as
+`packet_scope_violation`, by name:
+
+- a `.git` entry below the top of the worktree, unless the directory that
+  holds it is ignored, and a submodule directory that is not empty: git
+  lists nothing inside either;
+- a `.gitignore` or `.gitattributes` that is added, changed or removed, even
+  when the allowlist names it, and one that is hidden by ignore rules at the
+  top or in a directory the base commit has;
+- a test file, a rule file or a verifier script under a name that differs
+  only in ASCII letter case (`CONFTEST.PY`), on every platform.
+
+Files that the ignore rules keep out of the listing do not fail the packet.
+The supervisor's journal has one `packet_ignored_files` event per check,
+with their number and up to five of the paths. They are in no hash, no patch
+and no promotion.
+
+A refusal says `diff reverted` only when a new listing finds nothing left.
+Otherwise it names the worktree that still holds changes. A revert touches
+no branch, index or file outside the packet worktree.
+
+**What a repository must be like.**
+
+- A clean/smudge filter (Git LFS, say) or `core.autocrlf` must be set in the
+  user-level configuration. `git lfs install` writes there by default. Line
+  endings chosen by a `.gitattributes` in the base commit need no setting.
+  When a fresh checkout of the base commit does not read back as that
+  commit, the packet is refused as `packet_artifact_invalid` before any
+  session, and the worktree is removed.
+- A sparse checkout is not supported: the paths it leaves out read as
+  removed.
+- `.git/info/exclude` does not count in a packet worktree. A file that only
+  it ignores is a changed path there.
+- A packet cannot change `.gitignore` or `.gitattributes`, nor add one to a
+  directory the base commit has. Such a task is Tier-1 work.
+- A checked-out submodule fails the packet, whoever checked it out, a
+  verifier command included.
+
+**What the check does not cover.** It guards your own repository against a
+careless or misbehaving model. It is not a sandbox.
+
+1. *Ignored files.* A file that the base commit's rules or your user-level
+   ignore file ignores stays in the packet worktree, and the packet's
+   verifiers run with it present. So does everything in a new directory that
+   ignores its own content with a rule file inside it, as a tool's cache
+   does. The journal reports such files, and they are absent from the
+   reconcile copy, which is built from the patch alone.
+2. *Between the listing and the verifiers.* A verifier runs the packet's own
+   code, and a process the session left running can write at any time. A
+   change made after the listing is not in that round's listing.
+   `--reconcile` compares the worktree with the recorded hash again and
+   refuses a difference.
+3. *Outside the packet worktree.* The session's user can write the main
+   worktree, other worktrees, your home and user-level git configuration,
+   and the supervisor's own records in the run directory. Nothing here
+   checks them.
+4. *Planted configuration and hooks stay planted.* The check does not read
+   them, but every other git command in the repository does: the
+   supervisor's own on the main worktree and its `git worktree add`, the
+   driver's, and yours. Nothing here detects them.
+5. *The object store.* The base commit is read from the repository's
+   objects. A session that rewrites them on disk changes what the base is.
+6. *Letter case outside ASCII.* On a disk that ignores case, a name that
+   matches a protected one only through the folding of a non-ASCII letter is
+   not recognised.
+7. *A rename that changes only letter case*, on a disk that ignores case, is
+   not listed. The content is unchanged, and a change to it is listed under
+   the old name.
 
 ### Probe-verified recovery + failback (#109 increment D)
 

@@ -5996,7 +5996,9 @@ review_since_last_review() {
     dir="$LEDGER_DIR/phase-$k/landing-review-${last:0:12}"
     # A review of this range that ended, but whose entry was not committed
     # (a git failure, a crash), is kept beside the one that runs now.
-    [[ ! -d "$dir/review" ]] || mv "$dir/review" "$(unique_sibling "$dir/review-earlier")"
+    [[ ! -d "$dir/review" ]] || mv "$dir/review" "$(unique_sibling "$dir/review-earlier")" \
+        || dispose "git_anomaly" "the earlier landing review could not be set aside: ${dir#"$PROJECT_DIR"/}" \
+            "$(jq -n --arg h "$cur" '{parked_head: $h}')"
     echo "[auto-build] landing: the tree outside $SPEC_REL changed after the run's last review (${last:0:12}); reviewing ${last:0:12}..${cur:0:12} before the run lands" >&2
     journal "landing_review" "the tree outside $SPEC_REL changed after the run's last review; reviewing $last..$cur before the run lands"
     set_status "in-review"

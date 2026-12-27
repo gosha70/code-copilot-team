@@ -1149,23 +1149,37 @@ rt_normalize_path() {
 # rt_packet_protected <normalized-path> — the per-packet verifier/
 # test-file protection that LAYERS ON TOP of the floor (T1 pin: never
 # replaces it): generic test locations plus any path token of the
-# packet's own verifier commands. Emits WHY on stdout when protected.
+# packet's own verifier commands. ASCII letter case is folded on every
+# platform: on a disk that ignores case, CONFTEST.PY is conftest.py.
+# Emits WHY on stdout when protected.
 rt_packet_protected() {
-  local p="$1" base="${1##*/}" seg rest="$1" tok
+  local base="${1##*/}" seg rest="$1" tok low lrest
+  # the x keeps a newline at the end of a name, which $() would drop
+  low=$(printf '%sx' "$1" | LC_ALL=C tr 'A-Z' 'a-z'); low="${low%x}"; lrest="$low"
   while [[ -n "$rest" ]]; do
     seg="${rest%%/*}"
-    if [[ "$seg" == "$rest" ]]; then rest=""; else rest="${rest#*/}"; fi
-    case "$seg" in
+    case "${lrest%%/*}" in
       test|tests) echo "generic test location (path segment '$seg')"; return 0 ;;
     esac
+    if [[ "$seg" == "$rest" ]]; then rest=""; else rest="${rest#*/}"; lrest="${lrest#*/}"; fi
   done
-  case "$base" in
+  case "${low##*/}" in
     test_*|*_test.*|*.test.*|*.spec.*|conftest.py)
       echo "generic test filename '$base'"; return 0 ;;
   esac
-  for tok in $DELEGATE_VERIFIER_TOKENS; do
-    [[ "$tok" == "$p" ]] && { echo "referenced by a packet verifier command"; return 0; }
+  for tok in $(printf '%s' "$DELEGATE_VERIFIER_TOKENS" | LC_ALL=C tr 'A-Z' 'a-z'); do
+    [[ "$tok" == "$low" ]] && { echo "referenced by a packet verifier command"; return 0; }
   done
+  return 1
+}
+
+# rt_rule_file <path> — is it a .gitignore or .gitattributes, in any
+# ASCII letter case? A packet never writes one where the base commit has
+# a directory: it would change what the check sees there.
+rt_rule_file() {
+  case "${1##*/}" in
+    .[gG][iI][tT][iI][gG][nN][oO][rR][eE]|.[gG][iI][tT][aA][tT][tT][rR][iI][bB][uU][tT][eE][sS]) return 0 ;;
+  esac
   return 1
 }
 
@@ -1187,6 +1201,136 @@ rt_delegate_state_load() {  # -> rounds array on stdout
   jq -c '.rounds' "$RT_DIR/delegate-state.json"
 }
 
+# ── The supervisor's own git directory for a packet worktree ──
+# A session can write its worktree's .git file, index, ignore and
+# attribute files, and the repository's configuration, hooks and refs.
+# None of them may decide what the supervisor lists, hashes, patches or
+# reverts, so every command on a packet worktree runs against a git
+# directory of the supervisor's own; only adding and removing the
+# worktree itself acts on the repository.
+
+# rt_packet_git <worktree> <args...> — run git on a packet worktree in
+# the supervisor's own git directory. User-level configuration is read;
+# a relative hooks path or a monitor there could name a file the session
+# wrote, so both are off.
+rt_packet_git() {
+  local wt="$1"; shift
+  GIT_DIR="$PKT_GIT" GIT_WORK_TREE=. \
+    git -c core.hooksPath=/dev/null -c core.fsmonitor= -C "$wt" "$@"
+}
+
+# rt_packet_git_new <worktree> — make that directory new: the
+# repository's object format and, borrowed, its objects; an index that
+# holds the packet's base commit; nothing else. Its paths are absolute:
+# --worktree may be relative to where the supervisor was started.
+rt_packet_git_new() {
+  local wt="$1" fmt common root
+  # a link in the worktree's place could lead to the main worktree
+  [[ ! -L "$wt" ]] || return 1
+  PKT_GIT="$(cd "$RT_DIR" >/dev/null && pwd)/packet-git" || return 1
+  root=$(cd "$WORKTREE" >/dev/null && pwd) || return 1
+  rm -rf "$PKT_GIT" 2>/dev/null || true
+  [[ ! -e "$PKT_GIT" ]] || return 1
+  fmt=$(git -C "$WORKTREE" rev-parse --show-object-format 2>/dev/null) || return 1
+  common=$(git -C "$WORKTREE" rev-parse --git-common-dir 2>/dev/null) || return 1
+  [[ "$common" == /* ]] || common="$root/$common"
+  git init -q --bare --template= --object-format="$fmt" "$PKT_GIT" >/dev/null 2>&1 || return 1
+  printf '%s\n' "$common/objects" > "$PKT_GIT/objects/info/alternates" || return 1
+  rt_packet_git "$wt" read-tree "$PKT_BASE" >/dev/null 2>&1
+}
+
+# rt_packet_list <worktree> — the listing: everything on disk staged over
+# the base commit, in a new git directory. Sets PKT_CHANGES, one
+# <added><TAB><removed><TAB><path> per changed path: NUL-separated, so a
+# name is not quoted, and without rename entries, so a moved file is a
+# removal of the old path and an addition of the new one. Returns 1 when
+# the listing cannot be made, which is never an empty diff.
+rt_packet_list() {
+  local wt="$1" listing="$RT_DIR/.changes" rec rc=0
+  PKT_CHANGES=()
+  { rt_packet_git_new "$wt" \
+      && rt_packet_git "$wt" add -A . >/dev/null 2>&1 \
+      && rt_packet_git "$wt" diff --cached --numstat -z --no-renames "$PKT_BASE" > "$listing" 2>/dev/null; } || rc=1
+  if [[ $rc -eq 0 ]]; then
+    while IFS= read -r -d '' rec; do PKT_CHANGES+=("$rec"); done < "$listing"
+  fi
+  rm -f "$listing"
+  return $rc
+}
+
+# rt_packet_unlistable <worktree> — after a listing: git lists nothing
+# inside a directory that holds a .git entry, nor under a submodule
+# entry. Sets EVAL_VIOLATION when the worktree holds either; a directory
+# the listing ignores may hold a .git entry.
+rt_packet_unlistable() {
+  local wt="$1" entries="$RT_DIR/.entries" rec p
+  if ! ( cd "$wt" && find . -mindepth 2 -iname .git -prune -print0 ) > "$entries" 2>/dev/null; then
+    EVAL_VIOLATION="$PKT_UNLISTED"
+  fi
+  while [[ -z "$EVAL_VIOLATION" ]] && IFS= read -r -d '' rec; do
+    p="${rec%/*}"
+    # ./ keeps a name that starts with a colon from being read as magic
+    rt_packet_git "$wt" check-ignore -q -- "$p" </dev/null >/dev/null 2>&1 || \
+      EVAL_VIOLATION="'${p#./}' holds a .git entry; git lists nothing inside it"
+  done < "$entries"
+  if [[ -z "$EVAL_VIOLATION" ]] && ! rt_packet_git "$wt" ls-files -s -z > "$entries" 2>/dev/null; then
+    EVAL_VIOLATION="$PKT_UNLISTED"
+  fi
+  while [[ -z "$EVAL_VIOLATION" ]] && IFS= read -r -d '' rec; do
+    [[ "$rec" == "160000 "* ]] || continue
+    p="${rec#*$'\t'}"
+    [[ -d "$wt/$p" ]] || continue
+    # x0: no name, and the directory could be read
+    [[ "$(ls -A "$wt/$p" 2>/dev/null; printf 'x%s' "$?")" == "x0" ]] || \
+      EVAL_VIOLATION="'$p' is a submodule directory that is not empty"
+  done < "$entries"
+  rm -f "$entries"
+}
+
+# rt_packet_ignored <worktree> — after a listing: the files on disk that
+# the ignore rules kept out of it, in PKT_IGNORED. Sets EVAL_VIOLATION
+# when one is a rule file at the top or in a directory the base commit
+# has; -ef, because on a disk that ignores case LIB is the base's lib.
+rt_packet_ignored() {
+  local wt="$1" ignored="$RT_DIR/.ignored" p dir
+  local -a based=()
+  PKT_IGNORED=()
+  if ! rt_packet_git "$wt" ls-files -o -z > "$ignored" 2>/dev/null \
+     || ! rt_packet_git "$wt" ls-tree -r -d -z --name-only "$PKT_BASE" > "$ignored.base" 2>/dev/null; then
+    EVAL_VIOLATION="$PKT_UNLISTED"
+  else
+    while IFS= read -r -d '' p; do PKT_IGNORED+=("$p"); done < "$ignored"
+    while IFS= read -r -d '' p; do based+=("$p"); done < "$ignored.base"
+  fi
+  rm -f "$ignored" "$ignored.base"
+  for p in ${PKT_IGNORED[@]+"${PKT_IGNORED[@]}"}; do
+    rt_rule_file "$p" || continue
+    if [[ "$p" == */* ]]; then
+      for dir in ${based[@]+"${based[@]}"} ""; do
+        [[ -n "$dir" && "$wt/$dir" -ef "$wt/${p%/*}" ]] && break
+      done
+      [[ -n "$dir" ]] || continue
+    fi
+    EVAL_VIOLATION="'$p' is a git rule file that the ignore rules keep out of the listing"
+    return 0
+  done
+}
+
+# rt_packet_revert <worktree> — put a packet worktree back at the base
+# commit. Returns 0 only when a new listing then finds no changed path
+# and nothing git cannot list. The caller's EVAL_VIOLATION stays.
+rt_packet_revert() {
+  local wt="$1" EVAL_VIOLATION=""
+  rt_packet_git_new "$wt" || return 1
+  rt_packet_git "$wt" reset --hard "$PKT_BASE" >/dev/null 2>&1 || true
+  rt_packet_git "$wt" clean -fd >/dev/null 2>&1 || true
+  rt_packet_list "$wt" || return 1
+  [[ ${#PKT_CHANGES[@]} -eq 0 ]] || return 1
+  rt_packet_unlistable "$wt"
+  [[ -n "$EVAL_VIOLATION" ]] || rt_packet_ignored "$wt"
+  [[ -z "$EVAL_VIOLATION" ]]
+}
+
 # rt_delegate_worktree — the DEDICATED packet worktree, created from
 # the packet's RECORDED base commit + recorded diff; persists across
 # rounds and restarts (driver-owned; the child never sees the main
@@ -1202,8 +1346,23 @@ rt_delegate_worktree() {
   fi
   git -C "$WORKTREE" worktree add --detach "$PKT_WT" "$PKT_BASE" >/dev/null 2>&1 || \
     rt_refuse "packet_artifact_invalid" "cannot materialize a worktree at the packet's base commit $PKT_BASE"
+  # a checkout that does not read back as its commit (a filter or a
+  # line-ending setting only the repository has, a sparse checkout) would
+  # be blamed on the session
+  local unread="" first
+  if ! rt_packet_list "$PKT_WT"; then
+    unread="the listing could not be made"
+  elif [[ ${#PKT_CHANGES[@]} -gt 0 ]]; then
+    first="${PKT_CHANGES[0]#*$'\t'*$'\t'}"
+    unread="${#PKT_CHANGES[@]} path(s) differ, the first '$first'"
+  fi
+  if [[ -n "$unread" ]]; then
+    git -C "$WORKTREE" worktree remove --force "$PKT_WT" >/dev/null 2>&1 || true
+    [[ ! -e "$PKT_WT" ]] || unread="$unread; the worktree could not be removed and is still there: $PKT_WT"
+    rt_refuse "packet_artifact_invalid" "a fresh checkout of the packet's base commit $PKT_BASE does not read back as that commit under the supervisor's own git directory: $unread"
+  fi
   if [[ -s "$PKT_DIR/$PKT_ART" ]]; then
-    git -C "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || \
+    rt_packet_git "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || \
       rt_refuse "packet_artifact_invalid" "the packet's recorded diff artifact does not apply cleanly at its base commit"
     journal "delegate_worktree" "applied the packet's recorded diff artifact ($PKT_ART) at base ${PKT_BASE:0:12}"
   fi
@@ -1213,25 +1372,22 @@ rt_delegate_worktree() {
 # recovered proceed-round is re-evaluated from the persisted worktree;
 # no session is ever replayed). Ordering is FROZEN: scope/safety
 # BEFORE verifiers — out-of-scope code is never executed.
-# Scope and counts read ONE listing of the staged changes: NUL-separated,
-# so a name is not quoted, and without rename entries, so a moved file is a
-# removal of the old path and an addition of the new one. A listing that
+# Scope and counts read ONE listing (rt_packet_list), and the caller
+# reads the hash and the patch from the same index. A listing that
 # cannot be made is a violation, never an empty diff.
 # Sets: EVAL_VIOLATION, EVAL_CHANGED_LINES, EVAL_REWRITE.
+PKT_UNLISTED="the changes in the packet worktree could not be listed"
 rt_packet_evaluate() {
   EVAL_VIOLATION=""; EVAL_CHANGED_LINES=0; EVAL_REWRITE=""
-  local listing="$RT_DIR/.changes" rec raw p why
-  local -a changes=()
-  if ! git -C "$PKT_WT" add -A . >/dev/null 2>&1 \
-     || ! git -C "$PKT_WT" diff --cached --numstat -z --no-renames "$PKT_BASE" > "$listing" 2>/dev/null; then
-    rm -f "$listing"
-    EVAL_VIOLATION="the changes in the packet worktree could not be listed"
+  local rec raw p why
+  if ! rt_packet_list "$PKT_WT"; then
+    EVAL_VIOLATION="$PKT_UNLISTED"
     return 0
   fi
-  while IFS= read -r -d '' rec; do changes+=("$rec"); done < "$listing"
-  rm -f "$listing"
+  rt_packet_unlistable "$PKT_WT"
+  [[ -z "$EVAL_VIOLATION" ]] || return 0
   # each record is <added><TAB><removed><TAB><path>
-  for rec in ${changes[@]+"${changes[@]}"}; do
+  for rec in ${PKT_CHANGES[@]+"${PKT_CHANGES[@]}"}; do
     raw="${rec#*$'\t'*$'\t'}"
     # the x keeps a newline at the end of a name, which $() would drop
     if ! p=$(rt_normalize_path "$raw" && printf x); then
@@ -1239,6 +1395,10 @@ rt_packet_evaluate() {
       return 0
     fi
     p="${p%$'\n'x}"
+    if rt_rule_file "$p"; then
+      EVAL_VIOLATION="'$p' is a git rule file; rule files are never writable by a packet, even when the allowlist matches them"
+      return 0
+    fi
     if why=$(rt_packet_protected "$p"); then
       EVAL_VIOLATION="'$p' is protected — $why; verifier/test files are never writable by a packet, even when the allowlist matches them"
       return 0
@@ -1249,10 +1409,17 @@ rt_packet_evaluate() {
     fi
   done
 
+  rt_packet_ignored "$PKT_WT"
+  if [[ ${#PKT_IGNORED[@]} -gt 0 ]]; then
+    printf -v why "'%s', " "${PKT_IGNORED[@]:0:5}"
+    journal "packet_ignored_files" "${#PKT_IGNORED[@]} file(s) in the packet worktree are ignored and not in the listing; up to five of them: ${why%, }"
+  fi
+  [[ -z "$EVAL_VIOLATION" ]] || return 0
+
   # cumulative changed-line budget + rewrite detection vs the packet
   # base (never per round — two legal rounds cannot double the scope)
   local adds dels nfile total=0 baselines
-  for rec in ${changes[@]+"${changes[@]}"}; do
+  for rec in ${PKT_CHANGES[@]+"${PKT_CHANGES[@]}"}; do
     adds="${rec%%$'\t'*}"; nfile="${rec#*$'\t'}"
     dels="${nfile%%$'\t'*}"; nfile="${nfile#*$'\t'}"
     if [[ "$adds" == "-" || "$dels" == "-" ]]; then
@@ -1262,7 +1429,7 @@ rt_packet_evaluate() {
     fi
     total=$((total + adds + dels))
     # an added path is not in the base: no lines, and no abort under pipefail
-    baselines=$({ git -C "$PKT_WT" show "$PKT_BASE:$nfile" 2>/dev/null || true; } | wc -l | tr -d ' ')
+    baselines=$({ rt_packet_git "$PKT_WT" show "$PKT_BASE:$nfile" 2>/dev/null || true; } | wc -l | tr -d ' ')
     if [[ "${baselines:-0}" -gt 0 && $((dels * 100)) -gt $((baselines * RC_REWRITE_FRACTION_PCT)) ]]; then
       [[ -z "$EVAL_REWRITE" ]] && EVAL_REWRITE="'$nfile': $dels of $baselines base lines replaced (> ${RC_REWRITE_FRACTION_PCT}% — RC_REWRITE_FRACTION_PCT)"
     fi
@@ -1331,12 +1498,9 @@ rt_delegate_round_result() {
     journal "packet_scope" "round $round: $EVAL_VIOLATION — reverting the packet worktree diff"
     local revert="diff reverted"
     local kept="the packet worktree could not be reverted and still holds changes: $PKT_WT"
-    git -C "$PKT_WT" reset --hard "$PKT_BASE" >/dev/null 2>&1 || revert="$kept"
-    git -C "$PKT_WT" clean -fd >/dev/null 2>&1 || revert="$kept"
-    # clean leaves a nested repository where it is, and exits 0
-    [[ -z "$(git -C "$PKT_WT" status --porcelain 2>/dev/null || echo unread)" ]] || revert="$kept"
+    rt_packet_revert "$PKT_WT" || revert="$kept"
     if [[ -s "$PKT_DIR/$PKT_ART" ]]; then
-      git -C "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || revert="$kept"
+      rt_packet_git "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || revert="$kept"
     fi
     rt_refuse "packet_scope_violation" "round $round: $EVAL_VIOLATION ($revert; scope is terminal even when verifiers pass)"
   fi
@@ -1353,7 +1517,7 @@ rt_delegate_round_result() {
     blatest=$(ls "$RT_DIR" 2>/dev/null | grep -E '^started-[0-9]+\.json$' | sort -t- -k2 -n | tail -1 || true)
     builder="null"
     [[ -n "$blatest" ]] && builder=$(jq -c '.profile // null' "$RT_DIR/$blatest" 2>/dev/null || echo null)
-    pdiff_sha=$(git -C "$PKT_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
+    pdiff_sha=$(rt_packet_git "$PKT_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
     jq -n --arg pid "$PKT_ID" --arg dig "$PKT_DIGEST" --argjson r "$round" \
           --argjson cl "$EVAL_CHANGED_LINES" --argjson b "$builder" \
           --arg pds "sha256:$pdiff_sha" \
@@ -1941,16 +2105,18 @@ reconcile_run() {
     rt_refuse "packet_artifact_invalid" "the packet worktree holding the provisional diff is gone — re-delegate before reconciling"
   fi
   # the canonical worktree must still hold EXACTLY the verified diff
-  git -C "$CANON_WT" add -A . >/dev/null 2>&1 || true
+  if ! rt_packet_list "$CANON_WT"; then
+    rt_refuse "packet_digest_mismatch" "$PKT_UNLISTED, so it cannot be compared with the verified provisional diff (recorded $(jq -r '.provisional_diff_sha256' <<< "$rec"))"
+  fi
   local live_pds
-  live_pds="sha256:$(git -C "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+  live_pds="sha256:$(rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
   if [[ "$live_pds" != "$(jq -r '.provisional_diff_sha256' <<< "$rec")" ]]; then
     rt_refuse "packet_digest_mismatch" "the packet worktree no longer matches the verified provisional diff (recorded $(jq -r '.provisional_diff_sha256' <<< "$rec"), live $live_pds) — refusing to promote altered work (the durable provisional patch in $RT_DIR can restore it)"
   fi
   # the provisional diff, captured ONCE from the verified canonical
   # state — durable, and the seed for every disposable judgment copy
   local prestate="$RT_DIR/prestate.patch"
-  git -C "$CANON_WT" diff --cached "$PKT_BASE" > "$prestate" 2>/dev/null || true
+  rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" > "$prestate" 2>/dev/null || true
 
   local builder
   builder=$(jq -c '.builder // null' <<< "$rec")
@@ -2015,7 +2181,7 @@ reconcile_run() {
     git -C "$WORKTREE" worktree add --detach "$RECON_WT" "$PKT_BASE" >/dev/null 2>&1 || \
       rt_refuse "packet_artifact_invalid" "cannot materialize the disposable reconcile worktree at base $PKT_BASE"
     if [[ -s "$prestate" ]]; then
-      git -C "$RECON_WT" apply "$prestate" >/dev/null 2>&1 || \
+      { rt_packet_git_new "$RECON_WT" && rt_packet_git "$RECON_WT" apply "$prestate" >/dev/null 2>&1; } || \
         rt_refuse "packet_artifact_invalid" "the durable provisional patch does not apply at its base — cannot seed the judgment copy"
     fi
     # every evaluation helper below targets the DISPOSABLE copy
@@ -2214,14 +2380,15 @@ reconcile_run() {
     verdict="${verdict%%[[:space:]]*}"
     if [[ "$verdict" == "rejected" ]]; then
       # the ONE verdict that destroys provisional work, by contract
-      git -C "$CANON_WT" reset --hard "$PKT_BASE" >/dev/null 2>&1 || true
-      git -C "$CANON_WT" clean -fd >/dev/null 2>&1 || true
+      local reverted="diff is reverted"
+      rt_packet_revert "$CANON_WT" || \
+        reverted="worktree could not be reverted and still holds changes: $CANON_WT"
       _reconcile_discard
       ledger_set '.provisional[$t].verdict = "rejected" | .provisional[$t].reconciler = ($p|fromjson) | .provisional[$t].reconcile_attempt = $a' \
           --arg t "$RECONCILE_TASK" --arg p "$pj" --arg a "$attempt_id"
-      journal "reconcile_verdict" "task '$RECONCILE_TASK': REJECTED by '$id' — the packet's diff is reverted; the task returns to Tier-1 work"
+      journal "reconcile_verdict" "task '$RECONCILE_TASK': REJECTED by '$id' — the packet's $reverted; the task returns to Tier-1 work"
       notify "reconcile_rejected" "packet $PKT_ID rejected by reconciler '$id'"
-      terminate "reconcile_rejected" 0 "reconciliation verdict: rejected — the provisional diff is reverted; only Tier-1 work can complete the task now"
+      terminate "reconcile_rejected" 0 "reconciliation verdict: rejected — the provisional $reverted; only Tier-1 work can complete the task now"
     fi
     # accepted path: driver-owned re-verification of the DISPOSABLE
     # copy, fail closed; the canonical state is untouched until every
@@ -2245,26 +2412,31 @@ reconcile_run() {
     # self-reported; the accepted diff is captured DURABLY before any
     # canonical mutation
     local post final_verdict accepted_patch
-    post="$(git -C "$RECON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+    post="$(rt_packet_git "$RECON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
     final_verdict="accepted"
     [[ "sha256:$post" != "$(jq -r '.provisional_diff_sha256' <<< "$rec")" ]] && final_verdict="accepted_with_changes"
     accepted_patch="$RT_DIR/accepted-$attempt_no.patch"
-    git -C "$RECON_WT" diff --cached "$PKT_BASE" > "$accepted_patch" 2>/dev/null || true
+    rt_packet_git "$RECON_WT" diff --cached "$PKT_BASE" > "$accepted_patch" 2>/dev/null || true
     # PROMOTE: apply the fully-gated accepted diff to the canonical
     # worktree and VERIFY the resulting hash; a verification failure
     # restores the provisional state from the durable prestate patch
-    git -C "$CANON_WT" reset --hard "$PKT_BASE" >/dev/null 2>&1 || true
-    git -C "$CANON_WT" clean -fd >/dev/null 2>&1 || true
-    [[ -s "$accepted_patch" ]] && git -C "$CANON_WT" apply "$accepted_patch" >/dev/null 2>&1
-    git -C "$CANON_WT" add -A . >/dev/null 2>&1 || true
-    local canon_post
-    canon_post="$(git -C "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+    rt_packet_revert "$CANON_WT" || true
+    if [[ -s "$accepted_patch" ]]; then
+      rt_packet_git "$CANON_WT" apply "$accepted_patch" >/dev/null 2>&1 || true
+    fi
+    local canon_post="none: it could not be listed"
+    if rt_packet_list "$CANON_WT"; then
+      canon_post="$(rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+    fi
     if [[ "$canon_post" != "$post" ]]; then
-      git -C "$CANON_WT" reset --hard "$PKT_BASE" >/dev/null 2>&1 || true
-      git -C "$CANON_WT" clean -fd >/dev/null 2>&1 || true
-      [[ -s "$prestate" ]] && git -C "$CANON_WT" apply "$prestate" >/dev/null 2>&1
+      local restored="restored the provisional state from the durable prestate patch"
+      local unrestored="the provisional state could not be restored from the durable prestate patch: $CANON_WT"
+      rt_packet_revert "$CANON_WT" || restored="$unrestored"
+      if [[ -s "$prestate" ]]; then
+        rt_packet_git "$CANON_WT" apply "$prestate" >/dev/null 2>&1 || restored="$unrestored"
+      fi
       _reconcile_discard
-      rt_refuse "packet_digest_mismatch" "promotion verification failed: the canonical worktree hash ($canon_post) does not match the accepted judgment hash ($post) — restored the provisional state from the durable prestate patch"
+      rt_refuse "packet_digest_mismatch" "promotion verification failed: the canonical worktree hash ($canon_post) does not match the accepted judgment hash ($post) — $restored"
     fi
     _reconcile_discard
     ledger_set '.provisional[$t].verdict = $v | .provisional[$t].reconciler = ($p|fromjson) | .provisional[$t].reconcile_attempt = $a | .provisional[$t].reconciled_diff_sha256 = $pds' \
