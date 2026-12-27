@@ -287,6 +287,45 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **A delegated packet can no longer hide a change from its scope check.**
+  The supervisor asked the packet worktree's own git state what had changed,
+  and the session being checked can write that state. A file or an edit
+  hidden through `info/exclude`, the repository's configuration, an index
+  flag, a sparse checkout, a replaced object or a replaced `.git` file was
+  accepted, and a planted filter or file-system monitor ran. The supervisor
+  now lists, hashes, patches and reverts a packet worktree through a git
+  directory of its own.
+  - Also refused by name: a repository or any `.git` entry below the top of
+    the worktree, unless its directory is ignored; content in a submodule's
+    directory; a `.gitignore` or `.gitattributes` the packet writes, even an
+    allowlisted one (in a new directory that ignores its own content, as a
+    tool's cache does, it is only reported); and a protected test file or
+    verifier script in another letter case.
+  - Ignored files do not fail a packet. The journal reports them as
+    `packet_ignored_files`.
+  - A revert or a promotion no longer reaches the main repository through a
+    replaced `.git` file or a link in the worktree's place, and `diff
+    reverted` is said only when a new listing finds nothing left. When an
+    accepted patch cannot be applied to the packet worktree, `--reconcile`
+    puts the provisional work back and says so; it used to exit with that work
+    reverted.
+  - A packet whose session or verifiers changed the repository's git settings
+    (configuration, hooks, included files, a submodule's git directory) is
+    refused, before the supervisor's next git command there could run a
+    planted program. The message names the files; nothing is undone, so
+    inspect them first. A change of your own meanwhile (`git push -u`, a new
+    branch that tracks a remote one) refuses the packet too and costs one
+    rerun. It detects a planted setting and does not prevent one.
+  - A packet attempt that was stopped after its result was written, before
+    its checkpoint, is now recovered at the next start. It was always refused
+    as indeterminate.
+  - **Before you delegate:** set filters and `core.autocrlf` in your
+    user-level git configuration. A repository that sets them only in its own
+    configuration, or uses a sparse checkout, is refused as
+    `packet_artifact_invalid` before any session. Packet delegation now needs
+    git 2.29, and stops at the start with an older one. See
+    `docs/llm-routing.md`, "What the scope check reads", which also lists what
+    is not covered.
 - **Five known defects of the auto-build driver, its supervisor and the
   harness probe.**
   - With `--routing`, the cooldown supervisor reads a driver stop from the
@@ -335,7 +374,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   without being in any review request. A commit made on the branch after the
   run's last review is reviewed with the next phase, or, after the last phase,
   in a review of its own before the landing test gate; the cost and wall-clock
-  caps are checked once more after it. When a person accepts that review, or a
+  caps are checked once more after it. An earlier review of the same range
+  that cannot be moved aside stops the run as `git_anomaly` before that review
+  starts. When a person accepts that review, or a
   resume's recovery review, the pull request body and the run report no longer
   call the phase it is filed under bypassed, and the body lists what was
   accepted. `--resume` checks that

@@ -941,7 +941,9 @@ skipped without a look at the branch. Three rules cover this:
    test gate. It is a review like a phase's: a FAIL gets fix sessions, a
    breaker stops the run, and `/review-decide` works on it. It is filed under
    the completed phase that finished last, in the ledger directory
-   `phase-<k>/landing-review-<commit>`. The summary gets an entry "Changes
+   `phase-<k>/landing-review-<commit>`. An earlier review of the same range
+   is kept beside it; when that one cannot be moved aside, the run stops as
+   `git_anomaly` before the review starts. The summary gets an entry "Changes
    after the last phase's review", which names a kept copy of the review
    (`collaboration/build-review-landing-<commit>.md`) or says that a person
    accepted the range; the journal has `landing_review` and

@@ -13816,6 +13816,76 @@ assert_eq "recovery record: ...and the earlier review of the stop is kept beside
 rm -r "$P" "$KD_DIR"
 # end of driver-known-defects
 
+echo "=== packet-check-hidden-changes: an earlier landing review that cannot be moved aside (SC-23) ==="
+# The run has a commit after its last review and, in the ledger, an earlier
+# review of the same range. A mv first on PATH fails for that directory only.
+PC_BIN=$(mktemp -d); PC_REAL_MV=$(command -v mv); PC_REVIEWED="$PC_BIN/reviewed"
+cat > "$PC_BIN/mv" << SHIM
+#!/usr/bin/env bash
+for a in "\$@"; do
+    [[ "\$a" != */landing-review-*/review ]] || { echo "mv shim: refused \$a" >&2; exit 1; }
+done
+exec "$PC_REAL_MV" "\$@"
+SHIM
+chmod +x "$PC_BIN/mv"
+# The readiness probe of an unattended run is not a review: it has no phase text.
+sed "s#^command = \"#command = \"{ ! grep -q 'What This Phase Was Meant to Build' {review_request} || echo review >> $PC_REVIEWED; } \&\& #" "$PASS_PROFILE" > "$PC_BIN/profile.toml"
+pc_run() { CCT_GH_BIN="$GH_STUB" GH_PR_STATE="$PC_BIN/pr" REVIEW_PROFILE="$PC_BIN/profile.toml" run_driver "$@"; }
+pc_reviews() { cat "$PC_REVIEWED" 2>/dev/null | wc -l | tr -d ' '; }
+pc_at_landing() {  # <profile>: sets P, PC_DIR and PC_HEAD
+    local spec
+    rm -f "$PC_REVIEWED"
+    P=$(setup_project); single_phase "$P"; spec="$P/specs/demo-feat"
+    cfg_set "$P" '.phases.milestone_every = 1'
+    if [[ "$1" == "unattended" ]]; then
+        cfg_set "$P" '.schema_version = 2 | .profile = "unattended" | .caps = {cost_usd: 12, wall_clock_sec: 3600}
+            | .pr = {closes: [1], title: "demo-feat [auto-build]"}
+            | .unattended = {on_review_breaker: "terminate", on_stale_finding: "terminate", on_origin_gate: "terminate"}'
+        CCT_SPECS_DIR="$P/specs" bash "$SCRIPT_DIR/../scripts/generate-verification-draft.sh" demo-feat >/dev/null
+        sed -e 's/^status: draft/status: finalized/' -e 's|test: "TODO.*|test: "project-test.sh"|' \
+            -e '/^    - kind: visual$/,/criterion: "TODO/d' "$spec/verification.yaml" > "$PC_BIN/verification.yaml"
+        cp "$PC_BIN/verification.yaml" "$spec/verification.yaml"
+        git -C "$P" add -A; git -C "$P" commit -q -m "verification artifact"
+        PC_BARE=$(add_remote "$P")
+    fi
+    pc_run "$P"
+    assert_eq "landing review not set aside ($1): (setup) the phase is reviewed and the run pauses" "3 1" "$RC $(pc_reviews)"
+    echo "approved-by: owner" >> "$spec/automation-summary.md"; git -C "$P" commit -q -am "owner: sign-off"
+    PC_DIR=".cct/auto-build/demo-feat/phase-1/landing-review-$(jq -r '.reviewed_head[0:12]' "$P/.cct/auto-build/demo-feat/state.json")"
+    echo 'echo after-the-last-review' >> "$P/demo.sh"; git -C "$P" commit -q -am "owner: after the last review"
+    PC_HEAD=$(git -C "$P" rev-parse HEAD)
+    mkdir -p "$P/$PC_DIR/review"; echo '{"kept": "earlier"}' > "$P/$PC_DIR/review/loop-summary.json"
+    rm -f "$PC_REVIEWED"
+}
+pc_untouched() { echo "$(pc_reviews) $(ls "$P/$PC_DIR" | paste -sd, -) $(ls "$P/$PC_DIR/review" | paste -sd, -) $(jq -r '.kept' "$P/$PC_DIR/review/loop-summary.json" 2>/dev/null)"; }
+
+pc_at_landing advisory
+PATH="$PC_BIN:$PATH" pc_run "$P" --resume
+PC_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | sort | tail -1)
+assert_eq "landing review not set aside (advisory): the run parks, with HEAD as the parked commit" "4 git_anomaly $PC_HEAD" \
+    "$RC $(jq -r '"\(.reason) \(.parked_head // .history.parked_head)"' "$PC_ESC" 2>/dev/null)"
+assert_contains "landing review not set aside (advisory): ...the detail says so" "$(jq -r '.detail' "$PC_ESC" 2>/dev/null)" "the earlier landing review could not be set aside"
+assert_contains "landing review not set aside (advisory): ...and names the ledger directory" "$(jq -r '.detail' "$PC_ESC" 2>/dev/null)" "$PC_DIR"
+assert_eq "landing review not set aside (advisory): ...no reviewer ran, and the earlier review is as it was" \
+    "0 review loop-summary.json earlier" "$(pc_untouched)"
+pc_run "$P" --resume
+assert_eq "landing review not set aside (advisory): with the cause gone the resume lands the run after one review" "0 1" "$RC $(pc_reviews)"
+assert_eq "landing review not set aside (advisory): ...the earlier review is kept beside the new one" "earlier PASS" \
+    "$(jq -r '.kept' "$P/$PC_DIR/review-earlier/loop-summary.json" 2>/dev/null) $(jq -r '.verdict' "$P/$PC_DIR/review/loop-summary.json" 2>/dev/null)"
+rm -r "$P"
+
+pc_at_landing unattended
+PATH="$PC_BIN:$PATH" pc_run "$P" --resume
+PC_ESC="$P/.cct/auto-build/demo-feat/termination.json"
+assert_eq "landing review not set aside (unattended): the run ends by policy, with the same reason" "6 terminated_policy git_anomaly" \
+    "$RC $(jq -r '.outcome' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null) $(jq -r '.reason' "$PC_ESC" 2>/dev/null)"
+assert_contains "landing review not set aside (unattended): ...and the same detail" "$(jq -r '.detail' "$PC_ESC" 2>/dev/null)" \
+    "the earlier landing review could not be set aside: $PC_DIR"
+assert_eq "landing review not set aside (unattended): ...no reviewer ran, and the earlier review is as it was" \
+    "0 review loop-summary.json earlier" "$(pc_untouched)"
+rm -r "$P" "$PC_BARE" "$PC_BIN"
+# end of packet-check-hidden-changes
+
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"
 echo "========================================="
