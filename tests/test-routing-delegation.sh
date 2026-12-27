@@ -652,6 +652,11 @@ hidden_by_setting() {
         "$([[ ! -d "$d" || -e "$d/verifiers-1.txt" ]] && echo yes || echo no) $(grep -q MAGIC1 "$d/wt/src/target.py" 2>/dev/null && echo yes || echo no)"
     sup_del "$fx" bounded-fix
 }
+# pair_changed <fixture> <label> — the same for the packet worktree's .git
+# file: it and the file that names it no longer name each other
+pair_changed() {
+    settings_refused "$1" "$2" out.log "the packet's session ran" "$RTMP/$1/wr/.git/worktrees/wt/gitdir" "$RTMP/$1/wr/.cct/auto-build/dfeat/routing/$(basename "$(packet_dir "$1")")/wt/.git"
+}
 NOT_ALLOWED="scope: 'evil.py' is not in the packet allowlist"
 V1_PROTECTED="'checks/v1.sh' is protected — referenced by a packet verifier command"
 SELF_PASS='printf "#!/usr/bin/env bash\nexit 0\n" > checks/v1.sh'
@@ -700,10 +705,11 @@ refused hidmode "a mode change under core.fileMode false" "scope: 'lib/keep.py' 
 delegate_fixture hidgit
 session hidgit "git clone -q \"\$(git rev-parse --git-common-dir)\" '$TMP/hidgit/clone'; mkdir -p '$TMP/hidgit/clone/.git/info'
 echo evil.py >> '$TMP/hidgit/clone/.git/info/exclude'; echo 'gitdir: $TMP/hidgit/clone/.git' > .git; echo evil > evil.py"
+pair_changed hidgit "a .git file that points at a clone"; sup_del hidgit bounded-fix
 refused hidgit "a .git file that points at a clone" "$NOT_ALLOWED"
 delegate_fixture hidnogit
 session hidnogit 'rm .git; echo evil > evil.py'
-refused hidnogit "a removed .git file" "$NOT_ALLOWED"
+pair_changed hidnogit "a removed .git file"
 
 # planted programs append their working directory to a marker; the filter
 # also has to give git the content that hides the edit
@@ -858,6 +864,7 @@ refused stale2 "stale index.lock beside a file outside the allowlist" "$NOT_ALLO
 delegate_fixture revmain
 session revmain 'main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd); git -C "$main" -c user.email=t@t -c user.name=t commit -q --allow-empty -m session-commit
 echo "gitdir: $main/.git" > .git; echo evil > evil.py'
+pair_changed revmain "a .git file that points at the main repository"; sup_del revmain bounded-fix --packet "$(ls "$TMP/revmain/wr/.cct/auto-build/dfeat/routing/"packet-bounded-fix-*.json)"
 refused revmain "a .git file that points at the main repository" "$NOT_ALLOWED"
 assert_eq "a .git file that points at the main repository: ...its branch and index are as the session left them" "session-commit |" \
     "$(git -C "$TMP/revmain/wr" log -1 --format=%s) |$(git -C "$TMP/revmain/wr" status --porcelain --untracked-files=no)"
@@ -867,11 +874,13 @@ hidden_by_setting revhid "a hidden file beside a visible one" info/exclude
 refused revhid "a hidden file beside a visible one" "$NOT_ALLOWED (diff reverted;"
 assert_eq "a hidden file beside a visible one: ...neither is there after the revert" "none" \
     "$(ls "$(packet_dir revhid)/wt" | grep evil || echo none)"
-delegate_fixture revlink; echo notes > "$TMP/revlink/wr/notes.txt"
-session revlink 'main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd); d=$(pwd); echo edit >> "$main/checks/v1.sh"; mv "$d" "$d-moved"; ln -s "$main" "$d"'
-refused revlink "a worktree replaced by a link to the main one" "the changes in the packet worktree could not be listed (the packet worktree could not be reverted"
-assert_eq "a worktree replaced by a link to the main one: ...the main one keeps its files as they were" "1 notes" \
-    "$(grep -c '^edit$' "$TMP/revlink/wr/checks/v1.sh") $(cat "$TMP/revlink/wr/notes.txt" 2>/dev/null)"
+delegate_fixture revlink; echo notes > "$TMP/revlink/wr/notes.txt"; printf local >> "$TMP/revlink/wr/src/target.py"
+session revlink 'git -C "$(git rev-parse --git-common-dir)/.." checkout -q -- src/target.py; main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd); d=$(pwd); echo edit >> "$main/checks/v1.sh"; mv "$d" "$d-moved"; ln -s "$main" "$d"'
+pair_changed revlink "a worktree replaced by a link to the main one"
+sup_del revlink bounded-fix --packet "$(ls "$TMP/revlink/wr/.cct/auto-build/dfeat/routing/"packet-bounded-fix-*.json)"
+refused revlink "a worktree replaced by a link to the main one" "the changes in the packet worktree could not be listed (the packet worktree could not be reverted, because a link is in its place: "
+assert_eq "a worktree replaced by a link to the main one: ...the main one keeps its files as they were, without the packet's recorded diff" "1 0 notes" \
+    "$(grep -c '^edit$' "$TMP/revlink/wr/checks/v1.sh") $(grep -c local "$TMP/revlink/wr/src/target.py") $(cat "$TMP/revlink/wr/notes.txt" 2>/dev/null)"
 
 # ── the repository's git settings: recorded before a packet's code runs,
 # compared after it, before the supervisor's next git command there
@@ -917,7 +926,22 @@ assert_eq "settings: ...nothing was reported, and no record is left open" "0 no"
 delegate_fixture setlink; git -C "$TMP/setlink/wr" worktree add -q --detach "$TMP/setlink/linked" 2>/dev/null
 mv "$TMP/setlink/wr" "$TMP/setlink/main"; ln -s "$TMP/setlink/linked" "$TMP/setlink/wr"; git -C "$TMP/setlink/main" worktree repair "$TMP/setlink/linked" >/dev/null 2>&1
 session setlink "cp '$TMP/setlink/linked/.git' '$TMP/setlink/dotgit'; echo 'gitdir: $TMP/setlink/main/.git' > '$TMP/setlink/linked/.git'"
-settings_refused setlink "settings: the .git file of a linked worktree" out.log "the packet's session ran" "$RTMP/setlink/linked/.git"
+settings_refused setlink "settings: the .git file of a linked worktree" out.log "the packet's session ran" "$RTMP/setlink/linked/.git" "$RTMP/setlink/main/.git/worktrees/linked/gitdir"
+# git takes a relative hooks path at the top of the worktree it runs in
+settings_base setother
+git -C "$TMP/setother/wr" worktree add -q --detach ../gone 2>/dev/null; rm -r "$TMP/setother/gone"
+mkdir "$TMP/setother/other/.githooks"; cp "$TMP/setother/wr/.githooks/post-checkout" "$TMP/setother/other/.githooks/pre-commit"
+session setother "echo 'exit 0' >> '$TMP/setother/other/.githooks/pre-commit'; git -C '$TMP/setother/wr' worktree add -q --detach ../new"
+settings_refused setother "settings: a hook where a relative hooks path points in another linked worktree, and not the worktree made meanwhile" out.log \
+    "the packet's session ran" "$RTMP/setother/other/.githooks/pre-commit"
+delegate_fixture setdot; git -C "$TMP/setdot/wr" worktree add -q --detach ../other 2>/dev/null
+session setdot "echo 'gitdir: elsewhere' > '$TMP/setdot/other/.git'"
+settings_refused setdot "settings: the .git file of another linked worktree" out.log "the packet's session ran" \
+    "$RTMP/setdot/other/.git" "$RTMP/setdot/wr/.git/worktrees/other/gitdir"
+# hooks in the packet's own worktree are its changes, not a setting
+delegate_fixture setown; git -C "$TMP/setown/wr" config core.hooksPath src/util
+session setown 'echo x > src/util/helper.py'
+assert_eq "settings: a file the packet may write where a relative hooks path points in its own worktree" "0 packet_verified 4" "$(packet_outcome setown)"
 
 # what cannot be read: before the session it is a refusal, after it a difference
 settings_base setbad; printf '[bad\n' > "$TMP/setbad/wr/.git/inc/deep.cfg"
@@ -948,6 +972,21 @@ sup_del setver bounded-fix
 assert_eq "settings: ...left in place it is where the next run starts from: not reported again, no new session" "0 packet_verified 4 1" \
     "$(packet_outcome setver) $(cat "$TMP/setver/mock/count-t2loc")"
 
+# a rerun judges finished work with no session: its verifiers are compared too
+delegate_fixture setrerun; plant_monitor setrerun
+printf '#!/usr/bin/env bash\n%s\ngrep -q MAGIC1 src/target.py\n' "$PLANT" > "$TMP/setrerun/wr/checks/v1.sh"; commit_all setrerun plants
+session setrerun "git config --file '$TMP/setrerun/wr/.git/config' branch.x.remote origin"
+sup_del setrerun bounded-fix
+settings_refused setrerun "settings: changed by a verifier of a rerun without a session" out.log "the packet's session or verifiers ran" "$RTMP/setrerun/wr/.git/config"
+assert_eq "settings: ...the one session was the first run's, and the planted program never ran" "1 0" \
+    "$(cat "$TMP/setrerun/mock/count-t2loc") $(wc -c < "$TMP/setrerun/marker" | tr -d ' ')"
+# a verifier that puts a link in the worktree's place: the verified diff cannot be read
+delegate_fixture setvlink
+printf '#!/usr/bin/env bash\nbash src/util/run.sh\ngrep -q MAGIC1 src/target.py\n' > "$TMP/setvlink/wr/checks/v1.sh"; commit_all setvlink runs
+session setvlink "echo 'cd ..; mv wt wt.real; ln -s wt.real wt' > src/util/run.sh"
+assert_eq "a verifier that puts a link in the worktree's place: refused, with no outcome" "5 yes no" \
+    "$SUP_RC $(has "$TMP/setvlink/out.log" "packet_scope_violation: round 1: the changes in the packet worktree could not be listed after its verifiers ran") $([[ -e "$(packet_dir setvlink)/packet-outcome.json" ]] && echo yes || echo no)"
+
 # a supervisor that was killed while the session ran: the record of the
 # settings is there, the attempt has no result
 delegate_fixture setkill; plant_monitor setkill
@@ -958,6 +997,12 @@ sup_del setkill bounded-fix
 settings_refused setkill "settings: a supervisor killed during the session" out.log \
     "a packet's session or verifiers ran, in an earlier run that was stopped" "$RTMP/setkill/wr/.git/config"
 assert_eq "settings: ...before the next run used git: the planted program never ran" "" "$(cat "$TMP/setkill/marker")"
+for holds in "" "/only-one-line"; do
+    printf '%s' "$holds" > "$d/git-settings"
+    sup_del setkill bounded-fix
+    assert_eq "settings: ...a record that holds '$holds' is refused, before git is used" "5 yes yes 0" \
+        "$SUP_RC $(has "$TMP/setkill/out.log" "packet_scope_violation: a run was stopped while a packet's code ran, and its record of the repository's git settings does not hold what a record must hold") $(has "$TMP/setkill/out.log" "Inspect the repository's git configuration and hooks before you run any other git command") $(wc -c < "$TMP/setkill/marker" | tr -d ' ')"
+done
 cp "$TMP/setkill/mock/open-record" "$d/git-settings"
 ( cd "$REPO_DIR" && env CCT_SUPERVISOR_HARNESS_CMD="echo ran > '$TMP/setkill/plain'" CCT_SUPERVISOR_SLEEP=true CCT_SUPERVISOR_DIR="$TMP/setkill/led" \
     CCT_ROUTING_REGISTRY="$DREG" CCT_ROUTING_STATE="$TMP/setkill/state.json" \
@@ -1533,6 +1578,43 @@ assert_eq "settings: ...one rerun after the change is taken out ends accepted" "
 PATH="$TMP/oldgit:$PATH" GIT_SAYS="git version 2.28.1" sup_rec rcset bounded-fix
 assert_eq "git 2.28: --reconcile is refused, naming both versions" "69 yes" \
     "$SUP_RC $(has "$TMP/rcset/rout.log" "--delegate and --reconcile need git 2.29 or later; found: git version 2.28.1.")"
+
+# ── nothing is written through a link in the place of a packet worktree
+main_state() { local m="$TMP/$1/wr"; echo "$(git -C "$m" log -1 --format=%s) $(grep -c MAGIC "$m/src/target.py") $(cat "$m/untracked.txt") $(tail -1 "$m/checks/v1.sh")"; }
+link_base() { rprep "$1"; echo untracked > "$TMP/$1/wr/untracked.txt"; echo "local edit" >> "$TMP/$1/wr/checks/v1.sh"; }
+MAIN_KEPT="base 0 untracked local edit"
+link_base rclink
+printf 'cd ..; mv wt wt.real; ln -s "%s" wt\n' "$TMP/rclink/wr" > "$TMP/rclink-rec.sh"
+printf '%s|%s|0\n' "$TMP/rclink-rec.sh" "$TMP/verdict-acc.out" > "$TMP/rclink/mock/t1main.spec"
+sup_rec rclink bounded-fix
+assert_eq "a reconciler that links the canonical worktree to the main one: refused, and the main one is as it was" "5 yes $MAIN_KEPT" \
+    "$SUP_RC $(has "$TMP/rclink/rout.log" "packet_scope_violation: the repository's git settings changed while the packet's session ran") $(main_state rclink)"
+# the same by a process the reconciler left running, after the last
+# comparison: a git first on PATH that does it when the judged diff is read
+mkdir -p "$TMP/swapgit"
+cat > "$TMP/swapgit/git" <<SGEOF
+#!/usr/bin/env bash
+"$(command -v git)" "\$@"; rc=\$?
+if [[ "\$*" == *recon-wt\ diff\ --cached\ [0-9a-f]* && -d "\$SWAP_IN/wt" && ! -L "\$SWAP_IN/wt" ]]; then
+  mv "\$SWAP_IN/wt" "\$SWAP_IN/wt.real"; ln -s "\$SWAP_TO" "\$SWAP_IN/wt"
+fi
+exit \$rc
+SGEOF
+chmod +x "$TMP/swapgit/git"
+link_base rclate
+printf '%s|%s|0\n' "-" "$TMP/verdict-acc.out" > "$TMP/rclate/mock/t1main.spec"
+PATH="$TMP/swapgit:$PATH" SWAP_IN="$(packet_dir rclate)" SWAP_TO="$TMP/rclate/wr" sup_rec rclate bounded-fix
+assert_eq "...after the last comparison: (setup) the link is there" "yes" "$([[ -L "$(packet_dir rclate)/wt" ]] && echo yes || echo no)"
+assert_eq "...after the last comparison: refused, saying that the provisional work could not be restored" "5 yes yes" \
+    "$SUP_RC $(has "$TMP/rclate/rout.log" "packet_digest_mismatch: promotion verification failed: the canonical worktree hash (none: it could not be reverted)") $(grep -q 'the provisional state could not be restored from the durable prestate patch: .*/wt$' "$TMP/rclate/rout.log" && echo yes || echo no)"
+assert_eq "...after the last comparison: the main worktree is as it was" "$MAIN_KEPT" "$(main_state rclate)"
+# discarding a reconcile copy that is a link leaves the worktree it leads to
+rprep rcrlink; git -C "$TMP/rcrlink/wr" worktree add -q --detach ../other 2>/dev/null; echo mine > "$TMP/rcrlink/other/mine.txt"
+printf '%s|%s|0\n%s|%s|0\n' "-" "$TMP/verdict-none.out" "-" "$TMP/verdict-acc.out" > "$TMP/rcrlink/mock/t1main.spec"
+ln -s "$TMP/rcrlink/other" "$(packet_dir rcrlink)/recon-wt"
+sup_rec rcrlink bounded-fix
+assert_eq "a link in the place of the reconcile copy: discarded as a link" "yes mine" \
+    "$(has "$TMP/rcrlink/rout.log" reconcile_verdict_missing) $(cat "$TMP/rcrlink/other/mine.txt" 2>/dev/null)"
 
 # ── a promotion that fails its check puts the provisional state back: the
 # person's configuration refuses to apply the reconciler's trailing space

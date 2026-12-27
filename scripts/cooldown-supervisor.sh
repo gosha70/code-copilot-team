@@ -1222,9 +1222,11 @@ rt_delegate_state_load() {  # -> rounds array on stdout
 # rt_packet_git <worktree> <args...> — run git on a packet worktree in
 # the supervisor's own git directory. User-level configuration is read;
 # a relative hooks path or a monitor there could name a file the session
-# wrote, so both are off.
+# wrote, so both are off. A link in the worktree's place is refused: it
+# could lead to the main worktree.
 rt_packet_git() {
   local wt="$1"; shift
+  [[ ! -L "$wt" ]] || return 1
   GIT_DIR="$PKT_GIT" GIT_WORK_TREE=. \
     git -c core.hooksPath=/dev/null -c core.fsmonitor= -C "$wt" "$@"
 }
@@ -1235,8 +1237,6 @@ rt_packet_git() {
 # --worktree may be relative to where the supervisor was started.
 rt_packet_git_new() {
   local wt="$1" fmt common root
-  # a link in the worktree's place could lead to the main worktree
-  [[ ! -L "$wt" ]] || return 1
   PKT_GIT="$(cd "$RT_DIR" >/dev/null && pwd)/packet-git" || return 1
   root=$(cd "$WORKTREE" >/dev/null && pwd) || return 1
   rm -rf "$PKT_GIT" 2>/dev/null || true
@@ -1429,20 +1429,43 @@ rt_settings_hooks() {
 # one git directory that names a program for git, or a file that does, and
 # the git directories of its submodules
 rt_settings_gitdir() {
-  local dir="$1" p value; shift
-  SET_GITDIR="$dir"; SET_HOOKS=(); SET_TOPS=("$@")
+  local dir="$1" p value top ref; shift
+  SET_GITDIR="$dir"; SET_TOPS=("$@")
+  SET_HOOKS=(${SET_PERSON_HOOKS:+"$SET_PERSON_HOOKS"})
   for p in "$dir/config" "$dir/config.worktree" "$dir"/worktrees/*/config.worktree; do
     rt_settings_config "$p" 10 || return 1
   done
   # a commondir file sends git to another directory's configuration and
   # hooks; a linked worktree has one, which reads ../..
-  for p in "$dir/commondir" "$dir"/worktrees/*/commondir; do
-    [[ "$(cat "$p" 2>/dev/null || true)" == "../.." ]] || rt_settings_add "$p"
+  rt_settings_add "$dir/commondir"
+  for p in "$dir"/worktrees/*; do
+    [[ -d "$p" ]] || continue
+    [[ -f "$p/commondir" && "$(< "$p/commondir")" == "../.." ]] || rt_settings_add "$p/commondir"
+    # its gitdir file names the .git file at its top, and that one names it
+    # back. A pair that does not is listed, so that making or removing a
+    # worktree is no difference; one whose directory is gone is such a pair.
+    if [[ ! -f "$p/gitdir" ]]; then SET_LINES+=("$p/gitdir"$'\t'"not there"); continue; fi
+    top="$(< "$p/gitdir")"; [[ "$top" == /* ]] || top="$p/$top"
+    top="${top%/.git}"; ref=""
+    if [[ -f "$top/.git" ]]; then
+      ref="$(< "$top/.git")"; ref="${ref#gitdir: }"
+      [[ "$ref" == /* ]] || ref="$top/$ref"
+    fi
+    if [[ -L "$top/.git" || ! "$ref" -ef "$p" ]]; then
+      rt_settings_add "$p/gitdir"; rt_settings_add "$top/.git"
+      [[ -e "$top/.git" ]] || SET_LINES+=("${top//[$'\t\n']/?}/.git"$'\t'"not there")
+    fi
+    # hooks in a packet's own worktree are the packet's changes, which the
+    # scope check reads
+    case "$top" in
+      */delegate-*/wt|*/delegate-*/recon-wt) ;;
+      *) SET_TOPS+=("$top") ;;
+    esac
   done
   rt_settings_add "$dir/info/attributes"
   rt_settings_add "$dir/info/exclude"
   rt_settings_hooks "$dir/hooks" || return 1
-  # git resolves a relative hooks path at the top of the worktree
+  # git resolves a relative hooks path at the top of the worktree it runs in
   for value in ${SET_HOOKS[@]+"${SET_HOOKS[@]}"}; do
     if [[ "$value" == /* ]]; then rt_settings_hooks "$value" || return 1; continue; fi
     for p in ${SET_TOPS[@]+"${SET_TOPS[@]}"}; do rt_settings_hooks "$p/$value" || return 1; done
@@ -1501,16 +1524,10 @@ rt_settings_top() {
 rt_settings_read() {
   local common="$1" top="$2" main="" p hash i=0 hashes
   SET_LINES=(); SET_FILES=(); SET_CONFIGS=(); SET_UNREAD=""; SET_NOW=""
+  # the hooks path of the user-level configuration counts in every repository
+  SET_PERSON_HOOKS=$(git -C / config --type=path --get core.hooksPath 2>/dev/null) || SET_PERSON_HOOKS=""
   [[ "${common##*/}" != ".git" || "${common%/.git}" -ef "$top" ]] || main="${common%/.git}"
   rt_settings_gitdir "$common" "$top" ${main:+"$main"} || return 1
-  # the hooks path of the user-level configuration, which counts here too
-  if p=$(git -C / config --type=path --get core.hooksPath 2>/dev/null); then
-    if [[ "$p" == /* ]]; then rt_settings_hooks "$p" || return 1
-    else
-      rt_settings_hooks "$top/$p" || return 1
-      [[ -z "$main" ]] || rt_settings_hooks "$main/$p" || return 1
-    fi
-  fi
   rt_settings_top "$top" || return 1
   [[ -z "$main" ]] || rt_settings_top "$main" || return 1
   if [[ ${#SET_FILES[@]} -gt 0 ]]; then
@@ -1543,11 +1560,19 @@ rt_settings_record() {
   rt_refuse "packet_artifact_invalid" "the repository's git settings could not be recorded before the packet's code runs, so a change to them could not be seen (at '$SET_UNREAD')"
 }
 
+# rt_settings_refuse <detail> — a run without --delegate or --reconcile has
+# no packet_* reasons
+rt_settings_refuse() {
+  local reason="packet_scope_violation"
+  declare -F rp_reason_valid >/dev/null 2>&1 || reason="routing_unknown_failure"
+  rt_refuse "$reason" "$1"
+}
+
 # rt_settings_check <what ran> — with a record open, compare; a difference
 # ends the run. Nothing after it runs git: not the refusal, not terminate,
 # not the exit trap; so nothing is reverted and no worktree is removed.
 rt_settings_check() {
-  local common top p n=0 all="" shown="" reason="packet_scope_violation"
+  local common top p n=0 all="" shown=""
   [[ -n "$SET_WAS" ]] || return 0
   { IFS= read -r common; IFS= read -r top; } <<< "$SET_WAS" || true
   if rt_settings_read "$common" "$top"; then
@@ -1563,9 +1588,7 @@ rt_settings_check() {
   journal "packet_settings_changed" "$n file(s): ${all#, }"
   [[ "$n" -le 5 ]] || shown="$shown and $((n - 5)) more, listed in $EVENTS"
   rm -f "$SET_FILE"; SET_WAS=""
-  # a run without --delegate or --reconcile has no packet_* reasons
-  declare -F rp_reason_valid >/dev/null 2>&1 || reason="routing_unknown_failure"
-  rt_refuse "$reason" "the repository's git settings changed while $1: $n file(s): ${shown#, }. Nothing was undone and the change is still there. Inspect these files before you run any other git command in this repository.${PKT_WT:+ The worktree the packet ran in is left as it is: $PKT_WT}"
+  rt_settings_refuse "the repository's git settings changed while $1: $n file(s): ${shown#, }. Nothing was undone and the change is still there. Inspect these files before you run any other git command in this repository.${PKT_WT:+ The worktree the packet ran in is left as it is: $PKT_WT}"
 }
 
 # rt_settings_close <what ran> — compare a last time and end the record
@@ -1580,10 +1603,29 @@ rt_settings_close() {
 # while a packet's code ran
 rt_settings_recover() {
   for SET_FILE in "$RT_DIR"/delegate-*/git-settings; do
-    [[ -f "$SET_FILE" ]] || continue
-    SET_WAS=$(cat "$SET_FILE")
+    [[ -e "$SET_FILE" || -L "$SET_FILE" ]] || continue
+    SET_WAS=$(cat "$SET_FILE" 2>/dev/null) || SET_WAS=""
+    # two directories, then at least one line of a path and what is there
+    if ! LC_ALL=C awk 'NR < 3 && !/^\// || NR > 2 && !/^\/.*\t./ { bad = 1 }
+                       END { exit bad || NR < 3 }' <<< "$SET_WAS"; then
+      SET_WAS=""; rm -f "$SET_FILE" || true
+      rt_settings_refuse "a run was stopped while a packet's code ran, and its record of the repository's git settings does not hold what a record must hold, so a change to them cannot be ruled out: $SET_FILE. Nothing was undone. Inspect the repository's git configuration and hooks before you run any other git command in this repository."
+    fi
     rt_settings_close "a packet's session or verifiers ran, in an earlier run that was stopped"
   done
+}
+
+# rt_packet_kept <worktree> — after a revert that failed: what to say of it
+rt_packet_kept() {
+  if [[ -L "$1" ]]; then echo "could not be reverted, because a link is in its place: $1"
+  else echo "could not be reverted and still holds changes: $1"; fi
+}
+
+# rt_recon_remove <reconcile copy> — discard it. A link in its place is
+# removed as a link: where it leads may be somebody's worktree.
+rt_recon_remove() {
+  [[ -L "$1" ]] || git -C "$WORKTREE" worktree remove --force "$1" >/dev/null 2>&1 || true
+  rm -rf "$1" 2>/dev/null || true
 }
 
 # rt_delegate_worktree — the DEDICATED packet worktree, created from
@@ -1759,10 +1801,11 @@ rt_delegate_round_result() {
   if [[ -n "$EVAL_VIOLATION" ]]; then
     journal "packet_scope" "round $round: $EVAL_VIOLATION — reverting the packet worktree diff"
     local revert="diff reverted"
-    local kept="the packet worktree could not be reverted and still holds changes: $PKT_WT"
-    rt_packet_revert "$PKT_WT" || revert="$kept"
-    if [[ -s "$PKT_DIR/$PKT_ART" ]]; then
-      rt_packet_git "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || revert="$kept"
+    if ! rt_packet_revert "$PKT_WT"; then
+      revert="the packet worktree $(rt_packet_kept "$PKT_WT")"
+    elif [[ -s "$PKT_DIR/$PKT_ART" ]]; then
+      rt_packet_git "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || \
+        revert="diff reverted, but the packet's recorded diff could not be applied again: $PKT_WT"
     fi
     rt_refuse "packet_scope_violation" "round $round: $EVAL_VIOLATION ($revert; scope is terminal even when verifiers pass)"
   fi
@@ -1779,7 +1822,8 @@ rt_delegate_round_result() {
     blatest=$(ls "$RT_DIR" 2>/dev/null | grep -E '^started-[0-9]+\.json$' | sort -t- -k2 -n | tail -1 || true)
     builder="null"
     [[ -n "$blatest" ]] && builder=$(jq -c '.profile // null' "$RT_DIR/$blatest" 2>/dev/null || echo null)
-    pdiff_sha=$(rt_packet_git "$PKT_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)
+    pdiff_sha=$(rt_packet_git "$PKT_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1) || \
+      rt_refuse "packet_scope_violation" "round $round: $PKT_UNLISTED after its verifiers ran: $PKT_WT"
     jq -n --arg pid "$PKT_ID" --arg dig "$PKT_DIGEST" --argjson r "$round" \
           --argjson cl "$EVAL_CHANGED_LINES" --argjson b "$builder" \
           --arg pds "sha256:$pdiff_sha" \
@@ -2441,8 +2485,7 @@ reconcile_run() {
     # provisional state; the reconciler may mutate it freely and a
     # crash at ANY point leaves the canonical worktree untouched
     local RECON_WT="$RT_DIR/recon-wt"
-    git -C "$WORKTREE" worktree remove --force "$RECON_WT" >/dev/null 2>&1 || true
-    rm -rf "$RECON_WT" 2>/dev/null || true
+    rt_recon_remove "$RECON_WT"
     git -C "$WORKTREE" worktree prune >/dev/null 2>&1 || true
     git -C "$WORKTREE" worktree add --detach "$RECON_WT" "$PKT_BASE" >/dev/null 2>&1 || \
       rt_refuse "packet_artifact_invalid" "cannot materialize the disposable reconcile worktree at base $PKT_BASE"
@@ -2641,8 +2684,7 @@ reconcile_run() {
     _reconcile_discard() {
       # removing the copy runs git on the repository, and may change it
       rt_settings_close "the packet's session ran"
-      git -C "$WORKTREE" worktree remove --force "$RECON_WT" >/dev/null 2>&1 || true
-      rm -rf "$RECON_WT" 2>/dev/null || true
+      rt_recon_remove "$RECON_WT"
     }
     if [[ -z "$verdict_line" ]]; then
       _reconcile_discard
@@ -2654,7 +2696,7 @@ reconcile_run() {
       # the ONE verdict that destroys provisional work, by contract
       local reverted="diff is reverted"
       rt_packet_revert "$CANON_WT" || \
-        reverted="worktree could not be reverted and still holds changes: $CANON_WT"
+        reverted="worktree $(rt_packet_kept "$CANON_WT")"
       _reconcile_discard
       ledger_set '.provisional[$t].verdict = "rejected" | .provisional[$t].reconciler = ($p|fromjson) | .provisional[$t].reconcile_attempt = $a' \
           --arg t "$RECONCILE_TASK" --arg p "$pj" --arg a "$attempt_id"
@@ -2684,27 +2726,35 @@ reconcile_run() {
     # self-reported; the accepted diff is captured DURABLY before any
     # canonical mutation
     local post final_verdict accepted_patch
-    post="$(rt_packet_git "$RECON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+    accepted_patch="$RT_DIR/accepted-$attempt_no.patch"
+    if ! rt_packet_git "$RECON_WT" diff --cached "$PKT_BASE" > "$accepted_patch" 2>/dev/null; then
+      _reconcile_discard
+      rt_refuse "packet_scope_violation" "$PKT_UNLISTED after the reconciler's verifiers ran (the canonical provisional worktree was never touched)"
+    fi
+    post="$(shasum -a 256 < "$accepted_patch" | cut -d' ' -f1)"
     final_verdict="accepted"
     [[ "sha256:$post" != "$(jq -r '.provisional_diff_sha256' <<< "$rec")" ]] && final_verdict="accepted_with_changes"
-    accepted_patch="$RT_DIR/accepted-$attempt_no.patch"
-    rt_packet_git "$RECON_WT" diff --cached "$PKT_BASE" > "$accepted_patch" 2>/dev/null || true
     # PROMOTE: apply the fully-gated accepted diff to the canonical
     # worktree and VERIFY the resulting hash; a verification failure
-    # restores the provisional state from the durable prestate patch
-    rt_packet_revert "$CANON_WT" || true
-    if [[ -s "$accepted_patch" ]]; then
-      rt_packet_git "$CANON_WT" apply "$accepted_patch" >/dev/null 2>&1 || true
-    fi
-    local canon_post="none: it could not be listed"
-    if rt_packet_list "$CANON_WT"; then
-      canon_post="$(rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+    # restores the provisional state from the durable prestate patch.
+    # Nothing is applied to a worktree that could not be reverted.
+    local canon_post="none: it could not be reverted"
+    if rt_packet_revert "$CANON_WT"; then
+      if [[ -s "$accepted_patch" ]]; then
+        rt_packet_git "$CANON_WT" apply "$accepted_patch" >/dev/null 2>&1 || true
+      fi
+      canon_post="none: it could not be listed"
+      if rt_packet_list "$CANON_WT"; then
+        canon_post="$(rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)" || \
+          canon_post="none: it could not be listed"
+      fi
     fi
     if [[ "$canon_post" != "$post" ]]; then
       local restored="restored the provisional state from the durable prestate patch"
       local unrestored="the provisional state could not be restored from the durable prestate patch: $CANON_WT"
-      rt_packet_revert "$CANON_WT" || restored="$unrestored"
-      if [[ -s "$prestate" ]]; then
+      if ! rt_packet_revert "$CANON_WT"; then
+        restored="$unrestored"
+      elif [[ -s "$prestate" ]]; then
         rt_packet_git "$CANON_WT" apply "$prestate" >/dev/null 2>&1 || restored="$unrestored"
       fi
       _reconcile_discard

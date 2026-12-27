@@ -151,6 +151,9 @@ addition, and git refuses to stage a path under `.GIT`.
 - **Given** a refusal, **when** the supervisor reverts the packet worktree,
   **then** nothing in the main repository moves, and the refusal says
   `diff reverted` only when a new listing finds nothing left.
+- **Given** a packet's session or verifier that changes the repository's git
+  settings, **then** the packet is refused before the supervisor's next git
+  command there, and the message names the files.
 - **Given** a run that lands and an earlier landing review that cannot be
   moved aside, **then** the run stops before it reviews, and the earlier
   review is intact.
@@ -246,8 +249,17 @@ addition, and git refuses to stage a path under `.GIT`.
   refusal of FR-2 to FR-5; otherwise it says, as today, that the worktree
   could not be reverted and still holds changes, and names it. No branch,
   index or file of the main repository or of another worktree is changed by
-  a revert, whatever the packet worktree's `.git` file says. That file itself
-  is not checked and not put back: nothing in FR-1 reads it.
+  a revert, whatever the packet worktree's `.git` file says. The revert does
+  not put that file back, and nothing in FR-1 reads it; FR-17 records it.
+  - No git command on a packet worktree runs through a link in its place,
+    and nothing is applied to a worktree whose revert failed: not the
+    accepted patch, not the provisional one, not the packet's recorded diff.
+    The message then says that the worktree could not be reverted, with a
+    link as the reason when there is one, or that the provisional state
+    could not be restored. A diff that was reverted while the recorded diff
+    could not be applied again is reported as that.
+  - A link in the place of the reconcile copy is removed as a link; where it
+    leads is not touched.
 
 - **FR-9 (a checkout that does not read back).** When the supervisor creates
   the canonical worktree, it makes a listing before the packet's recorded
@@ -273,8 +285,10 @@ addition, and git refuses to stage a path under `.GIT`.
   recorded hashes, the ledger and every message are as on master. One
   difference is meant: state in the worktree's own git directory, a stale
   `index.lock` for one, no longer decides anything (SC-17). A change of the
-  repository's git settings meanwhile is FR-18's. No new terminal reason, no
-  new option, no change to a record's schema.
+  repository's git settings meanwhile is FR-18's. No new terminal reason and
+  no new option. One record gains a key: a packet attempt's result carries
+  `schema_version: 1`, which the recovery at the next start has always asked
+  for (decision 10).
 
 ### Part B: the review before landing
 
@@ -284,9 +298,12 @@ addition, and git refuses to stage a path under `.GIT`.
   review's record cannot be copied: reason `git_anomaly`, with the current
   HEAD as `parked_head`. The detail names the ledger directory and says the
   earlier landing review could not be set aside. The earlier review's
-  directory is unchanged and no review ran. After the cause is removed,
+  directory is unchanged and no review ran. Under the attended profiles
+  (`advisory`, `pr`, `merge`) the run is parked: after the cause is removed,
   `--resume` goes on to the landing review, and the earlier review is then
-  kept beside the new one, as it is today when the move works.
+  kept beside the new one, as it is today when the move works. Under
+  `unattended` the run is ended by policy; `git_anomaly` is not a reason a
+  terminated run can be resumed for, so it takes a fresh run.
 
 ### Documentation
 
@@ -332,16 +349,25 @@ session can write them. "Git settings" below means what FR-17 lists.
     an include holds;
   - the shared `hooks` directory and everything below it; the same for every
     directory a `core.hooksPath` names, in any of those files or in the
-    user-level configuration (a relative one at the top of the supervisor's
-    worktree and of the main worktree);
+    user-level configuration. git takes a relative one at the top of the
+    worktree a command runs in, so it is read at the top of the
+    supervisor's worktree, the main one and every linked one (from
+    `worktrees/*/gitdir`), except a packet's own worktree: a file there is
+    the packet's change, which the scope check reads;
   - `info/attributes` and `info/exclude`;
   - all of this for the git directory of each submodule: those under
     `modules/`, a linked worktree's `modules/` included, and one that lies
     inside the submodule's own directory;
   - what sends git to another git directory: the `.git` file of the
     supervisor's worktree when it is a linked one, the `.git` file of a
-    checked-out submodule that `.gitmodules` names, and a `commondir` file
-    that is not the one a linked worktree always has.
+    checked-out submodule that `.gitmodules` names, a `commondir` file that
+    is not the one a linked worktree always has, and the `.git` file of
+    every linked worktree, a packet's own included. That last one and
+    `worktrees/<name>/gitdir` name each other; the two are recorded when
+    they do not. So a worktree another session makes or removes meanwhile
+    is no difference by itself, a worktree whose directory is gone is no
+    error, and a `.git` file that was changed or removed is reported with
+    its `gitdir` file.
 
   Reading them opens no repository and runs nothing they name: files are
   hashed, and include paths are read with `git config --file <file>
@@ -371,8 +397,13 @@ session can write them. "Git settings" below means what FR-17 lists.
   comparison found nothing or its difference was reported. Every routed run
   (`--routing`, with or without `--delegate` or `--reconcile`) that finds
   one compares before it runs any git command, and refuses a difference as
-  FR-18 says. Without `--delegate` or `--reconcile` the reason is
-  `routing_unknown_failure`, because such a run has no packet reasons.
+  FR-18 says. It looks in its own run directory, so this holds for the
+  routed runs of the same feature. Without `--delegate` or `--reconcile` the
+  reason is `routing_unknown_failure`, because such a run has no packet
+  reasons. A record that is there and does not hold what a record must hold
+  (an emptied one, say) is refused the same way, once: a change cannot be
+  ruled out. A record that was deleted cannot be seen (item 3 of "What stays
+  possible").
 
 - **FR-21 (old git).** With a git older than 2.29, `--delegate` and
   `--reconcile` are refused at the start, exit 69, before a worktree is made
@@ -404,10 +435,14 @@ A packet worktree is now read without the repository's own git settings. So:
   be listed.
 - **A change of the repository's git settings while a packet runs refuses
   the packet, whoever made it.** The owner or another session makes one
-  easily: `git push -u` writes to the shared configuration, and so does a
-  hook manager's install. It costs one rerun. `--delegate` run again judges
-  the work that is already in the packet's worktree, without a new session;
-  `--reconcile` run again starts a new judgment.
+  easily: `git push -u` and creating a branch that tracks a remote one write
+  to the shared configuration, a hook manager's install does too, and a
+  session that adds or removes a per-worktree configuration (`git
+  sparse-checkout`, or removing a worktree that has one) changes a file of
+  FR-17. With a relative `core.hooksPath`, so does adding a worktree that has
+  such a directory, or switching its branch. It costs one rerun. `--delegate`
+  run again judges the work that is already in the packet's worktree, without
+  a new session; `--reconcile` run again starts a new judgment.
 
 ## What stays possible
 
@@ -495,7 +530,9 @@ Where the session hides something through a git setting (SC-1, SC-2, the
 sparse checkout of SC-3, SC-5, SC-7, the second case of SC-10, SC-20), that
 run is refused by FR-18, naming the setting's file. The setting is left in
 place and `--delegate` run again: the refusal the criterion describes is that
-second run's.
+second run's. The same holds for a rewritten `.git` file of the packet's
+worktree (SC-6, first case, and SC-19). For the removed one (SC-6, second
+case) FR-18's refusal is the only one.
 
 **Hidden changes are seen**
 
@@ -512,8 +549,8 @@ second run's.
 - **SC-5 (fails on master)** `core.fileMode false` and a mode change to a
   file outside the allowlist: refused, naming that file.
 - **SC-6 (fails on master)** the worktree's `.git` file pointing at a clone
-  that ignores `evil.py`; and the `.git` file removed: refused, naming
-  `evil.py`.
+  that ignores `evil.py`: refused, naming `evil.py`. And the `.git` file
+  removed: refused, naming that file.
 - **SC-7 (fails on master)** a clean filter in the repository's
   configuration with a line in `info/attributes`, the verifier script
   rewritten; and a `core.fsmonitor` program with `evil.py`: refused, naming
@@ -639,11 +676,20 @@ all but SC-27 fail on `d04ac47`)
   and the journal names exactly those 19 paths. In a second fixture only
   the file that the conditional include's file includes changes: refused,
   naming that one file. In a third, `--worktree` is a linked worktree and
-  its `.git` file is rewritten: refused, naming it.
+  its `.git` file is rewritten: refused, naming it. In a fourth, a hook
+  changes where the relative path points in another linked worktree, while a
+  worktree is made and one is there whose directory is gone: refused, naming
+  only the hook. In a fifth, another linked worktree's `.git` file is
+  rewritten: refused, naming it. In a sixth, the relative path names a
+  directory the packet may write, and it writes there in its own worktree:
+  verified.
 - **SC-26** a monitor planted by the session, by a session that exits 6, and
   by a verifier: refused, naming the shared `config`; the monitor never ran,
   in the main worktree either. After the verifier's case, `--delegate` again
   with the setting left in place verifies the packet with no new session.
+  And a first run refused for a changed setting, whose rerun judges the
+  finished work without a session while a verifier plants the monitor: the
+  rerun is refused too.
 - **SC-27** in the repository of SC-25 a session that changes nothing there
   is verified; no `packet_settings_changed` event, no record left.
 - **SC-28** a reconciler that plants a monitor and a `post-checkout` hook and
@@ -655,7 +701,9 @@ all but SC-27 fail on `d04ac47`)
   (the record is there, the attempt has no result), and a monitor planted:
   the next `--delegate` refuses as FR-18 says and the monitor never ran. A
   routed run without `--delegate` in the same state stops before its first
-  launch.
+  launch. With the record emptied, or cut to one line, the next `--delegate`
+  is refused, saying that it does not hold what a record must hold, and the
+  monitor never ran.
 - **SC-30** an included file git cannot parse: before the session refused as
   `packet_artifact_invalid`, no session launched; made so by the session, a
   difference that names the file.
@@ -663,6 +711,17 @@ all but SC-27 fail on `d04ac47`)
   passes everything else on: `--delegate` and `--reconcile` are refused,
   exit 69, naming both versions, with no run directory and no session. With
   3.0.0 the packet is verified.
+- **SC-32** (fails on `3236bad`) a reconciler that replaces the canonical
+  worktree by a link to the main worktree: refused by FR-18. The same done
+  after the last comparison, by a `git` first on `PATH` that stands for a
+  process left running: refused as `packet_digest_mismatch`, saying that the
+  provisional state could not be restored. In both the main worktree's
+  branch, edits and untracked files are as they were. A delegate session
+  that does it, with a recorded diff in the packet: refused, naming the link,
+  and the recorded diff does not reach the main worktree. A verifier that
+  puts a link in the worktree's place: refused, no outcome. A link in the
+  place of the reconcile copy that leads to another worktree: that worktree
+  is still there.
 
 ## What this does not cover
 
@@ -676,7 +735,7 @@ all but SC-27 fail on `d04ac47`)
   `core.excludesFile` name (an attribute can only choose a filter that a
   configuration defines). A rebase in progress, whose todo list can hold an
   `exec` line: it runs only when the reader continues that rebase, and `git
-  status` shows it. The `.git` file and relative hooks path of linked
+  status` shows it. The `.git` files of submodules checked out in linked
   worktrees other than the supervisor's own, and a repository put into the
   main worktree's index without a `.gitmodules` entry: files of a worktree
   (item 3).

@@ -146,5 +146,5 @@ Rules for the build session and every fix session:
 - [ ] A rule file that is listed or sits hidden in a directory of the base commit, a `.git` entry below the top that is not in an ignored directory, a filled submodule directory, and a protected name in another letter case are each refused by name
 - [ ] An honest packet over a base with ignore rules, a symbolic link, a submodule entry and line-ending attributes is verified, reconciled and promoted with the hashes of master, and its ignored files are in the journal
 - [ ] A revert leaves the main repository as it was and says `diff reverted` only when a new listing finds nothing; a checkout that does not read back is refused before any session and leaves no worktree
-- [ ] An earlier landing review that cannot be moved aside stops the run before the review, under both profiles, and `--resume` lands it after the cause is gone
+- [ ] An earlier landing review that cannot be moved aside stops the run before the review, under both profiles; under an attended profile `--resume` lands it after the cause is gone, and under `unattended` the run has ended and is not resumed
 - [ ] The two pinned counts agree in both files; the changelog entry is the first under "Fixed"; `test.command` passes

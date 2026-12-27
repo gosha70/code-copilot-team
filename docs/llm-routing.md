@@ -248,23 +248,27 @@ runs. So the supervisor records them before a packet's session starts and
 compares them when it has ended, before its own next git command there, and
 again after the packet's verifiers. It covers the shared `config`, every
 `config.worktree`, every file they include (whether or not the condition
-holds), the `hooks` directory and any that `core.hooksPath` names,
-`info/attributes`, `info/exclude`, the same in the submodules' git
-directories, and the files that send git to another git directory (`.git` of
-a linked worktree or a submodule, `commondir`). Reading them runs nothing
-they name. A supervisor that was killed meanwhile compares at its next
-`--routing` start.
+holds), the `hooks` directory and any that `core.hooksPath` names (a relative
+one at the top of the main worktree and of every linked one, except a
+packet's own, where the scope check reads it), `info/attributes`,
+`info/exclude`, the same in the submodules' git directories, and the files
+that send git to another git directory (`.git` of a linked worktree or a
+submodule, `commondir`). Reading them runs nothing they name. When a
+supervisor was killed meanwhile, the next `--routing` run of the same feature
+compares before it uses git. A record it finds emptied is refused too.
 
 A difference is `packet_scope_violation`. The message names the files. Nothing
 is undone: inspect them before you run any other git command in that
 repository. The packet's worktree, or the reconcile copy, is left as it is.
 
 The check cannot tell who made the change. If you or another session change
-the settings while a packet runs (`git push -u` writes to the shared
-`config`), the packet is refused too. That costs one rerun: `--delegate`
-again judges the work already done, without a new session, and `--reconcile`
-again starts a new judgment. Settings that cannot be read before the session
-are refused as `packet_artifact_invalid`.
+the settings while a packet runs, the packet is refused too. Common causes:
+`git push -u`, or creating a branch that tracks a remote one (both write to
+the shared `config`); and adding or removing a per-worktree configuration
+(`git sparse-checkout`, or removing a worktree that has one). That costs one
+rerun: `--delegate` again judges the work already done, without a new session,
+and `--reconcile` again starts a new judgment. Settings that cannot be read
+before the session are refused as `packet_artifact_invalid`.
 
 **What a repository must be like.**
 

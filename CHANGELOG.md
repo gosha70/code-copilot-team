@@ -303,18 +303,19 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
     verifier script in another letter case.
   - Ignored files do not fail a packet. The journal reports them as
     `packet_ignored_files`.
-  - A revert no longer reaches the main repository through a replaced `.git`
-    file, and `diff reverted` is said only when a new listing finds nothing
-    left. When an accepted patch cannot be applied to the packet worktree,
-    `--reconcile` puts the provisional work back and says so; it used to exit
-    with that work reverted.
-  - A packet whose session or verifiers changed the repository's git
-    settings (configuration, hooks, included files, a submodule's git
-    directory) is refused, before the supervisor's next git command there
-    could run a planted program. The message names the files; nothing is
-    undone, so inspect them first. A change of your own meanwhile (`git push
-    -u`) refuses the packet too and costs one rerun. It detects a planted
-    setting and does not prevent one.
+  - A revert or a promotion no longer reaches the main repository through a
+    replaced `.git` file or a link in the worktree's place, and `diff
+    reverted` is said only when a new listing finds nothing left. When an
+    accepted patch cannot be applied to the packet worktree, `--reconcile`
+    puts the provisional work back and says so; it used to exit with that work
+    reverted.
+  - A packet whose session or verifiers changed the repository's git settings
+    (configuration, hooks, included files, a submodule's git directory) is
+    refused, before the supervisor's next git command there could run a
+    planted program. The message names the files; nothing is undone, so
+    inspect them first. A change of your own meanwhile (`git push -u`, a new
+    branch that tracks a remote one) refuses the packet too and costs one
+    rerun. It detects a planted setting and does not prevent one.
   - A packet attempt that was stopped after its result was written, before
     its checkpoint, is now recovered at the next start. It was always refused
     as indeterminate.
