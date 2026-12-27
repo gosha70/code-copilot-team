@@ -352,6 +352,36 @@ for stub in old-node broken-node; do
     "[[ $RC -eq 2 ]] && grep -q 'needs node' <<<\"\$OUT\""
 done
 
+# ── the link check: a slow link is a warning, a dead one fails ─
+# The stub prints what lychee prints and exits as it does with the option
+# that accepts timeouts, which it must have been given.
+links_gate() {  # <timeouts> <errors> [marker] -> OUT, RC
+  mkdir -p "$TMP/links"
+  { echo '#!/bin/sh'
+    echo 'case " $* " in *" --accept-timeouts "*) ;; *) exit 64 ;; esac'
+    # each link in two places; with a third argument, coloured
+    echo "i=0; while [ \$i -lt $1 ]; do for at in 1 2; do printf '%b https://slow.example/%s (at %s:1) | Request timed out\\n' '${3:-[TIMEOUT]}' \$i \$at; done; i=\$((i + 1)); done"
+    echo "[ $2 -eq 0 ] || { echo '[404] https://gone.example/ (at 2:1) | Rejected status code: 404 Not Found'; exit 2; }"
+  } > "$TMP/links/lychee"
+  chmod +x "$TMP/links/lychee"
+  RC=0; OUT=$(PATH="$TMP/links:$PATH" bash "$GATE" 2>&1) || RC=$?
+}
+links_gate 1 0
+assert "one link that times out does not fail the gate" "[[ $RC -eq 0 ]]"
+assert "  it is named, and the last line says that it was not checked" \
+  "grep -qF '[TIMEOUT] https://slow.example/0' <<<\"\$OUT\" && tail -1 <<<\"\$OUT\" | grep -qF 'clean; 1 link(s) timed out and were NOT checked'"
+links_gate 1 1
+assert "a dead link beside a slow one still fails the gate" "[[ $RC -eq 1 ]] && grep -q 'DRIFT: broken links' <<<\"\$OUT\""
+links_gate 5 0
+assert "five timeouts are still a warning" "[[ $RC -eq 0 ]]"
+links_gate 6 0
+assert "six fail the gate, because the links could not be checked" \
+  "[[ $RC -eq 1 ]] && grep -q 'DRIFT: 6 links timed out' <<<\"\$OUT\""
+links_gate 6 0 '\033[38;5;11m[TIMEOUT]\033[0m'
+assert "  in colour too" "[[ $RC -eq 1 ]] && grep -q 'DRIFT: 6 links timed out' <<<\"\$OUT\""
+links_gate 0 0
+assert "no timeout: no warning" "[[ $RC -eq 0 ]] && ! grep -q 'timed out' <<<\"\$OUT\""
+
 # ── the tree is left as it was found ─────────────────────────
 FINAL=$(bash "$GATE" --counts-only 2>&1) || true
 assert "the gates are clean again afterwards" "grep -q 'check-doc-accuracy: clean' <<<\"\$FINAL\""

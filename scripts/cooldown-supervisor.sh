@@ -1940,6 +1940,22 @@ rt_delegate_round_result() {
   return 1
 }
 
+# rt_untracked_notice — a packet holds no untracked file. One that was
+# forgotten makes the session fail for a reason nobody sees, so say what was
+# left out: to the person only, in no prompt, packet or journal.
+rt_untracked_notice() {
+  local p n=0 names=""
+  while IFS= read -r -d '' p; do
+    [[ "/$p" != */.cct/* ]] || continue   # the supervisor's own files
+    n=$((n + 1))
+    [[ "$n" -gt 5 ]] || names="$names, '${p//[[:cntrl:]]/?}'"
+  done < <(git -C "$WORKTREE" ls-files --others --exclude-standard --directory --no-empty-directory \
+             --full-name -z -- ':/' 2>/dev/null)
+  [[ "$n" -gt 0 ]] || return 0
+  [[ "$n" -le 5 ]] || names="$names and $((n - 5)) more"
+  info "not sent with the packet, because git does not track them: $n path(s): ${names#, }. Stage a new file to send it."
+}
+
 # delegate_run — the whole --delegate lifecycle; never returns.
 delegate_run() {
   journal "delegate" "bounded packet delegation for task '$DELEGATE_TASK' (#254 increment C)"
@@ -1949,6 +1965,7 @@ delegate_run() {
       first=$(head -1 <<< "$pkt")
       rt_refuse "${first%%:*}" "packet build refused: $pkt"
     fi
+    rt_untracked_notice
   fi
 
   # decision-4 point-of-use sequence: steps 1-2 (envelope + digest),

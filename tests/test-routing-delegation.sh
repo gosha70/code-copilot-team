@@ -1680,6 +1680,18 @@ owner_edits() {
       && mkdir extra && printf 'owner, no newline' > extra/new.txt && echo owner > docs/owner.gen && git add extra/new.txt && git add -f docs/owner.gen \
       && echo untracked > untracked.txt )
 }
+# what was left out of the packet is said on the terminal, and only there
+dirty_base leftout
+assert_eq "left out: a worktree without untracked files has nothing to say" "0 no" \
+    "$(session leftout 'true'; echo "$SUP_RC") $(has "$TMP/leftout/out.log" "git does not track them")"
+dirty_base leftsix
+( cd "$TMP/leftsix/wr" && mkdir notes && echo a > notes/a && echo b > notes/b && echo c > c.gen && echo n > 'a
+b.py' && for f in p q r s; do echo x > "zz$f.py"; done )
+session leftsix 'true'
+assert_eq "left out: six untracked paths are counted, five are named, ignored ones are not" "0 yes" \
+    "$SUP_RC $(has "$TMP/leftsix/out.log" "because git does not track them: 6 path(s): 'a?b.py', 'notes/', 'zzp.py', 'zzq.py', 'zzr.py' and 1 more. Stage a new file")"
+assert_eq "left out: ...the names are in no packet, prompt or journal" "" \
+    "$(grep -rl "zzp.py" "$TMP/leftsix/led" "$TMP/leftsix/mock" "$TMP/leftsix/wr/.cct" 2>/dev/null || true)"
 # unlike_main <fixture> <worktree> — the paths tracked in the main worktree
 # whose bytes or presence differ in that worktree, or "none"
 unlike_main() {

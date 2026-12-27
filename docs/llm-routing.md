@@ -246,7 +246,10 @@ A session that undoes one of your edits has changed that file. A revert goes
 back to the starting state, with your edits in it.
 
 - An untracked file does not travel. Stage a new file, or add it with
-  `git add -N <file>`, to send it.
+  `git add -N <file>`, to send it. When `--delegate` builds the packet, it
+  prints how many untracked paths it left out and names up to five of them.
+  Ignored files are not counted. The names are printed only; they
+  are in no packet, prompt or journal.
 - A submodule change does not travel, neither a moved pointer nor an edit
   inside it.
 - A change you make in the main worktree after the packet was built does not
