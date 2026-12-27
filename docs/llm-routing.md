@@ -350,12 +350,12 @@ before the session are refused as `packet_artifact_invalid`.
 **What the check does not cover.** It guards your own repository against a
 careless or misbehaving model. It is not a sandbox.
 
-1. *Ignored files.* A file that the base commit's rules or your user-level
-   ignore file ignores stays in the packet worktree, and the packet's
-   verifiers run with it present. So does everything in a new directory that
-   ignores its own content with a rule file inside it, as a tool's cache
-   does. The journal reports such files, and they are absent from the
-   reconcile copy, which is built from the patch alone.
+1. *Ignored files.* A file that the starting state's rules (your uncommitted
+   edits to them included) or your user-level ignore file ignore stays in the
+   packet worktree, and the packet's verifiers run with it present. So does
+   everything in a new directory that ignores its own content with a rule file
+   inside it, as a tool's cache does. The journal reports such files, and they
+   are absent from the reconcile copy, which is built from the patch alone.
 2. *Between the listing and the verifiers.* A verifier runs the packet's own
    code, and a process the session left running can write at any time. A
    change made after the listing is not in that round's listing.
