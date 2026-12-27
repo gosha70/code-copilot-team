@@ -17,7 +17,8 @@
 #      is a tooling error instead.
 #   3. Lychee link check over README.md + docs/ (linkedin.com and
 #      openai.com excluded: both block non-browser clients, so they can
-#      only false-positive here).
+#      only false-positive here). A link that times out after the retries is
+#      a warning, repeated on the last line; more than five are a failure.
 #
 # Usage: scripts/check-doc-accuracy.sh [--counts-only]
 #   --counts-only  skip the link check (explicit; lychee otherwise REQUIRED);
@@ -219,6 +220,8 @@ else
     fail "site content step (site/build-content.mjs) failed — see its output above"
 fi
 
+LINK_TIMEOUTS_MAX=5
+LINKS_SLOW=""
 if [[ "$COUNTS_ONLY" -eq 1 ]]; then
     echo "check-doc-accuracy: link check SKIPPED (--counts-only)"
 elif ! command -v lychee >/dev/null 2>&1; then
@@ -231,15 +234,26 @@ else
     # run is fast enough to trip the limit. Retries cover a host that is
     # briefly down — an NVIDIA URL answered 502 during #359 and was fine
     # minutes later; an outage upstream is not drift in this repository.
-    if ! lychee --no-progress --exclude-all-private --root-dir "$ROOT" \
-            --accept '200..299,429' --max-retries 3 --retry-wait-time 5 \
-            --exclude 'linkedin\.com' --exclude 'openai\.com' README.md 'docs/**/*.md'; then
-        fail "broken links (see lychee output above)"
+    # A link that still times out after them is only reported: a slow badge
+    # stopped an auto-build run and failed the pull request that came of it.
+    # Many at once mean that the links could not be checked at all.
+    links_rc=0
+    links_out=$(lychee --no-progress --exclude-all-private --root-dir "$ROOT" \
+            --accept '200..299,429' --max-retries 3 --retry-wait-time 5 --accept-timeouts \
+            --exclude 'linkedin\.com' --exclude 'openai\.com' README.md 'docs/**/*.md' 2>&1) || links_rc=$?
+    printf '%s\n' "$links_out"
+    [[ "$links_rc" -eq 0 ]] || fail "broken links (see lychee output above)"
+    timeouts=$(grep -c '^\[TIMEOUT\]' <<< "$links_out" || true)
+    if [[ "$timeouts" -gt "$LINK_TIMEOUTS_MAX" ]]; then
+        fail "$timeouts links timed out, more than $LINK_TIMEOUTS_MAX: the links could not be checked"
+    elif [[ "$timeouts" -gt 0 ]]; then
+        LINKS_SLOW="$timeouts link(s) timed out and were NOT checked"
+        echo "check-doc-accuracy: WARNING: $LINKS_SLOW (see lychee output above)"
     fi
 fi
 
 if [[ "$FAILURES" -gt 0 ]]; then
-    echo "check-doc-accuracy: FAILED ($FAILURES)${SITE_SKIPPED:+; $SITE_SKIPPED}" >&2
+    echo "check-doc-accuracy: FAILED ($FAILURES)${SITE_SKIPPED:+; $SITE_SKIPPED}${LINKS_SLOW:+; $LINKS_SLOW}" >&2
     exit 1
 fi
-echo "check-doc-accuracy: clean${SITE_SKIPPED:+; $SITE_SKIPPED}"
+echo "check-doc-accuracy: clean${SITE_SKIPPED:+; $SITE_SKIPPED}${LINKS_SLOW:+; $LINKS_SLOW}"
