@@ -1833,12 +1833,15 @@ assert_eq "a reconciler's verifier run that changes the recorded diff: nothing i
     "$SUP_RC $(has "$TMP/dtylatehide/rout.log" "packet_scope_violation: the accepted diff was not promoted: the packet's recorded diff is no longer the one this run checked") $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/dtylatehide/led/dfeat/run.json") $(unlike_main dtylatehide "$(packet_dir dtylatehide)/wt") $([[ -e "$(packet_dir dtylatehide)/wt/src/util/run.sh" ]] && echo yes || echo no)"
 
 # ...and by a reconciler whose attempt failed over: the next one is not started on it
-dirty_base dtyretry; owner_edits dtyretry; session dtyretry 'true'
-printf ': > "$(ls ../../packet-bounded-fix-*.patch)"\n' > "$TMP/dtyretry-rec.sh"
-printf '%s|%s|1\n%s|%s|0\n' "$TMP/dtyretry-rec.sh" "$FXD/api-429-text.out" - "$TMP/verdict-acc.out" > "$TMP/dtyretry/mock/t1main.spec"
-sup_rec dtyretry bounded-fix
-assert_eq "a reconciler that empties the recorded diff and is retried: refused before the second session" "5 yes 1" \
-    "$SUP_RC $(has "$TMP/dtyretry/rout.log" "packet_scope_violation: the packet's recorded diff is no longer the one this run checked") $(cat "$TMP/dtyretry/mock/count-t1main")"
+for how in empties garbles; do
+    c="dtyretry$how"; text=''; [[ "$how" == empties ]] || text='not a diff'
+    dirty_base "$c"; owner_edits "$c"; session "$c" 'true'
+    printf 'printf "%s" > "$(ls ../../packet-bounded-fix-*.patch)"\n' "$text" > "$TMP/$c-rec.sh"
+    printf '%s|%s|1\n%s|%s|0\n' "$TMP/$c-rec.sh" "$FXD/api-429-text.out" - "$TMP/verdict-acc.out" > "$TMP/$c/mock/t1main.spec"
+    sup_rec "$c" bounded-fix
+    assert_eq "a reconciler that $how the recorded diff and is retried: refused before the second session" "5 yes 1" \
+        "$SUP_RC $(has "$TMP/$c/rout.log" "packet_scope_violation: the packet's recorded diff is no longer the one this run checked") $(cat "$TMP/$c/mock/count-t1main")"
+done
 
 # a starting state that could not be computed once does not pass for a clean packet's
 mkdir -p "$TMP/failonce"; printf '#!/bin/sh\ncase "$*" in *"/recon-wt apply --cached "*) [ -e "$FAILED" ] && [ -z "${FAIL_ALWAYS:-}" ] || { : > "$FAILED"; exit 1; } ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/failonce/git"
