@@ -287,6 +287,30 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **A task handed over with uncommitted changes in the main worktree works.**
+  `--delegate` recorded those changes in a form git could not apply, so the
+  packet was almost always refused; where it was not, your own edits were
+  judged as the packet's work, and a second run could start without them. The
+  recorded diff now applies whatever your git configuration says, binary files
+  included, and the packet starts from your state and is measured against it.
+  Your edits are no scope violation, use none of the line budget, stay in the
+  packet worktree after a revert, and are in no patch, so an accepted patch
+  applies in your main worktree. Untracked files and submodule changes do not
+  travel. A packet that an earlier version built from a worktree with
+  uncommitted changes is almost always refused still, by `--delegate` and
+  `--reconcile`, as `packet_artifact_invalid`, because its recorded diff does
+  not apply; `--delegate` without `--packet` builds a new one. Where that diff
+  does apply and the packet was verified, `--reconcile` refuses it as
+  `packet_digest_mismatch`. See `docs/llm-routing.md`, "What a packet starts
+  from" (#657 is the scope check this builds on).
+- **An ordinary routed run stopped just after a session goes on at the next
+  start.** The supervisor wrote the session's result without the version that
+  its own recovery asks for, so a run stopped between the result and its
+  checkpoint was always refused as `routing_attempt_indeterminate`. The next
+  start now applies the recorded decision once and does not launch the stopped
+  attempt again. A recorded success ends the run as it would have ended, and a
+  recorded policy termination ends it with exit 6. Still refused: a result
+  that an earlier version wrote, which has no version.
 - **A delegated packet can no longer hide a change from its scope check.**
   The supervisor asked the packet worktree's own git state what had changed,
   and the session being checked can write that state. A file or an edit

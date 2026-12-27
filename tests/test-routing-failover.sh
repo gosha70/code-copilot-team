@@ -634,13 +634,15 @@ supreg "$TMP/sup-reg.toml" claude-code
 supreg "$TMP/sup-reg-pi.toml" pi
 
 # sup_run <name> <registry> [extra supervisor args...] -> rc; artifacts
-# under $TMP/<name>/ (workroot, mock dir, state, supervisor ledger)
+# under $TMP/<name>/ (workroot, mock dir, state, supervisor ledger). With
+# OPEN_TASK set, tasks.md also has an unchecked task.
 SUP_RC=0
 sup_run() {
     local name="$1" reg="$2"; shift 2
     local root="$TMP/$name"
     mkdir -p "$root/wr/specs/demo-feat" "$root/mock" "$root/led"
     printf -- "- [x] done\n" > "$root/wr/specs/demo-feat/tasks.md"
+    [[ -z "${OPEN_TASK:-}" ]] || printf -- "- [ ] open\n" >> "$root/wr/specs/demo-feat/tasks.md"
     SUP_RC=0
     ( set +e
       cd "$REPO_DIR"
@@ -954,6 +956,135 @@ assert_eq "replay-identity: the mutated registry's pool was NEVER touched" "abse
     "$(jq -r '.pools.poolZ.state // "absent"' "$TMP/rec7/state.json")"
 assert_eq "replay-identity: attempt 1 was never relaunched" "no" \
     "$( [[ -f "$TMP/rec7/mock/count-alpha" ]] && echo yes || echo no )"
+
+# ── a routed attempt stopped after its result was written, before its
+# checkpoint: the recorded decision is applied once, by the next start ──
+# The stop is a cat first on PATH that fails once, with status 137, when the
+# supervisor reads the result it has just written; it sends no signal.
+mkdir -p "$TMP/stopcat"
+cat > "$TMP/stopcat/cat" <<CEOF
+#!/bin/sh
+case "\$1" in
+  */result-1.json) if [ ! -e "\$STOPPED" ]; then : > "\$STOPPED"; exit 137; fi ;;
+esac
+exec "$(command -v cat)" "\$@"
+CEOF
+chmod +x "$TMP/stopcat/cat"
+rs_rtd() { echo "$TMP/$1/wr/.cct/auto-build/demo-feat/routing"; }
+count_of() { cat "$TMP/$1/mock/count-$2" 2>/dev/null || echo 0; }
+launches() { echo "$(count_of "$1" alpha) $(count_of "$1" beta)"; }
+status_of() { jq -r '.status' "$TMP/$1/led/demo-feat/run.json"; }
+there() { [[ -e "$1" ]] && echo yes || echo no; }
+recovered_lines() { grep -c 'applying the recorded decision WITHOUT relaunching' "$TMP/$1/led/demo-feat/events.jsonl" || true; }
+row_specs() {  # <name> <alpha's spec lines>
+    mkdir -p "$TMP/$1/mock"; printf '%b\n' "$2" > "$TMP/$1/mock/alpha.spec"; printf '%s\n' "-|0" > "$TMP/$1/mock/beta.spec"
+}
+# routing_marks <name> — what the decision changed: pools, profiles, the
+# attempts applied, and the control file, without the probes' bookkeeping
+routing_marks() {
+    { jq -cS '[.pools, .profiles, (.applied // {} | keys)]' "$TMP/$1/state.json" 2>/dev/null || echo "no state"
+      jq -cS . "$(rs_rtd "$1")/control.json" 2>/dev/null || echo "no control"; } | tr '\n' ' '
+}
+# effect <name> — pool A, alpha, alpha's retry budget, the profiles tried
+effect() {
+    echo "$(jq -r '"\(.pools.poolA.state // "-") \(.profiles.alpha.state // "-")"' "$TMP/$1/state.json" 2>/dev/null || echo "- -") $(jq -r '"\(.retry_counts.alpha // 0) \(.epoch_attempted | join(","))"' "$(rs_rtd "$1")/control.json" 2>/dev/null || echo "0 ")"
+}
+# stopped_row <name> <label> <alpha's spec> <end: exit status alpha beta> <effect>
+# — the first run is stopped right after its result, the second one goes on;
+# then the other end of the window: a finished attempt whose checkpoint is gone
+stopped_row() {
+    local fx="$1" label="$2" ends="$4" eff="$5" before
+    row_specs "$fx" "$3"
+    PATH="$TMP/stopcat:$PATH" STOPPED="$TMP/$fx/stopped" sup_run "$fx" "$TMP/sup-reg.toml"
+    assert_eq "stopped/$label: (setup) the result is there, nothing was applied, the ledger still runs" "137 yes no no no running" \
+        "$SUP_RC $(there "$(rs_rtd "$fx")/result-1.json") $(there "$(rs_rtd "$fx")/checkpoint-1.json") $(there "$(rs_rtd "$fx")/control.json") $(there "$TMP/$fx/state.json") $(status_of "$fx")"
+    sup_run "$fx" "$TMP/sup-reg.toml"
+    assert_eq "stopped/$label: the next start ends as the run would have, without the stopped attempt's session again" "$ends" \
+        "$SUP_RC $(status_of "$fx") $(launches "$fx")"
+    assert_eq "stopped/$label: ...what the decision changes changed once, and the checkpoint is there" "$eff yes 1" \
+        "$(effect "$fx") $(there "$(rs_rtd "$fx")/checkpoint-1.json") $(recovered_lines "$fx")"
+
+    # the other end: the first attempt finished, and then its checkpoint was lost
+    row_specs "$fx-l" "$3"
+    sup_run "$fx-l" "$TMP/sup-reg.toml" --max-attempts 1
+    before="$(routing_marks "$fx-l")"; rm -f "$(rs_rtd "$fx-l")/checkpoint-1.json"
+    # with the cap still 1, what is seen is the recovery alone
+    sup_run "$fx-l" "$TMP/sup-reg.toml" --max-attempts 1
+    assert_eq "stopped/$label: a finished attempt without its checkpoint: applied again it changes nothing, and nothing is launched" "$before| 1 0 yes" \
+        "$(routing_marks "$fx-l")| $(launches "$fx-l") $(there "$(rs_rtd "$fx-l")/checkpoint-1.json")"
+    rm -f "$(rs_rtd "$fx-l")/checkpoint-1.json"
+    sup_run "$fx-l" "$TMP/sup-reg.toml"
+    assert_eq "stopped/$label: ...and the run goes on to the same end" "$ends" \
+        "$SUP_RC $(status_of "$fx-l") $(launches "$fx-l")"
+}
+stopped_row stgo   success  "-|0"                                    "0 done 1 0"   "- healthy 0 "
+stopped_row stretry retry   "$FXD/api-429-text.out|1\n-|0"          "0 done 2 0"   "- healthy 1 "
+stopped_row stquota quota   "$FXD/claude-weekly-limit.out|1"        "0 done 1 1"   "cooldown - 0 alpha"
+stopped_row stauth  auth    "$FXD/api-auth-structured.out|1"        "0 done 1 1"   "- disabled 0 alpha"
+stopped_row stpark  denied  "$FXD/amb-403-policy.out|1"             "5 failed 1 0" "- - 0 "
+stopped_row stbreak breaker "$FXD/exec-tests-failed.out|1"          "4 parked 1 0" "- - 0 "
+assert_eq "stopped/quota: the pool cools until the time the result recorded" \
+    "$(jq -r '.decision.state_op.until' "$(rs_rtd stquota)/result-1.json")" "$(jq -r '.pools.poolA.until' "$TMP/stquota/state.json")"
+assert_eq "stopped/denied: the run ends with the recorded reason" "yes" \
+    "$(grep -q 'routing_policy_denied' "$TMP/stpark/led/demo-feat/run.json" && echo yes || echo no)"
+assert_eq "stopped/breaker: the run parks as a non-usage breaker" "yes" \
+    "$(grep -q 'non-usage breaker' "$TMP/stbreak/led/demo-feat/run.json" && echo yes || echo no)"
+assert_eq "the result of an ordinary routed attempt is versioned, with exactly the six keys" \
+    '1 ["attempt_id","decision","decision_epoch","legacy_usage_fallback","result","schema_version"]' \
+    "$(jq -r '"\(.schema_version) \(keys)"' "$(rs_rtd stgo)/result-1.json")"
+
+# a recorded success ends the run as the run would have ended
+# recorded_success <name> <unchecked: yes|no> [supervisor args...] — a stopped
+# success, then a start with these tasks and arguments
+recorded_success() {
+    local fx="$1" open="$2"; shift 2
+    row_specs "$fx" "-|0"
+    PATH="$TMP/stopcat:$PATH" STOPPED="$TMP/$fx/stopped" sup_run "$fx" "$TMP/sup-reg.toml"
+    if [[ "$open" == yes ]]; then OPEN_TASK=1 sup_run "$fx" "$TMP/sup-reg.toml" "$@"; else sup_run "$fx" "$TMP/sup-reg.toml" "$@"; fi
+}
+recorded_success sucap no --max-attempts 1
+assert_eq "recorded success: done under --max-attempts 1, with one launch in all" "0 done 1 0" "$SUP_RC $(status_of sucap) $(launches sucap)"
+row_specs suwall "-|0"
+PATH="$TMP/stopcat:$PATH" STOPPED="$TMP/suwall/stopped" sup_run suwall "$TMP/sup-reg.toml"
+jq '.started_epoch = 1000' "$TMP/suwall/led/demo-feat/run.json" > "$TMP/suwall/t" && mv "$TMP/suwall/t" "$TMP/suwall/led/demo-feat/run.json"
+sup_run suwall "$TMP/sup-reg.toml"
+assert_eq "recorded success: done past the wall-clock cap" "0 done 1 0" "$SUP_RC $(status_of suwall) $(launches suwall)"
+recorded_success supark yes
+assert_eq "recorded success: a task is unchecked: parked, nothing launched" "4 parked 1 0" "$SUP_RC $(status_of supark) $(launches supark)"
+recorded_success surel yes --on-incomplete relaunch --max-attempts 2
+assert_eq "recorded success: a task is unchecked and --on-incomplete is relaunch: one further launch" "5 failed 2 0 1" \
+    "$SUP_RC $(status_of surel) $(launches surel) $(recovered_lines surel)"
+
+# a recorded policy termination stands
+row_specs stpol "-|6"
+sup_run stpol "$TMP/sup-reg.toml"
+jq '.status = "running" | .last_reason = null' "$TMP/stpol/led/demo-feat/run.json" > "$TMP/stpol/t" && mv "$TMP/stpol/t" "$TMP/stpol/led/demo-feat/run.json"
+sup_run stpol "$TMP/sup-reg.toml"
+assert_eq "recorded policy termination: ends as terminated_policy, nothing launched, no state written" "6 terminated_policy 1 0 no no" \
+    "$SUP_RC $(status_of stpol) $(launches stpol) $(there "$TMP/stpol/state.json") $(there "$(rs_rtd stpol)/control.json")"
+jq '.status = "running"' "$TMP/stpol/led/demo-feat/run.json" > "$TMP/stpol/t" && mv "$TMP/stpol/t" "$TMP/stpol/led/demo-feat/run.json"
+jq '. + {extra: 1}' "$(rs_rtd stpol)/result-1.json" > "$TMP/stpol/t" && mv "$TMP/stpol/t" "$(rs_rtd stpol)/result-1.json"
+sup_run stpol "$TMP/sup-reg.toml"
+assert_eq "recorded policy termination: one with another key is refused as indeterminate" "5 yes 1 0" \
+    "$SUP_RC $(grep -q 'routing_attempt_indeterminate' "$TMP/stpol/led/demo-feat/run.json" && echo yes || echo no) $(launches stpol)"
+
+TERMINATED='{"schema_version":1,"attempt_id":"a","outcome":"terminated_policy"}'; got=""
+for change in 'del(.schema_version)' '.schema_version = 2' 'del(.attempt_id)' 'del(.outcome)' '.outcome = "done"'; do
+    jq '.status = "running"' "$TMP/stpol/led/demo-feat/run.json" > "$TMP/stpol/t" && mv "$TMP/stpol/t" "$TMP/stpol/led/demo-feat/run.json"
+    jq "$change" <<< "$TERMINATED" > "$(rs_rtd stpol)/result-1.json"
+    sup_run stpol "$TMP/sup-reg.toml"
+    got="$got$SUP_RC $(grep -q 'routing_attempt_indeterminate' "$TMP/stpol/led/demo-feat/run.json" && echo yes || echo no) $(launches stpol);"
+done
+assert_eq "recorded policy termination: one that lacks a key, or has another value, is refused as indeterminate" \
+    "5 yes 1 0;5 yes 1 0;5 yes 1 0;5 yes 1 0;5 yes 1 0;" "$got"
+
+# a result an earlier version wrote has no schema_version: refused, as it was
+row_specs stold "$FXD/claude-weekly-limit.out|1"
+PATH="$TMP/stopcat:$PATH" STOPPED="$TMP/stold/stopped" sup_run stold "$TMP/sup-reg.toml"
+jq 'del(.schema_version)' "$(rs_rtd stold)/result-1.json" > "$TMP/stold/t" && mv "$TMP/stold/t" "$(rs_rtd stold)/result-1.json"
+sup_run stold "$TMP/sup-reg.toml"
+assert_eq "a result without schema_version: refused as indeterminate, nothing launched, nothing written" "5 yes 1 0 no no no" \
+    "$SUP_RC $(grep -q "routing_attempt_indeterminate: attempt 1's terminal result envelope is invalid" "$TMP/stold/led/demo-feat/run.json" && echo yes || echo no) $(launches stold) $(there "$TMP/stold/state.json") $(there "$(rs_rtd stold)/control.json") $(there "$(rs_rtd stold)/checkpoint-1.json")"
 
 # ── sticky exclusions: a sleep resets ONLY the eligibility-window set ──
 mkdir -p "$TMP/sticky/mock"

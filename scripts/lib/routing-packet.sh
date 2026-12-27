@@ -208,6 +208,28 @@ rp_digest_of_file() {  # <packet-json-file> -> bare hex digest
     vc_sha256 "$(rp_canonical "$1")"
 }
 
+# rp_file_sha256 <file> -> bare hex digest of the file's bytes. A diff
+# goes through no shell variable: $() drops NUL bytes and trailing newlines.
+rp_file_sha256() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 < "$1" | cut -d' ' -f1
+    else
+        sha256sum < "$1" | cut -d' ' -f1
+    fi
+}
+
+# rp_capture_diff <root> <base-commit> <file>
+# The uncommitted changes of tracked files, as a patch git can apply to
+# the base commit whatever the person's configuration says, and without
+# running a program it names. Submodule changes are left out: a packet
+# worktree has no submodule checked out. GIT_DIFF_OPTS is emptied because
+# a -u<n> in it wins over --unified; --no-ext-diff covers GIT_EXTERNAL_DIFF.
+rp_capture_diff() {
+    GIT_DIFF_OPTS='' git -C "$1" diff --binary --no-color --no-ext-diff --no-textconv \
+        --no-renames --unified=3 --src-prefix=a/ --dst-prefix=b/ \
+        --ignore-submodules=all --no-relative "$2" > "$3" 2>/dev/null
+}
+
 # ── build ────────────────────────────────────────────────────────────
 # rp_build <feature> <task-id> <specs-dir> <project-root> \
 #          <completed-tasks-file | -> [prior-evidence-json-array]
@@ -322,13 +344,16 @@ EOF_REFS
 
     # git identity + the diff, captured ONCE: the hash and the patch
     # artifact come from the same bytes (never re-opened)
-    local base diff diff_sha
+    local base diff="$snap/current.patch" diff_sha
     base=$(git -C "$root" rev-parse HEAD 2>/dev/null) || {
         echo "packet_artifact_invalid: '$root' is not a git worktree (no base commit)"
         rm -rf "$snap"; return 1
     }
-    diff=$(git -C "$root" diff HEAD 2>/dev/null) || diff=""
-    diff_sha=$(vc_sha256 "$diff")
+    if ! rp_capture_diff "$root" "$base" "$diff"; then
+        echo "packet_artifact_invalid: the uncommitted changes of the main worktree '$root' could not be read"
+        rm -rf "$snap"; return 1
+    fi
+    diff_sha=$(rp_file_sha256 "$diff")
 
     # provenance digests of the SAME frozen snapshot bytes everything
     # above was parsed from
@@ -389,7 +414,7 @@ EOF_REFS
     # captured bytes the recorded hash covers
     printf '%s' "$env_semantic" | jq -S --arg d "sha256:$digest" --arg id "$pid" --arg a "$artifact_name" \
         '. + {packet_digest: $d, packet_id: $id, diff_artifact: $a}' > "$path"
-    printf '%s' "$diff" > "$outdir/$artifact_name"
+    cp "$diff" "$outdir/$artifact_name"
     printf '%s\n' "$path"
     rm -rf "$snap"
     return 0
@@ -483,7 +508,7 @@ rp_artifact_check() {
         echo "packet_digest_mismatch: diff artifact '$art' is missing beside the packet — the recorded current_diff_sha256 cannot be verified"
         return 1
     fi
-    got="sha256:$(vc_sha256 "$(cat "$dir/$art")")"
+    got="sha256:$(rp_file_sha256 "$dir/$art")"
     if [[ "$got" != "$rec" ]]; then
         echo "packet_digest_mismatch: diff artifact '$art' hashes to $got but the packet records $rec — the patch bytes were altered after capture"
         return 1

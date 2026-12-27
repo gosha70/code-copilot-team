@@ -405,6 +405,8 @@ RT_WAKE_WINDOW_GEN="null"  # the wake generation that opened THIS eligibility
 RT_RUN_TAG=""
 RT_NOPROGRESS=0
 RT_BOUNDARY_TARGET=""
+RT_RECOVERED_SUCCESS=0     # 1 when startup applied a recorded success: the
+                           # launch loop then ends as after a clean session
 if [[ "$ROUTING" == "1" ]]; then
   # shellcheck source=/dev/null
   source "$SCRIPT_DIR/lib/routing-config.sh"
@@ -1091,6 +1093,18 @@ rt_startup() {
     rt_refuse "routing_attempt_indeterminate" "attempt $n has no terminal result (see $RT_DIR/$latest)"
   fi
   [[ -f "$RT_DIR/checkpoint-$n.json" ]] && return 0
+  # A policy termination has a result of its own, without a decision. One
+  # that is exactly what this supervisor writes stands: terminal, as it was.
+  if jq -e 'type == "object" and (keys == ["attempt_id","outcome","schema_version"])
+              and .schema_version == 1 and (.attempt_id | type == "string")
+              and .outcome == "terminated_policy"' "$RT_DIR/result-$n.json" >/dev/null 2>&1; then
+    local who
+    who=$(jq -r 'if .reconcile == true then "reconciler" elif .packet_id != null then "packet child" else "harness" end' \
+            "$RT_DIR/$latest" 2>/dev/null) || who="harness"
+    journal "routing_recovery" "attempt $n has a recorded policy termination but no checkpoint — ending the run as it recorded, WITHOUT relaunching"
+    notify "terminated_policy" "policy termination (exit 6) — terminal, not rerouted"
+    terminate "terminated_policy" 6 "$who exited terminated_policy (exit 6); terminal by contract"
+  fi
   # The envelope is CLOSED and VERSIONED: a valid v1 envelope is the
   # ONLY thing recovery may act on. Malformed, unknown schema_version,
   # missing required fields, or unexpected fields are all
@@ -1114,6 +1128,7 @@ rt_startup() {
   fi
   journal "routing_recovery" "attempt $n has a durable result but no checkpoint — applying the recorded decision WITHOUT relaunching"
   rt_apply_result "$n" 1
+  [[ "$RT_ACTION" != "proceed" ]] || RT_RECOVERED_SUCCESS=1
   # scheduling actions lost in the crash resolve at the next selection;
   # exclusions/budgets were saved durably before the checkpoint.
 }
@@ -1184,8 +1199,8 @@ rt_packet_protected() {
 }
 
 # rt_rule_file <path> — is it a .gitignore or .gitattributes, in any
-# ASCII letter case? A packet never writes one where the base commit has
-# a directory: it would change what the check sees there.
+# ASCII letter case? A packet never writes one where its starting state
+# has a directory: it would change what the check sees there.
 rt_rule_file() {
   case "${1##*/}" in
     .[gG][iI][tT][iI][gG][nN][oO][rR][eE]|.[gG][iI][tT][aA][tT][tT][rR][iI][bB][uU][tT][eE][sS]) return 0 ;;
@@ -1218,6 +1233,11 @@ rt_delegate_state_load() {  # -> rounds array on stdout
 # reverts, so every command on a packet worktree runs against a git
 # directory of the supervisor's own; only adding and removing the
 # worktree itself acts on the repository.
+#
+# A packet's STARTING STATE is its base commit with its recorded diff
+# applied: what the main worktree held when the packet was built. All that
+# is compared, reverted, hashed or promoted is measured against it, so the
+# owner's uncommitted edits are never the packet's work.
 
 # rt_packet_git <worktree> <args...> — run git on a packet worktree in
 # the supervisor's own git directory. User-level configuration is read;
@@ -1231,12 +1251,23 @@ rt_packet_git() {
     git -c core.hooksPath=/dev/null -c core.fsmonitor= -C "$wt" "$@"
 }
 
-# rt_packet_git_new <worktree> — make that directory new: the
+PKT_DIFF_CHANGED="the packet's recorded diff is no longer the one this run checked"
+PKT_UNLISTED=""   # why the last listing could not be made
+PKT_START=""      # the starting state: the base commit, or a tree; empty
+                  # when it could not be computed
+
+# rt_packet_git_new <worktree> [base] — make that directory new: the
 # repository's object format and, borrowed, its objects; an index that
-# holds the packet's base commit; nothing else. Its paths are absolute:
+# holds the packet's starting state, which PKT_START then names (with
+# "base", the base commit); nothing else. Its paths are absolute:
 # --worktree may be relative to where the supervisor was started.
+# The recorded diff is a file the session's user can write, and it decides
+# what the session's work is compared with. So it is copied, and only a
+# copy that has the hash of the packet this run validated is used.
 rt_packet_git_new() {
-  local wt="$1" fmt common root
+  local wt="$1" at="${2:-}" fmt common root
+  PKT_UNLISTED="the changes in the packet worktree could not be listed"
+  PKT_START=""   # a failure below must not pass for a clean packet's state
   PKT_GIT="$(cd "$RT_DIR" >/dev/null && pwd)/packet-git" || return 1
   root=$(cd "$WORKTREE" >/dev/null && pwd) || return 1
   rm -rf "$PKT_GIT" 2>/dev/null || true
@@ -1246,26 +1277,55 @@ rt_packet_git_new() {
   [[ "$common" == /* ]] || common="$root/$common"
   git init -q --bare --template= --object-format="$fmt" "$PKT_GIT" >/dev/null 2>&1 || return 1
   printf '%s\n' "$common/objects" > "$PKT_GIT/objects/info/alternates" || return 1
-  rt_packet_git "$wt" read-tree "$PKT_BASE" >/dev/null 2>&1
+  rt_packet_git "$wt" read-tree "$PKT_BASE" >/dev/null 2>&1 || return 1
+  if [[ "$at" == "base" ]]; then PKT_START="$PKT_BASE"; return 0; fi
+  if ! { [[ -f "$PKT_DIR/$PKT_ART" ]] && cp "$PKT_DIR/$PKT_ART" "$PKT_GIT/recorded.patch" \
+         && [[ "sha256:$(rp_file_sha256 "$PKT_GIT/recorded.patch")" == "$(jq -r '.current_diff_sha256' <<< "$PKT_JSON")" ]]; } 2>/dev/null; then
+    PKT_UNLISTED="$PKT_DIFF_CHANGED"
+    return 1
+  fi
+  if [[ ! -s "$PKT_GIT/recorded.patch" ]]; then PKT_START="$PKT_BASE"; return 0; fi
+  # nowarn: the person's apply.whitespace must not refuse or rewrite a line
+  rt_packet_git "$wt" apply --cached --whitespace=nowarn "$PKT_GIT/recorded.patch" >/dev/null 2>&1 || return 1
+  PKT_START=$(rt_packet_git "$wt" write-tree 2>/dev/null)
 }
 
-# rt_packet_list <worktree> — the listing: everything on disk staged over
-# the base commit, in a new git directory. Sets PKT_CHANGES, one
-# <added><TAB><removed><TAB><path> per changed path: NUL-separated, so a
-# name is not quoted, and without rename entries, so a moved file is a
-# removal of the old path and an addition of the new one. Returns 1 when
-# the listing cannot be made, which is never an empty diff.
+# rt_packet_start_check — before a packet worktree is created, listed or
+# changed: can the starting state be computed? It needs no worktree.
+rt_packet_start_check() {
+  [[ ! -s "$PKT_DIR/$PKT_ART" ]] || rt_packet_git_new "$RT_DIR"
+}
+PKT_NO_START="the packet's recorded diff artifact does not apply cleanly at its base commit"
+
+# rt_packet_list <worktree> [base] — the listing: everything on disk staged
+# over the starting state (or the base commit), in a new git directory. Sets
+# PKT_CHANGES, one <added><TAB><removed><TAB><path> per changed path:
+# NUL-separated, so a name is not quoted, and without rename entries, so a
+# moved file is a removal of the old path and an addition of the new one.
+# Returns 1 when the listing cannot be made, which is never an empty diff.
 rt_packet_list() {
   local wt="$1" listing="$RT_DIR/.changes" rec rc=0
   PKT_CHANGES=()
-  { rt_packet_git_new "$wt" \
+  { rt_packet_git_new "$wt" "${2:-}" \
       && rt_packet_git "$wt" add -A . >/dev/null 2>&1 \
-      && rt_packet_git "$wt" diff --cached --numstat -z --no-renames "$PKT_BASE" > "$listing" 2>/dev/null; } || rc=1
+      && rt_packet_git "$wt" diff --cached --numstat -z --no-renames "$PKT_START" > "$listing" 2>/dev/null; } || rc=1
   if [[ $rc -eq 0 ]]; then
     while IFS= read -r -d '' rec; do PKT_CHANGES+=("$rec"); done < "$listing"
   fi
   rm -f "$listing"
   return $rc
+}
+
+# rt_packet_unread <worktree> [base] — a new listing: does the worktree read
+# back as the starting state (or the base commit)? Sets PKT_UNREAD to what
+# the listing found, empty when it found no changed path.
+rt_packet_unread() {
+  PKT_UNREAD=""
+  if ! rt_packet_list "$@"; then
+    PKT_UNREAD="the listing could not be made"
+  elif [[ ${#PKT_CHANGES[@]} -gt 0 ]]; then
+    PKT_UNREAD="${#PKT_CHANGES[@]} path(s) differ, the first '${PKT_CHANGES[0]#*$'\t'*$'\t'}'"
+  fi
 }
 
 # rt_packet_unlistable <worktree> — after a listing: git lists nothing
@@ -1299,14 +1359,14 @@ rt_packet_unlistable() {
 
 # rt_packet_ignored <worktree> — after a listing: the files on disk that
 # the ignore rules kept out of it, in PKT_IGNORED. Sets EVAL_VIOLATION
-# when one is a rule file at the top or in a directory the base commit
-# has; -ef, because on a disk that ignores case LIB is the base's lib.
+# when one is a rule file at the top or in a directory the starting state
+# has; -ef, because on a disk that ignores case LIB is that state's lib.
 rt_packet_ignored() {
   local wt="$1" ignored="$RT_DIR/.ignored" p dir
   local -a based=()
   PKT_IGNORED=()
   if ! rt_packet_git "$wt" ls-files -o -z > "$ignored" 2>/dev/null \
-     || ! rt_packet_git "$wt" ls-tree -r -d -z --name-only "$PKT_BASE" > "$ignored.base" 2>/dev/null; then
+     || ! rt_packet_git "$wt" ls-tree -r -d -z --name-only "$PKT_START" > "$ignored.base" 2>/dev/null; then
     EVAL_VIOLATION="$PKT_UNLISTED"
   else
     while IFS= read -r -d '' p; do PKT_IGNORED+=("$p"); done < "$ignored"
@@ -1326,19 +1386,27 @@ rt_packet_ignored() {
   done
 }
 
-# rt_packet_revert <worktree> — put a packet worktree back at the base
-# commit. Returns 0 only when a new listing then finds no changed path
-# and nothing git cannot list. The caller's EVAL_VIOLATION stays.
+# rt_packet_revert <worktree> — put a packet worktree at the starting
+# state: a fresh checkout of the base commit, or one a session has worked
+# in. Returns 0 only when a new listing then finds no changed path and
+# nothing git cannot list; else PKT_UNREAD says what it found. The caller's
+# EVAL_VIOLATION stays.
 rt_packet_revert() {
   local wt="$1" EVAL_VIOLATION=""
+  PKT_UNREAD="the listing could not be made"
   rt_packet_git_new "$wt" || return 1
-  rt_packet_git "$wt" reset --hard "$PKT_BASE" >/dev/null 2>&1 || true
+  # The index holds the starting state here. It is put back to the base
+  # commit, so that the next read-tree removes a file the owner deleted:
+  # clean keeps one that the ignore rules name.
+  rt_packet_git "$wt" read-tree "$PKT_BASE" >/dev/null 2>&1 || return 1
+  rt_packet_git "$wt" read-tree --reset -u "$PKT_START" >/dev/null 2>&1 || true
   rt_packet_git "$wt" clean -fd >/dev/null 2>&1 || true
-  rt_packet_list "$wt" || return 1
-  [[ ${#PKT_CHANGES[@]} -eq 0 ]] || return 1
+  rt_packet_unread "$wt"
+  [[ -z "$PKT_UNREAD" ]] || return 1
   rt_packet_unlistable "$wt"
   [[ -n "$EVAL_VIOLATION" ]] || rt_packet_ignored "$wt"
-  [[ -z "$EVAL_VIOLATION" ]]
+  PKT_UNREAD="$EVAL_VIOLATION"
+  [[ -z "$PKT_UNREAD" ]]
 }
 
 # ── The repository's git settings around a packet's code ──
@@ -1621,48 +1689,58 @@ rt_packet_kept() {
   else echo "could not be reverted and still holds changes: $1"; fi
 }
 
-# rt_recon_remove <reconcile copy> — discard it. A link in its place is
-# removed as a link: where it leads may be somebody's worktree.
+# rt_recon_remove <reconcile copy, or a packet worktree no session worked in>
+# — discard it. A link in its place is removed as a link: where it leads may
+# be somebody's worktree.
 rt_recon_remove() {
   [[ -L "$1" ]] || git -C "$WORKTREE" worktree remove --force "$1" >/dev/null 2>&1 || true
   rm -rf "$1" 2>/dev/null || true
 }
 
+# rt_packet_refuse_unread <what does not read back as what> — a checkout that
+# is not what it was made from would be blamed on the session: remove it
+rt_packet_refuse_unread() {
+  git -C "$WORKTREE" worktree remove --force "$PKT_WT" >/dev/null 2>&1 || true
+  [[ ! -e "$PKT_WT" ]] || PKT_UNREAD="$PKT_UNREAD; the worktree could not be removed and is still there: $PKT_WT"
+  rt_refuse "packet_artifact_invalid" "$1: $PKT_UNREAD"
+}
+
 # rt_delegate_worktree — the DEDICATED packet worktree, created from
 # the packet's RECORDED base commit + recorded diff; persists across
 # rounds and restarts (driver-owned; the child never sees the main
-# tree).
+# tree). One in which no session of this packet has started is made anew:
+# nobody knows what an interrupted run left in it.
 rt_delegate_worktree() {
+  local found=0 started=0
   PKT_WT="$RT_DIR/wt"
-  if [[ -d "$PKT_WT/.git" || -f "$PKT_WT/.git" ]]; then
+  [[ ! -d "$PKT_WT/.git" && ! -f "$PKT_WT/.git" ]] || found=1
+  ! ls "$RT_DIR" 2>/dev/null | grep -E '^started-[0-9]+\.json$' >/dev/null || started=1
+  if [[ "$found$started" != "11" ]] && ! git -C "$WORKTREE" cat-file -e "$PKT_BASE^{commit}" 2>/dev/null; then
+    rt_refuse "packet_artifact_invalid" "the packet's base commit $PKT_BASE is not present in $WORKTREE — the packet was built for a different history"
+  fi
+  local startable=1
+  rt_packet_start_check || startable=0
+  if [[ "$found$started" == "10" ]]; then
+    journal "delegate_worktree" "a packet worktree was found in which no session has started — discarding it"
+    rt_recon_remove "$PKT_WT"
+    git -C "$WORKTREE" worktree prune >/dev/null 2>&1 || true
+  fi
+  [[ "$startable" -eq 1 ]] || rt_refuse "packet_artifact_invalid" "$PKT_NO_START"
+  if [[ "$found$started" == "11" ]]; then
     journal "delegate_worktree" "reusing the persisted packet worktree (rounds share one worktree; sessions never persist)"
     return 0
   fi
-  if ! git -C "$WORKTREE" cat-file -e "$PKT_BASE^{commit}" 2>/dev/null; then
-    rt_refuse "packet_artifact_invalid" "the packet's base commit $PKT_BASE is not present in $WORKTREE — the packet was built for a different history"
-  fi
   git -C "$WORKTREE" worktree add --detach "$PKT_WT" "$PKT_BASE" >/dev/null 2>&1 || \
     rt_refuse "packet_artifact_invalid" "cannot materialize a worktree at the packet's base commit $PKT_BASE"
-  # a checkout that does not read back as its commit (a filter or a
-  # line-ending setting only the repository has, a sparse checkout) would
-  # be blamed on the session
-  local unread="" first
-  if ! rt_packet_list "$PKT_WT"; then
-    unread="the listing could not be made"
-  elif [[ ${#PKT_CHANGES[@]} -gt 0 ]]; then
-    first="${PKT_CHANGES[0]#*$'\t'*$'\t'}"
-    unread="${#PKT_CHANGES[@]} path(s) differ, the first '$first'"
-  fi
-  if [[ -n "$unread" ]]; then
-    git -C "$WORKTREE" worktree remove --force "$PKT_WT" >/dev/null 2>&1 || true
-    [[ ! -e "$PKT_WT" ]] || unread="$unread; the worktree could not be removed and is still there: $PKT_WT"
-    rt_refuse "packet_artifact_invalid" "a fresh checkout of the packet's base commit $PKT_BASE does not read back as that commit under the supervisor's own git directory: $unread"
-  fi
-  if [[ -s "$PKT_DIR/$PKT_ART" ]]; then
-    rt_packet_git "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || \
-      rt_refuse "packet_artifact_invalid" "the packet's recorded diff artifact does not apply cleanly at its base commit"
+  # first against the commit alone: a filter or a line-ending setting only
+  # the repository has, or a sparse checkout, shows here
+  rt_packet_unread "$PKT_WT" base
+  [[ -z "$PKT_UNREAD" ]] || \
+    rt_packet_refuse_unread "a fresh checkout of the packet's base commit $PKT_BASE does not read back as that commit under the supervisor's own git directory"
+  rt_packet_revert "$PKT_WT" || \
+    rt_packet_refuse_unread "the packet worktree does not read back as the packet's base commit with its recorded diff"
+  [[ "$PKT_START" == "$PKT_BASE" ]] || \
     journal "delegate_worktree" "applied the packet's recorded diff artifact ($PKT_ART) at base ${PKT_BASE:0:12}"
-  fi
 }
 
 # rt_packet_evaluate — driver-owned, deterministic, RE-RUNNABLE (a
@@ -1673,7 +1751,6 @@ rt_delegate_worktree() {
 # reads the hash and the patch from the same index. A listing that
 # cannot be made is a violation, never an empty diff.
 # Sets: EVAL_VIOLATION, EVAL_CHANGED_LINES, EVAL_REWRITE.
-PKT_UNLISTED="the changes in the packet worktree could not be listed"
 rt_packet_evaluate() {
   EVAL_VIOLATION=""; EVAL_CHANGED_LINES=0; EVAL_REWRITE=""
   local rec raw p why hidden
@@ -1717,8 +1794,8 @@ rt_packet_evaluate() {
   EVAL_VIOLATION="$hidden"
   [[ -z "$EVAL_VIOLATION" ]] || return 0
 
-  # cumulative changed-line budget + rewrite detection vs the packet
-  # base (never per round — two legal rounds cannot double the scope)
+  # cumulative changed-line budget + rewrite detection vs the starting
+  # state (never per round — two legal rounds cannot double the scope)
   local adds dels nfile total=0 baselines
   for rec in ${PKT_CHANGES[@]+"${PKT_CHANGES[@]}"}; do
     adds="${rec%%$'\t'*}"; nfile="${rec#*$'\t'}"
@@ -1729,8 +1806,8 @@ rt_packet_evaluate() {
       break
     fi
     total=$((total + adds + dels))
-    # an added path is not in the base: no lines, and no abort under pipefail
-    baselines=$({ rt_packet_git "$PKT_WT" show "$PKT_BASE:$nfile" 2>/dev/null || true; } | wc -l | tr -d ' ')
+    # an added path is not in that state: no lines, and no abort under pipefail
+    baselines=$({ rt_packet_git "$PKT_WT" show "$PKT_START:$nfile" 2>/dev/null || true; } | wc -l | tr -d ' ')
     if [[ "${baselines:-0}" -gt 0 && $((dels * 100)) -gt $((baselines * RC_REWRITE_FRACTION_PCT)) ]]; then
       [[ -z "$EVAL_REWRITE" ]] && EVAL_REWRITE="'$nfile': $dels of $baselines base lines replaced (> ${RC_REWRITE_FRACTION_PCT}% — RC_REWRITE_FRACTION_PCT)"
     fi
@@ -1801,12 +1878,8 @@ rt_delegate_round_result() {
   if [[ -n "$EVAL_VIOLATION" ]]; then
     journal "packet_scope" "round $round: $EVAL_VIOLATION — reverting the packet worktree diff"
     local revert="diff reverted"
-    if ! rt_packet_revert "$PKT_WT"; then
+    rt_packet_revert "$PKT_WT" || \
       revert="the packet worktree $(rt_packet_kept "$PKT_WT")"
-    elif [[ -s "$PKT_DIR/$PKT_ART" ]]; then
-      rt_packet_git "$PKT_WT" apply "$PKT_DIR/$PKT_ART" >/dev/null 2>&1 || \
-        revert="diff reverted, but the packet's recorded diff could not be applied again: $PKT_WT"
-    fi
     rt_refuse "packet_scope_violation" "round $round: $EVAL_VIOLATION ($revert; scope is terminal even when verifiers pass)"
   fi
   if [[ "$EVAL_CHANGED_LINES" -gt "$RC_MAX_CHANGED_LINES" ]]; then
@@ -1822,7 +1895,7 @@ rt_delegate_round_result() {
     blatest=$(ls "$RT_DIR" 2>/dev/null | grep -E '^started-[0-9]+\.json$' | sort -t- -k2 -n | tail -1 || true)
     builder="null"
     [[ -n "$blatest" ]] && builder=$(jq -c '.profile // null' "$RT_DIR/$blatest" 2>/dev/null || echo null)
-    pdiff_sha=$(rt_packet_git "$PKT_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1) || \
+    pdiff_sha=$(rt_packet_git "$PKT_WT" diff --cached "$PKT_START" 2>/dev/null | shasum -a 256 | cut -d' ' -f1) || \
       rt_refuse "packet_scope_violation" "round $round: $PKT_UNLISTED after its verifiers ran: $PKT_WT"
     jq -n --arg pid "$PKT_ID" --arg dig "$PKT_DIGEST" --argjson r "$round" \
           --argjson cl "$EVAL_CHANGED_LINES" --argjson b "$builder" \
@@ -2414,19 +2487,20 @@ reconcile_run() {
   if [[ ! -d "$CANON_WT" ]]; then
     rt_refuse "packet_artifact_invalid" "the packet worktree holding the provisional diff is gone — re-delegate before reconciling"
   fi
+  rt_packet_start_check || rt_refuse "packet_artifact_invalid" "$PKT_NO_START"
   # the canonical worktree must still hold EXACTLY the verified diff
   if ! rt_packet_list "$CANON_WT"; then
     rt_refuse "packet_digest_mismatch" "$PKT_UNLISTED, so it cannot be compared with the verified provisional diff (recorded $(jq -r '.provisional_diff_sha256' <<< "$rec"))"
   fi
   local live_pds
-  live_pds="sha256:$(rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
+  live_pds="sha256:$(rt_packet_git "$CANON_WT" diff --cached "$PKT_START" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)"
   if [[ "$live_pds" != "$(jq -r '.provisional_diff_sha256' <<< "$rec")" ]]; then
     rt_refuse "packet_digest_mismatch" "the packet worktree no longer matches the verified provisional diff (recorded $(jq -r '.provisional_diff_sha256' <<< "$rec"), live $live_pds) — refusing to promote altered work (the durable provisional patch in $RT_DIR can restore it)"
   fi
   # the provisional diff, captured ONCE from the verified canonical
   # state — durable, and the seed for every disposable judgment copy
   local prestate="$RT_DIR/prestate.patch"
-  rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" > "$prestate" 2>/dev/null || true
+  rt_packet_git "$CANON_WT" diff --cached "$PKT_START" > "$prestate" 2>/dev/null || true
 
   local builder
   builder=$(jq -c '.builder // null' <<< "$rec")
@@ -2489,6 +2563,12 @@ reconcile_run() {
     git -C "$WORKTREE" worktree prune >/dev/null 2>&1 || true
     git -C "$WORKTREE" worktree add --detach "$RECON_WT" "$PKT_BASE" >/dev/null 2>&1 || \
       rt_refuse "packet_artifact_invalid" "cannot materialize the disposable reconcile worktree at base $PKT_BASE"
+    # an earlier attempt's session may have changed the recorded diff
+    rt_packet_git_new "$RECON_WT" || [[ "$PKT_UNLISTED" != "$PKT_DIFF_CHANGED" ]] || \
+      rt_refuse "packet_scope_violation" "$PKT_DIFF_CHANGED (the canonical provisional worktree was never touched)"
+    if [[ "$PKT_START" != "$PKT_BASE" ]] && ! rt_packet_revert "$RECON_WT"; then
+      rt_refuse "packet_artifact_invalid" "the disposable reconcile worktree does not read back as the packet's base commit with its recorded diff: $PKT_UNREAD"
+    fi
     if [[ -s "$prestate" ]]; then
       { rt_packet_git_new "$RECON_WT" && rt_packet_git "$RECON_WT" apply "$prestate" >/dev/null 2>&1; } || \
         rt_refuse "packet_artifact_invalid" "the durable provisional patch does not apply at its base — cannot seed the judgment copy"
@@ -2695,8 +2775,13 @@ reconcile_run() {
     if [[ "$verdict" == "rejected" ]]; then
       # the ONE verdict that destroys provisional work, by contract
       local reverted="diff is reverted"
-      rt_packet_revert "$CANON_WT" || \
+      if ! rt_packet_revert "$CANON_WT"; then
         reverted="worktree $(rt_packet_kept "$CANON_WT")"
+        if [[ "$PKT_UNLISTED" == "$PKT_DIFF_CHANGED" ]]; then
+          _reconcile_discard
+          rt_refuse "packet_scope_violation" "the reconciler answered 'rejected', but $PKT_DIFF_CHANGED — the provisional $reverted"
+        fi
+      fi
       _reconcile_discard
       ledger_set '.provisional[$t].verdict = "rejected" | .provisional[$t].reconciler = ($p|fromjson) | .provisional[$t].reconcile_attempt = $a' \
           --arg t "$RECONCILE_TASK" --arg p "$pj" --arg a "$attempt_id"
@@ -2727,7 +2812,7 @@ reconcile_run() {
     # canonical mutation
     local post final_verdict accepted_patch
     accepted_patch="$RT_DIR/accepted-$attempt_no.patch"
-    if ! rt_packet_git "$RECON_WT" diff --cached "$PKT_BASE" > "$accepted_patch" 2>/dev/null; then
+    if ! rt_packet_git "$RECON_WT" diff --cached "$PKT_START" > "$accepted_patch" 2>/dev/null; then
       _reconcile_discard
       rt_refuse "packet_scope_violation" "$PKT_UNLISTED after the reconciler's verifiers ran (the canonical provisional worktree was never touched)"
     fi
@@ -2745,7 +2830,7 @@ reconcile_run() {
       fi
       canon_post="none: it could not be listed"
       if rt_packet_list "$CANON_WT"; then
-        canon_post="$(rt_packet_git "$CANON_WT" diff --cached "$PKT_BASE" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)" || \
+        canon_post="$(rt_packet_git "$CANON_WT" diff --cached "$PKT_START" 2>/dev/null | shasum -a 256 | cut -d' ' -f1)" || \
           canon_post="none: it could not be listed"
       fi
     fi
@@ -2758,6 +2843,8 @@ reconcile_run() {
         rt_packet_git "$CANON_WT" apply "$prestate" >/dev/null 2>&1 || restored="$unrestored"
       fi
       _reconcile_discard
+      [[ "$PKT_UNLISTED" != "$PKT_DIFF_CHANGED" ]] || \
+        rt_refuse "packet_scope_violation" "the accepted diff was not promoted: $PKT_DIFF_CHANGED; the canonical provisional worktree: $CANON_WT"
       rt_refuse "packet_digest_mismatch" "promotion verification failed: the canonical worktree hash ($canon_post) does not match the accepted judgment hash ($post) — $restored"
     fi
     _reconcile_discard
@@ -3135,7 +3222,7 @@ routing_iteration() {
   rm -f "$OUT" "$RT_DIR/.classified-$attempt_no"
   jq -n --arg id "$attempt_id" --argjson r "$result" --argjson t "$decision_epoch" \
         --argjson d "$decision" --arg legacy "$legacy_hit" \
-        '{attempt_id:$id, decision_epoch:$t, result:$r, decision:$d,
+        '{schema_version:1, attempt_id:$id, decision_epoch:$t, result:$r, decision:$d,
           legacy_usage_fallback:(if $legacy == "" then null else $legacy end)}' \
         > "$RT_DIR/result-$attempt_no.json"
 
@@ -3436,20 +3523,30 @@ if [[ "$ROUTING" == "1" ]]; then
 fi
 info "supervising feature '$FEATURE_ID' (backend=$BACKEND, worktree=$WORKTREE)"
 while true; do
-  # Caps checked BEFORE each launch (FR-18/19).
-  if [[ "$ATTEMPTS" -ge "$MAX_ATTEMPTS" ]]; then
-    terminate "failed" 5 "max attempts ($MAX_ATTEMPTS) reached"
-  fi
-  local_elapsed=$(( $(now_epoch) - START_EPOCH ))
-  if [[ "$local_elapsed" -ge "$MAX_WALL_SEC" ]]; then
-    terminate "failed" 5 "wall-clock cap (${MAX_WALL_SEC}s) exceeded"
-  fi
+  # A recorded success that startup applied launches nothing, so neither the
+  # caps nor the launch decision apply to it.
+  if [[ "$RT_RECOVERED_SUCCESS" != "1" ]]; then
+    # Caps checked BEFORE each launch (FR-18/19).
+    if [[ "$ATTEMPTS" -ge "$MAX_ATTEMPTS" ]]; then
+      terminate "failed" 5 "max attempts ($MAX_ATTEMPTS) reached"
+    fi
+    local_elapsed=$(( $(now_epoch) - START_EPOCH ))
+    if [[ "$local_elapsed" -ge "$MAX_WALL_SEC" ]]; then
+      terminate "failed" 5 "wall-clock cap (${MAX_WALL_SEC}s) exceeded"
+    fi
 
-  decide_launch
+    decide_launch
+  fi
 
   if [[ "$ROUTING" == "1" ]]; then
     RT_CLEAN_FALLTHROUGH=0
-    routing_iteration
+    if [[ "$RT_RECOVERED_SUCCESS" == "1" ]]; then
+      RT_RECOVERED_SUCCESS=0
+      RT_CLEAN_FALLTHROUGH=1
+      CHILD_CODE_GLOBAL=0
+    else
+      routing_iteration
+    fi
     if [[ "$RT_CLEAN_FALLTHROUGH" == "1" ]]; then
       # a routed SUCCESS reuses the legacy clean disposition verbatim
       CHILD_CODE=$CHILD_CODE_GLOBAL

@@ -118,6 +118,7 @@ total normative table:
   — never replayed, never assumed failed; a result without its
   checkpoint applies the recorded decision WITHOUT relaunching, bound
   to the persisted identity (a changed registry cannot retarget it).
+  "After a stop", below, says what each decision does.
 - **No session ever crosses profiles or providers** — a new profile
   cold-starts its backend from repository + ledger state. Credential
   values exist only in the spawned child environment, and child
@@ -136,6 +137,28 @@ total normative table:
   active builder identity lands in the run ledger
   (`routing_identity`, present only for routed runs — unrouted
   ledgers keep their pre-routing shape) and the peer-review request.
+
+**After a stop.** When a start finds the latest attempt with a result and no
+checkpoint, it applies the decision that result records, once, and writes the
+checkpoint. It does not start that attempt's session again. Then the run goes
+on as it would have:
+
+- *success*: the run ends as after a session that just ended cleanly: done
+  when every task is checked, parked when tasks remain, or one new launch
+  when tasks remain and `--on-incomplete` is `relaunch`. The caps on attempts
+  and wall-clock time do not turn it into a failure.
+- *one retry*: the same profile is launched once more. A wait the result
+  recorded before that retry is not repeated.
+- *failover*: the pool cools until the recorded time, or the profile is
+  disabled, and the next eligible profile is launched.
+- *a policy denial, an unknown failure, a build or test failure*: the run
+  ends with that reason, and nothing is launched.
+- *a policy termination*: the run ends as `terminated_policy`, exit 6. It
+  gets no checkpoint, as in a run that was not stopped.
+
+A result that an earlier version wrote for an ordinary routed attempt has no
+`schema_version`. It is refused as `routing_attempt_indeterminate`: nothing
+is launched and nothing is changed.
 
 ### Tier-2 delegation + reconciliation (#109 increment C)
 
@@ -169,8 +192,11 @@ scripts/cooldown-supervisor.sh <feature> --routing --reconcile <task-id>
   at build AND point of use — recorded bytes always equal executed
   bytes). Drift in the source artifacts refuses with
   `packet_provenance_drift`; nothing rebuilds silently.
+- **Uncommitted changes of tracked files travel with the packet.** "What a
+  packet starts from", below, has the details.
 - **Execution is bounded by construction**: a dedicated worktree from
-  the packet's recorded base, the minimal tool set always, and a
+  the packet's recorded base and uncommitted changes, the minimal tool set
+  always, and a
   driver-owned verdict chain — cumulative scope (every changed path
   decided by the T1 authority predicate, where the floor outranks the
   allowlist even for files that do not exist yet, and verifier/test
@@ -205,6 +231,38 @@ scripts/cooldown-supervisor.sh <feature> --routing --reconcile <task-id>
   candidate legality — the same legality `--delegate` and the
   selector enforce, still pure configuration resolution.
 
+#### What a packet starts from
+
+You do not have to commit before you delegate. The packet records the commit
+you are on and, beside it, a diff of your uncommitted changes to tracked
+files: staged and unstaged edits, deletions, mode changes and binary files.
+The base commit with that diff applied is the packet's starting state. The
+session works on it, and the packet is judged by what the session changed
+beyond it. Your own edits are never a scope violation, use none of the line
+budget, and are in none of the patches in the packet's run directory, nor in
+their hashes, so an accepted patch applies in your main worktree as you left
+it.
+A session that undoes one of your edits has changed that file. A revert goes
+back to the starting state, with your edits in it.
+
+- An untracked file does not travel. Stage a new file, or add it with
+  `git add -N <file>`, to send it.
+- A submodule change does not travel, neither a moved pointer nor an edit
+  inside it.
+- A change you make in the main worktree after the packet was built does not
+  reach the packet. `--delegate <task-id>` then builds a new packet for the
+  new state, and the earlier one stays as it is.
+  `--delegate <task-id> --packet <file>` continues the earlier one.
+- When the recorded diff does not apply to the base commit, or the worktree
+  does not read back as the starting state, the packet is refused as
+  `packet_artifact_invalid` before any session, and no worktree is left. A
+  packet that an earlier version built from a worktree with uncommitted
+  changes is refused this way. `--delegate <task-id>` builds a new one.
+- The recorded diff is a file your user can write. Each time the supervisor
+  uses it within a run, it checks that the file still has the hash the packet
+  records. A change is `packet_scope_violation`. Between runs it is one of
+  the supervisor's own records (item 3 of "What the check does not cover").
+
 #### What the scope check reads
 
 The session of a packet runs as your user, so it can write the packet
@@ -228,7 +286,7 @@ Besides a path outside the allowlist, these fail the packet as
   lists nothing inside either;
 - a `.gitignore` or `.gitattributes` that is added, changed or removed, even
   when the allowlist names it, and one that is hidden by ignore rules at the
-  top or in a directory the base commit has;
+  top or in a directory the starting state has;
 - a test file, a rule file or a verifier script under a name that differs
   only in ASCII letter case (`CONFTEST.PY`), on every platform.
 
@@ -285,19 +343,19 @@ before the session are refused as `packet_artifact_invalid`.
 - `.git/info/exclude` does not count in a packet worktree. A file that only
   it ignores is a changed path there.
 - A packet cannot change `.gitignore` or `.gitattributes`, nor add one to a
-  directory the base commit has. Such a task is Tier-1 work.
+  directory the starting state has. Such a task is Tier-1 work.
 - A checked-out submodule fails the packet, whoever checked it out, a
   verifier command included.
 
 **What the check does not cover.** It guards your own repository against a
 careless or misbehaving model. It is not a sandbox.
 
-1. *Ignored files.* A file that the base commit's rules or your user-level
-   ignore file ignores stays in the packet worktree, and the packet's
-   verifiers run with it present. So does everything in a new directory that
-   ignores its own content with a rule file inside it, as a tool's cache
-   does. The journal reports such files, and they are absent from the
-   reconcile copy, which is built from the patch alone.
+1. *Ignored files.* A file that the starting state's rules (your uncommitted
+   edits to them included) or your user-level ignore file ignore stays in the
+   packet worktree, and the packet's verifiers run with it present. So does
+   everything in a new directory that ignores its own content with a rule file
+   inside it, as a tool's cache does. The journal reports such files, and they
+   are absent from the reconcile copy, which is built from the patch alone.
 2. *Between the listing and the verifiers.* A verifier runs the packet's own
    code, and a process the session left running can write at any time. A
    change made after the listing is not in that round's listing.
@@ -305,8 +363,11 @@ careless or misbehaving model. It is not a sandbox.
    refuses a difference.
 3. *Outside the packet worktree.* The session's user can write the main
    worktree, other worktrees, your home and user-level git configuration,
-   and the supervisor's own records in the run directory. Nothing here
-   checks them, except the git settings named above. A script outside those
+   and the supervisor's own records in the run directory, the packet file and
+   its recorded diff among them. Nothing here checks them, except the git
+   settings named above and, within a run, the recorded diff. A session that
+   rewrites the packet file and the recorded diff together, for a later run
+   that is given that file, is not seen. A script outside those
    places that your settings already run can be rewritten unseen.
 4. *A planted git setting is detected, not prevented and not undone.* The
    comparison does not see a setting planted outside the repository (in your

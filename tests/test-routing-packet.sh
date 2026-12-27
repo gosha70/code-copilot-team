@@ -155,6 +155,153 @@ rm -f "$PKT"
 PKT=$(rp rp_build featx scorer-edge "$ROOT/specs" "$ROOT" "$TMP/done.txt")
 
 echo ""
+echo "== T2.2b: a worktree with uncommitted changes: the recorded diff is the capture's bytes =="
+
+# build_dirty [VAR=value ...] — the packet of task solo in $DROOT
+DROOT="$TMP/dirty"
+build_dirty() { ( set +e; [[ $# -eq 0 ]] || export "$@"; source "$LIB"; rp_build featx solo "$DROOT/specs" "$DROOT" - ); }
+recorded() { echo "$(dirname "$1")/$(jq -r '.diff_artifact' "$1")"; }  # <packet> -> its recorded diff
+file_sha() { shasum -a 256 < "$1" | cut -d' ' -f1; }
+# round_trip <root> <packet> — the recorded diff applied to the base commit, in
+# an index of the test's own: "same" when every tracked path then has the
+# bytes and the mode the worktree has, else the first difference
+round_trip() {
+    local root="$1" pkt="$2" own rec path mode want
+    own=$(mktemp -d "$TMP/own.XXXXXX"); mkdir "$own/wt"
+    (
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_DIR="$own/git" GIT_WORK_TREE="$own/wt"
+        git init -q "$own/wt" && echo "$root/.git/objects" > "$own/git/objects/info/alternates"
+        cd "$own/wt" && git read-tree "$(jq -r '.base_commit' "$pkt")" || { echo "no index"; exit 0; }
+        git apply --cached --whitespace=nowarn "$(recorded "$pkt")" 2>/dev/null || { echo "does not apply"; exit 0; }
+        git ls-files -s -z > "$own/index"
+        : > "$own/have"
+        while IFS= read -r -d '' rec; do
+            path="${rec#*$'\t'}"; mode="${rec%% *}"
+            [[ "$mode" != 160000 ]] || continue
+            printf '%s\0' "$path" >> "$own/have"
+            rec="${rec#* }"
+            git cat-file blob "${rec%% *}" > "$own/blob"
+            cmp -s "$own/blob" "$root/$path" || { echo "'$path' differs"; exit 0; }
+            want=100644; [[ ! -x "$root/$path" ]] || want=100755
+            [[ "$mode" == "$want" ]] || { echo "'$path' has mode $mode, not $want"; exit 0; }
+        done < "$own/index"
+        env -u GIT_DIR -u GIT_WORK_TREE git -C "$root" ls-files -s -z > "$own/tracked"
+        : > "$own/want"
+        while IFS= read -r -d '' rec; do
+            path="${rec#*$'\t'}"
+            [[ "$rec" != "160000 "* && -e "$root/$path" ]] && printf '%s\0' "$path" >> "$own/want"
+        done < "$own/tracked"
+        cmp -s "$own/have" "$own/want" || { echo "other paths than the worktree's"; exit 0; }
+        echo same
+    )
+}
+
+mkdir -p "$DROOT"; cp -R "$ROOT/specs" "$ROOT/src" "$DROOT/"
+( cd "$DROOT" && git init -q . && printf '*.py diff=person\n' > .gitattributes \
+  && i=0 && while [ $i -lt 40 ]; do i=$((i + 1)); echo "line $i"; done > src/long.py \
+  && printf 'a\0b\1\2\n\n' > src/bin.dat && echo gone > src/gone.txt && echo "#!/bin/sh" > src/run.sh \
+  && cp src/long.py "src/café note.py" \
+  && git add -A && git -c user.email=t@t -c user.name=t commit -qm init ) >/dev/null 2>&1
+
+# one appended line: today's capture dropped the diff's last newline
+CLEANPKT=$(build_dirty)
+echo "one more" >> "$DROOT/src/long.py"
+ONEPKT=$(build_dirty)
+assert_eq "one line: the recorded diff ends with a newline" "0a" \
+    "$(tail -c 1 "$(recorded "$ONEPKT")" | od -An -tx1 | tr -d ' ')"
+assert_eq "one line: its bytes hash to current_diff_sha256" "$(jq -r '.current_diff_sha256' "$ONEPKT")" \
+    "sha256:$(file_sha "$(recorded "$ONEPKT")")"
+git clone -q "$DROOT" "$TMP/baseclone" 2>/dev/null
+assert "one line: git apply --check takes it in a checkout of the base commit" \
+    git -C "$TMP/baseclone" apply --check "$(recorded "$ONEPKT")"
+cp "$ONEPKT" "$TMP/one-before.json"
+assert_eq "one line: a second build returns the same packet" "$ONEPKT" "$(build_dirty)"
+assert "one line: ...and leaves it byte-identical" cmp -s "$TMP/one-before.json" "$ONEPKT"
+assert_eq "one line: another packet than the clean worktree's" "yes" "$([[ -n "$CLEANPKT" && "$ONEPKT" != "$CLEANPKT" ]] && echo yes || echo no)"
+
+# the recorded diff is checked by its bytes, final newlines included
+REC="$(recorded "$ONEPKT")"; cp "$REC" "$TMP/rec.orig"
+echo >> "$REC"
+assert_refuse "a recorded diff with one newline appended is refused" "packet_digest_mismatch" rp_artifact_check "$ONEPKT"
+head -c $(( $(wc -c < "$TMP/rec.orig") - 1 )) "$TMP/rec.orig" > "$REC"
+assert_refuse "a recorded diff without its last newline is refused" "packet_digest_mismatch" rp_artifact_check "$ONEPKT"
+# as an earlier version made it: the diff without its last newline, and the hash of those bytes
+cp "$REC" "$TMP/old.patch"; cp "$TMP/rec.orig" "$REC"
+jq --arg s "sha256:$(file_sha "$TMP/old.patch")" '.current_diff_sha256 = $s' "$ONEPKT" > "$TMP/old.json"
+OLDDIG=$(rp rp_digest_of_file "$TMP/old.json"); mkdir -p "$TMP/oldpkt"; OLDPKT="$TMP/oldpkt/packet-solo-${OLDDIG:0:12}.json"
+OLDART=$(rp rp_derived_artifact solo "$OLDDIG"); cp "$TMP/old.patch" "$TMP/oldpkt/$OLDART"
+jq --arg d "sha256:$OLDDIG" --arg id "featx:solo:${OLDDIG:0:12}" --arg a "$OLDART" \
+    '.packet_digest = $d | .packet_id = $id | .diff_artifact = $a' "$TMP/old.json" > "$OLDPKT"
+assert "a packet as an earlier version made it still validates" rp rp_validate "$OLDPKT"
+assert "...and so does its recorded diff" rp rp_artifact_check "$OLDPKT"
+
+# every kind of uncommitted change, and an untracked file
+( cd "$DROOT" && printf 'x\0y\2\1z\n\n' > src/bin.dat && rm src/gone.txt && printf 'staged, no newline' > src/staged.txt \
+  && git add src/staged.txt && echo intended > src/intent.txt && git add -N src/intent.txt && chmod +x src/run.sh \
+  && awk 'NR == 20 { print "changed"; next } { print }' src/long.py > "src/café note.py" && echo secret > src/untracked.txt ) >/dev/null 2>&1
+ALLPKT=$(build_dirty)
+assert_eq "every kind of change: the recorded diff gives every tracked path its bytes and its mode" "same" "$(round_trip "$DROOT" "$ALLPKT")"
+assert_eq "every kind of change: the untracked file is not in it" "0" "$(grep -c -e untracked.txt -e secret "$(recorded "$ALLPKT")")"
+
+# the person's configuration and environment neither break it nor run a program
+for prog in extdiff textconv drvcmd envdiff; do
+    printf '#!/bin/sh\necho %s >> "%s"\necho converted\n' "$prog" "$TMP/ran" > "$TMP/$prog.sh"; chmod +x "$TMP/$prog.sh"
+done
+cat > "$TMP/hostile.cfg" <<HEOF
+[color]
+	ui = always
+	diff = always
+[core]
+	quotePath = false
+[diff]
+	noprefix = true
+	mnemonicPrefix = true
+	srcPrefix = x/
+	dstPrefix = y/
+	context = 0
+	interHunkContext = 5
+	renames = copies
+	relative = true
+	submodule = log
+	algorithm = histogram
+	suppressBlankEmpty = true
+	external = $TMP/extdiff.sh
+[diff "person"]
+	textconv = $TMP/textconv.sh
+	command = $TMP/drvcmd.sh
+HEOF
+rm -f "$(recorded "$ALLPKT")" "$ALLPKT"
+HOSTPKT=$(build_dirty GIT_CONFIG_GLOBAL="$TMP/hostile.cfg" GIT_EXTERNAL_DIFF="$TMP/envdiff.sh" GIT_DIFF_OPTS=-u0)
+assert_eq "a person's configuration: the recorded diff gives the same content" "same" "$(round_trip "$DROOT" "$HOSTPKT")"
+assert_eq "a person's configuration: no program it names ran" "none" "$(cat "$TMP/ran" 2>/dev/null || echo none)"
+
+# changes that cannot be read refuse the build: never the packet of a clean worktree
+mkdir -p "$TMP/nodiff"
+cat > "$TMP/nodiff/git" <<NEOF
+#!/bin/sh
+for a in "\$@"; do [ "\$a" != diff ] || exit 128; done
+exec "$(command -v git)" "\$@"
+NEOF
+chmod +x "$TMP/nodiff/git"
+echo "another line" >> "$DROOT/src/long.py"
+rm -f "$(recorded "$CLEANPKT")" "$CLEANPKT"
+ls "$(dirname "$ONEPKT")" > "$TMP/ls.before"
+assert_eq "a capture that fails: refused by name, saying what could not be read" "yes yes" \
+    "$(OUT=$(build_dirty PATH="$TMP/nodiff:$PATH"); [[ $? -eq 1 && "$OUT" == "packet_artifact_invalid: "* ]] && printf 'yes ' || printf 'no '; [[ "$OUT" == *"uncommitted changes"*"could not be read"* ]] && echo yes || echo no)"
+assert_eq "a capture that fails: no packet and no recorded diff are written" "" \
+    "$(ls "$(dirname "$ONEPKT")" | comm -13 "$TMP/ls.before" -)"
+
+# a submodule: neither a moved pointer nor an edit inside it travels
+( git init -q "$TMP/subsrc" && cd "$TMP/subsrc" && echo s > inside.txt && git add -A && git -c user.email=t@t -c user.name=t commit -qm s
+  cd "$DROOT" && git add -A && git -c protocol.file.allow=always submodule add -q "$TMP/subsrc" vendored \
+  && git -c user.email=t@t -c user.name=t commit -qm sub \
+  && cd vendored && echo t > inside2.txt && git add -A && git -c user.email=t@t -c user.name=t commit -qm moved && echo edit >> inside.txt \
+  && cd .. && echo "beside the submodule" >> src/long.py ) >/dev/null 2>&1
+SUBPKT=$(build_dirty)
+assert_eq "submodule: (setup) git sees the moved pointer" "1" "$(git -C "$DROOT" diff --raw HEAD -- vendored | wc -l | tr -d ' ')"
+assert_eq "submodule: the recorded diff names no path of it" "diff --git a/src/long.py b/src/long.py" "$(grep '^diff --git' "$(recorded "$SUBPKT")")"
+
+echo ""
 echo "== T2.3: build refusals =="
 
 assert_refuse "incomplete dependency refused by name" \

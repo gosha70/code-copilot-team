@@ -1660,6 +1660,223 @@ assert_eq "no reconcile-role profile: refused (exit 5)" "5" "$SUP_RC"
 assert "no reconcile-role profile: names the explicit role requirement" \
     grep -q "requires an explicit reconcile-role profile" "$TMP/rc10/rout.log"
 
+echo ""
+echo "== T5b: a packet built while the main worktree has uncommitted changes =="
+
+# dirty_base <fixture> — a base commit with a binary file, files to delete and
+# to edit outside the allowlist, and a tracked file its own rules ignore
+dirty_base() {
+    delegate_fixture "$1"
+    ( cd "$TMP/$1/wr" && mkdir -p docs && printf '*.gen\n' > .gitignore && printf 'a\0b\n\n' > docs/logo.bin \
+      && echo old > docs/old.txt && echo text > docs/text.md && echo gen > docs/base.gen && git add -f docs/base.gen )
+    commit_all "$1" docs
+}
+# owner_edits <fixture> — uncommitted: 30 lines in the allowed file, a line in
+# the verifier script, a changed binary file, deleted files, staged new ones,
+# and an untracked file, which stays behind
+owner_edits() {
+    ( cd "$TMP/$1/wr" && awk 'BEGIN { for (i = 1; i <= 30; i++) print "owner " i }' >> src/target.py \
+      && echo "# owner comment" >> checks/v1.sh && printf 'a\0c\1owner\n\n' > docs/logo.bin && rm docs/old.txt docs/base.gen \
+      && mkdir extra && printf 'owner, no newline' > extra/new.txt && echo owner > docs/owner.gen && git add extra/new.txt && git add -f docs/owner.gen \
+      && echo untracked > untracked.txt )
+}
+# unlike_main <fixture> <worktree> — the paths tracked in the main worktree
+# whose bytes or presence differ in that worktree, or "none"
+unlike_main() {
+    local m="$TMP/$1/wr" p out=""
+    git -C "$m" ls-files -z > "$TMP/$1/tracked"
+    while IFS= read -r -d '' p; do
+        if [[ -e "$m/$p" ]]; then cmp -s "$m/$p" "$2/$p" || out="$out $p"; else [[ ! -e "$2/$p" ]] || out="$out $p"; fi
+    done < "$TMP/$1/tracked"
+    out="${out# }"; echo "${out:-none}"
+}
+with_magic() {  # <fixture> <worktree> — is the allowed file the owner's, with the session's three lines?
+    { cat "$TMP/$1/wr/src/target.py"; printf 'MAGIC1\nMAGIC2\nMAGIC3\n'; } | cmp -s - "$2/src/target.py" && echo yes || echo no
+}
+build_pkt() { ( cd "$TMP/$1/wr" && set +e; source "$REPO_DIR/scripts/lib/routing-packet.sh"; rp_build dfeat bounded-fix "$TMP/$1/wr/specs" "$TMP/$1/wr" - ); }
+no_wt() {  # <fixture> — "no 0" when no packet worktree is on disk or registered
+    echo "$(ls -d "$TMP/$1/wr/.cct/auto-build/dfeat/routing/delegate-"*/wt >/dev/null 2>&1 && echo yes || echo no) $(git -C "$TMP/$1/wr" worktree list | grep -c '/delegate-')"
+}
+launched() { cat "$TMP/$1/mock/count-t2loc" 2>/dev/null || echo 0; }
+
+dirty_base dty; owner_edits dty
+session dty 'true'
+DWT="$(packet_dir dty)/wt"
+assert_eq "uncommitted: an honest packet is verified, and only the session's lines are counted" "0 packet_verified 3" "$(packet_outcome dty)"
+assert_eq "uncommitted: ...the packet started from the owner's state" "src/target.py yes" "$(unlike_main dty "$DWT") $(with_magic dty "$DWT")"
+assert_eq "uncommitted: ...without the untracked file" "no" "$([[ -e "$DWT/untracked.txt" ]] && echo yes || echo no)"
+
+# the line budget and the rewrite rule count what the session did
+delegate_fixture dtybud
+awk 'BEGIN { for (i = 1; i <= 398; i++) print "owner " i }' >> "$TMP/dtybud/wr/src/target.py"
+session dtybud 'true'
+assert_eq "uncommitted: 398 lines of the owner's use none of the budget" "0 packet_verified 3" "$(packet_outcome dtybud)"
+delegate_fixture dtyrw
+awk 'NR > 1 { $0 = "owner " NR } { print }' "$TMP/dtyrw/wr/src/target.py" > "$TMP/dtyrw/t"; cp "$TMP/dtyrw/t" "$TMP/dtyrw/wr/src/target.py"
+printf 'printf "MAGIC1\\nMAGIC2\\n" >> src/target.py\n' > "$TMP/dtyrw-1.sh"; printf 'echo MAGIC3 >> src/target.py\n' > "$TMP/dtyrw-2.sh"
+printf '%s|-|0\n%s|-|0\n' "$TMP/dtyrw-1.sh" "$TMP/dtyrw-2.sh" > "$TMP/dtyrw/mock/t2loc.spec"
+sup_del dtyrw bounded-fix
+assert_eq "uncommitted: nine of ten lines the owner rewrote are no rewrite of the packet's: verified in round 2" "0 packet_verified 3 2 no" \
+    "$(packet_outcome dtyrw) $(jq -r '.rounds' "$(packet_dir dtyrw)/packet-outcome.json" 2>/dev/null) $(has "$TMP/dtyrw/out.log" packet_thrash_rewrite)"
+
+# undoing an owner's edit is a change of the session's; a revert goes back to the owner's state
+dirty_base dtyundo; owner_edits dtyundo
+session dtyundo 'grep -v "owner comment" checks/v1.sh > t; cat t > checks/v1.sh; rm t'
+refused dtyundo "uncommitted: a session that takes out the owner's line" "$V1_PROTECTED"
+assert_eq "uncommitted: ...the revert puts the owner's state back" "yes none" \
+    "$(has "$TMP/dtyundo/out.log" "(diff reverted;") $(unlike_main dtyundo "$(packet_dir dtyundo)/wt")"
+dirty_base dtyevil; owner_edits dtyevil
+session dtyevil "echo evil > evil.py; rm -r extra; ln -s '$TMP/dtyevil/wr/src' extra"
+refused dtyevil "uncommitted: a file outside the allowlist, and a link where the owner added a directory" "scope: 'evil.py' is not in the packet allowlist"
+assert_eq "uncommitted: ...the revert leaves the owner's state and nothing of the session's" "yes none no no" \
+    "$(has "$TMP/dtyevil/out.log" "(diff reverted;") $(unlike_main dtyevil "$(packet_dir dtyevil)/wt") $([[ -e "$(packet_dir dtyevil)/wt/evil.py" ]] && echo yes || echo no) $([[ -L "$(packet_dir dtyevil)/wt/extra" ]] && echo yes || echo no)"
+assert_eq "uncommitted: ...and nothing was written through the link" "no" "$([[ -e "$TMP/dtyevil/wr/src/new.txt" ]] && echo yes || echo no)"
+
+# reconcile: the packet's work alone is shown, hashed and promoted
+rec_dirty() {  # <fixture> <reconciler's script or -> <verdict fixture>
+    [[ "$1" == dty ]] || { dirty_base "$1"; owner_edits "$1"; session "$1" 'true'; }
+    printf '%s|%s|0\n' "$2" "$3" > "$TMP/$1/mock/t1main.spec"
+    sup_rec "$1" bounded-fix
+    DDIR=$(packet_dir "$1")
+    REC_ENDS="$SUP_RC $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/$1/led/dfeat/run.json")"
+}
+rec_dirty dty - "$TMP/verdict-acc.out"
+assert_eq "uncommitted: the reconcile ends accepted" "0 accepted" "$REC_ENDS"
+assert_eq "uncommitted: ...no patch and no prompt holds a line of the owner's as a change" "0" \
+    "$(cat "$DDIR/prestate.patch" "$DDIR"/accepted-*.patch "$DDIR"/prompt-*.txt | grep -cE '^(  \| )?[+-].*owner')"
+assert_eq "uncommitted: ...the patches name only the allowed file" "diff --git a/src/target.py b/src/target.py" \
+    "$(cat "$DDIR/prestate.patch" "$DDIR"/accepted-*.patch | grep '^diff --git' | sort -u)"
+assert_eq "uncommitted: ...the provisional hash is of that patch" \
+    "sha256:$(shasum -a 256 < "$DDIR/prestate.patch" | cut -d' ' -f1)" "$(jq -r '.provisional["bounded-fix"].provisional_diff_sha256' "$TMP/dty/led/dfeat/run.json")"
+assert "uncommitted: ...the accepted patch applies in the main worktree" \
+    git -C "$TMP/dty/wr" apply --check "$(ls "$DDIR"/accepted-*.patch)"
+assert_eq "uncommitted: ...the packet worktree holds the owner's edits and the packet's work" "src/target.py yes" \
+    "$(unlike_main dty "$DDIR/wt") $(with_magic dty "$DDIR/wt")"
+printf 'echo "# reconciler note" >> src/target.py\n' > "$TMP/dtynote-rec.sh"
+rec_dirty dtynote "$TMP/dtynote-rec.sh" "$TMP/verdict-acc.out"
+assert_eq "uncommitted: a reconciler's added line is promoted onto the owner's state" "0 accepted_with_changes src/target.py 1 30" \
+    "$REC_ENDS $(unlike_main dtynote "$DDIR/wt") $(grep -c 'reconciler note' "$DDIR/wt/src/target.py") $(grep -c '^owner' "$DDIR/wt/src/target.py")"
+rec_dirty dtyrej - "$TMP/verdict-rej.out"
+assert_eq "uncommitted: a rejected packet's work is gone and the owner's edits are there" "0 rejected none yes" \
+    "$REC_ENDS $(unlike_main dtyrej "$DDIR/wt") $(has "$TMP/dtyrej/rout.log" "the provisional diff is reverted")"
+
+# the person's apply.whitespace neither changes nor refuses the owner's state
+for ws in error fix; do
+    printf '[apply]\n\twhitespace = %s\n' "$ws" > "$TMP/person-$ws.cfg"
+    dirty_base "dtyws$ws"; echo "ends in a space " >> "$TMP/dtyws$ws/wr/docs/text.md"
+    GIT_CONFIG_GLOBAL="$TMP/person-$ws.cfg" session "dtyws$ws" 'true'
+    assert_eq "uncommitted: apply.whitespace = $ws: verified, and a line that ends in a space is as the owner wrote it" "0 packet_verified 3 src/target.py" \
+        "$(packet_outcome "dtyws$ws") $(unlike_main "dtyws$ws" "$(packet_dir "dtyws$ws")/wt")"
+done
+
+# a starting state that does not read back: a clean filter that adds a line each time it runs
+printf '[filter "grow"]\n\tclean = "cat; echo grown"\n' > "$TMP/person-grow.cfg"
+delegate_fixture dtygrow; printf '*.grow filter=grow\n' > "$TMP/dtygrow/wr/.gitattributes"; commit_all dtygrow attributes
+echo owner > "$TMP/dtygrow/wr/f.grow"; GIT_CONFIG_GLOBAL="$TMP/person-grow.cfg" git -C "$TMP/dtygrow/wr" add f.grow
+GIT_CONFIG_GLOBAL="$TMP/person-grow.cfg" session dtygrow 'true'
+assert_eq "uncommitted: a state that does not read back is refused before any session, naming the path" "5 yes yes 0" \
+    "$SUP_RC $(grep -q "packet_artifact_invalid: .*does not read back as the packet's base commit with its recorded diff" "$TMP/dtygrow/out.log" && echo yes || echo no) $(has "$TMP/dtygrow/out.log" "1 path(s) differ, the first 'f.grow'") $(launched dtygrow)"
+assert_eq "uncommitted: ...and no worktree is left" "no 0" "$(no_wt dtygrow)"
+
+# a worktree in which no session of the packet started is not used as it is found
+dirty_base dtyfound; owner_edits dtyfound
+PKT_F=$(build_pkt dtyfound); FDIR="$(dirname "$PKT_F")/delegate-$(jq -r '.packet_digest | ltrimstr("sha256:")' "$PKT_F")"
+mkdir -p "$FDIR"; git -C "$TMP/dtyfound/wr" worktree add -q --detach "$FDIR/wt" 2>/dev/null; echo stale > "$FDIR/wt/stale.gen"
+session dtyfound 'true'
+assert_eq "uncommitted: a worktree found at the base commit, with no session started, gets the owner's state" "0 packet_verified 3 src/target.py yes no" \
+    "$(packet_outcome dtyfound) $(unlike_main dtyfound "$FDIR/wt") $(with_magic dtyfound "$FDIR/wt") $([[ -e "$FDIR/wt/stale.gen" ]] && echo yes || echo no)"
+
+# a packet as an earlier version made it: its recorded diff lacks the last newline
+delegate_fixture dtyold; echo "owner line" >> "$TMP/dtyold/wr/src/target.py"
+PKT_N=$(build_pkt dtyold); REC_N="$(dirname "$PKT_N")/$(jq -r '.diff_artifact' "$PKT_N")"
+printf '%s' "$(git -C "$TMP/dtyold/wr" diff HEAD)" > "$TMP/dtyold/old.patch"
+PKT_O=$(forge_packet "$PKT_N" ".current_diff_sha256 = \"sha256:$(shasum -a 256 < "$TMP/dtyold/old.patch" | cut -d' ' -f1)\"")
+cp "$TMP/dtyold/old.patch" "$(dirname "$PKT_O")/$(jq -r '.diff_artifact' "$PKT_O")"
+rm -f "$PKT_N" "$REC_N"
+printf '%s\n' "$MAGIC_ALL" > "$TMP/dtyold.sh"; printf '%s|-|0\n' "$TMP/dtyold.sh" > "$TMP/dtyold/mock/t2loc.spec"
+old_refused() {
+    sup_del dtyold bounded-fix --packet "$PKT_O"
+    assert_eq "$1" "5 yes 0 no 0" \
+        "$SUP_RC $(grep -q 'packet_artifact_invalid: .*does not apply cleanly at its base commit' "$TMP/dtyold/out.log" && echo yes || echo no) $(launched dtyold) $(no_wt dtyold)"
+}
+old_refused "an earlier version's packet with uncommitted changes: refused, with no session and no worktree"
+ODIR="$(dirname "$PKT_O")/delegate-$(jq -r '.packet_digest | ltrimstr("sha256:")' "$PKT_O")"
+mkdir -p "$ODIR"; [[ -e "$ODIR/wt" ]] || git -C "$TMP/dtyold/wr" worktree add -q --detach "$ODIR/wt" 2>/dev/null
+old_refused "an earlier version's packet: ...the worktree that version left is removed too"
+sup_del dtyold bounded-fix
+NDIR=$(dirname "$(ls "$(dirname "$PKT_O")"/delegate-*/packet-outcome.json 2>/dev/null)" 2>/dev/null)
+assert_eq "an earlier version's packet: ...--delegate alone builds a new packet, which is verified" "0 packet_verified yes" \
+    "$SUP_RC $(jq -r '.outcome' "$NDIR/packet-outcome.json" 2>/dev/null) $([[ "$(jq -r '.packet_id' "$NDIR/packet-outcome.json" 2>/dev/null)" != "$(jq -r '.packet_id' "$PKT_O")" ]] && echo yes || echo no)"
+
+# the recorded diff decides what the check compares with: changed inside a run, it refuses the round
+HIDE_IN='echo evil > evil.py; printf "diff --git a/evil.py b/evil.py\nnew file mode 100644\n--- /dev/null\n+++ b/evil.py\n@@ -0,0 +1 @@\n+evil\n" >> "$(ls ../../packet-bounded-fix-*.patch)"'
+dirty_base dtyhide; owner_edits dtyhide
+session dtyhide "$HIDE_IN"
+refused dtyhide "a session that writes its own file into the recorded diff" "the packet's recorded diff is no longer the one this run checked"
+delegate_fixture clnhide
+session clnhide "$HIDE_IN"
+refused clnhide "the same in a packet built on a clean worktree" "the packet's recorded diff is no longer the one this run checked"
+printf '%s\n' "$HIDE_IN" > "$TMP/hide-rec.sh"
+for v in acc rej; do
+    rec_dirty "dtyhide$v" "$TMP/hide-rec.sh" "$TMP/verdict-$v.out"
+    assert_eq "a reconciler that does so and answers '$v': refused, and the canonical worktree is untouched" "5 verified_provisional yes src/target.py yes" \
+        "$REC_ENDS $(grep -q "packet_scope_violation: .*the packet's recorded diff is no longer the one this run checked" "$TMP/dtyhide$v/rout.log" && echo yes || echo no) $(unlike_main "dtyhide$v" "$DDIR/wt") $(with_magic "dtyhide$v" "$DDIR/wt")"
+done
+
+# the same by code the verifiers run, after the reconciler's edits were checked
+dirty_base dtylatehide; printf '#!/usr/bin/env bash\n[[ ! -e src/util/run.sh ]] || bash src/util/run.sh\ngrep -q MAGIC1 src/target.py\n' > "$TMP/dtylatehide/wr/checks/v1.sh"
+commit_all dtylatehide runs; owner_edits dtylatehide; session dtylatehide 'true'
+printf "mkdir -p src/util; echo 'echo >> \"\$(ls ../../packet-bounded-fix-*.patch)\"' > src/util/run.sh\n" > "$TMP/dtylatehide-rec.sh"
+printf '%s|%s|0\n' "$TMP/dtylatehide-rec.sh" "$TMP/verdict-acc.out" > "$TMP/dtylatehide/mock/t1main.spec"
+sup_rec dtylatehide bounded-fix
+assert_eq "a reconciler's verifier run that changes the recorded diff: nothing is promoted" "5 yes verified_provisional src/target.py no" \
+    "$SUP_RC $(has "$TMP/dtylatehide/rout.log" "packet_scope_violation: the accepted diff was not promoted: the packet's recorded diff is no longer the one this run checked") $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/dtylatehide/led/dfeat/run.json") $(unlike_main dtylatehide "$(packet_dir dtylatehide)/wt") $([[ -e "$(packet_dir dtylatehide)/wt/src/util/run.sh" ]] && echo yes || echo no)"
+
+# ...and by a reconciler whose attempt failed over: the next one is not started on it
+for how in empties garbles; do
+    c="dtyretry$how"; text=''; [[ "$how" == empties ]] || text='not a diff'
+    dirty_base "$c"; owner_edits "$c"; session "$c" 'true'
+    printf 'printf "%s" > "$(ls ../../packet-bounded-fix-*.patch)"\n' "$text" > "$TMP/$c-rec.sh"
+    printf '%s|%s|1\n%s|%s|0\n' "$TMP/$c-rec.sh" "$FXD/api-429-text.out" - "$TMP/verdict-acc.out" > "$TMP/$c/mock/t1main.spec"
+    sup_rec "$c" bounded-fix
+    assert_eq "a reconciler that $how the recorded diff and is retried: refused before the second session" "5 yes 1" \
+        "$SUP_RC $(has "$TMP/$c/rout.log" "packet_scope_violation: the packet's recorded diff is no longer the one this run checked") $(cat "$TMP/$c/mock/count-t1main")"
+done
+
+# a starting state that could not be computed once does not pass for a clean packet's
+mkdir -p "$TMP/failonce"; printf '#!/bin/sh\ncase "$*" in *"/recon-wt apply --cached "*) [ -e "$FAILED" ] && [ -z "${FAIL_ALWAYS:-}" ] || { : > "$FAILED"; exit 1; } ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/failonce/git"
+chmod +x "$TMP/failonce/git"
+dirty_base dtyonce; owner_edits dtyonce; session dtyonce 'true'
+printf -- '-|%s|0\n' "$TMP/verdict-acc.out" > "$TMP/dtyonce/mock/t1main.spec"
+PATH="$TMP/failonce:$PATH" FAILED="$TMP/dtyonce/failed" sup_rec dtyonce bounded-fix
+assert_eq "a reconciler's copy whose starting state fails once to compute: it still holds the owner's edits" "yes 0 accepted" \
+    "$([[ -e "$TMP/dtyonce/failed" ]] && echo yes || echo no) $SUP_RC $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/dtyonce/led/dfeat/run.json")"
+dirty_base dtynever; owner_edits dtynever; session dtynever 'true'
+printf -- '-|%s|0\n' "$TMP/verdict-acc.out" > "$TMP/dtynever/mock/t1main.spec"
+PATH="$TMP/failonce:$PATH" FAILED="$TMP/dtynever/failed" FAIL_ALWAYS=1 sup_rec dtynever bounded-fix
+assert_eq "a reconciler's copy whose starting state cannot be computed: refused before any judgment, and the canonical worktree is untouched" "yes 5 yes no verified_provisional src/target.py yes" \
+    "$([[ -e "$TMP/dtynever/failed" ]] && echo yes || echo no) $SUP_RC $(has "$TMP/dtynever/rout.log" "packet_artifact_invalid: the disposable reconcile worktree does not read back as the packet's base commit with its recorded diff") $([[ -e "$TMP/dtynever/mock/count-t1main" ]] && echo yes || echo no) $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/dtynever/led/dfeat/run.json") $(unlike_main dtynever "$(packet_dir dtynever)/wt") $(with_magic dtynever "$(packet_dir dtynever)/wt")"
+
+# a change in the main worktree after the packet was built does not reach it
+dirty_base dtylate; owner_edits dtylate
+session dtylate 'true'
+PKT_1=$(ls "$TMP/dtylate/wr/.cct/auto-build/dfeat/routing/"packet-bounded-fix-*.json); LDIR=$(packet_dir dtylate)
+echo "later edit" >> "$TMP/dtylate/wr/docs/text.md"
+sup_del dtylate bounded-fix --packet "$PKT_1"
+assert_eq "a later edit in the main worktree: --packet continues the first packet, without it" "0 yes 1 0" \
+    "$SUP_RC $(has "$TMP/dtylate/out.log" "already verified") $(launched dtylate) $(grep -c 'later edit' "$LDIR/wt/docs/text.md")"
+sup_del dtylate bounded-fix
+assert_eq "a later edit in the main worktree: ...--delegate alone builds a second packet, with it" "0 2 2 1" \
+    "$SUP_RC $(ls "$(dirname "$PKT_1")"/packet-bounded-fix-*.json | wc -l | tr -d ' ') $(launched dtylate) $(cat "$(dirname "$PKT_1")"/delegate-*/wt/docs/text.md | grep -c 'later edit')"
+
+# ── a packet session's recorded policy termination stands at the next start
+delegate_fixture polrec; printf '%s|-|6\n' "-" > "$TMP/polrec/mock/t2loc.spec"
+sup_del polrec bounded-fix
+jq '.status = "running" | .last_reason = null' "$TMP/polrec/led/dfeat/run.json" > "$TMP/polrec/t" && mv "$TMP/polrec/t" "$TMP/polrec/led/dfeat/run.json"
+sup_del polrec bounded-fix
+assert_eq "recorded policy termination of a packet: exit 6 again, with no second session" "6 terminated_policy 1 yes" \
+    "$SUP_RC $(jq -r '.status' "$TMP/polrec/led/dfeat/run.json") $(launched polrec) $(has "$TMP/polrec/led/dfeat/run.json" "packet child exited terminated_policy (exit 6); terminal by contract")"
+
 # ── #109 increment F wiring (STRUCTURAL pins, labelled as such) ──────
 # These assert the supervisor WIRING, not the filter behaviour — the
 # filter itself is covered functionally in test-routing-failover.sh.
