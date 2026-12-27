@@ -287,6 +287,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **A slow link no longer fails the document check.** A link that still times
+  out after the retries is a warning, which `scripts/check-doc-accuracy.sh`
+  repeats on its last line; a dead link fails as before, and so do more than
+  five timeouts at once, because then the links were not checked. A badge that
+  was slow to load had stopped an auto-build run.
+- **`--delegate` says which untracked files it left out.** A task handed over
+  without a new file that was never staged failed for no visible reason. When
+  it builds the packet, the supervisor prints how many untracked paths stay
+  behind and names up to five. See `docs/llm-routing.md`, "What a packet starts
+  from".
 - **A task handed over with uncommitted changes in the main worktree works.**
   `--delegate` recorded those changes in a form git could not apply, so the
   packet was almost always refused; where it was not, your own edits were
