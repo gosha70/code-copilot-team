@@ -1946,7 +1946,7 @@ rt_delegate_round_result() {
 rt_untracked_notice() {
   local p n=0 names=""
   while IFS= read -r -d '' p; do
-    [[ "$p" != .cct/* ]] || continue   # the supervisor's own files
+    [[ "/$p" != */.cct/* ]] || continue   # the supervisor's own files
     n=$((n + 1))
     [[ "$n" -gt 5 ]] || names="$names, '${p//[[:cntrl:]]/?}'"
   done < <(git -C "$WORKTREE" ls-files --others --exclude-standard --directory --no-empty-directory \

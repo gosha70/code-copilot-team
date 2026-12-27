@@ -243,7 +243,9 @@ else
             --exclude 'linkedin\.com' --exclude 'openai\.com' README.md 'docs/**/*.md' 2>&1) || links_rc=$?
     printf '%s\n' "$links_out"
     [[ "$links_rc" -eq 0 ]] || fail "broken links (see lychee output above)"
-    timeouts=$(grep -c '^\[TIMEOUT\]' <<< "$links_out" || true)
+    # each link once, and also when the environment forces colours
+    timeouts=$(sed $'s/\x1b\\[[0-9;]*m//g' <<< "$links_out" \
+        | sed -n 's/^\[TIMEOUT\] \([^ ]*\).*/\1/p' | sort -u | wc -l | tr -d ' ')
     if [[ "$timeouts" -gt "$LINK_TIMEOUTS_MAX" ]]; then
         fail "$timeouts links timed out, more than $LINK_TIMEOUTS_MAX: the links could not be checked"
     elif [[ "$timeouts" -gt 0 ]]; then

@@ -355,11 +355,12 @@ done
 # ── the link check: a slow link is a warning, a dead one fails ─
 # The stub prints what lychee prints and exits as it does with the option
 # that accepts timeouts, which it must have been given.
-links_gate() {  # <timeouts> <errors> -> OUT, RC
+links_gate() {  # <timeouts> <errors> [marker] -> OUT, RC
   mkdir -p "$TMP/links"
   { echo '#!/bin/sh'
     echo 'case " $* " in *" --accept-timeouts "*) ;; *) exit 64 ;; esac'
-    echo "i=0; while [ \$i -lt $1 ]; do echo \"[TIMEOUT] https://slow.example/\$i (at 1:1) | Request timed out\"; i=\$((i + 1)); done"
+    # each link in two places; with a third argument, coloured
+    echo "i=0; while [ \$i -lt $1 ]; do for at in 1 2; do printf '%b https://slow.example/%s (at %s:1) | Request timed out\\n' '${3:-[TIMEOUT]}' \$i \$at; done; i=\$((i + 1)); done"
     echo "[ $2 -eq 0 ] || { echo '[404] https://gone.example/ (at 2:1) | Rejected status code: 404 Not Found'; exit 2; }"
   } > "$TMP/links/lychee"
   chmod +x "$TMP/links/lychee"
@@ -376,6 +377,8 @@ assert "five timeouts are still a warning" "[[ $RC -eq 0 ]]"
 links_gate 6 0
 assert "six fail the gate, because the links could not be checked" \
   "[[ $RC -eq 1 ]] && grep -q 'DRIFT: 6 links timed out' <<<\"\$OUT\""
+links_gate 6 0 '\033[38;5;11m[TIMEOUT]\033[0m'
+assert "  in colour too" "[[ $RC -eq 1 ]] && grep -q 'DRIFT: 6 links timed out' <<<\"\$OUT\""
 links_gate 0 0
 assert "no timeout: no warning" "[[ $RC -eq 0 ]] && ! grep -q 'timed out' <<<\"\$OUT\""
 
