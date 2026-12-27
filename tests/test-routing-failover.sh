@@ -1068,6 +1068,16 @@ sup_run stpol "$TMP/sup-reg.toml"
 assert_eq "recorded policy termination: one with another key is refused as indeterminate" "5 yes 1 0" \
     "$SUP_RC $(grep -q 'routing_attempt_indeterminate' "$TMP/stpol/led/demo-feat/run.json" && echo yes || echo no) $(launches stpol)"
 
+TERMINATED='{"schema_version":1,"attempt_id":"a","outcome":"terminated_policy"}'; got=""
+for change in 'del(.schema_version)' '.schema_version = 2' 'del(.attempt_id)' 'del(.outcome)' '.outcome = "done"'; do
+    jq '.status = "running"' "$TMP/stpol/led/demo-feat/run.json" > "$TMP/stpol/t" && mv "$TMP/stpol/t" "$TMP/stpol/led/demo-feat/run.json"
+    jq "$change" <<< "$TERMINATED" > "$(rs_rtd stpol)/result-1.json"
+    sup_run stpol "$TMP/sup-reg.toml"
+    got="$got$SUP_RC $(grep -q 'routing_attempt_indeterminate' "$TMP/stpol/led/demo-feat/run.json" && echo yes || echo no) $(launches stpol);"
+done
+assert_eq "recorded policy termination: one that lacks a key, or has another value, is refused as indeterminate" \
+    "5 yes 1 0;5 yes 1 0;5 yes 1 0;5 yes 1 0;5 yes 1 0;" "$got"
+
 # a result an earlier version wrote has no schema_version: refused, as it was
 row_specs stold "$FXD/claude-weekly-limit.out|1"
 PATH="$TMP/stopcat:$PATH" STOPPED="$TMP/stold/stopped" sup_run stold "$TMP/sup-reg.toml"

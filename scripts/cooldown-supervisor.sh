@@ -1253,7 +1253,8 @@ rt_packet_git() {
 
 PKT_DIFF_CHANGED="the packet's recorded diff is no longer the one this run checked"
 PKT_UNLISTED=""   # why the last listing could not be made
-PKT_START=""      # the starting state: the base commit, or a tree
+PKT_START=""      # the starting state: the base commit, or a tree; empty
+                  # when it could not be computed
 
 # rt_packet_git_new <worktree> [base] — make that directory new: the
 # repository's object format and, borrowed, its objects; an index that
@@ -1278,12 +1279,13 @@ rt_packet_git_new() {
   rt_packet_git "$wt" read-tree "$PKT_BASE" >/dev/null 2>&1 || return 1
   PKT_START="$PKT_BASE"
   [[ "$at" != "base" ]] || return 0
+  PKT_START=""   # a failure below must not pass for a clean packet's state
   if ! { [[ -f "$PKT_DIR/$PKT_ART" ]] && cp "$PKT_DIR/$PKT_ART" "$PKT_GIT/recorded.patch" \
          && [[ "sha256:$(rp_file_sha256 "$PKT_GIT/recorded.patch")" == "$(jq -r '.current_diff_sha256' <<< "$PKT_JSON")" ]]; } 2>/dev/null; then
     PKT_UNLISTED="$PKT_DIFF_CHANGED"
     return 1
   fi
-  [[ -s "$PKT_GIT/recorded.patch" ]] || return 0
+  if [[ ! -s "$PKT_GIT/recorded.patch" ]]; then PKT_START="$PKT_BASE"; return 0; fi
   # nowarn: the person's apply.whitespace must not refuse or rewrite a line
   rt_packet_git "$wt" apply --cached --whitespace=nowarn "$PKT_GIT/recorded.patch" >/dev/null 2>&1 || return 1
   PKT_START=$(rt_packet_git "$wt" write-tree 2>/dev/null)
@@ -1394,8 +1396,9 @@ rt_packet_revert() {
   local wt="$1" EVAL_VIOLATION=""
   PKT_UNREAD="the listing could not be made"
   rt_packet_git_new "$wt" || return 1
-  # from an index of the base commit, so that a file the owner deleted is
-  # removed even where the ignore rules name it
+  # The index holds the starting state here. It is put back to the base
+  # commit, so that the next read-tree removes a file the owner deleted:
+  # clean keeps one that the ignore rules name.
   rt_packet_git "$wt" read-tree "$PKT_BASE" >/dev/null 2>&1 || return 1
   rt_packet_git "$wt" read-tree --reset -u "$PKT_START" >/dev/null 2>&1 || true
   rt_packet_git "$wt" clean -fd >/dev/null 2>&1 || true

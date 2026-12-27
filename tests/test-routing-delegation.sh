@@ -1840,6 +1840,15 @@ sup_rec dtyretry bounded-fix
 assert_eq "a reconciler that empties the recorded diff and is retried: refused before the second session" "5 yes 1" \
     "$SUP_RC $(has "$TMP/dtyretry/rout.log" "packet_scope_violation: the packet's recorded diff is no longer the one this run checked") $(cat "$TMP/dtyretry/mock/count-t1main")"
 
+# a starting state that could not be computed once does not pass for a clean packet's
+mkdir -p "$TMP/failonce"; printf '#!/bin/sh\ncase "$*" in *"/recon-wt apply --cached "*) [ -e "$FAILED" ] || { : > "$FAILED"; exit 1; } ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/failonce/git"
+chmod +x "$TMP/failonce/git"
+dirty_base dtyonce; owner_edits dtyonce; session dtyonce 'true'
+printf -- '-|%s|0\n' "$TMP/verdict-acc.out" > "$TMP/dtyonce/mock/t1main.spec"
+PATH="$TMP/failonce:$PATH" FAILED="$TMP/dtyonce/failed" sup_rec dtyonce bounded-fix
+assert_eq "a reconciler's copy whose starting state fails once to compute: it still holds the owner's edits" "yes 0 accepted" \
+    "$([[ -e "$TMP/dtyonce/failed" ]] && echo yes || echo no) $SUP_RC $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/dtyonce/led/dfeat/run.json")"
+
 # a change in the main worktree after the packet was built does not reach it
 dirty_base dtylate; owner_edits dtylate
 session dtylate 'true'

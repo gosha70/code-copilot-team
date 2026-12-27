@@ -222,7 +222,8 @@ rp_file_sha256() {
 # The uncommitted changes of tracked files, as a patch git can apply to
 # the base commit whatever the person's configuration says, and without
 # running a program it names. Submodule changes are left out: a packet
-# worktree has no submodule checked out.
+# worktree has no submodule checked out. GIT_DIFF_OPTS is emptied because
+# a -u<n> in it wins over --unified; --no-ext-diff covers GIT_EXTERNAL_DIFF.
 rp_capture_diff() {
     GIT_DIFF_OPTS='' git -C "$1" diff --binary --no-color --no-ext-diff --no-textconv \
         --no-renames --unified=3 --src-prefix=a/ --dst-prefix=b/ \
