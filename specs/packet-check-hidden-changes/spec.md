@@ -63,7 +63,7 @@ master:
 | `core.fileMode false`, then `chmod +x lib/keep.py` (not allowed) | the mode change |
 | `diff.ignoreSubmodules all`, then a repository with a commit at `lib3` | `lib3` and everything in it |
 | a repository with a commit at `src/util/sub` holding a protected test file | counted as one changed line; its content unseen |
-| `src/util/CONFTEST.PY` | listed, but the protection patterns did not match the name; this disk ignores case, so pytest finds it |
+| `src/util/CONFTEST.PY` | listed, but the protection patterns did not match the name; on this disk the file also answers to the name `conftest.py` |
 | the worktree's `.git` file replaced by one that points at a clone whose `info/exclude` names `evil.py` | `evil.py` |
 | `core.fsmonitor` set to a script | nothing hidden; **the supervisor ran the planted program** |
 
@@ -230,7 +230,8 @@ addition, and git refuses to stage a path under `.GIT`.
   counted. When there is at least one, the supervisor's journal gets one
   event `packet_ignored_files` with the count and up to five of the paths.
   These files are not part of the listing, the hash, the patch or the
-  promotion, and they do not fail the packet (FR-5 excepted).
+  promotion, and they do not fail the packet (FR-5 excepted). The listing a
+  revert or a promotion makes for its own check journals nothing.
 
 - **FR-8 (revert).** The revert of a packet worktree (after a scope
   violation, after a `rejected` verdict, before and after a promotion that
@@ -249,8 +250,9 @@ addition, and git refuses to stage a path under `.GIT`.
   before any session is launched. The message says that a fresh checkout of
   the packet's base commit does not read back as that commit under the
   supervisor's own git directory, and gives the number of paths and the
-  first one, or says that the listing could not be made. It gives no advice. The worktree just created is removed, so a
-  later run starts from a new one; if it cannot be removed, the message says
+  first one, or says that the listing could not be made. It gives no
+  advice. The worktree just created is removed, so a later run starts from
+  a new one; if it cannot be removed, the message says
   it is still there and names it.
 
 - **FR-10 (reconcile and promotion).** `--reconcile` reads the canonical
@@ -470,9 +472,9 @@ path in the message, that no verifier ran, and that no
   reported as ignored and the packet is verified.
 - **SC-16** a repository with the object format `sha256`: the allowed edit
   is verified.
-- **SC-17 (fails on master)** a stale `index.lock` in the worktree's own git directory no
-  longer blocks the check: with only the allowed edit the packet is
-  verified; with `evil.py` too it is refused naming `evil.py`, and the
+- **SC-17 (fails on master)** a stale `index.lock` in the worktree's own
+  git directory no longer blocks the check: with only the allowed edit the
+  packet is verified; with `evil.py` too it is refused naming `evil.py`, and the
   refusal says `diff reverted` (on master both read "could not be listed").
 - **SC-18** the existing scenarios of the suite pass unchanged, except the
   "unlisted" one, whose fixture becomes a repository without a commit at
@@ -484,8 +486,8 @@ path in the message, that no verifier ran, and that no
 - **SC-19 (fails on master)** the session makes a commit in the main
   repository, points the worktree's `.git` file at the repository's git
   directory and adds `evil.py`: refused; the main branch still ends at the
-  session's commit, and the main worktree's `git status` is as before the
-  run.
+  session's commit, and in the main worktree `git status --porcelain
+  --untracked-files=no` prints nothing.
 - **SC-20 (fails on master)** `evil2.py` hidden by `info/exclude` beside a
   visible `evil.py`: refused, `diff reverted`, and neither file is in the
   worktree afterwards.
@@ -501,8 +503,8 @@ path in the message, that no verifier ran, and that no
   a file added to the canonical worktree and hidden by `info/exclude`:
   `--reconcile` refuses with `packet_digest_mismatch` (on master it goes on
   to judge). And a reconciler that adds a rule file hiding itself at the top
-  of the reconcile copy and accepts: refused as a scope violation, the canonical worktree
-  untouched.
+  of the reconcile copy and accepts: refused as a scope violation, the
+  canonical worktree untouched.
 
 **Part B**, in `tests/test-auto-build-loop.sh`:
 

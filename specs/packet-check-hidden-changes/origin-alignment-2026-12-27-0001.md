@@ -1,8 +1,8 @@
 # Origin alignment check — packet-check-hidden-changes
 
-Checked 2026-12-26 23:58 UTC by the planning agent (not by the owner). It
-replaces the record of 23:51: FR-5 now tolerates a hidden rule file in a
-directory the worktree gained, and reports it.
+Checked 2026-12-27 00:01 UTC by the planning agent (not by the owner), after
+the last edits to spec.md and plan.md. It is the only record: two earlier
+ones of the same evening were replaced by it.
 
 Origin: specs/packet-check-hidden-changes/origin/2026-12-26-owner-instruction.md
 (the orchestrator's summary of what the reviews of pull request 655 found,
