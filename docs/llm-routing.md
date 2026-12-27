@@ -217,8 +217,8 @@ one, or a file either includes), `info/exclude`, `info/attributes`, hooks
 or a file-system monitor, and it runs no program they name. It does read
 your user-level git configuration, and the `.gitignore` and
 `.gitattributes` files in the worktree. Packet delegation needs git 2.29 or
-later; an older git cannot make that directory, and a new packet is refused
-as `packet_artifact_invalid` before any session.
+later: with an older git, `--delegate` and `--reconcile` stop at the start,
+naming the version found.
 
 Besides a path outside the allowlist, these fail the packet as
 `packet_scope_violation`, by name:
@@ -241,6 +241,30 @@ A refusal says `diff reverted` only when a new listing finds nothing left.
 Ignored files may still be there: a revert does not remove them. Otherwise
 the refusal names the worktree that still holds changes. A revert touches
 no branch, index or file outside the packet worktree.
+
+**Changed git settings refuse the packet.** Every other git command in the
+repository does read its configuration and hooks, and they name programs git
+runs. So the supervisor records them before a packet's session starts and
+compares them when it has ended, before its own next git command there, and
+again after the packet's verifiers. It covers the shared `config`, every
+`config.worktree`, every file they include (whether or not the condition
+holds), the `hooks` directory and any that `core.hooksPath` names,
+`info/attributes`, `info/exclude`, the same in the submodules' git
+directories, and the files that send git to another git directory (`.git` of
+a linked worktree or a submodule, `commondir`). Reading them runs nothing
+they name. A supervisor that was killed meanwhile compares at its next
+`--routing` start.
+
+A difference is `packet_scope_violation`. The message names the files. Nothing
+is undone: inspect them before you run any other git command in that
+repository. The packet's worktree, or the reconcile copy, is left as it is.
+
+The check cannot tell who made the change. If you or another session change
+the settings while a packet runs (`git push -u` writes to the shared
+`config`), the packet is refused too. That costs one rerun: `--delegate`
+again judges the work already done, without a new session, and `--reconcile`
+again starts a new judgment. Settings that cannot be read before the session
+are refused as `packet_artifact_invalid`.
 
 **What a repository must be like.**
 
@@ -276,11 +300,15 @@ careless or misbehaving model. It is not a sandbox.
 3. *Outside the packet worktree.* The session's user can write the main
    worktree, other worktrees, your home and user-level git configuration,
    and the supervisor's own records in the run directory. Nothing here
-   checks them.
-4. *Planted configuration and hooks stay planted.* The check does not read
-   them, but every other git command in the repository does: the
-   supervisor's own on the main worktree and its `git worktree add`, the
-   driver's, and yours. Nothing here detects them.
+   checks them, except the git settings named above. A script outside those
+   places that your settings already run can be rewritten unseen.
+4. *A planted git setting is detected, not prevented and not undone.* The
+   comparison does not see a setting planted outside the repository (in your
+   user-level configuration), a change that is put back before the session
+   ends or made after the comparison by a process left running, or what a
+   planted program already did. The next packet takes the settings it finds
+   as its starting point: a planted setting that you leave in place is not
+   reported again, and every git command in the repository keeps running it.
 5. *The object store.* The base commit is read from the repository's
    objects. A session that rewrites them on disk changes what the base is.
 6. *Letter case outside ASCII.* On a disk that ignores case, a name that

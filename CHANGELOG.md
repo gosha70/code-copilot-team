@@ -308,12 +308,23 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
     left. When an accepted patch cannot be applied to the packet worktree,
     `--reconcile` puts the provisional work back and says so; it used to exit
     with that work reverted.
+  - A packet whose session or verifiers changed the repository's git
+    settings (configuration, hooks, included files, a submodule's git
+    directory) is refused, before the supervisor's next git command there
+    could run a planted program. The message names the files; nothing is
+    undone, so inspect them first. A change of your own meanwhile (`git push
+    -u`) refuses the packet too and costs one rerun. It detects a planted
+    setting and does not prevent one.
+  - A packet attempt that was stopped after its result was written, before
+    its checkpoint, is now recovered at the next start. It was always refused
+    as indeterminate.
   - **Before you delegate:** set filters and `core.autocrlf` in your
     user-level git configuration. A repository that sets them only in its own
     configuration, or uses a sparse checkout, is refused as
     `packet_artifact_invalid` before any session. Packet delegation now needs
-    git 2.29. See `docs/llm-routing.md`, "What the scope check reads", which
-    also lists what is not covered.
+    git 2.29, and stops at the start with an older one. See
+    `docs/llm-routing.md`, "What the scope check reads", which also lists what
+    is not covered.
 - **Five known defects of the auto-build driver, its supervisor and the
   harness probe.**
   - With `--routing`, the cooldown supervisor reads a driver stop from the

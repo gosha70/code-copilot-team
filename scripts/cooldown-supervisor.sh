@@ -175,6 +175,16 @@ if [[ "$DELEGATE_DONE" != "-" && -z "$DELEGATE_TASK" ]]; then
   err "--done-file is only meaningful with --delegate <task-id>."
   exit 64
 fi
+# The check of a packet worktree makes a git directory in the repository's
+# object format, which git can do since 2.29.
+if [[ -n "$DELEGATE_TASK$RECONCILE_TASK" ]]; then
+  GIT_FOUND="$(git --version 2>/dev/null || true)"
+  if ! [[ "$GIT_FOUND" =~ ([0-9]+)\.([0-9]+) ]] \
+     || (( BASH_REMATCH[1] < 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] < 29) )); then
+    err "--delegate and --reconcile need git 2.29 or later; found: ${GIT_FOUND:-no git}."
+    exit 69
+  fi
+fi
 
 WORKTREE="${WORKTREE:-$REPO_DIR}"
 [[ -d "$WORKTREE" ]] || { err "worktree not found: $WORKTREE"; exit 64; }
@@ -1331,6 +1341,251 @@ rt_packet_revert() {
   [[ -z "$EVAL_VIOLATION" ]]
 }
 
+# ── The repository's git settings around a packet's code ──
+# A session, and a verifier, can write the repository's git configuration
+# and hooks. The listing above does not read them, but every other git
+# command in the repository does, the supervisor's own on the main worktree
+# included, and a hook, a filter or a file-system monitor is a program git
+# runs. So they are recorded before a packet's code runs and compared after
+# it, before the next such command. Reading them opens no repository and
+# runs nothing they name. This detects a change; it prevents none.
+#
+# SET_WAS is the open record: the common git directory, the top of the
+# worktree, then the sorted "<path><TAB><what is there>" lines of everything
+# that exists. SET_FILE is its copy on disk, there while a packet's code may
+# run, so a supervisor killed meanwhile compares at its next start.
+SET_WAS=""
+SET_FILE=""
+
+# rt_settings_run <command...> — its NUL-separated output in SET_OUT, and
+# its exit status
+rt_settings_run() {
+  local rec rc=0
+  SET_OUT=()
+  while IFS= read -r -d '' rec; do SET_OUT+=("$rec"); done \
+    < <("$@" 2>/dev/null || rc=$?; printf 'rc%s\0' "$rc")
+  rc="${SET_OUT[${#SET_OUT[@]}-1]#rc}"
+  unset "SET_OUT[${#SET_OUT[@]}-1]"
+  return "$rc"
+}
+
+# rt_settings_add <path> — list one path, if it exists; a file's content is
+# hashed later, all in one go
+rt_settings_add() {
+  local path="$1" kind="other"
+  if [[ -f "$path" ]]; then
+    kind="file"; [[ ! -x "$path" ]] || kind="executable"
+    SET_FILES+=("$path")
+  elif [[ -d "$path" ]]; then kind="directory"
+  elif [[ ! -e "$path" && ! -L "$path" ]]; then return 0
+  fi
+  [[ ! -L "$path" ]] || kind="$kind, link to $(readlink "$path")"
+  SET_LINES+=("$(printf '%s\t%s' "${path//[$'\t\n']/?}" "${kind//[$'\t\n']/?}")")
+}
+
+# rt_settings_config <file> <include levels left> — a configuration file and
+# every file it includes, whether or not the condition holds; the hooks
+# paths and worktrees they name go to SET_HOOKS and SET_TOPS. git follows
+# ten levels of includes.
+rt_settings_config() {
+  local file="$1" left="$2" rec value rc=0
+  local -a recs=()
+  for rec in ${SET_CONFIGS[@]+"${SET_CONFIGS[@]}"}; do [[ "$rec" != "$file" ]] || return 0; done
+  SET_CONFIGS+=("$file")
+  rt_settings_add "$file"
+  [[ -f "$file" ]] || return 0
+  SET_UNREAD="$file"
+  [[ "$left" -gt 0 ]] || return 1
+  rt_settings_run git -C / config --file "$file" --no-includes --type=path -z \
+    --get-regexp '^(include(if\..*)?\.path|core\.hookspath|core\.worktree)$' || rc=$?
+  [[ "$rc" -le 1 ]] || return 1   # 1: none of them is set
+  recs=(${SET_OUT[@]+"${SET_OUT[@]}"})
+  for rec in ${recs[@]+"${recs[@]}"}; do
+    value="${rec#*$'\n'}"
+    case "$rec" in
+      core.hookspath$'\n'*) SET_HOOKS+=("$value") ;;
+      core.worktree$'\n'*)
+        [[ "$value" == /* ]] || value="$SET_GITDIR/$value"
+        SET_TOPS+=("$value") ;;
+      *)
+        [[ "$value" == /* ]] || value="${file%/*}/$value"
+        rt_settings_config "$value" $((left - 1)) || return 1 ;;
+    esac
+  done
+}
+
+# rt_settings_hooks <directory> — a hooks directory and what is in it
+rt_settings_hooks() {
+  local entry
+  rt_settings_add "$1"
+  [[ -d "$1" ]] || return 0
+  SET_UNREAD="$1"
+  # a hooks path may name the top of a worktree: not its .git or .cct
+  rt_settings_run find -H "$1" -mindepth 1 \( -name .git -o -name .cct \) -prune -o -print0 || return 1
+  for entry in ${SET_OUT[@]+"${SET_OUT[@]}"}; do rt_settings_add "$entry"; done
+}
+
+# rt_settings_gitdir <git directory> <top of a worktree>... — everything in
+# one git directory that names a program for git, or a file that does, and
+# the git directories of its submodules
+rt_settings_gitdir() {
+  local dir="$1" p value; shift
+  SET_GITDIR="$dir"; SET_HOOKS=(); SET_TOPS=("$@")
+  for p in "$dir/config" "$dir/config.worktree" "$dir"/worktrees/*/config.worktree; do
+    rt_settings_config "$p" 10 || return 1
+  done
+  # a commondir file sends git to another directory's configuration and
+  # hooks; a linked worktree has one, which reads ../..
+  for p in "$dir/commondir" "$dir"/worktrees/*/commondir; do
+    [[ "$(cat "$p" 2>/dev/null || true)" == "../.." ]] || rt_settings_add "$p"
+  done
+  rt_settings_add "$dir/info/attributes"
+  rt_settings_add "$dir/info/exclude"
+  rt_settings_hooks "$dir/hooks" || return 1
+  # git resolves a relative hooks path at the top of the worktree
+  for value in ${SET_HOOKS[@]+"${SET_HOOKS[@]}"}; do
+    if [[ "$value" == /* ]]; then rt_settings_hooks "$value" || return 1; continue; fi
+    for p in ${SET_TOPS[@]+"${SET_TOPS[@]}"}; do rt_settings_hooks "$p/$value" || return 1; done
+  done
+  for p in "$dir/modules" "$dir"/worktrees/*/modules; do
+    rt_settings_modules "$p" || return 1
+  done
+}
+
+# rt_settings_modules <directory> — the submodules' git directories below
+# it; a submodule's name may hold slashes
+rt_settings_modules() {
+  local entry
+  local -a entries=()
+  [[ -d "$1" ]] || return 0
+  SET_UNREAD="$1"
+  rt_settings_run find -H "$1" -mindepth 1 -maxdepth 1 -print0 || return 1
+  entries=(${SET_OUT[@]+"${SET_OUT[@]}"})
+  for entry in ${entries[@]+"${entries[@]}"}; do
+    if [[ -L "$entry" ]]; then rt_settings_add "$entry"; fi
+    if [[ -e "$entry/HEAD" || -L "$entry/HEAD" ]]; then
+      rt_settings_gitdir "$entry" || return 1
+    elif [[ -d "$entry" && ! -L "$entry" ]]; then
+      rt_settings_modules "$entry" || return 1
+    fi
+  done
+}
+
+# rt_settings_top <top of a worktree> — its .git, when that is a file, and
+# the same for its submodules: git visits them, and one may hold its git
+# directory itself
+rt_settings_top() {
+  local top="$1" rec sub rc=0
+  local -a recs=()
+  if [[ -d "$top/.git" && ! -L "$top/.git" ]]; then :; else rt_settings_add "$top/.git"; fi
+  [[ -f "$top/.gitmodules" ]] || return 0
+  SET_UNREAD="$top/.gitmodules"
+  rt_settings_run git -C / config --file "$top/.gitmodules" --no-includes -z \
+    --get-regexp '^submodule\..*\.path$' || rc=$?
+  [[ "$rc" -le 1 ]] || return 1
+  recs=(${SET_OUT[@]+"${SET_OUT[@]}"})
+  for rec in ${recs[@]+"${recs[@]}"}; do
+    sub="${rec#*$'\n'}"
+    # git takes neither of these for a submodule's path
+    case "/$sub/" in *//*|*/./*|*/../*) continue ;; esac
+    [[ -d "$top/$sub" && ! -L "$top/$sub" ]] || continue
+    if [[ -d "$top/$sub/.git" ]]; then
+      rt_settings_gitdir "$top/$sub/.git" "$top/$sub" || return 1
+    fi
+    rt_settings_top "$top/$sub" || return 1
+  done
+}
+
+# rt_settings_read <common git directory> <top of the worktree> — sets
+# SET_NOW. Returns 1, with the path in SET_UNREAD, when one cannot be read.
+rt_settings_read() {
+  local common="$1" top="$2" main="" p hash i=0 hashes
+  SET_LINES=(); SET_FILES=(); SET_CONFIGS=(); SET_UNREAD=""; SET_NOW=""
+  [[ "${common##*/}" != ".git" || "${common%/.git}" -ef "$top" ]] || main="${common%/.git}"
+  rt_settings_gitdir "$common" "$top" ${main:+"$main"} || return 1
+  # the hooks path of the user-level configuration, which counts here too
+  if p=$(git -C / config --type=path --get core.hooksPath 2>/dev/null); then
+    if [[ "$p" == /* ]]; then rt_settings_hooks "$p" || return 1
+    else
+      rt_settings_hooks "$top/$p" || return 1
+      [[ -z "$main" ]] || rt_settings_hooks "$main/$p" || return 1
+    fi
+  fi
+  rt_settings_top "$top" || return 1
+  [[ -z "$main" ]] || rt_settings_top "$main" || return 1
+  if [[ ${#SET_FILES[@]} -gt 0 ]]; then
+    for p in "${SET_FILES[@]}"; do [[ -r "$p" ]] || { SET_UNREAD="$p"; return 1; }; done
+    hashes=$(printf '%s\0' "${SET_FILES[@]}" | xargs -0 shasum -a 256 2>/dev/null) || return 1
+    # one line per file, in the order they were given
+    while read -r hash _; do
+      SET_LINES+=("$(printf '%s\t%s' "${SET_FILES[$i]//[$'\t\n']/?}" "${hash#\\}")")
+      i=$((i + 1))
+    done <<< "$hashes"
+    [[ "$i" -eq ${#SET_FILES[@]} ]] || return 1
+  fi
+  SET_NOW=$(printf '%s\n' "$common" "$top"; printf '%s\n' ${SET_LINES[@]+"${SET_LINES[@]}"} | LC_ALL=C sort -u)
+}
+
+# rt_settings_record — before a packet's code runs; refuses when a setting
+# cannot be read, because a change to it could not be seen
+rt_settings_record() {
+  local common top tmp
+  SET_UNREAD="$WORKTREE"
+  if common=$(git -C "$WORKTREE" rev-parse --git-common-dir 2>/dev/null) \
+     && common=$(cd "$WORKTREE" >/dev/null && cd "$common" >/dev/null && pwd -P) \
+     && top=$(git -C "$WORKTREE" rev-parse --show-toplevel 2>/dev/null) \
+     && rt_settings_read "$common" "$top" \
+     && tmp=$(mktemp "$RT_DIR/.git-settings.XXXXXX") \
+     && printf '%s\n' "$SET_NOW" > "$tmp" && mv -f "$tmp" "$RT_DIR/git-settings"; then
+    SET_WAS="$SET_NOW"; SET_FILE="$RT_DIR/git-settings"
+    return 0
+  fi
+  rt_refuse "packet_artifact_invalid" "the repository's git settings could not be recorded before the packet's code runs, so a change to them could not be seen (at '$SET_UNREAD')"
+}
+
+# rt_settings_check <what ran> — with a record open, compare; a difference
+# ends the run. Nothing after it runs git: not the refusal, not terminate,
+# not the exit trap; so nothing is reverted and no worktree is removed.
+rt_settings_check() {
+  local common top p n=0 all="" shown="" reason="packet_scope_violation"
+  [[ -n "$SET_WAS" ]] || return 0
+  { IFS= read -r common; IFS= read -r top; } <<< "$SET_WAS" || true
+  if rt_settings_read "$common" "$top"; then
+    [[ "$SET_NOW" != "$SET_WAS" ]] || return 0
+    while IFS= read -r p; do
+      n=$((n + 1)); all="$all, '$p'"
+      [[ "$n" -gt 5 ]] || shown="$all"
+    done < <(LC_ALL=C comm -3 <(tail -n +3 <<< "$SET_WAS") <(tail -n +3 <<< "$SET_NOW") \
+               | sed $'s/^\t//' | cut -f1 | LC_ALL=C sort -u)
+  else
+    n=1; all=", '$SET_UNREAD' (it can no longer be read)"; shown="$all"
+  fi
+  journal "packet_settings_changed" "$n file(s): ${all#, }"
+  [[ "$n" -le 5 ]] || shown="$shown and $((n - 5)) more, listed in $EVENTS"
+  rm -f "$SET_FILE"; SET_WAS=""
+  # a run without --delegate or --reconcile has no packet_* reasons
+  declare -F rp_reason_valid >/dev/null 2>&1 || reason="routing_unknown_failure"
+  rt_refuse "$reason" "the repository's git settings changed while $1: $n file(s): ${shown#, }. Nothing was undone and the change is still there. Inspect these files before you run any other git command in this repository.${PKT_WT:+ The worktree the packet ran in is left as it is: $PKT_WT}"
+}
+
+# rt_settings_close <what ran> — compare a last time and end the record
+rt_settings_close() {
+  [[ -n "$SET_WAS" ]] || return 0
+  rt_settings_check "$1"
+  rm -f "$SET_FILE"; SET_WAS=""
+}
+
+# rt_settings_recover — at the start of every routed run, before it runs
+# git: a record that is still there is of a supervisor that was stopped
+# while a packet's code ran
+rt_settings_recover() {
+  for SET_FILE in "$RT_DIR"/delegate-*/git-settings; do
+    [[ -f "$SET_FILE" ]] || continue
+    SET_WAS=$(cat "$SET_FILE")
+    rt_settings_close "a packet's session or verifiers ran, in an earlier run that was stopped"
+  done
+}
+
 # rt_delegate_worktree — the DEDICATED packet worktree, created from
 # the packet's RECORDED base commit + recorded diff; persists across
 # rounds and restarts (driver-owned; the child never sees the main
@@ -1447,6 +1702,8 @@ rt_packet_evaluate() {
 rt_packet_verifiers() {
   local ffile="$1" velem cmd rc
   EVAL_FAILING=0; : > "$ffile"; : > "$ffile.log"
+  # a verifier runs the packet's code; after a session the record is open
+  [[ -n "$SET_WAS" ]] || rt_settings_record
   # JSON-element iteration matches the grammar check exactly: what was
   # checked as ONE command executes as ONE command (grammar refuses
   # embedded newlines long before this point)
@@ -1460,6 +1717,7 @@ rt_packet_verifiers() {
       EVAL_FAILING=$((EVAL_FAILING + 1))
     fi
   done <<< "$DELEGATE_VERIFIER_JSON"
+  rt_settings_close "the packet's session or verifiers ran"
 }
 
 # rt_packet_prompt <round> <out-file> <failures-file-or--> — rendered
@@ -1758,6 +2016,7 @@ delegate_run() {
     attempt_id="${RT_RUN_TAG}-p${d12}-a${attempt_no}"
     rt_launch_env "$pj"
 
+    rt_settings_record
     # step 1: durable attempt-started BEFORE any launch
     jq -n --arg id "$attempt_id" --argjson n "$attempt_no" --argjson p "$pj" \
           --argjson t "$(now_epoch)" --arg pid "$PKT_ID" --arg idt "$(rt_identity_of_profile "$id")" \
@@ -1882,6 +2141,7 @@ delegate_run() {
     if [[ "$CHILD_CODE" -eq 6 ]]; then
       rm -f "$OUT" "$OUT.stderr" "$OUT.txt" "$OUT.all"
       jq -n --arg id "$attempt_id" '{schema_version:1, attempt_id:$id, outcome:"terminated_policy"}' > "$RT_DIR/result-$attempt_no.json"
+      rt_settings_check "the packet's session ran"
       notify "terminated_policy" "policy termination (exit 6) in a packet round — terminal, not rerouted"
       terminate "terminated_policy" 6 "packet child exited terminated_policy (exit 6); terminal by contract"
     fi
@@ -1911,14 +2171,16 @@ delegate_run() {
     rm -f "$OUT" "$OUT.stderr" "$OUT.txt" "$OUT.all"
     jq -n --arg id "$attempt_id" --argjson r "$result" --argjson t "$decision_epoch" \
           --argjson d "$decision" --arg legacy "$legacy_hit" \
-          '{attempt_id:$id, decision_epoch:$t, result:$r, decision:$d,
+          '{schema_version:1, attempt_id:$id, decision_epoch:$t, result:$r, decision:$d,
             legacy_usage_fallback:(if $legacy == "" then null else $legacy end)}' \
           > "$RT_DIR/result-$attempt_no.json"
 
     # steps 4-5 + act (B's shared pipeline, in the packet namespace)
     RT_ACTION=""
     RT_DECISION_CACHE=""
+    rt_settings_check "the packet's session ran"
     rt_apply_result "$attempt_no" 0
+    [[ "$RT_ACTION" == "proceed" ]] || rt_settings_close "the packet's session ran"
 
     case "$RT_ACTION" in
       proceed)
@@ -2190,6 +2452,7 @@ reconcile_run() {
     fi
     # every evaluation helper below targets the DISPOSABLE copy
     PKT_WT="$RECON_WT"
+    rt_settings_record
 
     jq -n --arg id "$attempt_id" --argjson n "$attempt_no" --argjson p "$pj" \
           --argjson t "$(now_epoch)" --arg pid "$PKT_ID" --arg idt "$(rt_identity_of_profile "$id")" \
@@ -2311,6 +2574,7 @@ reconcile_run() {
     if [[ "$CHILD_CODE" -eq 6 ]]; then
       rm -f "$OUT" "$OUT.stderr" "$OUT.txt" "$OUT.all"
       jq -n --arg id "$attempt_id" '{schema_version:1, attempt_id:$id, outcome:"terminated_policy"}' > "$RT_DIR/result-$attempt_no.json"
+      rt_settings_check "the packet's session ran"
       notify "terminated_policy" "policy termination (exit 6) during reconciliation — terminal"
       terminate "terminated_policy" 6 "reconciler exited terminated_policy (exit 6); terminal by contract"
     fi
@@ -2343,12 +2607,14 @@ reconcile_run() {
     rm -f "$OUT" "$OUT.stderr" "$OUT.txt" "$OUT.all"
     jq -n --arg id "$attempt_id" --argjson r "$result" --argjson t "$decision_epoch" \
           --argjson d "$decision" --arg legacy "$legacy_hit" \
-          '{attempt_id:$id, decision_epoch:$t, result:$r, decision:$d,
+          '{schema_version:1, attempt_id:$id, decision_epoch:$t, result:$r, decision:$d,
             legacy_usage_fallback:(if $legacy == "" then null else $legacy end)}' \
           > "$RT_DIR/result-$attempt_no.json"
     RT_ACTION=""
     RT_DECISION_CACHE=""
+    rt_settings_check "the packet's session ran"
     rt_apply_result "$attempt_no" 0
+    [[ "$RT_ACTION" == "proceed" ]] || rt_settings_close "the packet's session ran"
 
     case "$RT_ACTION" in
       proceed) ;;
@@ -2373,6 +2639,8 @@ reconcile_run() {
     # worktree is never touched, so preservation of the builder's
     # verified work does not depend on this code running at all.
     _reconcile_discard() {
+      # removing the copy runs git on the repository, and may change it
+      rt_settings_close "the packet's session ran"
       git -C "$WORKTREE" worktree remove --force "$RECON_WT" >/dev/null 2>&1 || true
       rm -rf "$RECON_WT" 2>/dev/null || true
     }
@@ -3060,6 +3328,8 @@ classify() { # classify <exit-code> <output-file>
 }
 
 terminate() { # terminate <status> <exit-code> <reason>
+  # an exit before the comparison that follows a packet's session makes it
+  rt_settings_close "the packet's session ran"
   # D (#257 T3): a routed run that stops for
   # `routing_no_eligible_profile` mints a NEW wake generation — the
   # durable claim token `routing tick --wake` must acquire before it
@@ -3084,6 +3354,7 @@ terminate() { # terminate <status> <exit-code> <reason>
 # ── Supervision loop ────────────────────────────────────────
 # --delegate/--reconcile run their bounded lifecycles INSTEAD of the
 # loop (neither returns); the whole-run modes are untouched.
+[[ "$ROUTING" != "1" ]] || rt_settings_recover
 if [[ -n "$DELEGATE_TASK" ]]; then
   delegate_run
   exit 70   # unreachable — delegate_run always terminates

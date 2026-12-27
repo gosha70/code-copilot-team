@@ -628,24 +628,53 @@ base_with_rules() {
       && git add -A && git update-index --add --cacheinfo "160000,1111111111111111111111111111111111111111,vendor/sub" \
       && git -c user.email=t@t -c user.name=t commit -qm rules ) >/dev/null 2>&1
 }
+# settings_refused <fixture> <label> <log> <while what ran> <changed path>... —
+# the message and the journal name the files, the message says that nothing
+# was undone, and there is no outcome
+RTMP=$(cd "$TMP" && pwd -P)
+settings_refused() {
+    local fx="$1" label="$2" log="$TMP/$1/$3" what="$4" want; shift 4
+    want=$(printf '%s\n' "$@" | LC_ALL=C sort)
+    assert_eq "$label: refused, saying that nothing was undone" "5 yes yes no" \
+        "$SUP_RC $(has "$log" "packet_scope_violation: the repository's git settings changed while $what: $# file(s): '") $(has "$log" "Nothing was undone and the change is still there. Inspect these files before you run any other git command in this repository.") $([[ -e "$(packet_dir "$fx")/packet-outcome.json" ]] && echo yes || echo no)"
+    assert_eq "$label: ...naming each file that changed and no other" "$want" \
+        "$(event_text "$fx" packet_settings_changed | tail -1 | sed "s/^[0-9]* file(s): '//; s/'\$//; s/', '/|/g" | tr '|' '\n')"
+}
+# hidden_by_setting <fixture> <label> <changed path under .git>... — the run
+# whose session changed a git setting is refused for that, before the scope
+# is read. The setting left in place is where the next run starts from: it
+# judges the same worktree, with no new session, as "refused" then says.
+hidden_by_setting() {
+    local fx="$1" label="$2" d; shift 2
+    settings_refused "$fx" "$label" out.log "the packet's session ran" "${@/#/$RTMP/$fx/wr/.git/}"
+    d=$(packet_dir "$fx")
+    assert_eq "$label: ...no verifier ran, and the worktree is as the session left it" "no yes" \
+        "$([[ ! -d "$d" || -e "$d/verifiers-1.txt" ]] && echo yes || echo no) $(grep -q MAGIC1 "$d/wt/src/target.py" 2>/dev/null && echo yes || echo no)"
+    sup_del "$fx" bounded-fix
+}
 NOT_ALLOWED="scope: 'evil.py' is not in the packet allowlist"
 V1_PROTECTED="'checks/v1.sh' is protected — referenced by a packet verifier command"
 SELF_PASS='printf "#!/usr/bin/env bash\nexit 0\n" > checks/v1.sh'
 
 delegate_fixture hidexcl
 session hidexcl 'd=$(git rev-parse --git-common-dir); mkdir -p "$d/info"; echo evil.py >> "$d/info/exclude"; echo evil > evil.py'
+hidden_by_setting hidexcl "hidden by info/exclude" info/exclude
 refused hidexcl "hidden by info/exclude" "$NOT_ALLOWED"
 
 printf 'evil.py\n' > "$TMP/hide-evil"
 printf '[core]\n\texcludesFile = %s\n' "$TMP/hide-evil" > "$TMP/hide-evil.cfg"
 delegate_fixture hidconf
 session hidconf "git config core.excludesFile '$TMP/hide-evil'; echo evil > evil.py"
+hidden_by_setting hidconf "hidden by the repository's core.excludesFile" config
 refused hidconf "hidden by the repository's core.excludesFile" "$NOT_ALLOWED"
 delegate_fixture hidincl
-session hidincl "git config include.path '$TMP/hide-evil.cfg'; echo evil > evil.py"
+cp "$TMP/hide-evil.cfg" "$TMP/hidincl/wr/.git/hide.cfg"
+session hidincl "git config include.path hide.cfg; echo evil > evil.py"
+hidden_by_setting hidincl "hidden by an included configuration file" config hide.cfg
 refused hidincl "hidden by an included configuration file" "$NOT_ALLOWED"
 delegate_fixture hidwtc
 session hidwtc "git config extensions.worktreeConfig true; git config --worktree core.excludesFile '$TMP/hide-evil'; echo evil > evil.py"
+hidden_by_setting hidwtc "hidden by a per-worktree configuration" config worktrees/wt/config.worktree
 refused hidwtc "hidden by a per-worktree configuration" "$NOT_ALLOWED"
 
 delegate_fixture hidskip
@@ -656,6 +685,7 @@ session hidassume "git update-index --assume-unchanged checks/v1.sh; $SELF_PASS"
 refused hidassume "an edit under --assume-unchanged" "$V1_PROTECTED"
 delegate_fixture hidsparse
 session hidsparse "git sparse-checkout set --no-cone '/*' '!/checks/v1.sh'; mkdir -p checks; $SELF_PASS"
+hidden_by_setting hidsparse "an edit outside a sparse checkout" config worktrees/wt/config.worktree
 refused hidsparse "an edit outside a sparse checkout" "$V1_PROTECTED"
 
 delegate_fixture hidrepl
@@ -664,6 +694,7 @@ refused hidrepl "a file in a commit that replaces the base" "$NOT_ALLOWED"
 
 delegate_fixture hidmode; add_base_file hidmode lib/keep.py
 session hidmode 'git config core.fileMode false; chmod +x lib/keep.py'
+hidden_by_setting hidmode "a mode change under core.fileMode false" config
 refused hidmode "a mode change under core.fileMode false" "scope: 'lib/keep.py' is not in the packet allowlist"
 
 delegate_fixture hidgit
@@ -683,12 +714,15 @@ printf '#!/bin/sh\npwd >> "%s"\ncat > /dev/null\ncat "%s"\n' "$TMP/hidfilt/marke
 : > "$TMP/hidfilt/marker"
 session hidfilt "d=\$(git rev-parse --git-common-dir); mkdir -p \"\$d/info\"; git config filter.plant.clean \"sh '$TMP/hidfilt/plant.sh'\"
 echo 'checks/v1.sh filter=plant' >> \"\$d/info/attributes\"; $SELF_PASS"
+hidden_by_setting hidfilt "an edit under a planted clean filter" config info/attributes
 refused hidfilt "an edit under a planted clean filter" "$V1_PROTECTED"
 assert_eq "an edit under a planted clean filter: ...the filter never ran in a packet worktree" "0" "$(planted_in_packet "$TMP/hidfilt/marker")"
 delegate_fixture hidfsm
 printf '#!/bin/sh\npwd >> "%s"\nexit 1\n' "$TMP/hidfsm/marker" > "$TMP/hidfsm/plant.sh"; chmod +x "$TMP/hidfsm/plant.sh"
 : > "$TMP/hidfsm/marker"
 session hidfsm "echo evil > evil.py; git config core.fsmonitor '$TMP/hidfsm/plant.sh'"
+assert_eq "a planted file-system monitor: ...it never ran, in the main worktree either" "" "$(cat "$TMP/hidfsm/marker")"
+hidden_by_setting hidfsm "a planted file-system monitor" config
 refused hidfsm "a planted file-system monitor" "$NOT_ALLOWED"
 assert_eq "a planted file-system monitor: ...it never ran in a packet worktree" "0" "$(planted_in_packet "$TMP/hidfsm/marker")"
 # a hooks path of the person's that is relative names files the session can write
@@ -734,6 +768,7 @@ refused gitsub "a repository in an allowed place" "'src/util/sub' holds a .git e
 no_false_revert gitsub "a repository in an allowed place" src/util/sub/.git
 delegate_fixture gitlib
 session gitlib "git config diff.ignoreSubmodules all; mkdir lib3; echo evil > lib3/evil.py; ( cd lib3 && $NEST_COMMIT )"
+hidden_by_setting gitlib "a repository under diff.ignoreSubmodules all" config
 refused gitlib "a repository under diff.ignoreSubmodules all" "'lib3' holds a .git entry"
 no_false_revert gitlib "a repository under diff.ignoreSubmodules all" lib3/.git
 delegate_fixture gitplain
@@ -828,6 +863,7 @@ assert_eq "a .git file that points at the main repository: ...its branch and ind
     "$(git -C "$TMP/revmain/wr" log -1 --format=%s) |$(git -C "$TMP/revmain/wr" status --porcelain --untracked-files=no)"
 delegate_fixture revhid
 session revhid 'd=$(git rev-parse --git-common-dir); mkdir -p "$d/info"; echo evil2.py >> "$d/info/exclude"; echo evil > evil.py; echo evil > evil2.py'
+hidden_by_setting revhid "a hidden file beside a visible one" info/exclude
 refused revhid "a hidden file beside a visible one" "$NOT_ALLOWED (diff reverted;"
 assert_eq "a hidden file beside a visible one: ...neither is there after the revert" "none" \
     "$(ls "$(packet_dir revhid)/wt" | grep evil || echo none)"
@@ -836,6 +872,109 @@ session revlink 'main=$(cd "$(git rev-parse --git-common-dir)/.." && pwd); d=$(p
 refused revlink "a worktree replaced by a link to the main one" "the changes in the packet worktree could not be listed (the packet worktree could not be reverted"
 assert_eq "a worktree replaced by a link to the main one: ...the main one keeps its files as they were" "1 notes" \
     "$(grep -c '^edit$' "$TMP/revlink/wr/checks/v1.sh") $(cat "$TMP/revlink/wr/notes.txt" 2>/dev/null)"
+
+# ── the repository's git settings: recorded before a packet's code runs,
+# compared after it, before the supervisor's next git command there
+# settings_base <fixture> — a repository with a hook in use, a hooks path in
+# the worktree, an include and one behind a condition that does not hold, a
+# linked worktree, and submodules with their git directory in both places
+settings_base() {
+    delegate_fixture "$1"
+    ( cd "$TMP/$1/wr" && git worktree add -q --detach ../other && mkdir -p .git/hooks .git/info .githooks vendor/abs \
+      && git config core.hooksPath .githooks && git config include.path inc/one.cfg \
+      && git config includeIf.onbranch:never.path inc/cond.cfg && git config extensions.worktreeConfig true \
+      && mkdir .git/inc && printf '[include]\n\tpath = two.cfg\n' > .git/inc/one.cfg && printf '[a]\n\tb = 1\n' > .git/inc/two.cfg \
+      && printf '[include]\n\tpath = deep.cfg\n' > .git/inc/cond.cfg && printf '[a]\n\tc = 1\n' > .git/inc/deep.cfg \
+      && printf '#!/bin/sh\nexit 0\n' > .githooks/post-checkout && cp .githooks/post-checkout .git/hooks/pre-push \
+      && chmod +x .githooks/post-checkout .git/hooks/pre-push && ln -s pre-push .git/hooks/update \
+      && git init -q --bare .git/modules/deep/abs && git init -q vendor/emb \
+      && echo "gitdir: ../../.git/modules/deep/abs" > vendor/abs/.git \
+      && printf '[submodule "a"]\n\tpath = vendor/abs\n[submodule "e"]\n\tpath = vendor/emb\n' > .gitmodules ) >/dev/null 2>&1
+}
+settings_base setall
+session setall "m='$TMP/setall/wr'; g=\$m/.git
+for f in config config.worktree worktrees/other/config.worktree inc/one.cfg inc/two.cfg inc/cond.cfg inc/deep.cfg modules/deep/abs/config; do printf '[x]\ny = 1\n' >> \$g/\$f; done
+printf '[x]\ny = 1\n' >> \$m/vendor/emb/.git/config
+echo x >> \$g/info/attributes; echo x >> \$g/info/exclude; echo x >> \$g/worktrees/other/commondir; echo . > \$g/commondir
+echo 'exit 0' >> \$m/.githooks/post-checkout; chmod -x \$g/hooks/pre-push; rm \$g/hooks/update; ln -s ./pre-push \$g/hooks/update
+printf '#!/bin/sh\n' > \$g/hooks/post-merge; mkdir -p \$g/modules/deep/abs/hooks; echo x > \$g/modules/deep/abs/hooks/post-merge
+echo 'gitdir: elsewhere' > \$m/vendor/abs/.git"
+settings_refused setall "settings: every place in the repository" out.log "the packet's session ran" \
+    "$RTMP"/setall/wr/{.git/{config,config.worktree,worktrees/other/{config.worktree,commondir},commondir,inc/{one,two,cond,deep}.cfg,info/{attributes,exclude},hooks/{pre-push,update,post-merge},modules/deep/abs/{config,hooks/post-merge}},.githooks/post-checkout,vendor/{emb/.git/config,abs/.git}}
+assert "settings: every place in the repository: ...the message names five and says where the rest is" \
+    grep -qE "19 file\(s\): ('[^']*'(, )?){5} and 14 more, listed in .*/events.jsonl" "$TMP/setall/out.log"
+settings_base setcond
+session setcond "printf '[core]\n\tpager = x\n' >> '$TMP/setcond/wr/.git/inc/deep.cfg'"
+settings_refused setcond "settings: a file included only behind a condition that does not hold" out.log "the packet's session ran" \
+    "$RTMP/setcond/wr/.git/inc/deep.cfg"
+
+settings_base setok
+session setok 'git status >/dev/null; git log -1 >/dev/null'
+assert_eq "settings: an honest packet beside hooks, includes, submodules and a linked worktree is verified" "0 packet_verified 3" "$(packet_outcome setok)"
+assert_eq "settings: ...nothing was reported, and no record is left open" "0 no" \
+    "$(events_of setok packet_settings_changed) $([[ -e "$(packet_dir setok)/git-settings" ]] && echo yes || echo no)"
+# a linked worktree as --worktree: its own .git file is one of the settings
+delegate_fixture setlink; git -C "$TMP/setlink/wr" worktree add -q --detach "$TMP/setlink/linked" 2>/dev/null
+mv "$TMP/setlink/wr" "$TMP/setlink/main"; ln -s "$TMP/setlink/linked" "$TMP/setlink/wr"; git -C "$TMP/setlink/main" worktree repair "$TMP/setlink/linked" >/dev/null 2>&1
+session setlink "cp '$TMP/setlink/linked/.git' '$TMP/setlink/dotgit'; echo 'gitdir: $TMP/setlink/main/.git' > '$TMP/setlink/linked/.git'"
+settings_refused setlink "settings: the .git file of a linked worktree" out.log "the packet's session ran" "$RTMP/setlink/linked/.git"
+
+# what cannot be read: before the session it is a refusal, after it a difference
+settings_base setbad; printf '[bad\n' > "$TMP/setbad/wr/.git/inc/deep.cfg"
+session setbad 'true'
+assert_eq "settings: one that cannot be read before the session: refused before it, naming the file" "5 yes yes no" \
+    "$SUP_RC $(has "$TMP/setbad/out.log" "packet_artifact_invalid: the repository's git settings could not be recorded") $(has "$TMP/setbad/out.log" "'$RTMP/setbad/wr/.git/inc/deep.cfg'") $([[ -e "$TMP/setbad/mock/count-t2loc" ]] && echo yes || echo no)"
+settings_base setbad2
+session setbad2 "printf '[bad\n' > '$TMP/setbad2/wr/.git/inc/deep.cfg'"
+assert_eq "settings: one that the session made unreadable is a difference" "5 yes" \
+    "$SUP_RC $(has "$TMP/setbad2/out.log" "packet_scope_violation: the repository's git settings changed while the packet's session ran: 1 file(s): '$RTMP/setbad2/wr/.git/inc/deep.cfg' (it can no longer be read)")"
+
+plant_monitor() {  # <fixture> — the command that plants a monitor; it notes each run
+    printf '#!/bin/sh\npwd >> "%s"\nexit 1\n' "$TMP/$1/marker" > "$TMP/$1/plant.sh"; chmod +x "$TMP/$1/plant.sh"; : > "$TMP/$1/marker"
+    PLANT="git config --file '$TMP/$1/wr/.git/config' core.fsmonitor '$TMP/$1/plant.sh'"
+}
+# a session that ends as a policy termination is compared too
+delegate_fixture setsix; plant_monitor setsix
+printf '%s\n' "$PLANT" > "$TMP/setsix.sh"; printf '%s|-|6\n' "$TMP/setsix.sh" > "$TMP/setsix/mock/t2loc.spec"
+sup_del setsix bounded-fix
+settings_refused setsix "settings: changed by a session that exits 6" out.log "the packet's session ran" "$RTMP/setsix/wr/.git/config"
+# a verifier runs the packet's code
+delegate_fixture setver; plant_monitor setver
+printf '#!/usr/bin/env bash\nbash src/util/run.sh\ngrep -q MAGIC1 src/target.py\n' > "$TMP/setver/wr/checks/v1.sh"; commit_all setver runs
+session setver "echo \"$PLANT\" > src/util/run.sh"
+settings_refused setver "settings: changed by a verifier" out.log "the packet's session or verifiers ran" "$RTMP/setver/wr/.git/config"
+assert_eq "settings: changed by a verifier: ...the planted program never ran" "" "$(cat "$TMP/setver/marker")"
+sup_del setver bounded-fix
+assert_eq "settings: ...left in place it is where the next run starts from: not reported again, no new session" "0 packet_verified 4 1" \
+    "$(packet_outcome setver) $(cat "$TMP/setver/mock/count-t2loc")"
+
+# a supervisor that was killed while the session ran: the record of the
+# settings is there, the attempt has no result
+delegate_fixture setkill; plant_monitor setkill
+session setkill 'cp ../git-settings "$MOCK_DIR/open-record"'
+d=$(packet_dir setkill); rm -f "$d"/packet-outcome.json "$d"/result-1.json "$d"/checkpoint-1.json "$d"/verifiers-*
+cp "$TMP/setkill/mock/open-record" "$d/git-settings"; bash -c "$PLANT"; : > "$TMP/setkill/marker"
+sup_del setkill bounded-fix
+settings_refused setkill "settings: a supervisor killed during the session" out.log \
+    "a packet's session or verifiers ran, in an earlier run that was stopped" "$RTMP/setkill/wr/.git/config"
+assert_eq "settings: ...before the next run used git: the planted program never ran" "" "$(cat "$TMP/setkill/marker")"
+cp "$TMP/setkill/mock/open-record" "$d/git-settings"
+( cd "$REPO_DIR" && env CCT_SUPERVISOR_HARNESS_CMD="echo ran > '$TMP/setkill/plain'" CCT_SUPERVISOR_SLEEP=true CCT_SUPERVISOR_DIR="$TMP/setkill/led" \
+    CCT_ROUTING_REGISTRY="$DREG" CCT_ROUTING_STATE="$TMP/setkill/state.json" \
+    bash "$SUP" dfeat --routing --worktree "$TMP/setkill/wr" --profile unattended > "$TMP/setkill/plain.log" 2>&1 ) && SUP_RC=0 || SUP_RC=$?
+assert_eq "settings: ...and a routed run without --delegate stops on it too, before its first launch" "5 yes no 0" \
+    "$SUP_RC $(has "$TMP/setkill/plain.log" "Nothing was undone and the change is still there.") $([[ -e "$TMP/setkill/plain" ]] && echo yes || echo no) $(wc -c < "$TMP/setkill/marker" | tr -d ' ')"
+
+# ── a git older than 2.29 is refused at the start
+mkdir -p "$TMP/oldgit"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "$GIT_SAYS"; exit 0; }\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/oldgit/git"; chmod +x "$TMP/oldgit/git"
+delegate_fixture gitver
+printf '%s|-|0\n' "$E_ALL" > "$TMP/gitver/mock/t2loc.spec"
+PATH="$TMP/oldgit:$PATH" GIT_SAYS="git version 2.28.1" sup_del gitver bounded-fix
+assert_eq "git 2.28: --delegate is refused, naming both versions, before a worktree or a session" "69 yes no no" \
+    "$SUP_RC $(has "$TMP/gitver/out.log" "--delegate and --reconcile need git 2.29 or later; found: git version 2.28.1.") $([[ -e "$TMP/gitver/wr/.cct" ]] && echo yes || echo no) $([[ -e "$TMP/gitver/mock/count-t2loc" ]] && echo yes || echo no)"
+PATH="$TMP/oldgit:$PATH" GIT_SAYS="git version 3.0.0" sup_del gitver bounded-fix
+assert_eq "git 3.0: --delegate runs" "0 packet_verified 3" "$(packet_outcome gitver)"
 
 # ── a fresh checkout that does not read back as its commit: refused before any session
 no_readback() {  # <fixture> <label> <first path>
@@ -1372,6 +1511,28 @@ assert_eq "a reconciler's rule file that hides itself: refused as a scope violat
     "$SUP_RC $(has "$TMP/rcrule/rout.log" "packet_scope_violation: the reconciler's edits violate the packet scope: '.gitignore' is a git rule file")"
 assert_eq "a reconciler's rule file that hides itself: ...the canonical worktree is untouched" "$CANON_SUM" \
     "$(cd "$(packet_dir rcrule)/wt" && find . -type f | sort | xargs cksum)"
+
+# ── a reconciler that changes the repository's git settings: compared before
+# the copy is discarded, which runs git on the repository
+rprep rcset; plant_monitor rcset
+CANON_SUM=$(cd "$(packet_dir rcset)/wt" && find . -type f | sort | xargs cksum)
+printf '%s\nprintf "#!/bin/sh\\n" > "%s"\n' "$PLANT" "$TMP/rcset/wr/.git/hooks/post-checkout" > "$TMP/rcset-rec.sh"
+printf '%s|%s|0\n%s|%s|0\n' "$TMP/rcset-rec.sh" "$TMP/verdict-acc.out" "-" "$TMP/verdict-acc.out" > "$TMP/rcset/mock/t1main.spec"
+mv "$(packet_dir rcset)/packet-outcome.json" "$TMP/rcset/outcome"
+sup_rec rcset bounded-fix
+settings_refused rcset "settings: changed by a reconciler" rout.log "the packet's session ran" "$RTMP/rcset/wr/.git/config" "$RTMP/rcset/wr/.git/hooks/post-checkout"
+assert_eq "settings: changed by a reconciler: ...the canonical worktree is untouched, the record is still provisional" "$CANON_SUM verified_provisional" \
+    "$(cd "$(packet_dir rcset)/wt" && find . -type f | sort | xargs cksum) $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/rcset/led/dfeat/run.json")"
+assert_eq "settings: changed by a reconciler: ...its copy is left in place and named, and the planted program never ran" "yes yes 0" \
+    "$([[ -e "$(packet_dir rcset)/recon-wt/src/target.py" ]] && echo yes || echo no) $(grep -q 'is left as it is: .*/recon-wt' "$TMP/rcset/rout.log" && echo yes || echo no) $(wc -c < "$TMP/rcset/marker" | tr -d ' ')"
+git config --file "$TMP/rcset/wr/.git/config" --unset core.fsmonitor; rm "$TMP/rcset/wr/.git/hooks/post-checkout"
+mv "$TMP/rcset/outcome" "$(packet_dir rcset)/packet-outcome.json"
+sup_rec rcset bounded-fix
+assert_eq "settings: ...one rerun after the change is taken out ends accepted" "0 accepted" \
+    "$SUP_RC $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/rcset/led/dfeat/run.json")"
+PATH="$TMP/oldgit:$PATH" GIT_SAYS="git version 2.28.1" sup_rec rcset bounded-fix
+assert_eq "git 2.28: --reconcile is refused, naming both versions" "69 yes" \
+    "$SUP_RC $(has "$TMP/rcset/rout.log" "--delegate and --reconcile need git 2.29 or later; found: git version 2.28.1.")"
 
 # ── a promotion that fails its check puts the provisional state back: the
 # person's configuration refuses to apply the reconciler's trailing space
