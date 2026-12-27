@@ -264,9 +264,11 @@ repository. The packet's worktree, or the reconcile copy, is left as it is.
 The check cannot tell who made the change. If you or another session change
 the settings while a packet runs, the packet is refused too. Common causes:
 `git push -u`, or creating a branch that tracks a remote one (both write to
-the shared `config`); and adding or removing a per-worktree configuration
-(`git sparse-checkout`, or removing a worktree that has one). That costs one
-rerun: `--delegate` again judges the work already done, without a new session,
+the shared `config`); adding or removing a per-worktree configuration
+(`git sparse-checkout`, or removing a worktree that has one); and deleting a
+worktree's directory without `git worktree remove`, or pruning it afterwards.
+Where `core.hooksPath` is relative, making or removing a worktree, or editing
+a hook in one, is a change too. That costs one rerun: `--delegate` again judges the work already done, without a new session,
 and `--reconcile` again starts a new judgment. Settings that cannot be read
 before the session are refused as `packet_artifact_invalid`.
 
