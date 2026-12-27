@@ -1841,13 +1841,18 @@ assert_eq "a reconciler that empties the recorded diff and is retried: refused b
     "$SUP_RC $(has "$TMP/dtyretry/rout.log" "packet_scope_violation: the packet's recorded diff is no longer the one this run checked") $(cat "$TMP/dtyretry/mock/count-t1main")"
 
 # a starting state that could not be computed once does not pass for a clean packet's
-mkdir -p "$TMP/failonce"; printf '#!/bin/sh\ncase "$*" in *"/recon-wt apply --cached "*) [ -e "$FAILED" ] || { : > "$FAILED"; exit 1; } ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/failonce/git"
+mkdir -p "$TMP/failonce"; printf '#!/bin/sh\ncase "$*" in *"/recon-wt apply --cached "*) [ -e "$FAILED" ] && [ -z "${FAIL_ALWAYS:-}" ] || { : > "$FAILED"; exit 1; } ;; esac\nexec "%s" "$@"\n' "$(command -v git)" > "$TMP/failonce/git"
 chmod +x "$TMP/failonce/git"
 dirty_base dtyonce; owner_edits dtyonce; session dtyonce 'true'
 printf -- '-|%s|0\n' "$TMP/verdict-acc.out" > "$TMP/dtyonce/mock/t1main.spec"
 PATH="$TMP/failonce:$PATH" FAILED="$TMP/dtyonce/failed" sup_rec dtyonce bounded-fix
 assert_eq "a reconciler's copy whose starting state fails once to compute: it still holds the owner's edits" "yes 0 accepted" \
     "$([[ -e "$TMP/dtyonce/failed" ]] && echo yes || echo no) $SUP_RC $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/dtyonce/led/dfeat/run.json")"
+dirty_base dtynever; owner_edits dtynever; session dtynever 'true'
+printf -- '-|%s|0\n' "$TMP/verdict-acc.out" > "$TMP/dtynever/mock/t1main.spec"
+PATH="$TMP/failonce:$PATH" FAILED="$TMP/dtynever/failed" FAIL_ALWAYS=1 sup_rec dtynever bounded-fix
+assert_eq "a reconciler's copy whose starting state cannot be computed: refused before any judgment, and the canonical worktree is untouched" "yes 5 yes no verified_provisional src/target.py yes" \
+    "$([[ -e "$TMP/dtynever/failed" ]] && echo yes || echo no) $SUP_RC $(has "$TMP/dtynever/rout.log" "packet_artifact_invalid: the disposable reconcile worktree does not read back as the packet's base commit with its recorded diff") $([[ -e "$TMP/dtynever/mock/count-t1main" ]] && echo yes || echo no) $(jq -r '.provisional["bounded-fix"].verdict' "$TMP/dtynever/led/dfeat/run.json") $(unlike_main dtynever "$(packet_dir dtynever)/wt") $(with_magic dtynever "$(packet_dir dtynever)/wt")"
 
 # a change in the main worktree after the packet was built does not reach it
 dirty_base dtylate; owner_edits dtylate

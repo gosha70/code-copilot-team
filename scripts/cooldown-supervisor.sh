@@ -1267,6 +1267,7 @@ PKT_START=""      # the starting state: the base commit, or a tree; empty
 rt_packet_git_new() {
   local wt="$1" at="${2:-}" fmt common root
   PKT_UNLISTED="the changes in the packet worktree could not be listed"
+  PKT_START=""   # a failure below must not pass for a clean packet's state
   PKT_GIT="$(cd "$RT_DIR" >/dev/null && pwd)/packet-git" || return 1
   root=$(cd "$WORKTREE" >/dev/null && pwd) || return 1
   rm -rf "$PKT_GIT" 2>/dev/null || true
@@ -1277,9 +1278,7 @@ rt_packet_git_new() {
   git init -q --bare --template= --object-format="$fmt" "$PKT_GIT" >/dev/null 2>&1 || return 1
   printf '%s\n' "$common/objects" > "$PKT_GIT/objects/info/alternates" || return 1
   rt_packet_git "$wt" read-tree "$PKT_BASE" >/dev/null 2>&1 || return 1
-  PKT_START="$PKT_BASE"
-  [[ "$at" != "base" ]] || return 0
-  PKT_START=""   # a failure below must not pass for a clean packet's state
+  if [[ "$at" == "base" ]]; then PKT_START="$PKT_BASE"; return 0; fi
   if ! { [[ -f "$PKT_DIR/$PKT_ART" ]] && cp "$PKT_DIR/$PKT_ART" "$PKT_GIT/recorded.patch" \
          && [[ "sha256:$(rp_file_sha256 "$PKT_GIT/recorded.patch")" == "$(jq -r '.current_diff_sha256' <<< "$PKT_JSON")" ]]; } 2>/dev/null; then
     PKT_UNLISTED="$PKT_DIFF_CHANGED"
