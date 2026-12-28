@@ -1,0 +1,6 @@
+{
+  "ceilings": {"cost_usd": 25, "wall_clock_minutes": 300},
+  "budget": {"pause_share": 0.8},
+  "pause": {"void_in_a_row": 3},
+  "grading": {"runs": 3}
+}
