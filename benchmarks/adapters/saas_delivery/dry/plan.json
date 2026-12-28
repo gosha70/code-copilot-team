@@ -1,0 +1,23 @@
+{
+  "stage": "dry",
+  "fixture": false,
+  "dry": true,
+  "spec_commit": "none (stand-in)",
+  "starting_commit": "none (toy project)",
+  "claude_code_version": "0.0.0-stand-in",
+  "builder": {"model": "stand-in-builder", "effort": "high"},
+  "reviewer": {"provider": "deepseek", "model": "stand-in-reviewer"},
+  "reviewer_profile": {
+    "base_url": "http://127.0.0.1:18765/v1",
+    "healthcheck": "curl -sf http://127.0.0.1:18765/v1/models"
+  },
+  "arms": [
+    {"name": "plain", "backend": "saas-plain", "model": "stand-in-builder"},
+    {"name": "plain-recheck", "backend": "saas-plain-recheck", "model": "stand-in-builder"},
+    {"name": "cct", "backend": "cct-auto-build", "model": "stand-in-builder"}
+  ],
+  "tasks": ["tag-filter"],
+  "repetitions": 1,
+  "seed": 658,
+  "budget": {"ceiling_usd": 100}
+}

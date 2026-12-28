@@ -71,6 +71,10 @@ def register_all() -> None:
     register_backend(aider_backend.BACKEND_FAMILY, aider_backend.factory)
     from .backends import pi as pi_backend
     register_backend(pi_backend.BACKEND_FAMILY, pi_backend.factory)
+    # The arms of the SaaS delivery benchmark; they work only inside its stages.
+    from .backends import cct_auto_build, claude_code_recheck
+    for arm in (claude_code_recheck.PlainBackend, claude_code_recheck.RecheckBackend, cct_auto_build.CctBackend):
+        register_backend(arm.backend_id, arm)
 
     # Judges (TB1.5). Each judge module exposes a ``factory``
     # function; register it under every accepted family token. The

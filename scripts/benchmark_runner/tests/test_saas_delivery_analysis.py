@@ -122,10 +122,11 @@ class TestVerdicts(unittest.TestCase):
 
 
 def attempt(task="t1", arm=R.ARM_PLAIN, repetition=1, *, end=R.END_HANDED_OFF, timeout=False, error=None,
-            score=True, records=None, **outcome) -> R.Attempt:
+            score=True, records=None, loaded=None, **outcome) -> R.Attempt:
     declared = {R.OUTCOME_KEY: {"end": end, **outcome}} if end else {}
     return R.Attempt(
-        path=Path(f"{task}-{arm}-{repetition}"), arm_record={"task": task, "arm": arm, "repetition": repetition},
+        path=Path(f"{task}-{arm}-{repetition}"),
+        arm_record={"task": task, "arm": arm, "repetition": repetition, R.LOADED_KEY: loaded},
         records=records, run_record={"backend": {"metadata": declared, "error": error}} if score else None,
         score={"scores": {"timeout": timeout, "tests_passed": True}, "derived": {}} if score else None,
         acceptance=None)

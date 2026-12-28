@@ -25,6 +25,8 @@ from benchmark_runner.contracts import (
     VerifyResult,
 )
 
+from . import records as R
+
 BENCHMARK_ID = "saas-delivery"
 TASKS_DIR_ENV = "CCT_SAAS_DELIVERY_TASKS"
 
@@ -43,6 +45,14 @@ HAND_OFF_SENTENCES = (
 
 def tasks_dir() -> Path:
     return Path(os.environ.get(TASKS_DIR_ENV) or FIXTURE_TASKS).expanduser()
+
+
+def read_brief(task_id: str) -> str:
+    return (tasks_dir() / task_id / BRIEF_FILE).read_text(encoding="utf-8")
+
+
+def read_task(task_id: str) -> dict:
+    return json.loads((tasks_dir() / task_id / TASK_FILE).read_text(encoding="utf-8"))
 
 
 class SaasDeliveryAdapter:
@@ -64,10 +74,15 @@ class SaasDeliveryAdapter:
         shutil.copytree(start, worktree, dirs_exist_ok=True)
 
     def prompt_for(self, task: TaskSpec, attempt: int, prior: Optional[VerifyResult]) -> str:
-        brief = (tasks_dir() / task.task_id / BRIEF_FILE).read_text(encoding="utf-8")
-        return f"{brief}\n{HAND_OFF_SENTENCES}\n"
+        return f"{read_brief(task.task_id)}\n{HAND_OFF_SENTENCES}\n"
 
     def verify(self, task: TaskSpec, worktree: Path) -> VerifyResult:
+        # An arm that ran in a machine ran the tests there too: its tree is an
+        # agent's work and is not executed on this computer.
+        recorded = R.read_json(worktree.parent / R.VISIBLE_TESTS_FILE)
+        if recorded is not None:
+            return VerifyResult(tests_passed=recorded["passed"], tests_output=recorded["output"],
+                                failed_commands=0 if recorded["passed"] else 1)
         # On a copy: the workspace is the final tree that is graded, as the
         # agent left it (FR-14).
         with tempfile.TemporaryDirectory(prefix="saas-delivery-tests-") as folder:

@@ -206,13 +206,6 @@ class Always(dict):
         return self.turn
 
 
-class ProbedMachine(LocalMachine):
-    passes = True
-
-    def probe(self) -> dict:
-        return {"passed": self.passes, "checks": [{"name": "host file", "result": "closed"}]}
-
-
 class StageCase(unittest.TestCase):
     def setUp(self) -> None:
         unregister_all_for_tests()
@@ -275,17 +268,6 @@ class TestStage(StageCase):
         with self.assertRaisesRegex(stage.StageError, "readable copy"):
             stage.run_stage(self.stage, self.evaluator, machine_for)
         self.assertEqual(len(started), 1)
-
-    def test_a_real_stage_needs_a_probe_that_passed(self) -> None:
-        self.create(Always(), fixture=False)
-        with self.assertRaisesRegex(stage.StageError, "probe did not pass"):
-            self.run_stage(LocalMachine)
-        self.assertEqual(self.log(R.EVENT_REFUSED)[0]["probe"]["passed"], False)
-        # Until P3 a passed probe must not start the arm on this computer.
-        with self.assertRaisesRegex(stage.StageError, "not built yet"):
-            self.run_stage(ProbedMachine)
-        self.assertEqual(self.attempts(), [])
-        self.assertEqual(list((self.root / "m").iterdir()), [])
 
     def test_a_fixture_stage_cannot_run_a_real_backend(self) -> None:
         self.create(Always(), arms=[{"name": R.ARM_PLAIN, "backend": "claude-code", "model": "x"}])

@@ -1,6 +1,7 @@
 {
   "stage": "fixture",
   "fixture": true,
+  "dry": false,
   "spec_commit": "none (stand-ins)",
   "starting_commit": "none (stand-ins)",
   "machine_image_sha256": "none (stand-ins)",

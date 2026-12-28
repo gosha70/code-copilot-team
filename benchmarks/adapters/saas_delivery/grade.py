@@ -56,6 +56,8 @@ def _to_grade(attempt: R.Attempt) -> bool:
 def _grade_attempt(attempt: R.Attempt, task: dict, manifest: dict, evaluator: Evaluator,
                    machine_for: MachineFor) -> dict:
     trees = {R.TREE_FINAL: R.FINAL_TREE_DIR, R.TREE_FIRST: R.FIRST_TREE_DIR}
+    if R.NOT_SAVED_TREES in attempt.outcome.get("not_saved", ()):
+        trees = {}  # what is there is the starting state, not the agent's work
     number = attempt.id.partition("-")[0]
     graded = {name: tree for name, tree in (attempt.acceptance or {"trees": {}})["trees"].items()
               if not _machine_failed(tree)}

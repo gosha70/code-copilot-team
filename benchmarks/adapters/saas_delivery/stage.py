@@ -6,28 +6,41 @@
 # owner by the rules of FR-18. It never looks at a result: nothing is graded
 # until the stage has ended (FR-8).
 #
-# Every attempt gets a fresh machine whose probe must pass first. A stage
-# marked as a fixture runs stand-ins only and needs no isolation. Running a
-# real arm inside the machine is P3 of the feature and refused here.
+# Every attempt gets a fresh machine whose probe must pass first. There are
+# three kinds of stage:
+#   fixture  stand-in arms that replay scripted ends; needs no isolated machine
+#   dry      the real arms in real machines, with a stand-in for Claude Code;
+#            no key is given and the real program is refused
+#   neither  a paid stage: its manifest must be committed and pushed, and the
+#            stand-in is refused
 
 from __future__ import annotations
 
 import json
+import os
 import random
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from benchmark_runner.backends import cct_auto_build, claude_code_recheck
 from benchmark_runner.compare import _patched_env
 from benchmark_runner.run import run_benchmark
 
 from . import records as R
-from .adapter import BENCHMARK_ID, BRIEF_FILE, TASK_FILE, tasks_dir
+from .adapter import BENCHMARK_ID, BRIEF_FILE, read_task, tasks_dir
+from .arm import BUILDER_KEY_ENV, Guest, Job, NotReady, running
 from .machine import Machine
 from .seal import Evaluator, sha256_file
 
 DEFAULTS_FILE = Path(__file__).with_name("stage-defaults.json")
 MANIFEST_SCHEMA = Path(__file__).parent / "schema" / "manifest.schema.json"
 STAND_IN_BACKEND = "saas-delivery-stand-in"
+STAND_IN_VERSION = "0.0.0-stand-in"  # what the stand-in for Claude Code calls itself
+ARM_BACKENDS = {R.ARM_PLAIN: claude_code_recheck.PLAIN_FAMILY, R.ARM_RECHECK: claude_code_recheck.RECHECK_FAMILY,
+                R.ARM_CCT: cct_auto_build.BACKEND_FAMILY}
+REMOTE = "origin"
 
 STAGE_ENDED = "ended"
 STAGE_PAUSED = "paused"
@@ -49,31 +62,56 @@ class StageError(RuntimeError):
 # ── The manifest ───────────────────────────────────────────────────────
 
 
-def freeze(plan: dict, evaluator: Evaluator) -> dict:
-    """The manifest of a stage: the plan, the defaults, the hashes, the order."""
+def freeze(plan: dict, evaluator: Evaluator, pilot: Optional[dict] = None) -> dict:
+    """The manifest of a stage: the plan, the defaults, the hashes, the order.
+
+    ``pilot`` is the manifest of a stage whose attempts are to count as this
+    one's first repetitions (FR-20): its cells are left out here.
+    """
     defaults = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))
     tasks = [_frozen_task(task_id, evaluator) for task_id in plan["tasks"]]
     order = random.Random(plan["seed"])
     blocks = []
+    ran = {(block["task"], block["repetition"]) for block in (pilot or {"blocks": []})["blocks"]}
     for repetition in range(1, plan["repetitions"] + 1):
         for task in plan["tasks"]:
             arms = [arm["name"] for arm in plan["arms"]]
             order.shuffle(arms)
-            blocks.append({"task": task, "repetition": repetition, "arms": arms})
+            if (task, repetition) not in ran:
+                blocks.append({"task": task, "repetition": repetition, "arms": arms})
     settings = {group: {**values, **plan.get(group, {})} for group, values in defaults.items()}
     manifest = {"schema_version": R.SCHEMA_VERSION, **plan, **settings, "tasks": tasks, "blocks": blocks}
     required = json.loads(MANIFEST_SCHEMA.read_text(encoding="utf-8"))["required"]
     missing = [key for key in required if key not in manifest]
     if missing:
         raise StageError(f"the plan of the stage does not fix {', '.join(missing)}")
+    differences = pooling_differences(pilot, manifest) if pilot else []
+    if differences:
+        raise StageError(f"the pilot's attempts cannot count here; different: {', '.join(differences)}")
     return manifest
 
 
+# What may differ between a pilot and the full run for the pilot's attempts to
+# count in it (FR-20): the block list, the budget, and what these two are made
+# from. A task that is in both must be the same task.
+_MAY_DIFFER = {"stage", "blocks", "repetitions", "seed", "budget", "tasks"}
+
+
+def pooling_differences(pilot: dict, full: dict) -> list[str]:
+    """What keeps the pilot's attempts out of the full run; empty when nothing does."""
+    different = [key for key in sorted(set(pilot) | set(full))
+                 if key not in _MAY_DIFFER and pilot.get(key) != full.get(key)]
+    tasks = {task["id"]: task for task in full["tasks"]}
+    different += [f"task {task['id']}" for task in pilot["tasks"] if tasks.get(task["id"]) != task]
+    cells = {(block["task"], block["repetition"]) for block in full["blocks"]}
+    different += [f"{block['task']} r{block['repetition']} is in both" for block in pilot["blocks"]
+                  if (block["task"], block["repetition"]) in cells]
+    return different
+
+
 def _frozen_task(task_id: str, evaluator: Evaluator) -> dict:
-    folder = tasks_dir() / task_id
-    task = json.loads((folder / TASK_FILE).read_text(encoding="utf-8"))
-    return {"id": task_id, "requirements": task["requirements"],
-            "brief_sha256": sha256_file(folder / BRIEF_FILE),
+    return {"id": task_id, "requirements": read_task(task_id)["requirements"],
+            "brief_sha256": sha256_file(tasks_dir() / task_id / BRIEF_FILE),
             "archive_sha256": sha256_file(evaluator.archive(task_id))}
 
 
@@ -84,6 +122,34 @@ def manifest_sha256(stage: Path) -> str:
 def create_stage(stage: Path, manifest: dict) -> None:
     (stage / R.ATTEMPTS_DIR).mkdir(parents=True)
     R.write_json(stage / R.MANIFEST_FILE, manifest)
+
+
+def start_stage(stage: Path, frozen: Path) -> None:
+    """Make the directory of a stage from its frozen manifest file. A paid
+    stage starts only from a manifest that is public already (FR-19)."""
+    data = frozen.read_bytes()
+    manifest = json.loads(data)
+    published = "" if manifest["fixture"] or manifest["dry"] else published_commit(frozen)
+    (stage / R.ATTEMPTS_DIR).mkdir(parents=True)
+    (stage / R.MANIFEST_FILE).write_bytes(data)
+    R.log_event(stage, R.ACTOR_OPERATOR, R.EVENT_STARTED, published or "not a paid stage", published=published)
+
+
+def published_commit(path: Path) -> str:
+    """The commit that has the file as it is now and is on the remote."""
+    def git(*args: str) -> "subprocess.CompletedProcess[str]":
+        return subprocess.run(["git", "-C", str(path.parent), *args], capture_output=True, text=True, check=False)
+
+    commit = git("log", "-1", "--format=%H", "--", path.name).stdout.strip()
+    if not commit or git("status", "--porcelain", "--", path.name).stdout.strip():
+        raise StageError(f"{path} is not committed as it is; a paid stage needs its manifest committed and pushed")
+    remote = git("ls-remote", "--heads", REMOTE)
+    if remote.returncode != 0:
+        raise StageError(f"cannot ask {REMOTE} whether the manifest is pushed: {remote.stderr.strip()}")
+    heads = [line.split()[0] for line in remote.stdout.splitlines()]
+    if not any(git("merge-base", "--is-ancestor", commit, head).returncode == 0 for head in heads):
+        raise StageError(f"commit {commit[:12]} with the manifest is not on {REMOTE}; push it before the stage starts")
+    return commit
 
 
 # ── Running ────────────────────────────────────────────────────────────
@@ -125,17 +191,68 @@ def _end(stage: Path, reason: str) -> str:
     return STAGE_ENDED
 
 
+def end_early(stage: Path, reason: str) -> None:
+    """The owner ends the stage; what did not run is reported as not run."""
+    if R.stage_ended(stage):
+        raise StageError("the stage has ended already")
+    R.log_event(stage, R.ACTOR_OPERATOR, R.EVENT_ENDED, reason)
+
+
 def _check_manifest(stage: Path, manifest: dict) -> None:
     unknown = {arm["name"] for arm in manifest["arms"]} - set(R.ARMS)
     if unknown:
         raise StageError(f"unknown arms: {sorted(unknown)}")
     if manifest["fixture"] and any(arm["backend"] != STAND_IN_BACKEND for arm in manifest["arms"]):
         raise StageError("a fixture stage runs stand-ins only")
+    if not manifest["fixture"]:
+        _check_arms(stage, manifest)
     if any(a.arm_record["manifest_sha256"] != manifest_sha256(stage) for a in R.load_attempts(stage)):
         raise StageError("the manifest was changed after attempts ran; that is a new stage")
     for task in manifest["tasks"]:
         if sha256_file(tasks_dir() / task["id"] / BRIEF_FILE) != task["brief_sha256"]:
             raise StageError(f"the brief of {task['id']} is not the one of the manifest")
+
+
+def _check_arms(stage: Path, manifest: dict) -> None:
+    """What would otherwise be found out by attempts that are lost."""
+    dry = manifest["dry"]
+    if (manifest["claude_code_version"] == STAND_IN_VERSION) != dry:
+        raise StageError("a dry stage runs the stand-in for Claude Code, and only a dry stage does")
+    if not dry and not any(row.get("published") for row in R.read_jsonl(stage / R.STAGE_LOG_FILE)):
+        raise StageError("the stage was not started from a manifest that is committed and pushed")
+    for arm in manifest["arms"]:
+        if arm["backend"] != ARM_BACKENDS[arm["name"]] or arm["model"] != manifest["builder"]["model"]:
+            raise StageError(f"arm {arm['name']} needs backend {ARM_BACKENDS[arm['name']]} and the builder's model")
+    keys = {BUILDER_KEY_ENV}
+    if any(arm["name"] == R.ARM_CCT for arm in manifest["arms"]):
+        keys.add(manifest["reviewer_profile"]["api_key_env"])
+        with tempfile.TemporaryDirectory(prefix="saas-delivery-cct-") as folder:
+            try:
+                cct_auto_build.export_cct(manifest, Path(folder) / "cct")
+            except (NotReady, subprocess.CalledProcessError) as exc:
+                raise StageError(str(exc)) from exc
+    missing = sorted(name for name in keys if not os.environ.get(name))
+    if missing and not dry:
+        raise StageError(f"not in the environment: {', '.join(missing)}")
+
+
+def _check_machine(machine: Machine, manifest: dict) -> tuple[dict, Optional[str]]:
+    """The probe's result, and why no attempt may start in this machine."""
+    probe = machine.probe()
+    if manifest["fixture"]:
+        return probe, None
+    if not probe["passed"]:
+        return probe, "the isolation probe did not pass"
+    if machine.image_sha256() != manifest["machine_image_sha256"]:
+        return probe, "the machine is not the one of the manifest"
+    if manifest["dry"]:
+        from .dry_run import install_stand_ins
+        install_stand_ins(machine, manifest)
+    version = Guest(machine, manifest).claude_code_version()
+    if version != manifest["claude_code_version"]:
+        return probe, (f"the machine has Claude Code {version or '(none)'}, "
+                       f"the manifest {manifest['claude_code_version']}")
+    return probe, None
 
 
 def _next_cell(manifest: dict, attempts: Iterable[R.Attempt]) -> Optional[tuple[str, int, str, int]]:
@@ -198,12 +315,10 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
     machine = machine_for(attempt_id)
     try:
         machine.start()
-        probe = machine.probe()
-        if not manifest["fixture"]:
-            reason = ("running an arm inside the machine is not built yet (P3)" if probe["passed"]
-                      else "the isolation probe did not pass")
-            R.log_event(stage, R.ACTOR_RUNNER, R.EVENT_REFUSED, reason, attempt_id, probe=probe)
-            raise StageError(reason)
+        probe, refusal = _check_machine(machine, manifest)
+        if refusal:
+            R.log_event(stage, R.ACTOR_RUNNER, R.EVENT_REFUSED, refusal, attempt_id, probe=probe)
+            raise StageError(refusal)
         folder = stage / R.ATTEMPTS_DIR / attempt_id
         # The attempt appears with its record in one step, so a kill leaves
         # either a whole attempt or none. What it left here is written over.
@@ -215,9 +330,16 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
             "isolated": machine.isolated, "probe": probe,
         })
         starting.rename(folder)
-        env = {R.ATTEMPT_ENV: attempt_id, R.COST_CEILING_ENV: str(manifest["ceilings"]["cost_usd"])}
+        env = {R.ATTEMPT_ENV: attempt_id}
+        if manifest["dry"]:
+            env.update({BUILDER_KEY_ENV: "", manifest["reviewer_profile"]["api_key_env"]: "stand-in"})
+
+        def record(facts: dict) -> None:
+            path = folder / R.ARM_RECORD_FILE
+            R.write_json(path, {**R.read_json(path), **facts})
+
         try:
-            with _patched_env(env):
+            with _patched_env(env), running(Job(machine, manifest, record)):
                 run_benchmark(BENCHMARK_ID, arm["backend"], arm["model"], runs=1,
                               runs_root=folder / R.RUN_DIR, task_filter=[task],
                               attempt_timeout_seconds=manifest["ceilings"]["wall_clock_minutes"] * 60)

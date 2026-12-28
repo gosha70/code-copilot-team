@@ -22,6 +22,7 @@ from benchmark_runner.registry import list_backend_ids, register_backend
 
 from . import records as R
 from .adapter import FIXTURE_DIR, FIXTURE_TASKS, TASKS_DIR_ENV
+from .arm import current
 from .grade import grade_stage
 from .machine import LocalMachine
 from .report import render
@@ -53,13 +54,16 @@ class StandIn:
             shutil.copytree(ctx.worktree, folder / R.FIRST_TREE_DIR)
             _overlay(turn["first_tree"], folder / R.FIRST_TREE_DIR)
         _overlay(turn.get("tree"), ctx.worktree)
-        if turn["outcome"]["end"] != R.END_VOID:
+        outcome = dict(turn["outcome"])
+        if "loaded" in outcome:
+            current().record({R.LOADED_KEY: outcome.pop("loaded")})
+        if outcome["end"] != R.END_VOID:
             _write_transcript(folder, turn.get("commands", []))
         if "ledger" in turn:
             _write_ledger(folder, turn["ledger"], attempt_id)
         return BackendResult(
             transcript_path=None, elapsed_seconds=0.0, timed_out=turn.get("timed_out", False),
-            backend_metadata={"family": STAND_IN_BACKEND, "model": self._model, R.OUTCOME_KEY: turn["outcome"]},
+            backend_metadata={"family": STAND_IN_BACKEND, "model": self._model, R.OUTCOME_KEY: outcome},
         )
 
 

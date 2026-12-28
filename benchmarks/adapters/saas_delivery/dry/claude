@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+# A stand-in for ``claude`` in a dry stage: no model, no network. It answers in
+# the shapes of Claude Code's headless output and does a small scripted piece
+# of work for each kind of prompt that the arms and CCT's driver send: a plan
+# session, a build phase, a review fix, a plain request, a second look.
+
+import json
+import os
+import re
+import sys
+import uuid
+from pathlib import Path
+
+VERSION = "0.0.0-stand-in"
+SESSIONS = Path.home() / ".claude" / "projects" / "stand-in"
+WORK = Path("stand-in")
+SESSION_USD = 0.25
+SESSION_TOKENS = {"inputTokens": 1000, "outputTokens": 200, "cacheReadInputTokens": 5000, "cacheCreationInputTokens": 300}
+
+SPEC = """# Spec: {feature}
+
+## User Scenarios
+
+### US1: the first part (Priority: HIGH)
+### US2: the second part (Priority: HIGH)
+
+## Requirements
+
+- **FR-1.** The first part exists.
+- **FR-2.** The second part exists.
+
+## Constraints / What NOT to Build
+
+- Nothing else.
+
+## Key Entities
+
+None.
+
+## Success Criteria
+
+- Both parts exist.
+"""
+PLAN = """---
+feature_id: {feature}
+spec_mode: full
+status: draft
+origin:
+  transcripts:
+    - specs/{feature}/origin/brief.md
+  origin_claim: |
+    What the brief asks for.
+---
+
+# Plan: {feature}
+
+### Open decisions
+
+None.
+"""
+TASKS = """# Tasks: {feature}
+
+## US1: The first part
+
+| # | Task | File(s) |
+|---|---|---|
+| 1 | Write the first part | `stand-in/phase-1.md` |
+
+<!-- milestone -->
+
+## US2: The second part
+
+| # | Task | File(s) |
+|---|---|---|
+| 2 | Write the second part | `stand-in/phase-2.md` |
+"""
+ALIGNMENT = """# Origin alignment check: {feature}
+
+Origin: specs/{feature}/origin/brief.md
+
+Mismatches:
+  - none
+
+Verdict: aligned
+Confidence: high
+"""
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def work(prompt):
+    """Do what the prompt asks, in its scripted form; returns the files written."""
+    plan = re.search(r"specs/([\w-]+)/origin/brief\.md", prompt)
+    phase = re.match(r"# Auto-build phase (\d+):", prompt)
+    review = re.match(r"# Auto-build fix session: address review round (\d+)", prompt)
+    if phase:
+        return [write(WORK / f"phase-{phase[1]}.md", f"Part {phase[1]}.\n")]
+    if review:
+        findings = json.JSONDecoder().raw_decode(prompt[prompt.index("{", prompt.index("## Findings (JSON)")):])[0]
+        answers = [{"finding_id": finding["id"], "disposition": "fixed", "rationale": "done"}
+                   for finding in findings["findings"]]
+        fixed = [WORK / Path(finding["file"]).name for finding in findings["findings"]]
+        return [write(Path(f".cct/review/resolution-round-{review[1]}.json"), json.dumps({"resolutions": answers})),
+                *(write(path, path.read_text() + "Reviewed.\n") for path in fixed)]
+    if plan:
+        spec = Path("specs") / plan[1]
+        return [write(spec / name, text.format(feature=plan[1])) for name, text in (
+            ("spec.md", SPEC), ("plan.md", PLAN), ("tasks.md", TASKS),
+            ("origin-alignment-2026-01-01-0000.md", ALIGNMENT))]
+    notes = WORK / "notes.md"
+    return [write(notes, (notes.read_text() if notes.exists() else "") + "One turn.\n")]
+
+
+def main(argv):
+    if argv == ["--version"]:
+        print(f"{VERSION} (stand-in)")
+        return
+    model = os.environ["ANTHROPIC_MODEL"]
+    resumed = argv[argv.index("--resume") + 1] if "--resume" in argv else None
+    session = resumed or str(uuid.uuid4())
+    log = SESSIONS / f"{session}.jsonl"
+    turns = 1 + (log.read_text(encoding="utf-8").count('"type": "user"') if resumed else 0)
+    files = work(sys.stdin.read())
+    call = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": ", ".join(map(str, files))}}
+    messages = [
+        {"type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": []},
+        {"type": "assistant", "session_id": session, "message": {"model": model, "content": [call]}},
+        {"type": "user", "session_id": session,
+         "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
+        # As the real program does, a resumed session reports its whole total.
+        {"type": "result", "subtype": "success", "is_error": False, "session_id": session, "duration_ms": 1000,
+         "stop_reason": "end_turn", "result": "Finished.", "total_cost_usd": SESSION_USD * turns,
+         "modelUsage": {model: {**{kind: count * turns for kind, count in SESSION_TOKENS.items()},
+                                "costUSD": SESSION_USD * turns}}},
+    ]
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as out:
+        out.writelines(json.dumps(message) + "\n" for message in messages[1:3])
+    if argv[argv.index("--output-format") + 1] == "stream-json":
+        print("\n".join(map(json.dumps, messages)))
+    else:
+        print(json.dumps(messages))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
