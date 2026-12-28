@@ -21,7 +21,10 @@ from .stage import MachineFor, StageError, manifest_sha256
 from .transcripts import search
 
 _SCRIPT = Path(__file__).with_name("grade_tree.py")
-_SOLUTIONS = ("reference", "wrong")  # never on a grading machine (FR-11)
+CHECKS_FILE = "checks.json"
+REFERENCE_DIR = "reference"
+WRONG_DIR = "wrong"
+_SOLUTIONS = (REFERENCE_DIR, WRONG_DIR)  # never on a grading machine (FR-11)
 
 
 def grade_stage(stage: Path, evaluator: Evaluator, machine_for: MachineFor, passphrase: str) -> None:
@@ -77,7 +80,7 @@ def _grade_tree(tree: Path, starting_state: Path, evaluator: Path, requirements:
     """Grade one tree. One whose application does not start is tried again,
     ``runs`` times in all; if it never starts, the starting state is started
     once as the control (FR-10)."""
-    checks = json.loads((evaluator / "checks.json").read_text(encoding="utf-8"))["checks"]
+    checks = json.loads((evaluator / CHECKS_FILE).read_text(encoding="utf-8"))["checks"]
     tries: list[str] = []
     while not tries or (len(tries) < runs and R.never_started(tries, len(tries))):
         graded = _try(tree, evaluator, runs, machine_for(f"try{len(tries) + 1}"))

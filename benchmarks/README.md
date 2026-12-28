@@ -717,10 +717,30 @@ It differs from the other adapters in four ways:
   files and requests to the starting project's public repository.
 
 The real tasks are read from the directory that `CCT_SAAS_DELIVERY_TASKS`
-names, which stays outside this repository until the report is published. An
+names, which stays outside this repository until the report is published. They
+start from one commit of a public project (`REVISION`), fetched once into
+`benchmarks/.cache/`; a workspace is that commit's tree as a single commit
+without a remote. An
 action taken by hand while a stage runs is logged with the `note` command.
 Running a real arm is not built yet: a stage that is not marked as a fixture is
 refused.
+
+**Before any arm runs, each task's checks must show that they can tell right
+from wrong.** `validate` grades the reference solution, the starting state and
+at least two wrong solutions, three times each, and writes one record per task
+that names checks by identifier and category only:
+
+```bash
+PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery validate --out /tmp/saas-validation
+```
+
+As shown it validates the toy tasks on this computer in a few seconds. With
+`CCT_SAAS_DELIVERY_TASKS` and `--evaluator DIR` it validates real tasks, each
+tree in a fresh copy of the prepared virtual machine
+([isolation record](evidence/saas-delivery/isolation/README.md)): about three
+minutes a task. The owner's signature and the comparison with the project's
+newest public version are filled in by hand; validating again keeps them only
+if the task did not change.
 
 ## Judge & calibration
 

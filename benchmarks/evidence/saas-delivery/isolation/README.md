@@ -13,6 +13,15 @@ called. Spec: `specs/saas-delivery-benchmark/spec.md`, FR-8.
 | Does the starting project build and run inside? | Yes, at `7578e890e346fad139e34ce8900fd6b72ef7ccb1`: `docker compose build` 2 minutes; 58 backend tests passed in 8 seconds, 62 browser tests in 31 seconds; memory use below 1 GB of 8 after the runs |
 | How long does a fresh copy take? | 9 to 10 seconds, six of six |
 
+The prepared machine was made again later that day with the starting project's
+tools, images and package caches in it, and both files are from that machine.
+Making it now takes 5 minutes 20 seconds instead of about one. In a fresh copy
+the first `docker compose build` takes 8 seconds instead of 2 minutes and
+downloads no image, and the backend tests, started from nothing, 17 seconds. No
+copy of the project and no built image is left in it, and the image tags that
+the project does not pin (`python:3.14`, `postgres:18` and others) mean the same
+images in every attempt.
+
 `machine.json` describes the prepared machine. To repeat both files:
 
 ```bash
