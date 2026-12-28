@@ -16,7 +16,8 @@
 #                            saves it, even if nothing changed afterwards;
 #                            without it the first values are unknown
 #       transcripts/         every session's transcript
-#       visible-tests.json   the project's own tests, run in the machine
+#       visible-tests.json   the project's own tests, run in the machine:
+#                            {passed, output, first_completion: {passed, output}}
 #       cct/auto-build/<x>/  the driver's ledger, `cct` only
 #       acceptance.json      the grading record
 
@@ -224,6 +225,12 @@ class Attempt:
         if self.score is None or NOT_SAVED_TESTS in self.outcome.get("not_saved", ()):
             return None
         return self.score["scores"]["tests_passed"]
+
+    @property
+    def first_tests_passed(self) -> Optional[bool]:
+        """The same on the tree at first declared completion."""
+        recorded = read_json(self.records / VISIBLE_TESTS_FILE) if self.records else None
+        return ((recorded or {}).get(TREE_FIRST) or {}).get("passed")
 
 
 def load_attempts(stage: Path) -> list[Attempt]:

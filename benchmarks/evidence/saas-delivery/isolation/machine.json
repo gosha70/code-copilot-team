@@ -1,8 +1,16 @@
 {
-  "template_sha256": "b7f798a5ef6462061eb503eca3e9a7eee91c9fec211ab3d4185212a2a487b13e",
+  "template_sha256": "229571b98f0cf0a18303eadb45c85f0818554c3766d9417cdae9e584daebc9b1",
   "packages_sha256": "bba855f96e7a6a91f4e0c55f9ca567ed8b7b2cdae6eb5307f5825c6ef6c11b97",
   "docker_images": [
-    "alpine:3 sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+    "adminer:latest sha256:352b9b23fd11edf088515c625a9f3b4fcf8fc5c168d6d021556cfd9ef228dd36",
+    "alpine:3 sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e",
+    "axllent/mailpit:latest sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721",
+    "ghcr.io/astral-sh/uv:0.9.26 sha256:9a23023be68b2ed09750ae636228e903a54a05ea56ed03a934d00fe9fbeded4b",
+    "mcr.microsoft.com/playwright:v1.65.1-noble sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579",
+    "oven/bun:1 sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8",
+    "postgres:18 sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc",
+    "python:3.14 sha256:bc8edbf3f626229631e7e47125380d510ac0388948aba83a9bfa0da98d4452a8",
+    "traefik:v3.7 sha256:b6dce0b5902ca369f049d44a97f4932856472682764e2572f760694a9e61c968"
   ],
   "limactl": "limactl version 2.2.1"
 }

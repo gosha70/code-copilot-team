@@ -326,6 +326,8 @@ def _visible_tests(row: Row) -> Optional[bool]:
 def _first_tests(row: Row) -> Optional[bool]:
     if row.attempt.arm == R.ARM_PLAIN:
         return _visible_tests(row)
+    if row.attempt.first_tests_passed is not None:
+        return row.attempt.first_tests_passed
     return row.phases[-1].first_tests_passed if row.phases else None
 
 

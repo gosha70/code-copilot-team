@@ -193,14 +193,12 @@ class CctBackend(Arm):
             place = ledger / f"phase-{live.group(1)}" / "review"
             guest.machine.get(LIVE_REVIEW, ledger / "review-at-the-end" if place.exists() else place)
 
-    def bring_records(self, guest: Guest, folder: Path) -> None:
-        ledger = folder / R.LEDGER_ROOT_DIR / R.LEDGER_SUBDIR / guest.manifest["cct"]["feature"]
-        phases = ledger / "phases.tsv"
-        if not phases.exists():
-            return
-        last = PHASE_TREE.format(phases.read_text(encoding="utf-8").splitlines()[-1].split("\t")[0])
-        if guest.has_tree(last):
-            guest.get_tree(last, folder / R.FIRST_TREE_DIR)
+    def first_tree(self, folder: Path) -> Optional[str]:
+        """The tree of the last phase, which the driver may never have reached."""
+        phases = next((folder / R.LEDGER_ROOT_DIR / R.LEDGER_SUBDIR).glob("*/phases.tsv"), None)
+        if phases is None:
+            return None
+        return PHASE_TREE.format(phases.read_text(encoding="utf-8").splitlines()[-1].split("\t")[0])
 
 
 def export_cct(manifest: dict, target: Path) -> None:

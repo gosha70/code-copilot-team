@@ -53,6 +53,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   pushed, and `report --pilot` counts a pilot's attempts only when the two
   manifests allow it. The report now also counts the fix sessions that answered a
   review, which the driver's `fix_sessions` leaves out (issue 658).
+- **Validation of the SaaS benchmark's tasks before any run.**
+  `python3 -m benchmarks.adapters.saas_delivery validate --out DIR` grades each
+  task's reference solution, its starting state and its wrong solutions, and
+  records which check caught what. Real tasks start from a pinned commit of
+  `fastapi/full-stack-fastapi-template`, whose tools, images and package caches
+  are now in the prepared machine (issue 658).
 - **The probe of the one-candidate harness refinement pilot.**
   `scripts/harness-probe.sh check` says whether a candidate commit edits
   only allowed skill files (an existing `shared/skills/<name>/SKILL.md`, not

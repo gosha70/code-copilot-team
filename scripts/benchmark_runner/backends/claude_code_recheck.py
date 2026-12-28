@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
 from benchmarks.adapters.saas_delivery import records as R
 from benchmarks.adapters.saas_delivery.arm import Arm, Guest, Work
@@ -36,7 +37,6 @@ class RecheckBackend(Arm):
         work.session(guest, R.ROLE_FIX, "recheck", guest.manifest["prompts"]["recheck"],
                      resume=session_id(messages))
 
-    def bring_records(self, guest: Guest, folder: Path) -> None:
-        if guest.has_tree(R.TREE_FIRST):
-            guest.get_tree(R.TREE_FIRST, folder / R.FIRST_TREE_DIR)
+    def first_tree(self, folder: Path) -> Optional[str]:
+        return R.TREE_FIRST
 

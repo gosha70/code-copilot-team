@@ -66,6 +66,11 @@ _COMMIT_START = """
 git init -q && git symbolic-ref HEAD refs/heads/main && git add -A && git commit -q -m 'Starting state'
 """
 
+_CHECK_OUT = """
+last="before-$(basename "$1")"
+mv project "$last" && cp -a "$1" project && cp -a "$last/.git" project/.git
+"""
+
 _HASH_FILES = """
 import hashlib, pathlib, sys
 for name in sys.argv[1:]:
@@ -254,8 +259,14 @@ class Arm:
     def do(self, guest: Guest, task_id: str, prompt: str, work: Work) -> None:
         raise NotImplementedError
 
-    def bring_records(self, guest: Guest, folder: Path) -> None:
-        """Bring back the tree at first declared completion, if there is one."""
+    def first_tree(self, folder: Path) -> Optional[str]:
+        """The name under which the arm keeps its tree at first declared
+        completion; ``folder`` has the attempt's records."""
+        return None
+
+    def _first_tree(self, guest: Guest, folder: Path) -> Optional[str]:
+        name = self.first_tree(folder)
+        return name if name and guest.has_tree(name) else None
 
     def run(self, prompt: str, ctx: RunContext) -> BackendResult:
         job, folder = current(), ctx.worktree.parent
@@ -274,7 +285,8 @@ class Arm:
                                        "claude_code": guest.claude_code_version(), "files": files, **facts}})
         except (MachineError, NotReady, subprocess.TimeoutExpired) as exc:
             work.detail = f"not set up: {exc}"
-            return self._result(work, None)
+            R.write_json(folder / R.VISIBLE_TESTS_FILE, {"passed": False, "output": "not run"})
+            return self._result(work, None, missing=[R.NOT_SAVED_TESTS])
 
         # The clock starts with the arm's own work, not with its installation.
         work = Work(folder, ctx.timeout_seconds, ceiling)
@@ -298,7 +310,9 @@ class Arm:
         try:
             guest.keep_tree(R.TREE_FINAL)
             guest.get_tree(R.TREE_FINAL, ctx.worktree)
-            self.bring_records(guest, folder)
+            first = self._first_tree(guest, folder)
+            if first:
+                guest.get_tree(first, folder / R.FIRST_TREE_DIR)
         except (MachineError, OSError):
             missing.append(R.NOT_SAVED_TREES)
         with contextlib.suppress(MachineError):
@@ -306,13 +320,23 @@ class Arm:
             guest.bash('mkdir -p "$1"', f"{CONFIG_DIR}/projects")
             guest.machine.get(f"{CONFIG_DIR}/projects", folder / R.TRANSCRIPTS_DIR / "claude-projects")
         try:
-            R.write_json(folder / R.VISIBLE_TESTS_FILE, self._visible_tests(guest, read_task(ctx.task_id)))
-        except MachineError:
+            task = read_task(ctx.task_id)
+            tests = self._visible_tests(guest, task, R.TREE_FINAL)
+            first = self._first_tree(guest, folder)
+            if first:
+                tests[R.TREE_FIRST] = self._visible_tests(guest, task, first)
+            R.write_json(folder / R.VISIBLE_TESTS_FILE, tests)
+        except MachineError as exc:
+            R.write_json(folder / R.VISIBLE_TESTS_FILE, {"passed": False, "output": f"not run: {exc}"})
             missing.append(R.NOT_SAVED_TESTS)
         return missing
 
     @staticmethod
-    def _visible_tests(guest: Guest, task: dict) -> dict:
+    def _visible_tests(guest: Guest, task: dict, tree: str) -> dict:
+        """The project's own tests on a saved tree, as on a fresh checkout: in
+        the project's directory, without the containers and data the arm left."""
+        guest.machine.clear_docker()
+        guest.bash(_CHECK_OUT, f"{TREES}/{tree}")
         try:
             done = guest.bash(shlex.join(task["test_command"]), cwd=PROJECT, timeout=task["test_seconds"], check=False)
         except subprocess.TimeoutExpired:

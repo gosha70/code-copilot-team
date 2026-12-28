@@ -45,7 +45,7 @@ PROBE_IMAGE = "alpine:3"
 PROBE_INTERNET_URL = "https://pypi.org/simple/pip/"
 PROBE_CONNECT_SECONDS = 4
 LIMACTL_SECONDS = 300
-CREATE_SECONDS = 900  # downloads the image and Docker
+CREATE_SECONDS = 1800  # downloads the image, Docker and what the starting project needs
 KILL_GRACE_SECONDS = 10
 TIMEOUT_EXIT = 124
 
@@ -74,6 +74,7 @@ class Machine(Protocol):
     def get(self, src: str, dst: Path) -> None: ...
     def probe(self) -> dict: ...
     def image_sha256(self) -> str: ...
+    def clear_docker(self) -> None: ...
     def destroy(self) -> None: ...
 
 
@@ -106,6 +107,9 @@ class LocalMachine:
 
     def image_sha256(self) -> str:
         return ""
+
+    def clear_docker(self) -> None:
+        """Nothing: this computer's Docker is its owner's."""
 
     def destroy(self) -> None:
         if self.root.exists():
@@ -193,6 +197,13 @@ class LimaMachine:
             raise MachineError(f"{self.name}: not a copy of a prepared machine")
         return hashlib.sha256(done.stdout.encode()).hexdigest()
 
+    def clear_docker(self) -> None:
+        """Remove every container, volume and network; the images stay."""
+        done = self.run(["bash", "-c", "ids=$(docker ps -aq) && { [ -z \"$ids\" ] || docker rm -fv $ids; } && "
+                                       "docker volume prune -af && docker network prune -f"])
+        if done.returncode != 0:
+            raise MachineError(f"{self.name}: its Docker could not be cleared: {done.stderr.strip()}")
+
     def destroy(self) -> None:
         if self.name == BASE_NAME:
             raise MachineError("the prepared machine is not removed with an attempt")
@@ -208,10 +219,10 @@ class LimaMachine:
             raise MachineError(f"{self.name}: {argv[0]} failed: {done.stderr.decode(errors='replace').strip()}")
 
 
-def machine_for(attempt: str) -> LimaMachine:
+def machine_for(name: str) -> LimaMachine:
     """The machine of an attempt or of a grading run. What a killed run left
     behind under the same name goes first."""
-    machine = LimaMachine(NAME_PREFIX + attempt.lower())
+    machine = LimaMachine(NAME_PREFIX + name)
     machine.destroy()
     return machine
 
@@ -222,7 +233,8 @@ def prepare() -> dict:
     template = hashlib.sha256(TEMPLATE.read_bytes()).hexdigest()
     created = BASE_NAME not in _names()
     if created:
-        _limactl("start", "--tty=false", "--name", BASE_NAME, str(TEMPLATE), seconds=CREATE_SECONDS)
+        _limactl("start", "--tty=false", "--timeout", f"{CREATE_SECONDS}s", "--name", BASE_NAME,
+                 str(TEMPLATE), seconds=CREATE_SECONDS + LIMACTL_SECONDS)
         # The first session began before the user joined the docker group.
         _limactl("stop", BASE_NAME)
     if _names()[BASE_NAME] != "Running":

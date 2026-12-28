@@ -6,8 +6,9 @@
 # checks RUNS times against the running application and writes OUT/results.json.
 # It records results only; grade.py's rules turn them into verdicts.
 #
-# checks.json names the commands. ``start`` runs in the copy and writes the
-# port it listens on to {port_file}; ``check`` runs in the evaluator directory
+# checks.json names the commands. ``build`` and ``start`` run in the copy, with
+# {evaluator} for the evaluator directory; ``start`` stays running and writes
+# the port to use to {port_file}. ``check`` runs in the evaluator directory
 # with BENCH_BASE_URL and BENCH_TREE set and prints one {"id", "result"} line
 # per check. A check without a line, or with another result, is "error".
 #
@@ -33,22 +34,31 @@ def main(tree, evaluator, out, runs):
     evaluator = Path(evaluator).resolve()
     plan = json.loads((evaluator / "checks.json").read_text(encoding="utf-8"))
     results = {check["id"]: [] for check in plan["checks"]}
-    with tempfile.TemporaryDirectory(prefix="grade-") as folder:
-        copy = Path(folder) / "tree"
+    folder = Path(tempfile.mkdtemp(prefix="grade-"))
+    try:
+        copy = folder / "tree"
         shutil.copytree(tree, copy, symlinks=True)
-        with (Path(folder) / "app.log").open("w+") as log:
-            state = grade(plan, copy, evaluator, Path(folder) / "port", log, results, int(runs))
+        with (folder / "app.log").open("w+") as log:
+            state = grade(plan, copy, evaluator, folder / "port", log, results, int(runs))
             log.seek(0)
             tail = log.read()[-LOG_TAIL:]
+    finally:
+        # A container can leave root's files in the copy, which this user may
+        # not remove. That is no reason to lose the results.
+        shutil.rmtree(folder, ignore_errors=True)
     Path(out).mkdir(parents=True)
     (Path(out) / "results.json").write_text(
         json.dumps({"application": state, "log": tail, "results": results}), encoding="utf-8")
 
 
 def grade(plan, copy, evaluator, port_file, log, results, runs):
-    if plan["build"] and finish(plan["build"], plan["build_seconds"], cwd=copy, stdout=log, stderr=log) != 0:
+    def command(name):
+        return [part.replace("{port_file}", str(port_file)).replace("{evaluator}", str(evaluator))
+                for part in plan[name]]
+
+    if plan["build"] and finish(command("build"), plan["build_seconds"], cwd=copy, stdout=log, stderr=log) != 0:
         return "build failed"
-    start = [part.replace("{port_file}", str(port_file)) for part in plan["start"]]
+    start = command("start")
     try:
         app = subprocess.Popen(start, cwd=copy, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                start_new_session=True)

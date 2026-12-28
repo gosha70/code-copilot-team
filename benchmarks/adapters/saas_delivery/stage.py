@@ -29,7 +29,7 @@ from benchmark_runner.compare import _patched_env
 from benchmark_runner.run import run_benchmark
 
 from . import records as R
-from .adapter import BENCHMARK_ID, BRIEF_FILE, read_task, tasks_dir
+from .adapter import BENCHMARK_ID, BRIEF_FILE, START_COMMIT_KEY, read_task, tasks_dir
 from .arm import BUILDER_KEY_ENV, Guest, Job, NotReady, running
 from .machine import Machine
 from .seal import Evaluator, sha256_file
@@ -211,6 +211,8 @@ def _check_manifest(stage: Path, manifest: dict) -> None:
     for task in manifest["tasks"]:
         if sha256_file(tasks_dir() / task["id"] / BRIEF_FILE) != task["brief_sha256"]:
             raise StageError(f"the brief of {task['id']} is not the one of the manifest")
+        if read_task(task["id"]).get(START_COMMIT_KEY, manifest["starting_commit"]) != manifest["starting_commit"]:
+            raise StageError(f"{task['id']} does not start from the commit of the manifest")
 
 
 def _check_arms(stage: Path, manifest: dict) -> None:
@@ -312,7 +314,7 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
     task, repetition, arm_name, start = cell
     arm = next(arm for arm in manifest["arms"] if arm["name"] == arm_name)
     attempt_id = f"{number:03d}-{task}-r{repetition}-{arm_name}-s{start}"
-    machine = machine_for(attempt_id)
+    machine = machine_for(f"attempt-{number:03d}")  # neither the task nor the arm
     try:
         machine.start()
         probe, refusal = _check_machine(machine, manifest)

@@ -149,7 +149,7 @@ class TestDryStage(ArmCase):
         self.cct, self.recheck, self.plain = (self.attempts[a] for a in (R.ARM_CCT, R.ARM_RECHECK, R.ARM_PLAIN))
 
     def machine(self, attempt: R.Attempt) -> Path:
-        return self.root / "m" / attempt.id
+        return self.root / "m" / f"attempt-{attempt.id[:3]}"
 
     def test_every_arm_hands_off_and_every_record_is_there(self) -> None:
         for attempt in self.attempts.values():
@@ -157,6 +157,7 @@ class TestDryStage(ArmCase):
                 self.assertEqual(attempt.outcome["end"], R.END_HANDED_OFF, attempt.outcome["detail"])
                 self.assertEqual(attempt.outcome["not_saved"], [])
                 self.assertIs(attempt.visible_tests_passed, True)
+                self.assertIs(attempt.first_tests_passed, None if attempt.arm == R.ARM_PLAIN else True)
                 self.assertIs(R.arm_is_valid(attempt), True)
                 self.assertGreater(attempt.acceptance["transcript_search"]["files_with_tool_calls"], 0)
         self.assertIn("A dry stage", self.text)
@@ -212,7 +213,8 @@ class TestDryStage(ArmCase):
                              re.IGNORECASE)
         for attempt in self.attempts.values():
             home = self.machine(attempt)
-            ours = [home / "session", home / "project", home / "trees", home / ".claude" / "projects"]
+            ours = [home / "session", home / "project", home / "trees", home / ".claude" / "projects",
+                    *home.glob("before-*")]
             found = [str(path.relative_to(home)) for top in ours for path in top.rglob("*")
                      if path.is_file() and "auto-build" not in path.parts and telling.search(path.read_bytes())]
             self.assertEqual(found, [], attempt.arm)
@@ -308,7 +310,7 @@ class TestEnds(ArmCase):
 class TestOneArm(ArmCase):
     """``Arm.run`` with an arm that does what the test says."""
 
-    def go(self, do, seconds: int = 60):
+    def go(self, do, seconds: int = 60, kind=None):
         manifest = self.create(arms=self.only(R.ARM_PLAIN))
         folder = self.root / "attempt"
         worktree = folder / "worktree"
@@ -326,7 +328,7 @@ class TestOneArm(ArmCase):
         machine.start()
         ctx = RunContext("saas-delivery", TASK, "scripted", "run-001", 1, worktree, "m", timeout_seconds=seconds)
         with arm.running(arm.Job(machine, manifest, self.records.update)):
-            self.result = Scripted("m").run("the prompt", ctx)
+            self.result = (kind or Scripted)("m").run("the prompt", ctx)
         self.outcome = self.result.backend_metadata[R.OUTCOME_KEY]
         return worktree
 
@@ -360,6 +362,34 @@ class TestOneArm(ArmCase):
         grade.grade_stage(self.stage, self.evaluator, self.machine_for, "x")
         self.assertEqual(R.load_attempts(self.stage)[0].acceptance["trees"], {})
         self.assertIn("| 0/0/2 | 0/0/2 |", report.render(self.stage))
+
+    def test_the_projects_tests_run_on_both_trees_as_on_a_fresh_checkout(self) -> None:
+        class Kept(arm.Arm):
+            backend_id = "kept"
+
+            def do(self, guest, task_id, prompt, work):
+                guest.keep_tree("first")
+                guest.bash("echo later > file; mkdir .venv; echo x > .venv/x; ln -s .venv/gone dead", cwd=arm.PROJECT)
+
+            def first_tree(self, folder):
+                return "first"
+
+        task = {"test_command": ["bash", "-c", "cat file; ls -d .git .venv; grep -q start file"], "test_seconds": 60}
+        with mock.patch.object(arm, "read_task", lambda _: task):
+            worktree = self.go(None, kind=Kept)
+        tests = R.read_json(worktree.parent / R.VISIBLE_TESTS_FILE)
+        self.assertFalse(tests["passed"])
+        self.assertTrue(tests["output"].startswith("later\n.git"))
+        self.assertTrue(tests[R.TREE_FIRST]["passed"])
+        self.assertIn("No such file", tests["output"])  # what the arm installed is not there
+        # A link into it stays a link, dead or not.
+        self.assertEqual(os.readlink(worktree / "dead"), ".venv/gone")
+
+    def test_tests_that_could_not_run_are_unknown_and_the_runner_goes_on(self) -> None:
+        self.go(lambda guest, work: setattr(guest.machine, "clear_docker", mock.Mock(side_effect=MachineError("x"))))
+        self.assertEqual(self.outcome["not_saved"], [R.NOT_SAVED_TESTS])
+        recorded = R.read_json(self.root / "attempt" / R.VISIBLE_TESTS_FILE)
+        self.assertEqual(recorded, {"passed": False, "output": "not run: x"})
 
     def test_the_starting_repositorys_history_stays_out_of_the_difference(self) -> None:
         (self.root / "attempt/worktree/.git").mkdir(parents=True)
@@ -521,6 +551,12 @@ class TestStartingAStage(ArmCase):
                 with self.assertRaisesRegex(stage.StageError, words):
                     self.run_stage()
                 self.assertFalse((self.root / "m").exists())
+
+    def test_a_task_that_starts_from_another_commit_stops_the_stage(self) -> None:
+        self.create()
+        with mock.patch.object(stage, "read_task", lambda _: {"starting_commit": "another"}):
+            with self.assertRaisesRegex(stage.StageError, "does not start from"):
+                self.run_stage()
 
     def test_a_paid_stage_needs_its_keys(self) -> None:
         self.create(dry=False, claude_code_version="2.1.358")

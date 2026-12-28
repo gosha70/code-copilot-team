@@ -101,10 +101,19 @@ class MachineTest(unittest.TestCase):
         self.assertIn("set-hostname workstation", renamed)  # not the attempt's name, which has the arm
 
     def test_an_attempts_machine_replaces_what_a_killed_run_left(self) -> None:
-        self.assertEqual(m.machine_for("ONE").name, "cct-bench-one")
+        self.assertEqual(m.machine_for("one").name, "cct-bench-one")
         self.assertIn("delete --force --tty=false cct-bench-one", self.log.read_text())
         with self.assertRaises(m.MachineError):
             m.machine_for("base")
+
+    def test_only_what_an_arm_left_in_docker_is_cleared(self) -> None:
+        self.tool("docker", '#!/bin/bash\necho "docker $*" >> "$FAKE_LOG"\n[ "$1" != ps ] || echo c1 c2\n')
+        self.machine.clear_docker()
+        self.assertEqual([line for line in self.log.read_text().splitlines() if line.startswith("docker")],
+                         ["docker ps -aq", "docker rm -fv c1 c2", "docker volume prune -af", "docker network prune -f"])
+        self.tool("docker", FAILS)
+        with self.assertRaises(m.MachineError):
+            self.machine.clear_docker()
 
     def test_the_image_is_known_by_its_template_and_packages(self) -> None:
         with mock.patch.object(m, "TEMPLATE_RECORD", str(self.root / "template")):

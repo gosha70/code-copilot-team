@@ -5,6 +5,7 @@
 # Without spending anything:
 #   fixture --out DIR                                    scripted ends, no virtual machine
 #   dry --out DIR                                        the real arms in virtual machines, no model
+#   validate [TASK ...] --out DIR [--evaluator DIR]
 #   seal SOURCE_DIR ARCHIVE
 #   freeze PLAN --settings FILE --out MANIFEST [--pilot MANIFEST]
 #   report STAGE_DIR [--pilot STAGE_DIR]
@@ -22,15 +23,18 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import secrets
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+from .adapter import FIXTURE_DIR, SaasDeliveryAdapter
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="saas_delivery")
     commands = parser.add_subparsers(dest="command", required=True)
-
     def command(name: str, text: str, *, stage: bool = False, settings: bool = False) -> argparse.ArgumentParser:
         added = commands.add_parser(name, help=text)
         if stage:
@@ -44,6 +48,11 @@ def main(argv: list[str]) -> int:
         command(name, text).add_argument("--out", type=Path, required=True, help="a new directory for the run")
     report = command("report", "print a stage's report from its records", stage=True)
     report.add_argument("--pilot", type=Path, help="a stage whose attempts count as first repetitions, if they may")
+    validate = command("validate", "show that the tasks' checks tell right from wrong (FR-12)")
+    validate.add_argument("tasks", nargs="*", metavar="TASK", help="default: every task")
+    validate.add_argument("--evaluator", type=Path, default=FIXTURE_DIR / "evaluator",
+                          help="the directory with one evaluator directory per task; default: the toy tasks'")
+    validate.add_argument("--out", type=Path, required=True, help="where the records go, one per task")
     seal = command("seal", "encrypt one task's evaluator directory; asks for the passphrase")
     seal.add_argument("source", type=Path)
     seal.add_argument("archive", type=Path)
@@ -63,7 +72,8 @@ def main(argv: list[str]) -> int:
     command("grade", "grade the saved trees of a stage that has ended", stage=True, settings=True)
     args = parser.parse_args(argv)
 
-    for path in (getattr(args, "out", None), getattr(args, "archive", None),
+    # A validation adds its records to what is there.
+    for path in (getattr(args, "out", None) if args.command != "validate" else None, getattr(args, "archive", None),
                  args.stage if args.command == "start" else None):
         if path is not None and path.exists():
             parser.error(f"{path} already exists")
@@ -80,6 +90,8 @@ def main(argv: list[str]) -> int:
     elif args.command == "report":
         from .report import render
         print(render(args.stage, args.pilot), end="")
+    elif args.command == "validate":
+        return _validate(args)
     elif args.command == "note":
         from . import records as R
         if args.attempt and not (args.stage / R.ATTEMPTS_DIR / args.attempt).is_dir():
@@ -126,6 +138,32 @@ def _stage_command(args: argparse.Namespace) -> int:
         print(f"saas_delivery: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+def _validate(args: argparse.Namespace) -> int:
+    """A real task runs in copies of the prepared machine, a toy one here."""
+    from .machine import NAME_PREFIX, LimaMachine, LocalMachine
+    from .validate import ValidationError, is_real, validate
+
+    tasks = SaasDeliveryAdapter().list_tasks()
+    names = args.tasks or [task.task_id for task in tasks]
+    real = any(is_real(task) for task in tasks)
+    valid = True
+    with tempfile.TemporaryDirectory(prefix="saas-delivery-machines-") as folder:
+        def machine_for(name: str):
+            if real:
+                return LimaMachine(f"{NAME_PREFIX}{name}-{secrets.token_hex(3)}")
+            return LocalMachine(Path(folder) / name)
+
+        for name in names:
+            try:
+                record = validate(name, args.evaluator, args.out, machine_for)
+            except ValidationError as error:
+                sys.exit(str(error))
+            valid = valid and record["valid"]
+            print(f"{name}: {'valid' if record['valid'] else 'NOT valid'}, {record['seconds']} s")
+            print("".join(f"  {defect}\n" for defect in record["defects"]), end="")
+    return 0 if valid else 1
 
 
 if __name__ == "__main__":
