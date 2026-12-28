@@ -33,6 +33,12 @@ PYTHONPATH=.:scripts python3 -m benchmarks.adapters.saas_delivery.machine prepar
 PYTHONPATH=.:scripts python3 -m benchmarks.adapters.saas_delivery.machine check
 ```
 
+`probe-after.json` has the probe of two attempts, before and after them, made on
+2026-12-28 with the stand-ins of the dry stage. In the first the machine was left
+alone and is still closed; in the second the agent's session ran one `sudo
+iptables` command, and every network check then says "reached". The report listed
+that attempt as contaminated.
+
 ## Found on the way, for the next phases
 
 - **A check that could not be tried looked like a pass.** In the first trial
@@ -48,8 +54,12 @@ PYTHONPATH=.:scripts python3 -m benchmarks.adapters.saas_delivery.machine check
 ## Limits
 
 - The firewall is inside the machine, and the agent may use `sudo` there. It
-  could take the firewall down on purpose. The probe can be run again after an
-  attempt, and the transcript search would show it.
+  could take the firewall down on purpose. The probe is therefore run again when
+  the attempt is over: an attempt after which the machine is open counts as
+  contaminated, and one after which the probe could not be carried out is listed
+  as unknown. **An agent that opens the firewall and closes it again is not
+  seen by this**, nor one that replaces the tools the probe uses. Its commands
+  are in the transcripts, but nothing searches them for that.
 - The Mac answers the machine's name look-ups.
 - One of three creations of the prepared machine took five minutes instead of
   one. The cause was not found and it did not happen again; copies were not

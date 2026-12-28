@@ -34,6 +34,7 @@
     "stage": {"type": "string"},
     "fixture": {"type": "boolean", "description": "True for stand-in arms only; such a stage needs no isolated machine."},
     "dry": {"type": "boolean", "description": "True for the real arms with a stand-in for Claude Code. Its manifest need not be pushed, and it is given no key."},
+    "trial": {"const": true, "description": "Only in a trial: the real arms, model and reviewer on a toy task, without the gates of a paid stage. It is never pooled."},
     "spec_commit": {"type": "string", "description": "The commit whose spec.md defines the measures."},
     "starting_commit": {"type": "string"},
     "machine_image_sha256": {"type": "string"},

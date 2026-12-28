@@ -53,6 +53,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   pushed, and `report --pilot` counts a pilot's attempts only when the two
   manifests allow it. The report now also counts the fix sessions that answered a
   review, which the driver's `fix_sessions` leaves out (issue 658).
+- **A trial of the SaaS benchmark's arms, and a second isolation probe.**
+  `trial --out DIR --budget-usd 15` runs the three arms once each on a toy task
+  with the real Claude Code and reviewer, before a paid attempt can be lost to a
+  wrong option, and answers from the records whether they work together. It has
+  not been run. The probe is now repeated when an attempt is over, and a machine
+  that the agent left open makes the attempt contaminated (issue 658).
 - **Validation of the SaaS benchmark's tasks before any run.**
   `python3 -m benchmarks.adapters.saas_delivery validate --out DIR` grades each
   task's reference solution, its starting state and its wrong solutions, and

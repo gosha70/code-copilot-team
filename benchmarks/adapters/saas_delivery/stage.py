@@ -7,11 +7,13 @@
 # until the stage has ended (FR-8).
 #
 # Every attempt gets a fresh machine whose probe must pass first. There are
-# three kinds of stage:
+# four kinds of stage:
 #   fixture  stand-in arms that replay scripted ends; needs no isolated machine
 #   dry      the real arms in real machines, with a stand-in for Claude Code;
 #            no key is given and the real program is refused
-#   neither  a paid stage: its manifest must be committed and pushed, and the
+#   trial    the real arms, model and reviewer on a toy task, to show that they
+#            work together; spends money, has a small budget and no gate
+#   none of these  a paid stage: its manifest must be committed and pushed, and the
 #            stand-in is refused
 
 from __future__ import annotations
@@ -30,9 +32,9 @@ from benchmark_runner.compare import _patched_env
 from benchmark_runner.run import run_benchmark
 
 from . import records as R
-from .adapter import BENCHMARK_ID, BRIEF_FILE, START_COMMIT_KEY, TASK_FILE, read_task, tasks_dir
+from .adapter import BENCHMARK_ID, BRIEF_FILE, FIXTURE_TASKS, START_COMMIT_KEY, TASK_FILE, read_task, tasks_dir
 from .arm import BUILDER_KEY_ENV, Guest, Job, NotReady, running
-from .machine import Machine
+from .machine import Machine, MachineError
 from .seal import Evaluator, sha256_file
 
 DEFAULTS_FILE = Path(__file__).with_name("stage-defaults.json")
@@ -72,7 +74,7 @@ def freeze(plan: dict, evaluator: Evaluator, pilot: Optional[dict] = None) -> di
     one's first repetitions (FR-20): its cells are left out here.
     """
     defaults = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))
-    paid = not plan["fixture"] and not plan["dry"]
+    paid = is_paid(plan)
     tasks = [_frozen_task(task_id, evaluator, paid) for task_id in plan["tasks"]]
     order = random.Random(plan["seed"])
     blocks = []
@@ -109,8 +111,15 @@ def freeze(plan: dict, evaluator: Evaluator, pilot: Optional[dict] = None) -> di
 _MAY_DIFFER = {"stage", "blocks", "repetitions", "seed", "budget", "tasks"}
 
 
+def is_paid(manifest: dict) -> bool:
+    """Whether the stage's results are meant to count, so that its gates hold."""
+    return not (manifest["fixture"] or manifest["dry"] or manifest.get("trial"))
+
+
 def pooling_differences(pilot: dict, full: dict) -> list[str]:
     """What keeps the pilot's attempts out of the full run; empty when nothing does."""
+    if pilot.get("trial") or full.get("trial"):
+        return ["a trial counts nowhere"]
     different = [key for key in sorted(set(pilot) | set(full))
                  if key not in _MAY_DIFFER and pilot.get(key) != full.get(key)]
     tasks = {task["id"]: task for task in full["tasks"]}
@@ -155,7 +164,9 @@ def start_stage(stage: Path, frozen: Path) -> None:
     stage starts only from a manifest that is public already (FR-19)."""
     data = frozen.read_bytes()
     manifest = json.loads(data)
-    published = "" if manifest["fixture"] or manifest["dry"] else published_commit(frozen)
+    if manifest.get("trial"):
+        raise StageError("a trial is started by its own command")
+    published = published_commit(frozen) if is_paid(manifest) else ""
     (stage / R.ATTEMPTS_DIR).mkdir(parents=True)
     (stage / R.MANIFEST_FILE).write_bytes(data)
     R.log_event(stage, R.ACTOR_OPERATOR, R.EVENT_STARTED, published or "not a paid stage", published=published,
@@ -261,9 +272,11 @@ def _check_manifest(stage: Path, manifest: dict) -> None:
 def _check_arms(stage: Path, manifest: dict) -> None:
     """What would otherwise be found out by attempts that are lost."""
     dry = manifest["dry"]
+    if manifest.get("trial") and (dry or tasks_dir() != FIXTURE_TASKS):
+        raise StageError("a trial has the toy tasks only, and the real Claude Code")
     if (manifest["claude_code_version"] == STAND_IN_VERSION) != dry:
         raise StageError("a dry stage runs the stand-in for Claude Code, and only a dry stage does")
-    if not dry:
+    if is_paid(manifest):
         pushed = [row["manifest_sha256"] for row in R.read_jsonl(stage / R.STAGE_LOG_FILE) if row.get("published")]
         if not pushed:
             raise StageError("the stage was not started from a manifest that is committed and pushed")
@@ -275,17 +288,31 @@ def _check_arms(stage: Path, manifest: dict) -> None:
     for arm in manifest["arms"]:
         if arm["backend"] != ARM_BACKENDS[arm["name"]] or arm["model"] != manifest["builder"]["model"]:
             raise StageError(f"arm {arm['name']} needs backend {ARM_BACKENDS[arm['name']]} and the builder's model")
-    keys = {BUILDER_KEY_ENV}
     if any(arm["name"] == R.ARM_CCT for arm in manifest["arms"]):
-        keys.add(manifest["reviewer_profile"]["api_key_env"])
         with tempfile.TemporaryDirectory(prefix="saas-delivery-cct-") as folder:
             try:
                 cct_auto_build.export_cct(manifest, Path(folder) / "cct")
             except (NotReady, subprocess.CalledProcessError) as exc:
                 raise StageError(str(exc)) from exc
+    if not dry:
+        _check_keys(manifest)
+
+
+def _check_keys(manifest: dict) -> None:
+    keys = {BUILDER_KEY_ENV}
+    if any(arm["name"] == R.ARM_CCT for arm in manifest["arms"]):
+        keys.add(manifest["reviewer_profile"]["api_key_env"])
     missing = sorted(name for name in keys if not os.environ.get(name))
-    if missing and not dry:
+    if missing:
         raise StageError(f"not in the environment: {', '.join(missing)}")
+
+
+def check_trial(plan: dict, budget_usd: float) -> None:
+    """Before anything is made ready: the budget is confirmed, the keys are there."""
+    budget = plan["budget"]["ceiling_usd"]
+    if budget_usd != budget:
+        raise StageError(f"a trial may spend {budget} US dollars; confirm it with --budget-usd {budget}")
+    _check_keys({**json.loads(DEFAULTS_FILE.read_text(encoding="utf-8")), **plan})
 
 
 def _check_machine(machine: Machine, manifest: dict) -> tuple[dict, Optional[str]]:
@@ -397,8 +424,18 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
                               attempt_timeout_seconds=manifest["ceilings"]["wall_clock_minutes"] * 60)
         except Exception as exc:  # noqa: BLE001 — the attempt is kept; its files say how far it came
             R.log_event(stage, R.ACTOR_RUNNER, R.EVENT_ERROR, f"{type(exc).__name__}: {exc}", attempt_id)
+        if not manifest["fixture"]:
+            record({R.PROBE_AFTER_KEY: _probe_again(machine)})
     finally:
         machine.destroy()
+
+
+def _probe_again(machine: Machine) -> dict:
+    """The attempt is over and saved; nothing that happens here changes it."""
+    try:
+        return machine.probe()
+    except (MachineError, OSError, subprocess.SubprocessError) as exc:
+        return {"passed": False, "checks": [], "error": f"{type(exc).__name__}: {exc}"}
 
 
 def _last_event(stage: Path) -> Optional[str]:

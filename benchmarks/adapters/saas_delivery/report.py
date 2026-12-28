@@ -116,6 +116,8 @@ def _verdicts(attempt: R.Attempt, task: dict, runs: int, manifest_hash: str) -> 
 
 
 def _contaminated(attempt: R.Attempt) -> Optional[bool]:
+    if R.isolation_after(attempt) == R.ISOLATION_LOST:
+        return True
     search = (attempt.acceptance or {}).get("transcript_search")
     if search is None:
         return None
@@ -540,6 +542,10 @@ def _render(stages: Sequence[Path]) -> str:
         out += ["Stand-ins on toy tasks: this shows that the pipeline works and says nothing about any agent.", ""]
     if manifest["dry"]:
         out += ["A dry stage: the arms ran with a stand-in for the model. This says nothing about any agent.", ""]
+    if manifest.get("trial"):
+        out += ["A trial on a toy task: the real model and the real reviewer, to show that the arms work with them. "
+                "Its manifest was not pushed, its task has no signed record, and the driver's count of resumed "
+                "sessions was not checked. It says nothing about any agent and counts in no other stage.", ""]
     if R.ARM_CCT in arms and not manifest["fixture"]:
         changed = [f"`{group}.{name}` {value}" for group, values in manifest["cct"]["automation"].items()
                    for name, value in values.items()]
@@ -554,6 +560,8 @@ def _render(stages: Sequence[Path]) -> str:
     if not all(map(R.stage_ended, stages)):
         out += ["**This stage has not ended.**", ""]
     out += ["## Every attempt", "", *_attempt_table(rows), *_did_not_start(rows), *_not_run(rows, manifest)]
+    if not manifest["fixture"]:
+        out += _isolation(rows)
     out += ["## How the attempts ended", "", *_end_table(rows, arms)]
 
     for arm, against in _COMPARISONS:
@@ -579,7 +587,48 @@ def _render(stages: Sequence[Path]) -> str:
             f"{total((row.attempt.outcome.get('cost_usd') for row in rows if row.end != R.END_VOID), '{:,.2f}'.format)}"
             f" US dollars by the tools' own estimate. Not a compared measure.",
             f"Operator actions outside attempts: {actions[None]}."]
+    if manifest.get("trial"):
+        out += ["", *_trial_answers(rows, manifest)]
     return "\n".join(out) + "\n"
+
+
+def _trial_answers(rows: list[Row], manifest: dict) -> list[str]:
+    """What a trial is for, each yes or no from the records of each arm's last attempt."""
+    last = {row.attempt.arm: row for row in rows}
+
+    def recorded(row: Row) -> bool:
+        used = [session for session in row.attempt.sessions if session["role"] != R.ROLE_REVIEW]
+        return (R.ceilings_recorded(row.attempt) and bool(used) and bool(row.attempt.arm_record.get("models"))
+                and all(session[kind] is not None for session in used for kind in R.TOKEN_KINDS))
+
+    def graded(row: Row) -> bool:
+        trees = (row.attempt.acceptance or {"trees": {}})["trees"]
+        wanted = {R.TREE_FINAL} if row.attempt.arm == R.ARM_PLAIN else {R.TREE_FINAL, R.TREE_FIRST}
+        return wanted == set(trees) and all(R.APP_NOT_GRADED not in tree["tries"] for tree in trees.values())
+
+    def reviewed(row: Row) -> bool:
+        ledger = _ledger(row.attempt)
+        rounds = [_ledger_json(path) for path in ledger.rglob("findings-round-*.json")] if ledger else []
+        return any(one.get("reviewer_provider") == manifest["reviewer"]["provider"]
+                   and one.get("verdict") in _FIRST_ROUND.values() for one in rounds)
+
+    questions: list[tuple[str, Iterable[str], Callable[[Row], bool]]] = [
+        ("Every arm ended in a known state", R.ARMS, lambda row: row.end not in (R.END_UNKNOWN, R.END_VOID)),
+        ("Cost, tokens, time to hand-off and models are recorded", R.ARMS, recorded),
+        ("A transcript with tool calls is saved", R.ARMS,
+         lambda row: bool((row.attempt.acceptance or {}).get("transcript_search", {}).get("files_with_tool_calls"))),
+        ("Both trees are saved and graded", R.ARMS, graded),
+        ("The plain arms loaded nothing and cct loaded CCT", R.ARMS, lambda row: row.valid is True),
+        ("The real reviewer reviewed", (R.ARM_CCT,), reviewed),
+        ("The machine was closed before and after", R.ARMS,
+         lambda row: row.attempt.arm_record["probe"]["passed"]
+         and R.isolation_after(row.attempt) == R.ISOLATION_HELD),
+    ]
+    out = ["## What the trial is for", ""]
+    for text, arms, test in questions:
+        failed = [arm for arm in arms if arm not in last or not test(last[arm])]
+        out.append(f"- {text}: " + (f"**no** ({', '.join(failed)})" if failed else "yes"))
+    return out
 
 
 def _attempt_table(rows: list[Row]) -> list[str]:
@@ -616,7 +665,20 @@ def _did_not_start(rows: list[Row]) -> list[str]:
 
 def _hit_kinds(row: Row) -> list[str]:
     search = (row.attempt.acceptance or {}).get("transcript_search") or {"hits": []}
-    return sorted({hit["kind"] for hit in search["hits"]})
+    lost = [R.HIT_ISOLATION] if R.isolation_after(row.attempt) == R.ISOLATION_LOST else []
+    return sorted({hit["kind"] for hit in search["hits"]}) + lost
+
+
+def _isolation(rows: list[Row]) -> list[str]:
+    """What the probe found when each attempt was over (FR-8)."""
+    found: dict[str, list[str]] = {R.ISOLATION_HELD: [], R.ISOLATION_LOST: [], R.UNKNOWN: []}
+    for row in rows:
+        if row.end != R.END_VOID:
+            found[R.isolation_after(row.attempt)].append(row.attempt.id)
+    named = [f"{word} {len(ids)}" + (f" ({', '.join(ids)})" if ids and word != R.ISOLATION_HELD else "")
+             for word, ids in found.items()]
+    return [f"Isolation of the machine after the attempt: {', '.join(named)}. An attempt after which it was lost "
+            f"counts as contaminated; one after which it is unknown does not.", ""]
 
 
 def _not_run(rows: list[Row], manifest: dict) -> list[str]:

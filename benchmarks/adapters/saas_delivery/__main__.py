@@ -10,6 +10,8 @@
 #   freeze PLAN --settings FILE --out MANIFEST [--pilot MANIFEST]
 #   report STAGE_DIR [--pilot STAGE_DIR]
 #   note STAGE_DIR TEXT [--attempt ID]
+# The first use of the real model and reviewer, on a toy task; spends money:
+#   trial --out DIR --budget-usd N                       N is the budget of trial/plan.json
 # A stage. ``start`` and ``resume`` of a stage that is not dry spend money:
 #   start STAGE_DIR --manifest MANIFEST --settings FILE
 #   resume STAGE_DIR --settings FILE [--reason TEXT]     after a pause (needs a reason) or a kill
@@ -46,6 +48,9 @@ def main(argv: list[str]) -> int:
     for name, text in (("fixture", "the no-spend run on the toy tasks, with stand-in arms"),
                        ("dry", "the real arms in virtual machines, with a stand-in for the model")):
         command(name, text).add_argument("--out", type=Path, required=True, help="a new directory for the run")
+    trial = command("trial", "the real arms, model and reviewer on a toy task; spends up to the budget")
+    trial.add_argument("--out", type=Path, required=True, help="a new directory for the run")
+    trial.add_argument("--budget-usd", type=float, required=True, help="the budget of the trial's plan, to confirm it")
     report = command("report", "print a stage's report from its records", stage=True)
     report.add_argument("--pilot", type=Path, help="a stage whose attempts count as first repetitions, if they may")
     validate = command("validate", "show that the tasks' checks tell right from wrong (FR-12)")
@@ -81,12 +86,18 @@ def main(argv: list[str]) -> int:
     if args.command == "fixture":
         from .stand_in import run_fixture
         print(run_fixture(args.out), end="")
-    elif args.command == "dry":
-        from .dry_run import dry_plan, run_dry
+    elif args.command in ("dry", "trial"):
+        from .dry_run import run_dry, toy_plan
         from .machine import machine_for, prepare
+        from .stage import StageError, check_trial
         commit = subprocess.run(["git", "-C", str(Path(__file__).parent), "rev-parse", "HEAD"],
                                 capture_output=True, text=True, check=True).stdout.strip()
-        print(run_dry(args.out, dry_plan(commit, prepare()["image_sha256"]), machine_for), end="")
+        try:
+            if args.command == "trial":
+                check_trial(toy_plan(args.command, commit, ""), args.budget_usd)
+            print(run_dry(args.out, toy_plan(args.command, commit, prepare()["image_sha256"]), machine_for), end="")
+        except StageError as exc:
+            parser.error(str(exc))
     elif args.command == "report":
         from .report import render
         print(render(args.stage, args.pilot), end="")
@@ -143,6 +154,8 @@ def _stage_command(args: argparse.Namespace) -> int:
         else:
             if args.command == "start":
                 S.start_stage(args.stage, args.manifest)
+            elif R.read_json(args.stage / R.MANIFEST_FILE).get("trial"):
+                raise S.StageError("a trial is not resumed: its budget was confirmed for one run; start a new one")
             print(S.run_stage(args.stage, evaluator, machine_for, resume=getattr(args, "reason", None)))
     except (S.StageError, SealError) as exc:
         print(f"saas_delivery: {exc}", file=sys.stderr)

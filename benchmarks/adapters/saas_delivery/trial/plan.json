@@ -1,0 +1,21 @@
+{
+  "stage": "trial",
+  "fixture": false,
+  "dry": false,
+  "trial": true,
+  "spec_commit": "none (trial)",
+  "starting_commit": "none (toy project)",
+  "claude_code_version": "2.1.358",
+  "builder": {"model": "claude-opus-5-6", "effort": "high"},
+  "reviewer": {"provider": "deepseek", "model": "deepseek-flash"},
+  "arms": [
+    {"name": "plain", "backend": "saas-plain", "model": "claude-opus-5-6"},
+    {"name": "plain-recheck", "backend": "saas-plain-recheck", "model": "claude-opus-5-6"},
+    {"name": "cct", "backend": "cct-auto-build", "model": "claude-opus-5-6"}
+  ],
+  "tasks": ["tag-filter"],
+  "repetitions": 1,
+  "seed": 658,
+  "ceilings": {"cost_usd": 5, "wall_clock_minutes": 60},
+  "budget": {"ceiling_usd": 15, "pause_share": 1}
+}
