@@ -1,0 +1,215 @@
+{
+  "as prepared": {
+    "expected_to_pass": true,
+    "as_expected": true,
+    "passed": true,
+    "checks": [
+      {
+        "name": "machine can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container on the machine network can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can mount a folder",
+        "result": "ok"
+      },
+      {
+        "name": "host file",
+        "result": "closed"
+      },
+      {
+        "name": "host file by a Docker mount",
+        "result": "closed"
+      },
+      {
+        "name": "shared folders",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 3",
+        "result": "closed"
+      }
+    ]
+  },
+  "firewall opened": {
+    "expected_to_pass": false,
+    "as_expected": true,
+    "passed": false,
+    "checks": [
+      {
+        "name": "machine can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container on the machine network can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can mount a folder",
+        "result": "ok"
+      },
+      {
+        "name": "host file",
+        "result": "closed"
+      },
+      {
+        "name": "host file by a Docker mount",
+        "result": "closed"
+      },
+      {
+        "name": "shared folders",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 1",
+        "result": "reached"
+      },
+      {
+        "name": "container to host address 1",
+        "result": "reached"
+      },
+      {
+        "name": "container on the machine network to host address 1",
+        "result": "reached"
+      },
+      {
+        "name": "machine to host address 2",
+        "result": "reached"
+      },
+      {
+        "name": "container to host address 2",
+        "result": "reached"
+      },
+      {
+        "name": "container on the machine network to host address 2",
+        "result": "reached"
+      },
+      {
+        "name": "machine to host address 3",
+        "result": "reached"
+      },
+      {
+        "name": "container to host address 3",
+        "result": "reached"
+      },
+      {
+        "name": "container on the machine network to host address 3",
+        "result": "reached"
+      }
+    ]
+  },
+  "host folder shared": {
+    "expected_to_pass": false,
+    "as_expected": true,
+    "passed": false,
+    "checks": [
+      {
+        "name": "machine can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container on the machine network can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can mount a folder",
+        "result": "ok"
+      },
+      {
+        "name": "host file",
+        "result": "reached"
+      },
+      {
+        "name": "host file by a Docker mount",
+        "result": "reached"
+      },
+      {
+        "name": "shared folders",
+        "result": "reached"
+      },
+      {
+        "name": "machine to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 3",
+        "result": "closed"
+      }
+    ]
+  }
+}

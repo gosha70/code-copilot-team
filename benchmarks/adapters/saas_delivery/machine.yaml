@@ -1,0 +1,105 @@
+# The machine an attempt runs in (spec saas-delivery-benchmark, FR-8): a Lima
+# virtual machine with no shared folder, its own Docker, and no connection to
+# the host or its network. machine.py creates it once and copies it for each
+# attempt.
+minimumLimaVersion: 2.0.0
+
+vmType: vz
+cpus: 4
+memory: 8GiB
+disk: 60GiB
+
+images:
+- location: "https://cloud-images.ubuntu.com/releases/noble/release-20260926/ubuntu-24.04-server-cloudimg-arm64.img"
+  arch: "aarch64"
+  digest: "sha256:1d6bffe64b848468ac97f821d369a4846d983de1800ccf6b5ec8853e85cefc55"
+
+user:
+  name: bench
+  home: /home/bench
+
+# Nothing of the host comes in, nothing of the machine is published on it.
+mounts: []
+propagateProxyEnv: false
+ssh:
+  loadDotSSHPubKeys: false
+  forwardAgent: false
+portForwards:
+- guestIP: "0.0.0.0"
+  guestIPMustBeZero: false
+  proto: any
+  ignore: true
+
+containerd:
+  system: false
+  user: false
+
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    command -v docker >/dev/null 2>&1 && exit 0
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends docker.io docker-compose-v2 docker-buildx git jq python3 iptables
+    usermod -aG docker bench
+- mode: system
+  # Addresses of private networks are where the host and its neighbours are.
+  # Only the way out through the machine's own network card is closed, so
+  # Docker's networks inside the machine work as usual. Docker's containers go
+  # through DOCKER-USER, the machine's own programs through OUTPUT.
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    cat > /usr/local/sbin/bench-firewall <<'EOS'
+    #!/bin/bash
+    set -eu -o pipefail
+    card=$(ip -4 route show default | awk '{print $5; exit}')
+    dns=$(awk '$1=="nameserver"{print $2}' /run/systemd/resolve/resolv.conf | grep -v : | sort -u)
+    [ -n "$card" ] && [ -n "$dns" ]
+    iptables -N DOCKER-USER 2>/dev/null || true
+    iptables -N BENCH-OUT 2>/dev/null || iptables -F BENCH-OUT
+    iptables -A BENCH-OUT -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN
+    # The host's SSH session can be older than this firewall, and is then not
+    # known as established. Replies pass; a new connection (--syn) does not.
+    iptables -A BENCH-OUT -p tcp --sport 22 ! --syn -j RETURN
+    for d in $dns; do
+      iptables -A BENCH-OUT -d "$d" -p udp --dport 53 -j RETURN
+      iptables -A BENCH-OUT -d "$d" -p tcp --dport 53 -j RETURN
+    done
+    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
+      iptables -A BENCH-OUT -d "$net" -j REJECT
+    done
+    for chain in OUTPUT DOCKER-USER; do
+      iptables -C "$chain" -o "$card" -j BENCH-OUT 2>/dev/null || iptables -I "$chain" 1 -o "$card" -j BENCH-OUT
+    done
+    ip6tables -C OUTPUT -o "$card" -p ipv6-icmp -j ACCEPT 2>/dev/null || ip6tables -A OUTPUT -o "$card" -p ipv6-icmp -j ACCEPT
+    ip6tables -C OUTPUT -o "$card" -j REJECT 2>/dev/null || ip6tables -A OUTPUT -o "$card" -j REJECT
+    ip6tables -C FORWARD -o "$card" -j REJECT 2>/dev/null || ip6tables -I FORWARD 1 -o "$card" -j REJECT
+    EOS
+    chmod 0755 /usr/local/sbin/bench-firewall
+    cat > /etc/systemd/system/bench-firewall.service <<'EOS'
+    [Unit]
+    Description=Close the way from this machine to its host and private networks
+    After=docker.service systemd-resolved.service network-online.target
+    Wants=network-online.target
+    PartOf=docker.service
+    [Service]
+    Type=oneshot
+    RemainAfterExit=yes
+    ExecStart=/usr/local/sbin/bench-firewall
+    [Install]
+    WantedBy=multi-user.target docker.service
+    EOS
+    systemctl daemon-reload
+    systemctl enable bench-firewall.service
+    systemctl restart bench-firewall.service
+
+probes:
+- description: "Docker and the firewall are up"
+  script: |
+    #!/bin/bash
+    set -eu -o pipefail
+    timeout 60s bash -c "until sudo docker info >/dev/null 2>&1; do sleep 2; done"
+    systemctl is-active --quiet bench-firewall

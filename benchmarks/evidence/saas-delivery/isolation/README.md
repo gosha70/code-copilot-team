@@ -1,0 +1,43 @@
+# Isolation record (task 0 of the SaaS delivery benchmark)
+
+Made on 2026-12-27 on the Mac that will run the paid stages. No model was
+called. Spec: `specs/saas-delivery-benchmark/spec.md`, FR-8.
+
+**Result: the machine works, so the phase goes on.**
+
+| Question | Answer |
+|---|---|
+| Can an attempt read the Mac's files or reach its services? | No. `check.json`, "as prepared": the marker file, a Docker mount of it, a shared folder, and the Mac's listener on each of its addresses, tried from the machine, from a container and from a container on the machine's own network. All closed |
+| Would the probe notice if it could? | Yes. With the firewall opened every network check is "reached"; with a folder shared on purpose all three file checks are "reached" |
+| Does the firewall survive a restart of Docker? | Yes, tried once |
+| Does the starting project build and run inside? | Yes, at `7578e890e346fad139e34ce8900fd6b72ef7ccb1`: `docker compose build` 2 minutes; 58 backend tests passed in 8 seconds, 62 browser tests in 31 seconds; memory use below 1 GB of 8 after the runs |
+| How long does a fresh copy take? | 9 to 10 seconds, six of six |
+
+`machine.json` describes the prepared machine. To repeat both files:
+
+```bash
+PYTHONPATH=.:scripts python3 -m benchmarks.adapters.saas_delivery.machine prepare
+PYTHONPATH=.:scripts python3 -m benchmarks.adapters.saas_delivery.machine check
+```
+
+## Found on the way, for the next phases
+
+- **A check that could not be tried looked like a pass.** In the first trial
+  the containers' checks said "closed" because the session had no right to use
+  Docker. The probe now first shows that each tool works.
+- **The project's `scripts/test.sh` runs no tests at this commit** (the image
+  holds none). Its own CI runs them with `uv` against the Compose database;
+  the briefs must name that command.
+- **The project ships agent skills of its own** (`.claude/skills`,
+  `.agents/skills`). Both arms get them. They are not CCT files, and the arm
+  record (FR-5) must not take them for such.
+
+## Limits
+
+- The firewall is inside the machine, and the agent may use `sudo` there. It
+  could take the firewall down on purpose. The probe can be run again after an
+  attempt, and the transcript search would show it.
+- The Mac answers the machine's name look-ups.
+- One of three creations of the prepared machine took five minutes instead of
+  one. The cause was not found and it did not happen again; copies were not
+  affected.
