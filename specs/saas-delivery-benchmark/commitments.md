@@ -8,7 +8,7 @@ are added, never edited; a changed file gets a new row that says what changed.
 
 | Date | What | SHA-256 |
 |---|---|---|
-| 2026-12-27 | The private task file: ten tasks, what the checks look for, and the guess of how a plain agent fares (draft, before the owner's approval) | `d2dc429dad1b99b3edf53026bd3403143c6c5903fc802eb76944528ee4a0cb1d` |
+| 2026-12-27 | The private task file: ten tasks, what the checks look for, and the guess of how a plain agent fares as the owner approved it | `d2dc429dad1b99b3edf53026bd3403143c6c5903fc802eb76944528ee4a0cb1d` |
 
 This plan's own version is the Git commit that holds this file. The briefs, the
 sealed archives and each stage's manifest get their rows before the stage

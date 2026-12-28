@@ -1,7 +1,7 @@
 ---
 feature_id: saas-delivery-benchmark
 spec_mode: full
-status: draft
+status: approved
 date: 2026-12-27
 issue: https://github.com/gosha70/code-copilot-team/issues/658
 origin:
@@ -16,10 +16,12 @@ origin:
 # Spec: a controlled comparison of CCT with a plain coding agent on SaaS
 feature work (issue 658)
 
-**Status: a draft for the owner's approval. Nothing here is approved, nothing
-is built, and no paid run is authorized.** Approving this plan would authorize
-only the phases that spend nothing (P1 to P3 in `tasks.md`). Each paid stage
-needs its own "go" after the evidence named for it.
+**Status: approved by the owner on 2026-12-27, verbatim: "Approve the plan", in answer to
+"Do you approve the amended plan with its seven recommendations, including the
+virtual machine and pushing the plan?"** So D1 to D7 are taken as recommended.
+The approval covers only the phases that spend nothing on runs (P1 to P3 in
+`tasks.md`). The pilot (P4) and the full run (P5) each need the owner's own
+"go" after the evidence named for them.
 
 ## Read this first: what the comparison can and cannot support
 

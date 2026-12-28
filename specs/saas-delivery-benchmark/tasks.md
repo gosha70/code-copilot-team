@@ -1,6 +1,6 @@
 # Tasks: a controlled comparison of CCT with a plain coding agent (issue 658)
 
-**Draft. Nothing here is to be built until the owner approves the plan.**
+**Approved for P1 to P3 on 2026-12-27; P4 and P5 each wait for the owner.**
 Six phases. The first three spend nothing on runs. The fourth and fifth are
 paid and each starts only on the owner's explicit word, after the gate
 named for it. No phase's pull request closes an issue except the last.

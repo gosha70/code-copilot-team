@@ -8,7 +8,7 @@ justification: |
   in the design and in what gets claimed from it, not in the code, which is
   small. A wrong definition or an unfair baseline would produce a published
   figure that cannot be defended.
-status: draft
+status: approved
 date: 2026-12-27
 issue: https://github.com/gosha70/code-copilot-team/issues/658
 origin:
@@ -40,8 +40,9 @@ origin:
 
 # Plan: a controlled comparison of CCT with a plain coding agent (issue 658)
 
-**Draft, not approved.** `spec.md` holds the design and the seven decisions
-for the owner. This file says how it would be built once approved, what
+Approved under the owner's answer of 2026-12-27, verbatim: "Approve the plan"; it covers P1
+to P3 only. `spec.md` holds the design and the seven decisions, all taken as
+recommended. This file says how it would be built once approved, what
 already exists, what is missing, and what could go wrong. `prior-art.md`
 holds the survey of public benchmarks; `power/` holds the calculation of
 what the run can detect.
@@ -208,7 +209,7 @@ owner's to change.
 10. The attempts run in a Lima virtual machine, not in a container or a second
     account that uses the owner's Docker (FR-8).
 
-## Changes after the first review of this draft (2026-12-27)
+## Changes after the first review of the draft (2026-12-27)
 
 A reviewer read the draft and asked for one change before any paid run and
 four before the pilot. Each was checked before it was taken.

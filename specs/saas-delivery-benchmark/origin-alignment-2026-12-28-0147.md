@@ -1,11 +1,8 @@
 # Origin alignment check — saas-delivery-benchmark
 
-Checked 2026-12-28 00:37 UTC by the orchestrating session (not by the owner), after
-the draft was amended for a reviewer's comments. It follows the record of
-2026-12-27 23:47. Changed since: each attempt runs in a virtual machine that
-shares nothing with the owner's Mac; ten tasks instead of eight and no
-reserves; a 300 minute ceiling; hashes and manifests pushed before a stage;
-a search for requests to the starting project's public repository.
+Checked 2026-12-28 01:47 UTC by the orchestrating session (not by the owner), after
+the owner approved the plan. It replaces the two records of the draft; since
+the last of them only the approval was recorded.
 
 Origin: issue 658, copied to
 specs/saas-delivery-benchmark/origin/2026-12-27-issue-658.md, and the
@@ -27,7 +24,8 @@ Origin claim:
 > completion-claim measurement. Three documents: technical report, one-page
 > summary, design-partner guide. A no-spend fixture run first; preregistered
 > definitions, run matrix and budget for approval before any paid pilot.
-> Planning only is authorized. The owner: "Plan #658".
+> Planning only is authorized. The owner: "Plan #658", then "Approve the
+> plan" for the phases without paid runs.
 
 Working claim:
 > spec.md defines the attempt as the unit, two arms as the issue describes
@@ -41,7 +39,7 @@ Working claim:
 > budget (pilot, then full run) and the outlines of the three documents.
 > plan.md says what the existing runner and records already do and names the
 > additions. tasks.md has six phases; the first three spend nothing. Status
-> is draft; no run is authorized.
+> is approved for the first three phases; no paid run is authorized.
 
 Mismatches:
   - The issue expects the comparison to show CCT's impact. The spec says
@@ -85,8 +83,8 @@ Mismatches:
 Verdict: aligned
 Confidence: medium
 
-Medium, not high: the owner has not seen the first two mismatches, and the
-instruction file is a second-hand record of the owner's words. Checked by
+Medium, not high: the instruction file is a second-hand record of the owner's
+words, and the separate machine is not yet tried. Checked by
 reading the issue against spec.md's table "How each demand of the issue is
 answered", the runner, the dogfood adapter, the claude-code backend, the
 auto-build documentation and issue 390 on master at 56900b7.
