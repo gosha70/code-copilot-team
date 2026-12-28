@@ -269,6 +269,9 @@ def _check_arms(stage: Path, manifest: dict) -> None:
             raise StageError("the stage was not started from a manifest that is committed and pushed")
         if pushed != [manifest_sha256(stage)]:
             raise StageError("the stage's manifest is not the one that was pushed")
+        without = [task["id"] for task in manifest["tasks"] if "evaluator_sha256" not in task]
+        if without:
+            raise StageError(f"frozen without a signed validation record: {', '.join(without)}")
     for arm in manifest["arms"]:
         if arm["backend"] != ARM_BACKENDS[arm["name"]] or arm["model"] != manifest["builder"]["model"]:
             raise StageError(f"arm {arm['name']} needs backend {ARM_BACKENDS[arm['name']]} and the builder's model")

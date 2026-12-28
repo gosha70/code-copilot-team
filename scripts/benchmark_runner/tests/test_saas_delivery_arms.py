@@ -686,6 +686,29 @@ class TestStartingAStage(ArmCase):
                 grade.grade_stage(self.stage, self.evaluator, self.machine_for, "x")
             self.assertEqual(self.evaluator.readable(), [])
 
+    def test_a_paid_manifest_without_the_records_hash_does_not_run(self) -> None:
+        manifest = self.create(dry=False, claude_code_version="2.1.358", arms=self.only(R.ARM_PLAIN))
+        del manifest["tasks"][0]["evaluator_sha256"]
+        R.write_json(self.stage / R.MANIFEST_FILE, manifest)
+        R.log_event(self.stage, R.ACTOR_OPERATOR, R.EVENT_STARTED, "c", published="c",
+                    manifest_sha256=stage.manifest_sha256(self.stage))
+        with mock.patch.dict(os.environ, {arm.BUILDER_KEY_ENV: "k"}):
+            with self.assertRaisesRegex(stage.StageError, "without a signed validation record: tag-filter"):
+                self.run_stage()
+
+    def test_only_the_validated_files_are_sealed(self) -> None:
+        source, archive = self.root / "T1", self.root / "T1.tar.enc"
+        source.mkdir()
+        (source / "check.py").write_text("x", encoding="utf-8")
+        R.write_json(self.root / "T1.json", {"evaluator_sha256": directory_sha256(source)})
+        with mock.patch.object(stage, "VALIDATION_DIR", self.root), mock.patch("getpass.getpass", lambda _: "x"):
+            (source / ".DS_Store").write_text("", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                cli.main(["seal", str(source), str(archive)])
+            self.assertFalse(archive.exists())
+            (source / ".DS_Store").unlink()
+            self.assertEqual(cli.main(["seal", str(source), str(archive)]), 0)
+
     def test_the_machines_a_killed_runner_left_are_removed_first(self) -> None:
         self.create(arms=self.only(R.ARM_PLAIN), repetitions=2)
         with mock.patch.object(arm.Guest, "claude", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):

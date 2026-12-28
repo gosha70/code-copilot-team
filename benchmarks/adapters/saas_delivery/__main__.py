@@ -98,7 +98,15 @@ def main(argv: list[str]) -> int:
             parser.error(f"no attempt {args.attempt} in {args.stage}")
         R.log_event(args.stage, R.ACTOR_OPERATOR, R.EVENT_NOTE, args.text, args.attempt)
     elif args.command == "seal":
+        from . import records as R
+        from .seal import ARCHIVE_SUFFIX, directory_sha256
         from .seal import seal as seal_directory
+        from .stage import VALIDATION_DIR
+        task_id = args.archive.name.removesuffix(ARCHIVE_SUFFIX)
+        record = R.read_json(VALIDATION_DIR / f"{task_id}.json")
+        if record and record["evaluator_sha256"] != directory_sha256(args.source):
+            # Grading would refuse the archive, after the stage was paid for.
+            parser.error(f"{args.source} is not what the record of {task_id} validated; look for a stray file")
         passphrase = getpass.getpass("Passphrase: ")
         if passphrase != getpass.getpass("Again: "):
             parser.error("the two passphrases differ")
