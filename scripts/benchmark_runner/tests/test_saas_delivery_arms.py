@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import re
@@ -432,13 +433,18 @@ class TestTrial(ArmCase):
         made = mock.Mock(side_effect=AssertionError("nothing is made ready"))
         command = ["trial", "--out", str(self.root / "t")]
         with mock.patch("benchmarks.adapters.saas_delivery.machine.prepare", made):
-            for keys, options in (({}, []), ({}, ["--budget-usd", "14"]), ({}, ["--budget-usd", "15"]),
-                                  ({arm.BUILDER_KEY_ENV: "k"}, ["--budget-usd", "15"])):
-                blank = {arm.BUILDER_KEY_ENV: "", "DEEPSEEK_API_KEY": "", **keys}
-                with self.subTest(options, keys=keys), mock.patch.dict(os.environ, blank):
-                    with self.assertRaises(SystemExit) as stopped:
+            for words, keys, options in (
+                ("required: --budget-usd", ("k", "k"), []),
+                ("confirm it with --budget-usd 15", ("k", "k"), ["--budget-usd", "14"]),
+                ("environment: ANTHROPIC_API_KEY, DEEPSEEK_API_KEY", ("", ""), ["--budget-usd", "15"]),
+                ("environment: DEEPSEEK_API_KEY", ("k", ""), ["--budget-usd", "15"]),
+            ):
+                env = dict(zip((arm.BUILDER_KEY_ENV, "DEEPSEEK_API_KEY"), keys))
+                said = io.StringIO()
+                with self.subTest(words), mock.patch.dict(os.environ, env), contextlib.redirect_stderr(said):
+                    with self.assertRaises(SystemExit):
                         cli.main([*command, *options])
-                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn(words, said.getvalue())
         self.assertFalse((self.root / "t").exists())
 
     def test_a_trial_is_no_way_around_the_gates_of_a_paid_stage(self) -> None:

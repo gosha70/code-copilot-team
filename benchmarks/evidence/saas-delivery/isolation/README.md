@@ -33,6 +33,12 @@ PYTHONPATH=.:scripts python3 -m benchmarks.adapters.saas_delivery.machine prepar
 PYTHONPATH=.:scripts python3 -m benchmarks.adapters.saas_delivery.machine check
 ```
 
+`probe-after.json` has the probe of two attempts, before and after them, made on
+2026-12-28 with the stand-ins of the dry stage. In the first the machine was left
+alone and is still closed; in the second the agent's session ran one `sudo
+iptables` command, and every network check then says "reached". The report listed
+that attempt as contaminated.
+
 ## Found on the way, for the next phases
 
 - **A check that could not be tried looked like a pass.** In the first trial
