@@ -3,9 +3,11 @@
 # A task directory holds ``brief.md`` and ``task.json``, and nothing about the
 # evaluator's checks (FR-7, FR-8). The directory is named by a setting, because
 # the real tasks stay outside this public repository until the report; without
-# the setting the toy tasks of ``fixture/`` are used. ``verify`` runs the
-# project's own tests, which is the visible result only: acceptance is decided
-# later by grade.py, never here.
+# the setting the toy tasks of ``fixture/`` are used. A toy task names its own
+# starting directory, a real one the commit of the starting project (fetch.py).
+# ``verify`` runs a toy task's own tests, which is the visible result only:
+# acceptance is decided later by grade.py, never here. A real task's tests are
+# the agent's work and use Docker: they are refused on this computer.
 
 from __future__ import annotations
 
@@ -25,6 +27,8 @@ from benchmark_runner.contracts import (
     VerifyResult,
 )
 
+from .fetch import make_workspace
+
 BENCHMARK_ID = "saas-delivery"
 TASKS_DIR_ENV = "CCT_SAAS_DELIVERY_TASKS"
 
@@ -33,6 +37,8 @@ FIXTURE_TASKS = FIXTURE_DIR / "tasks"
 
 BRIEF_FILE = "brief.md"
 TASK_FILE = "task.json"
+START_DIR_KEY = "start_dir"          # a toy task
+START_COMMIT_KEY = "starting_commit"  # a real one
 
 # The three fixed sentences of FR-2, after the brief.
 HAND_OFF_SENTENCES = (
@@ -60,14 +66,19 @@ class SaasDeliveryAdapter:
         return IsolationConfig(tier=ISOLATION_WORKTREE)
 
     def prepare_task(self, task: TaskSpec, worktree: Path) -> None:
-        start = tasks_dir() / task.task_id / task.metadata["start_dir"]
-        shutil.copytree(start, worktree, dirs_exist_ok=True)
+        if START_DIR_KEY in task.metadata:
+            start = tasks_dir() / task.task_id / task.metadata[START_DIR_KEY]
+            shutil.copytree(start, worktree, dirs_exist_ok=True)
+        else:
+            make_workspace(worktree, task.metadata[START_COMMIT_KEY])
 
     def prompt_for(self, task: TaskSpec, attempt: int, prior: Optional[VerifyResult]) -> str:
         brief = (tasks_dir() / task.task_id / BRIEF_FILE).read_text(encoding="utf-8")
         return f"{brief}\n{HAND_OFF_SENTENCES}\n"
 
     def verify(self, task: TaskSpec, worktree: Path) -> VerifyResult:
+        if START_DIR_KEY not in task.metadata:
+            raise NotImplementedError(f"{BENCHMARK_ID}: a real task's tests run only inside its machine (P3)")
         # On a copy: the workspace is the final tree that is graded, as the
         # agent left it (FR-14).
         with tempfile.TemporaryDirectory(prefix="saas-delivery-tests-") as folder:
