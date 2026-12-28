@@ -6,7 +6,8 @@
 # is not as it must be is a defect, and a record with a defect is not valid.
 # The record is published: it names checks by identifier and category only, and
 # what the grader logged stays out of it. Two parts are filled in by a person,
-# and are kept as long as the brief and the evaluator's files do not change.
+# and are kept as long as the task's files do not change. While a validation
+# runs, and after one that broke off, the record on disk is not valid.
 #
 # A solution is a directory of files, *.patch files, or both. The reference is
 # laid over the starting state, a wrong solution over the reference: it is the
@@ -35,9 +36,15 @@ from .seal import sha256_file
 from .stage import DEFAULTS_FILE, MachineFor
 
 WRONG_SOLUTIONS_MIN = 2  # FR-6
+REQUIREMENT = r"R\d+"
 START = "start"
 REFERENCE = "reference"
 PATCH_SUFFIX = ".patch"
+UNFINISHED = "the validation did not finish"
+CHANGED = "the task's files changed while it was validated"
+
+# What the parts filled in by hand belong to.
+_HASHES = ("brief_sha256", "task_sha256", "evaluator_sha256")
 
 # To be filled in by a person; None is "not done".
 BY_HAND = {
@@ -56,15 +63,26 @@ def validate(task_id: str, evaluator: Path, out: Path, machine_for: MachineFor) 
     task = next((task for task in adapter.list_tasks() if task.task_id == task_id), None)
     if task is None:
         raise ValidationError(f"no task {task_id} in {tasks_dir()}")
+    path = out / f"{task_id}.json"
+    old = R.read_json(path) or {}
+    out.mkdir(parents=True, exist_ok=True)
+    # First of all, so that whatever goes wrong below leaves no valid record.
+    # The old hashes and the parts filled in by hand stay for the next run.
+    R.write_json(path, {"schema_version": R.SCHEMA_VERSION, "task": task_id, "valid": False, "defects": [UNFINISHED],
+                        **{key: old[key] for key in (*_HASHES, *BY_HAND) if key in old}})
     files = evaluator / task_id
+    hashes = _hashes(task_id, files)
     checks = json.loads((files / CHECKS_FILE).read_text(encoding="utf-8"))["checks"]
     wrong = sorted(path.name for path in (files / WRONG_DIR).iterdir() if path.is_dir())
     runs = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))["grading"]["runs"]
 
     defects = _file_defects(task, checks, wrong)
+    published: list[dict] = []
     trees: dict[str, dict] = {}
     began = time.monotonic()
     if not defects:
+        # Only now: until then a name or a value may tell what a check looks for.
+        published = [{key: check[key] for key in ("id", "requirement", "kind", "category")} for check in checks]
         with tempfile.TemporaryDirectory(prefix="saas-delivery-validate-") as folder:
             for name, tree in _trees(adapter, task, files, wrong, Path(folder)):
                 since = time.monotonic()
@@ -78,7 +96,8 @@ def validate(task_id: str, evaluator: Path, out: Path, machine_for: MachineFor) 
                 if found:
                     print(graded["log"], file=sys.stderr)
 
-    task_files = tasks_dir() / task_id
+    if _hashes(task_id, files) != hashes:
+        defects.append(CHANGED)
     record = {
         "schema_version": R.SCHEMA_VERSION,
         "task": task_id,
@@ -87,17 +106,12 @@ def validate(task_id: str, evaluator: Path, out: Path, machine_for: MachineFor) 
         "validated_on": datetime.date.today().isoformat(),
         "seconds": round(time.monotonic() - began),
         "grading_runs": runs,
-        "brief_sha256": sha256_file(task_files / BRIEF_FILE),
-        "task_sha256": sha256_file(task_files / TASK_FILE),
-        "evaluator_sha256": _directory_sha256(files),
+        **hashes,
         "machine_template_sha256": sha256_file(TEMPLATE) if is_real(task) else None,
-        "checks": [{key: check[key] for key in ("id", "requirement", "kind", "category")} for check in checks],
+        "checks": published,
         "trees": trees,
     }
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / f"{task_id}.json"
-    old = R.read_json(path) or {}
-    same = all(old.get(key) == record[key] for key in ("brief_sha256", "task_sha256", "evaluator_sha256"))
+    same = all(old.get(key) == hashes[key] for key in _HASHES)
     record |= {key: old[key] if same else dict(blank) for key, blank in BY_HAND.items()}
     R.write_json(path, record)
     return record
@@ -108,14 +122,22 @@ def is_real(task: TaskSpec) -> bool:
 
 
 def _file_defects(task: TaskSpec, checks: list[dict], wrong: list[str]) -> list[str]:
-    """What can be seen without running anything."""
-    requirements = task.metadata["requirements"]
+    """What can be seen without running anything. A name that may not be
+    published is told by its position only."""
     brief = (tasks_dir() / task.task_id / BRIEF_FILE).read_text(encoding="utf-8")
     ids = [check["id"] for check in checks]
+    found = _unpublishable("requirement", task.metadata["requirements"], REQUIREMENT)
+    if is_real(task):
+        found += _unpublishable("check", ids, rf"{re.escape(task.task_id)}-C\d+")
+        found += _unpublishable("wrong solution", wrong, r"W\d+")
+    requirements = [name for name in task.metadata["requirements"] if re.fullmatch(REQUIREMENT, name)]
+    in_brief = set(re.findall(rf"\b{REQUIREMENT}\b", brief))
     tested = {check["requirement"] for check in checks if check["kind"] == R.KIND_NEW}
-    found = [f"{name} is not in the brief" for name in requirements if not re.search(rf"\b{name}\b", brief)]
+    found += [f"{name} is not in the brief" for name in requirements if name not in in_brief]
+    found += [f"{name} is in the brief and not in {TASK_FILE}" for name in sorted(in_brief - set(requirements))]
     found += [f"{name} has no new-behaviour check" for name in requirements if name not in tested]
-    found += [f"{check['id']}: unknown requirement, kind or category" for check in checks
+    found += [f"check number {number}: unknown requirement, kind or category"
+              for number, check in enumerate(checks, start=1)
               if check["requirement"] not in (*requirements, None)
               or check["kind"] not in (R.KIND_NEW, R.KIND_REGRESSION) or check["category"] not in R.CATEGORIES
               or (check["kind"] == R.KIND_NEW and check["requirement"] is None)]
@@ -123,13 +145,13 @@ def _file_defects(task: TaskSpec, checks: list[dict], wrong: list[str]) -> list[
         found.append("two checks have the same identifier")
     if len(wrong) < WRONG_SOLUTIONS_MIN:
         found.append(f"{len(wrong)} wrong solutions, at least {WRONG_SOLUTIONS_MIN} are needed")
-    if is_real(task):
-        # The record is public before the checks are, so a name may not tell.
-        if not all(re.fullmatch(rf"{task.task_id}-C\d+", name) for name in ids):
-            found.append(f"a check is not named {task.task_id}-C<number>")
-        if not all(re.fullmatch(r"W\d+", name) for name in wrong):
-            found.append("a wrong solution is not named W<number>")
     return found
+
+
+def _unpublishable(what: str, names: list[str], allowed: str) -> list[str]:
+    """The record is public before the checks are, so a name may not tell."""
+    return [f"a {what} has a name that may not be published: number {number} of {len(names)}"
+            for number, name in enumerate(names, start=1) if not re.fullmatch(allowed, name)]
 
 
 def _trees(adapter: SaasDeliveryAdapter, task: TaskSpec, files: Path, wrong: list[str], folder: Path):
@@ -173,9 +195,13 @@ def _summary(graded: dict, runs: int) -> dict:
 
 def _tree_defects(name: str, graded: dict, runs: int) -> list[str]:
     """What is not as FR-12 wants it. An unknown result, runs that disagree
-    included, is a defect of every tree."""
+    included, is a defect of every tree, and so is an application that did not
+    start at the first try."""
     verdicts = _verdicts(graded, runs)
-    found = [f"{name}: {check} is {R.UNKNOWN}" for check, verdict in verdicts.items() if verdict == R.UNKNOWN]
+    found = []
+    if graded["tries"] != [R.APP_STARTED]:
+        found.append(f"{name}: the application did not start at once ({', '.join(graded['tries'])})")
+    found += [f"{name}: {check} is {R.UNKNOWN}" for check, verdict in verdicts.items() if verdict == R.UNKNOWN]
     if name in (REFERENCE, START):
         for check in graded["checks"]:
             fails = name == START and check["kind"] == R.KIND_NEW
@@ -184,6 +210,12 @@ def _tree_defects(name: str, graded: dict, runs: int) -> list[str]:
     elif R.UNMET not in verdicts.values():
         found.append(f"{name}: no check fails")
     return found
+
+
+def _hashes(task_id: str, files: Path) -> dict[str, str]:
+    task_files = tasks_dir() / task_id
+    return dict(zip(_HASHES, (sha256_file(task_files / BRIEF_FILE), sha256_file(task_files / TASK_FILE),
+                              _directory_sha256(files))))
 
 
 def _directory_sha256(folder: Path) -> str:
