@@ -154,6 +154,8 @@ def _stage_command(args: argparse.Namespace) -> int:
         else:
             if args.command == "start":
                 S.start_stage(args.stage, args.manifest)
+            elif R.read_json(args.stage / R.MANIFEST_FILE).get("trial"):
+                raise S.StageError("a trial is not resumed: its budget was confirmed for one run; start a new one")
             print(S.run_stage(args.stage, evaluator, machine_for, resume=getattr(args, "reason", None)))
     except (S.StageError, SealError) as exc:
         print(f"saas_delivery: {exc}", file=sys.stderr)

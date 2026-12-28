@@ -465,6 +465,17 @@ class TestTrial(ArmCase):
 class TestOneArm(ArmCase):
     """``Arm.run`` with an arm that does what the test says."""
 
+    def test_a_trial_is_not_resumed(self) -> None:
+        settings = self.root / "settings.json"
+        R.write_json(settings, {"archives": "a", "unsealed": "u", "readable_copies": [], "terms": [],
+                                "source_repositories": []})
+        (self.root / "made by hand").mkdir()
+        R.write_json(self.root / "made by hand" / R.MANIFEST_FILE, {"trial": True, "budget": {"ceiling_usd": 5000}})
+        for reason in ([], ["--reason", "more"]):
+            with self.subTest(reason), mock.patch.object(stage, "run_stage") as run:
+                self.assertEqual(cli.main(["resume", str(self.root / "made by hand"), "--settings", str(settings), *reason]), 1)
+                run.assert_not_called()
+
     def go(self, do, seconds: int = 60, kind=None):
         manifest = self.create(arms=self.only(R.ARM_PLAIN))
         folder = self.root / "attempt"
