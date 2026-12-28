@@ -2,7 +2,7 @@
 
 Benchmark-agnostic runner for evaluating AI copilots and LLMs on coding tasks under reproducible isolation, with deterministic scoring and SDD-aware run records.
 
-The harness does **not** author benchmarks — it runs established public benchmarks (Aider Polyglot, SWE-bench Verified, and BigCodeBench ship today; LiveCodeBench is scaffolded but not yet registered) and one-off custom CCT fixtures through a single adapter contract. CCT's value is the harness, not the fixtures.
+The harness runs established public benchmarks (Aider Polyglot, SWE-bench Verified, and BigCodeBench ship today; LiveCodeBench is scaffolded but not yet registered) and one-off custom CCT fixtures through a single adapter contract. CCT's value is the harness, not the fixtures. There is **one exception** to not authoring benchmarks: the [SaaS delivery benchmark](#saas-delivery-benchmark) uses a task set written for this project, because no public one fits its question.
 
 See [`specs/benchmark-harness/spec.md`](../specs/benchmark-harness/spec.md) for the full design and [`specs/benchmark-harness/plan.md`](../specs/benchmark-harness/plan.md) for the phased delivery plan.
 
@@ -228,7 +228,7 @@ Useful when you want to inspect run-dirs first before producing the comparison.
 | 2 | Aider Polyglot adapter, `worktree+venv` tier | done |
 | 3 | Claude Code (`claude -p`) backend with provider-routing recording | done |
 | 4a | Calibrated winner-declaration rule, report verdicts, dogfood subcommand | done |
-| 4b | Gate 1 (Polyglot liveness) + Gate 2 (memkernel#3 spec-first verdict-correctness) dogfood execution | pending — maintainer-driven on user's machine |
+| 4b | Gate 1 (Polyglot liveness) + Gate 2 (memkernel#3 spec-first verdict-correctness) dogfood execution | run in part on 2026-07-18: Gate 1 on 6 of its 12 tasks (Python and JavaScript), Gate 2 on 3 attempts, all of which passed, so it never showed that a bad result is caught ([Gate 1](../specs/benchmark-harness/dogfood/20260718T013306Z-liveness/VERDICT.md), [Gate 2](../specs/benchmark-harness/dogfood/20260718T020744Z-memkernel-spec/VERDICT.md)) |
 | #33 | SWE-bench Verified + BigCodeBench adapters, `docker` isolation tier, codex backend | done |
 | #36 | `./scripts/bench` driver — terse `provider:model[@endpoint]` specs, presets, live stderr progress, per-attempt timeout + skip, safe stub-smoke default | done |
 | #41 | Aider backend + recorded-transcript verification + apples-to-apples leaderboard procedure | done |
@@ -685,6 +685,43 @@ its own provenance rules (`measured` from transcript
 `total_cost_usd`, or `estimated@<price-table>`); the harness's
 no-dollar-cost rule for backend metadata and scores stands untouched.
 
+## SaaS delivery benchmark
+
+The `saas-delivery` adapter carries a controlled comparison of a plain coding
+agent with the CCT workflow on SaaS feature work (issue 658). The design, the
+measures and the limits of what it can show are in
+[`specs/saas-delivery-benchmark/spec.md`](../specs/saas-delivery-benchmark/spec.md).
+No model has been run with it. What works today is the whole path on two toy
+tasks, with stand-ins for the agents:
+
+```bash
+PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery fixture --out /tmp/saas-fixture
+PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery report /tmp/saas-fixture/stage
+```
+
+The first command needs `python3` and `openssl`, takes a few seconds, uses no
+network and prints the report; the second prints it again from the records.
+
+It differs from the other adapters in four ways:
+
+- **The checks are not in the workspace.** They are in one encrypted archive
+  per task. No attempt starts while a readable copy exists, and grading is a
+  separate step after the last attempt. The adapter's own `verify` runs only
+  the project's visible tests, so `score.json` is not the result here:
+  `acceptance.json` is.
+- **A stage runs from a manifest** that fixes the tasks, the arms, the order,
+  the ceilings and the budget. Every attempt carries its hash.
+- **Every attempt is kept and listed**, whatever its end. What was not recorded
+  is printed as unknown and is never a pass.
+- **The transcripts are searched afterwards** for the archive, the private
+  files and requests to the starting project's public repository.
+
+The real tasks are read from the directory that `CCT_SAAS_DELIVERY_TASKS`
+names, which stays outside this repository until the report is published. An
+action taken by hand while a stage runs is logged with the `note` command.
+Running a real arm is not built yet: a stage that is not marked as a fixture is
+refused.
+
 ## Judge & calibration
 
 Deterministic scoring answers "did it build, test, and lint clean?" It cannot rate quality differences *inside* a passing run — idiomaticity, error handling, test thoughtfulness, security hygiene. Issue #34 adds an **LLM judge** for those dimensions, but only as a *secondary* signal: it never overrides the deterministic verdict, and a dimension's scores are excluded from winner-declaration until the judge is proven to agree with human reviewers on that dimension.
@@ -734,7 +771,7 @@ The existing Markdown + JSON reports are never removed — HTML/CSV are strictly
 
 - **No dollar-cost reporting.** The `cost_reporting.enabled` field in `stats.json` is permanently `false`. Cross-provider billing correlation is not solved; estimates would mislead. See `specs/benchmark-harness/spec.md` § Constraints.
 - **Judge scoring never overrides deterministic scoring.** Calibrated LLM-judge scoring has shipped (issue #34 — see [§ Judge & calibration](#judge--calibration)), but it is strictly *secondary*. A run that fails its deterministic tests can never win on judge-only criteria, and any rubric dimension that fails calibration (Spearman ρ below the threshold) is flagged "uncalibrated" and excluded from winner-declaration math. The deterministic verdict is always primary.
-- **No custom application fixtures as the foundation.** The MVP's first public adapter is Aider Polyglot precisely so we ride a published leaderboard for sanity. Custom CCT fixtures are one adapter among several in issue #33, never the centerpiece. *Carve-out:* `cct-dogfood-memkernel` ships in this issue as Gate-2 verdict-correctness calibration infra against memkernel#3 (a fresh forward-looking spec-first task) — never invoked outside maintainer-driven dogfood, never in CI, never in cross-backend leaderboard reports. See `specs/benchmark-harness/spec.md` § Constraints.
+- **No custom application fixtures as the foundation.** The MVP's first public adapter is Aider Polyglot precisely so we ride a published leaderboard for sanity. Custom CCT fixtures are one adapter among several in issue #33, never the centerpiece. *Exception:* `saas-delivery` has a task set written here, for one controlled comparison (see [§ SaaS delivery benchmark](#saas-delivery-benchmark)). *Carve-out:* `cct-dogfood-memkernel` ships in this issue as Gate-2 verdict-correctness calibration infra against memkernel#3 (a fresh forward-looking spec-first task) — never invoked outside maintainer-driven dogfood, never in CI, never in cross-backend leaderboard reports. See `specs/benchmark-harness/spec.md` § Constraints.
 
 ## Running the tests
 
@@ -808,9 +845,10 @@ copilots and LLMs on real coding tasks under reproducible isolation —
 so you can answer "which copilot/model is actually better on this kind
 of work?" with a controlled run record instead of a vibe.
 
-It does **not** author benchmarks; it runs established public ones
-(Aider Polyglot, SWE-bench Verified, BigCodeBench) and custom CCT
-fixtures through one adapter contract. There are two entry points — a
+It runs established public benchmarks (Aider Polyglot, SWE-bench
+Verified, BigCodeBench) and custom CCT fixtures through one adapter
+contract, and authors none, with one exception: the
+[SaaS delivery benchmark](#saas-delivery-benchmark). There are two entry points — a
 terse daily-driver wrapper and the underlying harness CLI:
 
 ```bash

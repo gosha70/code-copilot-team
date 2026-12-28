@@ -34,6 +34,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **The pipeline of the SaaS delivery benchmark, on toy tasks and without any
+  spending.** `python3 -m benchmarks.adapters.saas_delivery fixture --out DIR`
+  runs two arms on two toy tasks with stand-ins for the agents, grades the
+  saved trees with checks that were sealed while the attempts ran, and prints
+  the paired comparison with every denominator. Attempts that failed, timed
+  out, were stopped by their budget, were void or could not be judged each have
+  their own row, and an unknown is never counted as a pass. A stage refuses to
+  start an attempt beside a readable copy of the checks. No model has been run
+  with it, and a stage with real arms is refused until they are built
+  (issue 658).
 - **The probe of the one-candidate harness refinement pilot.**
   `scripts/harness-probe.sh check` says whether a candidate commit edits
   only allowed skill files (an existing `shared/skills/<name>/SKILL.md`, not

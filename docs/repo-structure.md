@@ -20,7 +20,7 @@ code-copilot-team/
 │   └── wiki/                            Curated, cited, agent-maintainable pages
 ├── benchmarks/                          ← Benchmark harness (start at benchmarks/README.md)
 │   ├── README.md                        Harness guide + CLI reference
-│   ├── adapters/                        aider-polyglot, swe-bench-verified, bigcodebench, stub, …
+│   ├── adapters/                        aider-polyglot, swe-bench-verified, bigcodebench, saas-delivery, stub, …
 │   ├── presets/                         Curated compare-configs for ./scripts/bench
 │   └── calibration/                     Judge rubrics + calibration corpora/labels
 ├── adapters/
