@@ -11,6 +11,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,7 @@ from benchmark_runner._register import register_all, unregister_all_for_tests  #
 from benchmark_runner.backends import cct_auto_build as cct  # noqa: E402
 from benchmark_runner.contracts import RunContext  # noqa: E402
 from benchmarks.adapters.saas_delivery import __main__ as cli, arm, dry_run, records as R, report  # noqa: E402
-from benchmarks.adapters.saas_delivery import sessions, stage, stand_in  # noqa: E402
+from benchmarks.adapters.saas_delivery import grade, sessions, stage, stand_in  # noqa: E402
 from benchmarks.adapters.saas_delivery.adapter import FIXTURE_DIR, SaasDeliveryAdapter  # noqa: E402
 from benchmarks.adapters.saas_delivery.machine import LocalMachine, MachineError  # noqa: E402
 
@@ -86,8 +87,6 @@ def plan(port: int, **changes) -> dict:
 class ArmCase(unittest.TestCase):
     """Runs dry stages; stops the reviewers they started."""
 
-    port = 18766
-
     def setUp(self) -> None:
         self.prepare(self)
 
@@ -100,6 +99,10 @@ class ArmCase(unittest.TestCase):
         clean(folder.cleanup)
         case.root = Path(folder.name).resolve()
         case.reviewers = []
+        # A port of its own: another run's reviewer would answer for this one.
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            case.port = probe.getsockname()[1]
         real = HomeMachine.run
 
         def run(machine, argv, **options):
@@ -135,8 +138,6 @@ class ArmCase(unittest.TestCase):
 
 class TestDryStage(ArmCase):
     """One dry stage with the three arms, graded and reported."""
-
-    port = 18767
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -349,6 +350,16 @@ class TestOneArm(ArmCase):
         self.go(do)
         self.assertEqual(self.outcome["end"], R.END_CRASHED)
         self.assertEqual(self.outcome["not_saved"], [R.NOT_SAVED_TREES, R.NOT_SAVED_TESTS])
+
+    def test_a_tree_that_was_lost_is_not_graded_as_the_starting_state(self) -> None:
+        self.create(arms=self.only(R.ARM_PLAIN))
+        lost = mock.patch.object(arm.Guest, "get_tree", side_effect=MachineError("gone"))
+        with lost:
+            stage.run_stage(self.stage, self.evaluator, self.machine_for)
+        self.machine_for = mock.Mock(side_effect=AssertionError("nothing is graded"))
+        grade.grade_stage(self.stage, self.evaluator, self.machine_for, "x")
+        self.assertEqual(R.load_attempts(self.stage)[0].acceptance["trees"], {})
+        self.assertIn("| 0/0/2 | 0/0/2 |", report.render(self.stage))
 
     def test_the_starting_repositorys_history_stays_out_of_the_difference(self) -> None:
         (self.root / "attempt/worktree/.git").mkdir(parents=True)
