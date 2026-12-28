@@ -1,0 +1,13 @@
+{
+  "build": null,
+  "build_seconds": 0,
+  "start": ["python3", "-B", "app.py", "{port_file}"],
+  "ready_seconds": 20,
+  "check": ["python3", "-B", "check.py"],
+  "check_seconds": 30,
+  "checks": [
+    {"id": "gone-after-delete", "requirement": "R1", "kind": "new-behaviour", "category": "functional"},
+    {"id": "missing-is-404", "requirement": "R2", "kind": "new-behaviour", "category": "functional"},
+    {"id": "others-stay", "requirement": null, "kind": "regression", "category": "regression"}
+  ]
+}

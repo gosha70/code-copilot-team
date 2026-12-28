@@ -50,6 +50,8 @@ def register_all() -> None:
     register_swe_bench_verified()
     from benchmarks.adapters.bigcodebench.adapter import register as register_bigcodebench
     register_bigcodebench()
+    from benchmarks.adapters.saas_delivery.adapter import register as register_saas_delivery
+    register_saas_delivery()
     # NOTE: benchmarks.adapters.livecodebench is intentionally NOT
     # registered here. See benchmarks/adapters/livecodebench/README.md
     # for the empirical blocker (HF datasets-server doesn't serve the
