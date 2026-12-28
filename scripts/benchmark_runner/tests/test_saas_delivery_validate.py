@@ -24,7 +24,7 @@ for _path in (_REPO_ROOT, _REPO_ROOT / "scripts"):
 
 from benchmark_runner.contracts import TaskSpec  # noqa: E402
 from benchmarks.adapters.saas_delivery import __main__ as command  # noqa: E402
-from benchmarks.adapters.saas_delivery import fetch, machine, validate as v  # noqa: E402
+from benchmarks.adapters.saas_delivery import fetch, grade, machine, records as R, validate as v  # noqa: E402
 from benchmarks.adapters.saas_delivery.adapter import (  # noqa: E402
     FIXTURE_DIR, FIXTURE_TASKS, START_COMMIT_KEY, TASKS_DIR_ENV, SaasDeliveryAdapter)
 
@@ -210,6 +210,7 @@ class TestValidate(FolderCase):
         self.change(self.files / "checks.json", '"requirement": "R2", "kind": "new-behaviour"',
                     '"requirement": "R1", "kind": "regression"')
         self.change(self.tasks / TOY / "task.json", '["R1", "R2"]', '["R1"]')
+        self.change(self.tasks / TOY / "brief.md", "**R2.**", "**Also.**")
         self.assert_defects("start: any-case fails")
 
     def test_a_reference_that_fails_is_a_defect(self) -> None:
@@ -241,13 +242,63 @@ class TestValidate(FolderCase):
         self.change(self.files / "checks.json", '"requirement": "R1"', '"requirement": "R9"')
         shutil.rmtree(self.files / "wrong" / "case-matters")
         self.assert_defects("R2 is not in the brief", "R1 has no new-behaviour check",
-                            "only-tagged: unknown requirement, kind or category",
+                            "check number 1: unknown requirement, kind or category",
                             "1 wrong solutions, at least 2 are needed")
         self.assertEqual(self.machines, [])
 
-    def test_names_of_a_real_task_may_not_tell_what_a_check_looks_for(self) -> None:
+    def test_a_requirement_of_the_brief_that_the_task_does_not_list_is_a_defect(self) -> None:
+        brief = self.tasks / TOY / "brief.md"
+        brief.write_text(brief.read_text() + "\n- R3. Long tags are refused.\n")
+        self.assert_defects("R3 is in the brief and not in task.json")
+        self.assertEqual(self.machines, [])
+
+    def test_a_tree_that_starts_only_at_a_later_try_is_a_defect(self) -> None:
+        real, seen = grade._try, set()
+
+        def late(tree, *args):
+            if tree.name in seen or not tree.name.endswith(self.late):
+                return real(tree, *args)
+            seen.add(tree.name)
+            return {"application": R.APP_NOT_STARTED, "log": "", "results": {}}
+
+        for self.late in ("reference", "start", "needs-a-tag"):
+            with self.subTest(self.late), mock.patch.object(grade, "_try", late):
+                self.assert_defects(f"{self.late}: the application did not start at once (did not start, started)")
+
+    def test_a_validation_that_breaks_off_leaves_no_valid_record(self) -> None:
+        path = self.out / f"{TOY}.json"
+        signature = {"name": "Owner", "date": "2027-01-01"}
+        path.parent.mkdir()
+        path.write_text(json.dumps({**self.validate(), "owner_signature": signature}))
+        for name, broken in (("grading", mock.patch.object(v, "_grade_tree", side_effect=KeyboardInterrupt)),
+                             ("reading", mock.patch.object(v, "_file_defects", side_effect=KeyError))):
+            with self.subTest(name), broken, self.assertRaises((KeyboardInterrupt, KeyError)):
+                self.validate()
+            left = json.loads(path.read_text())
+            self.assertEqual((left["valid"], left["defects"]), (False, [v.UNFINISHED]))
+        # Nothing of the task changed, so the owner need not read it again.
+        again = self.validate()
+        self.assertEqual((again["valid"], again["owner_signature"]), (True, signature))
+        (self.files / "checks.json").write_text("{")
+        with self.assertRaises(ValueError):
+            self.validate()
+        self.assertFalse(json.loads(path.read_text())["valid"])
+
+    def test_a_name_that_may_not_be_published_is_not_in_the_record(self) -> None:
         self.change(self.tasks / TOY / "task.json", '"start_dir": "../../start"', f'"{START_COMMIT_KEY}": "x"')
-        self.assert_defects(f"a check is not named {TOY}-C<number>", "a wrong solution is not named W<number>")
+        self.change(self.tasks / TOY / "task.json", '"R2"', '"R2 any-case"')
+        self.change(self.files / "checks.json", '"only-tagged"', f'"{TOY}-C1"')
+        self.change(self.files / "checks.json", '"category": "regression"', '"category": "gives all"')
+        os.rename(self.files / "wrong" / "case-matters", self.files / "wrong" / "W1")
+        may_not = "has a name that may not be published: number"
+        self.assert_defects(f"a requirement {may_not} 2 of 2", f"a check {may_not} 2 of 3", f"a check {may_not} 3 of 3",
+                            f"a wrong solution {may_not} 2 of 2", "R2 is in the brief and not in task.json",
+                            "check number 2: unknown requirement, kind or category",
+                            "check number 3: unknown requirement, kind or category")
+        text = (self.out / f"{TOY}.json").read_text()
+        for name in ("any-case", "all-without-tag", "gives all", "needs-a-tag"):
+            self.assertNotIn(name, text)
+        self.assertEqual(self.machines, [])
 
     def test_a_solution_can_be_a_patch_on_what_it_starts_from(self) -> None:
         wrong = self.files / "wrong" / "case-matters"
