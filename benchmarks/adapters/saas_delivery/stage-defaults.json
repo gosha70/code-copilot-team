@@ -5,7 +5,10 @@
   "grading": {"runs": 3},
   "sessions": {
     "allowed_tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebSearch", "WebFetch"],
-    "not_in_a_tree": [".git", ".cct", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"]
+    "not_in_a_tree": [
+      ".git", ".cct", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+      ".coverage", "htmlcov", "test-results", "playwright-report", "blob-report"
+    ]
   },
   "prompts": {
     "recheck": "Compare your work with each numbered requirement of the brief, run the tests, fix what is missing, then say that you are finished.",
