@@ -41,7 +41,11 @@ else stays, ignored by Git or not, and links stay links.
 - **A resumed session reports its whole total again**, cost and tokens (Claude
   Code 2.1.277 and later). The driver adds that total to what it had counted,
   so its ledger overstates a phase whose session was continued. The benchmark
-  counts from the sessions' own results.
+  counts from the sessions' own results. **The driver's cost cap acts on the
+  inflated total**, so it would stop `cct` before its ceiling is spent. This has
+  to change in CCT before a paid stage: `freeze` runs the driver of the
+  manifest's commit with sessions that are resumed and refuses a paid stage
+  with `cct` while it counts them twice, as it does today.
 - **The driver's `fix_sessions` does not count sessions that answer a review.**
   The report adds them.
 

@@ -40,6 +40,7 @@ TREES = "trees"
 CONFIG_DIR = ".claude"
 BUILDER_KEY_ENV = "ANTHROPIC_API_KEY"
 OUTPUT_TAIL = 4000
+KEY_MARKER = "[key removed]"
 
 # Where a file means that an arm was given something: the configuration
 # directory, CCT's home and CCT's launchers. The workspace is not looked at:
@@ -81,7 +82,7 @@ for name in sys.argv[1:]:
 """
 
 # The author of every commit made in a machine. No Git settings are written.
-_GIT_IDENTITY = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
+GIT_IDENTITY = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
                  for key, value in (("NAME", "Developer"), ("EMAIL", "developer@example.com"))}
 
 
@@ -129,7 +130,7 @@ class Guest:
             raise MachineError("the machine does not start commands in its own home directory")
         self.home, path = done.stdout.splitlines()
         self.env = {
-            **_GIT_IDENTITY,
+            **GIT_IDENTITY,
             "PATH": f"{self.home}/.local/bin:{path}",
             "ANTHROPIC_MODEL": manifest["builder"]["model"],
             "CLAUDE_CODE_EFFORT_LEVEL": manifest["builder"]["effort"],
@@ -198,6 +199,27 @@ class Guest:
 def key(name: str) -> dict[str, str]:
     """A key from the operator's environment, for the commands that need it."""
     return {name: os.environ[name]} if name in os.environ else {}
+
+
+def replace_keys(folder: Path, keys: list[str]) -> int:
+    """Put a marker in place of every key in every file below ``folder``; the
+    number of places. An agent can print its environment, or write it down."""
+    places = 0
+    for top, _, names in os.walk(folder):
+        for path in (Path(top) / name for name in names):
+            # A link is the agent's work and may lead out of the folder.
+            if path.is_symlink() or not path.is_file():
+                continue
+            mode = path.stat().st_mode
+            path.chmod(mode | 0o600)
+            old = new = path.read_bytes()
+            for value in keys:
+                places += new.count(value.encode())
+                new = new.replace(value.encode(), KEY_MARKER.encode())
+            if new != old:
+                path.write_bytes(new)
+            path.chmod(mode)
+    return places
 
 
 @dataclass
@@ -293,15 +315,24 @@ class Arm:
         timed_out = False
         try:
             self.do(guest, ctx.task_id, prompt, work)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            work.end, work.detail = R.END_TIME_CEILING, "stopped at the time ceiling"
+        except subprocess.TimeoutExpired as exc:
+            timed_out = work.seconds >= work.seconds_allowed
+            work.end, work.detail = ((R.END_TIME_CEILING, "stopped at the time ceiling") if timed_out
+                                     else (R.END_CRASHED, f"stopped before the time ceiling: {exc}"))
             work.meter.add_cost(None)  # the session that was stopped did not say what it cost
         except MachineError as exc:
             work.end, work.detail = R.END_CRASHED, f"the machine failed: {exc}"
         seconds = work.seconds
-        job.record({"models": work.meter.models, "mcp_servers": sorted(work.servers)})
-        return self._result(work, seconds, timed_out, self._bring_back(guest, ctx, folder))
+        missing = self._bring_back(guest, ctx, folder)
+        # Before the runner writes its own files from these.
+        given = [value for name in (BUILDER_KEY_ENV, job.manifest["reviewer_profile"]["api_key_env"])
+                 for value in key(name).values() if value]
+        replaced = replace_keys(folder, given)
+        for value in given:
+            replaced += work.detail.count(value)
+            work.detail = work.detail.replace(value, KEY_MARKER)
+        job.record({"models": work.meter.models, "mcp_servers": sorted(work.servers), "keys_replaced": replaced})
+        return self._result(work, seconds, timed_out, missing)
 
     def _bring_back(self, guest: Guest, ctx: RunContext, folder: Path) -> list[str]:
         """Trees, records, transcripts, and the project's own tests on the final

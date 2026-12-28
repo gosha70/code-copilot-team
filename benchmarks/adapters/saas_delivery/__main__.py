@@ -122,6 +122,8 @@ def _stage_command(args: argparse.Namespace) -> int:
     register_all()
     try:
         if args.command == "end":
+            if not R.read_json(args.stage / R.MANIFEST_FILE)["fixture"]:
+                S.remove_machines(args.stage, machine_for)
             S.end_early(args.stage, args.reason)
             return 0
         evaluator = load_evaluator(args.settings)

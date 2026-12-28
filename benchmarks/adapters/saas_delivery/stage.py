@@ -41,6 +41,7 @@ STAND_IN_VERSION = "0.0.0-stand-in"  # what the stand-in for Claude Code calls i
 ARM_BACKENDS = {R.ARM_PLAIN: claude_code_recheck.PLAIN_FAMILY, R.ARM_RECHECK: claude_code_recheck.RECHECK_FAMILY,
                 R.ARM_CCT: cct_auto_build.BACKEND_FAMILY}
 REMOTE = "origin"
+DRY_KEY = "no-key-in-a-dry-stage"  # CCT's reviewer adapter wants one that is not empty
 
 STAGE_ENDED = "ended"
 STAGE_PAUSED = "paused"
@@ -88,6 +89,15 @@ def freeze(plan: dict, evaluator: Evaluator, pilot: Optional[dict] = None) -> di
     differences = pooling_differences(pilot, manifest) if pilot else []
     if differences:
         raise StageError(f"the pilot's attempts cannot count here; different: {', '.join(differences)}")
+    paid = not manifest["fixture"] and not manifest["dry"]
+    if paid and any(arm["name"] == R.ARM_CCT for arm in manifest["arms"]):
+        try:
+            counted, spent = cct_auto_build.cost_of_resumed_sessions(manifest)
+        except (NotReady, subprocess.SubprocessError) as exc:
+            raise StageError(str(exc)) from exc
+        if abs(counted - spent) > 0.005:
+            raise StageError(f"the driver of CCT {manifest['cct_commit'][:12]} counts resumed sessions twice: "
+                             f"{counted:.2f} US dollars for {spent:.2f}. Its cost cap would stop cct too early")
     return manifest
 
 
@@ -132,7 +142,8 @@ def start_stage(stage: Path, frozen: Path) -> None:
     published = "" if manifest["fixture"] or manifest["dry"] else published_commit(frozen)
     (stage / R.ATTEMPTS_DIR).mkdir(parents=True)
     (stage / R.MANIFEST_FILE).write_bytes(data)
-    R.log_event(stage, R.ACTOR_OPERATOR, R.EVENT_STARTED, published or "not a paid stage", published=published)
+    R.log_event(stage, R.ACTOR_OPERATOR, R.EVENT_STARTED, published or "not a paid stage", published=published,
+                manifest_sha256=manifest_sha256(stage))
 
 
 def published_commit(path: Path) -> str:
@@ -166,6 +177,8 @@ def run_stage(stage: Path, evaluator: Evaluator, machine_for: MachineFor,
     if R.stage_ended(stage):
         raise StageError("the stage has ended; nothing more runs in it")
     _check_manifest(stage, manifest)
+    if not manifest["fixture"]:
+        remove_machines(stage, machine_for)
     if _last_event(stage) == R.EVENT_PAUSED:
         if not resume:
             raise StageError("the stage is paused; give a reason to go on")
@@ -189,6 +202,17 @@ def run_stage(stage: Path, evaluator: Evaluator, machine_for: MachineFor,
 def _end(stage: Path, reason: str) -> str:
     R.log_event(stage, R.ACTOR_RUNNER, R.EVENT_ENDED, reason)
     return STAGE_ENDED
+
+
+def remove_machines(stage: Path, machine_for: MachineFor) -> None:
+    """The machines of the stage's attempts. A runner that was killed leaves
+    one behind, running and with its keys; it may not have been recorded yet."""
+    for number in range(1, len(R.load_attempts(stage)) + 2):
+        machine_for(_machine_name(number)).destroy()
+
+
+def _machine_name(number: int) -> str:
+    return f"attempt-{number:03d}"  # neither the task nor the arm
 
 
 def end_early(stage: Path, reason: str) -> None:
@@ -220,8 +244,12 @@ def _check_arms(stage: Path, manifest: dict) -> None:
     dry = manifest["dry"]
     if (manifest["claude_code_version"] == STAND_IN_VERSION) != dry:
         raise StageError("a dry stage runs the stand-in for Claude Code, and only a dry stage does")
-    if not dry and not any(row.get("published") for row in R.read_jsonl(stage / R.STAGE_LOG_FILE)):
-        raise StageError("the stage was not started from a manifest that is committed and pushed")
+    if not dry:
+        pushed = [row["manifest_sha256"] for row in R.read_jsonl(stage / R.STAGE_LOG_FILE) if row.get("published")]
+        if not pushed:
+            raise StageError("the stage was not started from a manifest that is committed and pushed")
+        if pushed != [manifest_sha256(stage)]:
+            raise StageError("the stage's manifest is not the one that was pushed")
     for arm in manifest["arms"]:
         if arm["backend"] != ARM_BACKENDS[arm["name"]] or arm["model"] != manifest["builder"]["model"]:
             raise StageError(f"arm {arm['name']} needs backend {ARM_BACKENDS[arm['name']]} and the builder's model")
@@ -314,7 +342,7 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
     task, repetition, arm_name, start = cell
     arm = next(arm for arm in manifest["arms"] if arm["name"] == arm_name)
     attempt_id = f"{number:03d}-{task}-r{repetition}-{arm_name}-s{start}"
-    machine = machine_for(f"attempt-{number:03d}")  # neither the task nor the arm
+    machine = machine_for(_machine_name(number))
     try:
         machine.start()
         probe, refusal = _check_machine(machine, manifest)
@@ -334,7 +362,7 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
         starting.rename(folder)
         env = {R.ATTEMPT_ENV: attempt_id}
         if manifest["dry"]:
-            env.update({BUILDER_KEY_ENV: "", manifest["reviewer_profile"]["api_key_env"]: "stand-in"})
+            env.update({BUILDER_KEY_ENV: "", manifest["reviewer_profile"]["api_key_env"]: DRY_KEY})
 
         def record(facts: dict) -> None:
             path = folder / R.ARM_RECORD_FILE

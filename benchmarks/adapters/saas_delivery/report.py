@@ -540,6 +540,10 @@ def _render(stages: Sequence[Path]) -> str:
         out += ["Stand-ins on toy tasks: this shows that the pipeline works and says nothing about any agent.", ""]
     if manifest["dry"]:
         out += ["A dry stage: the arms ran with a stand-in for the model. This says nothing about any agent.", ""]
+    if R.ARM_CCT in arms and not manifest["fixture"]:
+        changed = [f"`{group}.{name}` {value}" for group, values in manifest["cct"]["automation"].items()
+                   for name, value in values.items()]
+        out += [f"CCT's driver ran with the settings of its own template, except {' and '.join(changed)}.", ""]
     if len(stages) > 1:
         out += [f"The {len(manifests[0]['blocks'])} blocks of stage {manifests[0]['stage']} count as first "
                 f"repetitions.", ""]

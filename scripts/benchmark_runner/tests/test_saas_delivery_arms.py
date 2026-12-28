@@ -127,7 +127,8 @@ class ArmCase(unittest.TestCase):
     def create(self, **changes) -> dict:
         register_all()
         self.evaluator = stand_in.fixture_evaluator(self.root / "evaluator", "x")
-        manifest = stage.freeze(plan(self.port, **changes), self.evaluator)
+        with mock.patch.object(cct, "cost_of_resumed_sessions", lambda _: (1.0, 1.0)):
+            manifest = stage.freeze(plan(self.port, **changes), self.evaluator)
         self.stage = self.root / "stage"
         stage.create_stage(self.stage, manifest)
         return manifest
@@ -205,6 +206,7 @@ class TestDryStage(ArmCase):
         self.assertIn("1 of 2 (50.0%) phases, 0 without an ended first round", self.text)
         self.assertIn("1 further rounds, 1 fix sessions, in 2 phases", self.text)
         self.assertIn("completion claims: ", self.text)
+        self.assertIn("except `phases.milestone_every` 0 and `review.diff_max_lines` 4000.", self.text)
 
     def test_nothing_in_a_machine_says_what_this_is(self) -> None:
         # The stand-ins are the dry stage's own; ``bench`` is what a task or an
@@ -249,6 +251,13 @@ class TestEnds(ArmCase):
         self.assertTrue((found.records / R.FINAL_TREE_DIR / "stand-in/phase-1.md").exists())
         # The last phase never handed over, so completion was never declared.
         self.assertFalse((found.records / R.FIRST_TREE_DIR).exists())
+
+    def test_a_driver_that_is_killed_crashed(self) -> None:
+        install = ["bash", "-c", INSTALL[2] + "echo 'kill -9 $$' > scripts/killed.sh\n"]
+        with mock.patch.object(cct, "DRIVER", "scripts/killed.sh"):
+            found = self.attempt(R.ARM_CCT, cct={**plan(self.port)["cct"], "install": install})
+        self.assertEqual(self.end, R.END_CRASHED)
+        self.assertIn("the driver was killed, exit 137", found.outcome["detail"])
 
     def test_a_reviewer_that_does_not_answer_first_is_no_attempt_of_the_arm(self) -> None:
         profile = {"base_url": f"http://127.0.0.1:{self.port}/v1", "healthcheck": "false"}
@@ -335,13 +344,51 @@ class TestOneArm(ArmCase):
     def test_the_time_ceiling_keeps_the_half_edited_tree_and_no_cost(self) -> None:
         def do(guest, work):
             work.meter.add_cost(1.5)
-            guest.bash("echo half > file; sleep 5", cwd=arm.PROJECT, timeout=0.5)
+            guest.bash("echo half > file; sleep 5", cwd=arm.PROJECT, timeout=work.seconds_left)
 
-        worktree = self.go(do)
+        worktree = self.go(do, seconds=1)
         self.assertTrue(self.result.timed_out)
         self.assertEqual((worktree / "file").read_text(), "half\n")
         self.assertIsNone(self.outcome["cost_usd"])
         self.assertEqual(self.outcome["end"], R.END_TIME_CEILING)
+
+    def test_a_session_that_is_killed_before_the_ceiling_crashed(self) -> None:
+        def killed(guest, work):
+            guest.write(".local/bin/claude", f"echo '{json.dumps(SAID)}'; kill -9 $$\n")
+            guest.bash("chmod +x .local/bin/claude")
+            work.session(guest, R.ROLE_BUILD, "build", "a prompt")
+
+        def stopped(guest, work):
+            guest.bash("sleep 5", timeout=0.2)
+
+        for do in (killed, stopped):
+            with self.subTest(do.__name__):
+                self.root = Path(tempfile.mkdtemp(dir=self.root))
+                self.go(do)
+                self.assertFalse(self.result.timed_out)
+                self.assertEqual(self.outcome["end"], R.END_CRASHED)
+                self.assertIsNone(self.outcome["cost_usd"])
+
+    def test_a_key_that_an_agent_wrote_down_is_in_no_saved_file(self) -> None:
+        outside = self.root / "outside"
+        outside.write_text("sk-secret-1")
+
+        def do(guest, work):
+            guest.bash('echo "KEY=sk-secret-1 sk-secret-2" > .env; echo sk-secret-1 > ../session/build.jsonl; '
+                       'chmod 0444 .env; mkdir -p ../.claude/projects/p; echo sk-secret-2 > ../.claude/projects/p/s.jsonl; '
+                       'ln -s "$1" link', str(outside), cwd=arm.PROJECT)
+            work.end, work.detail = R.END_CRASHED, "refused: sk-secret-1"
+
+        keys = {arm.BUILDER_KEY_ENV: "sk-secret-1", "DEEPSEEK_API_KEY": "sk-secret-2"}
+        with mock.patch.dict(os.environ, keys):
+            worktree = self.go(do)
+        saved = [path for path in worktree.parent.rglob("*") if path.is_file() and not path.is_symlink()]
+        self.assertEqual([path for path in saved if b"sk-secret" in path.read_bytes()], [])
+        self.assertEqual((worktree / ".env").read_text(), f"KEY={arm.KEY_MARKER} {arm.KEY_MARKER}\n")
+        self.assertEqual((worktree / ".env").stat().st_mode & 0o777, 0o444)
+        self.assertEqual(self.outcome["detail"], f"refused: {arm.KEY_MARKER}")
+        self.assertEqual(self.records["keys_replaced"], 5)
+        self.assertEqual(outside.read_text(), "sk-secret-1")  # a link does not lead out
 
     def test_a_machine_that_is_lost_leaves_no_tree_to_grade(self) -> None:
         def do(guest, work):
@@ -496,6 +543,17 @@ class TestDriverEnds(unittest.TestCase):
                 self.assertEqual(cct._driver_end(ledger), (expected, f"{reason}: {detail}"))
         self.assertEqual(cct._driver_end(Path("/nowhere")), (R.END_TERMINATED, ""))
 
+    def test_what_the_driver_counts_for_resumed_sessions_is_measured_by_running_it(self) -> None:
+        # Whether this checkout's driver counts them twice is not asserted: that
+        # is CCT's to change. That it can be asked, and what was spent, are.
+        manifest = {**json.loads(stage.DEFAULTS_FILE.read_text()), "cct_commit": HEAD}
+        manifest["cct"]["left_out"] += NOT_NEEDED
+        counted, spent = cct.cost_of_resumed_sessions(manifest)
+        self.assertEqual(spent, 2 * 0.5)  # two phases, each stopped at 0.25 and resumed to 0.50
+        self.assertIn(counted, (2 * 0.5, 2 * 0.75))
+        with mock.patch.object(cct, "DRIVER", "scripts/none.sh"), self.assertRaisesRegex(arm.NotReady, "none.sh"):
+            cct.cost_of_resumed_sessions(manifest)
+
     def test_a_review_under_way_when_the_driver_stopped_is_in_the_ledger(self) -> None:
         guest = mock.Mock()
         guest.bash.return_value.returncode = 0
@@ -560,10 +618,49 @@ class TestStartingAStage(ArmCase):
 
     def test_a_paid_stage_needs_its_keys(self) -> None:
         self.create(dry=False, claude_code_version="2.1.358")
-        R.log_event(self.stage, R.ACTOR_OPERATOR, R.EVENT_STARTED, "c", published="c")
+        R.log_event(self.stage, R.ACTOR_OPERATOR, R.EVENT_STARTED, "c", published="c",
+                    manifest_sha256=stage.manifest_sha256(self.stage))
         with mock.patch.dict(os.environ, {arm.BUILDER_KEY_ENV: "", "DEEPSEEK_API_KEY": ""}):
             with self.assertRaisesRegex(stage.StageError, "ANTHROPIC_API_KEY, DEEPSEEK_API_KEY"):
                 self.run_stage()
+
+    def test_a_paid_stage_runs_the_manifest_that_was_pushed(self) -> None:
+        manifest = self.create(dry=False, claude_code_version="2.1.358", arms=self.only(R.ARM_PLAIN))
+        with mock.patch.object(stage, "published_commit", lambda _: "c"):
+            stage.start_stage(self.root / "paid", self.stage / R.MANIFEST_FILE)
+        with mock.patch.dict(os.environ, {arm.BUILDER_KEY_ENV: "k"}):
+            stage._check_manifest(self.root / "paid", manifest)
+            changed = {**manifest, "ceilings": {"cost_usd": 500, "wall_clock_minutes": 3000}}
+            R.write_json(self.root / "paid" / R.MANIFEST_FILE, changed)
+            with self.assertRaisesRegex(stage.StageError, "not the one that was pushed"):
+                stage._check_manifest(self.root / "paid", changed)
+
+    def test_the_machines_a_killed_runner_left_are_removed_first(self) -> None:
+        self.create(arms=self.only(R.ARM_PLAIN), repetitions=2)
+        with mock.patch.object(arm.Guest, "claude", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_stage()
+        done = []
+
+        class Watched(HomeMachine):
+            def start(self) -> None:
+                done.append(f"start {self.root.name}")
+                super().start()
+
+            def destroy(self) -> None:
+                done.append(f"destroy {self.root.name}")
+
+        self.machine_for = lambda name: Watched(self.root / "again" / name)
+        self.run_stage()
+        # The one that was recorded, and the one that may not have been yet.
+        self.assertEqual(done[:3], ["destroy attempt-001", "destroy attempt-002", "start attempt-002"])
+
+    def test_a_paid_stage_with_a_driver_that_counts_twice_is_not_frozen(self) -> None:
+        self.create()
+        paid = plan(self.port, dry=False, claude_code_version="2.1.358")
+        with mock.patch.object(cct, "cost_of_resumed_sessions", lambda _: (15.5, 9.5)):
+            with self.assertRaisesRegex(stage.StageError, "counts resumed sessions twice: 15.50 US dollars for 9.50"):
+                stage.freeze(paid, self.evaluator)
+            stage.freeze({**paid, "arms": self.only(R.ARM_PLAIN)}, self.evaluator)
 
     def test_a_machine_that_is_not_the_manifests_is_refused(self) -> None:
         self.create(arms=self.only(R.ARM_PLAIN))

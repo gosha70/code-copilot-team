@@ -14,23 +14,25 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from benchmarks.adapters.saas_delivery import records as R
 from benchmarks.adapters.saas_delivery.adapter import read_brief, read_task
 from benchmarks.adapters.saas_delivery.arm import (
-    BUILDER_KEY_ENV, CONFIG_DIR, COPY_TREE, PROJECT, SESSION, Arm, Guest, NotReady, Work, key,
+    BUILDER_KEY_ENV, CONFIG_DIR, COPY_TREE, GIT_IDENTITY, OUTPUT_TAIL, PROJECT, SESSION, Arm, Guest, NotReady, Work, key,
 )
 from benchmarks.adapters.saas_delivery.sessions import read_messages
 
 BACKEND_FAMILY = "cct-auto-build"
 REPO_ROOT = Path(__file__).resolve().parents[3]
+STAND_IN = REPO_ROOT / "benchmarks/adapters/saas_delivery/dry/claude"
 
 CCT = "code-copilot-team"
 LAUNCHER = "claude-code"
@@ -41,6 +43,8 @@ PROBE_FILE = f"{SESSION}/reviewer-probe.json"
 COPY_SCRIPT = f"{SESSION}/copy-tree.sh"
 BEFORE_TESTS = f"{SESSION}/before-tests.sh"
 PHASE_TREE = "phase-{}"
+DRIVER = "scripts/auto-build-loop.sh"
+SIGNAL_EXIT = 128  # a program that a signal ended exits with more
 SET_UP_SECONDS = 1800  # for the installation, and again for the reviewer's proof
 
 # What the installer copies as it is, and what it writes in its own way.
@@ -148,11 +152,10 @@ class CctBackend(Arm):
                     json.dumps(self._automation(guest, automation, read_task(task_id), work), indent=2) + "\n")
         guest.bash(_APPROVE, feature, cwd=PROJECT)
         try:
-            guest.bash(f'bash "$1" "$2" > ../{SESSION}/driver.log 2>&1',
-                       f"../{CCT}/scripts/auto-build-loop.sh", feature, cwd=PROJECT, check=False,
-                       env={**key(BUILDER_KEY_ENV), **self._reviewer_key(guest),
-                            "CCT_PROJECT_DIR": f"{guest.home}/{PROJECT}"},
-                       timeout=work.seconds_left)
+            done = guest.bash(f'bash "$1" "$2" > ../{SESSION}/driver.log 2>&1', f"../{CCT}/{DRIVER}", feature,
+                              cwd=PROJECT, check=False, timeout=work.seconds_left,
+                              env={**key(BUILDER_KEY_ENV), **self._reviewer_key(guest),
+                                   "CCT_PROJECT_DIR": f"{guest.home}/{PROJECT}"})
         finally:
             ledger = work.folder / R.LEDGER_ROOT_DIR / R.LEDGER_SUBDIR / feature
             self._bring_ledger(guest, ledger)
@@ -160,6 +163,8 @@ class CctBackend(Arm):
         work.end, work.detail = _driver_end(ledger)
         if work.end == R.END_TERMINATED and not work.detail:
             work.detail = guest.read(f"{SESSION}/driver.log")
+            if done.returncode > SIGNAL_EXIT:
+                work.end, work.detail = R.END_CRASHED, f"the driver was killed, exit {done.returncode}: {work.detail}"
         work.quota_refused = work.quota_refused or bool(_REVIEWER_QUOTA.search(work.detail))
 
     @staticmethod
@@ -223,6 +228,50 @@ def reviewer_toml(manifest: dict) -> str:
     return "\n".join(["", f"[providers.{manifest['reviewer']['provider']}]", *lines, ""])
 
 
+def cost_of_resumed_sessions(manifest: dict) -> tuple[float, float]:
+    """What the manifest's driver counts, and what was spent, when each build
+    session stops at its limit of turns and is resumed.
+
+    Runs the driver itself on an empty project in a temporary home, with the
+    dry stage's stand-in for Claude Code and a reviewer that is a file.
+    """
+    feature = manifest["cct"]["feature"]
+    with tempfile.TemporaryDirectory(prefix="saas-delivery-driver-") as folder:
+        home = Path(folder).resolve()
+        project, spec = home / PROJECT, home / PROJECT / "specs" / feature
+        export_cct(manifest, home / CCT)
+        automation = json.loads((home / CCT / AUTOMATION_TEMPLATE).read_text(encoding="utf-8"))
+        automation["branch"].update(name=f"feature/{feature}", base="main")
+        automation["phases"]["milestone_every"] = 0
+        automation["test"]["command"] = "true"
+        automation["review"]["reviewers"][0]["provider"] = "file"
+        spec.mkdir(parents=True)
+        R.write_json(spec / "automation.json", automation)
+        (home / "review").write_text("### Summary\nA file.\n\n### Findings\n\n### Verdict\nPASS\n", encoding="utf-8")
+        (home / ".cct").mkdir()
+        (home / ".cct/providers.toml").write_text(
+            f'[providers.file]\ntype = "cli"\ncommand = "cat {home}/review"\nhealthcheck = "true"\n', encoding="utf-8")
+        env = {**GIT_IDENTITY, "HOME": str(home), "PATH": os.environ["PATH"], "ANTHROPIC_MODEL": "stand-in",
+               "CCT_CLAUDE_BIN": str(STAND_IN), "CCT_PROJECT_DIR": str(project), "STAND_IN_STOPS_ONCE": "1"}
+
+        def bash(script: str, text: str = "") -> "subprocess.CompletedProcess[str]":
+            return subprocess.run(["bash", "-c", script, "bash", feature], cwd=project, env=env, input=text,
+                                  capture_output=True, text=True, check=False, timeout=SET_UP_SECONDS)
+
+        bash("git init -q && git symbolic-ref HEAD refs/heads/main && echo /.cct/ >> .git/info/exclude")
+        bash('"$CCT_CLAUDE_BIN" -p --output-format json', f"specs/{feature}/origin/brief.md")
+        bash(_APPROVE)
+        done = bash(f'bash "$HOME/{CCT}/{DRIVER}" "$1"')
+        ledger = project / ".cct" / R.LEDGER_SUBDIR / feature
+        state = R.read_json(ledger / "state.json") or {}
+        if state.get("outcome") != "landed":
+            raise NotReady(f"the driver's cost could not be checked: {done.stderr.strip()[-OUTPUT_TAIL:]}")
+        work = Work(ledger, SET_UP_SECONDS, 0)
+        for role, messages in _driver_sessions(ledger):
+            work.add_session(role, messages)
+        return state["totals"]["cost_usd"], work.meter.spent_usd
+
+
 def _git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(REPO_ROOT), *args], capture_output=True, text=True, check=True).stdout
 
@@ -233,9 +282,8 @@ def _git(*args: str) -> str:
 def _add_usage(ledger: Path, reviewer: str, work: Work) -> None:
     """The driver's sessions and reviews. Its own total is not used: it adds a
     resumed session's whole total to the part it had already counted."""
-    for path in sorted(ledger.rglob("*-result-*.json")):
-        role = R.ROLE_BUILD if path.name.startswith("build-") else R.ROLE_FIX
-        work.add_session(role, read_messages(path.read_text(encoding="utf-8")))
+    for role, messages in _driver_sessions(ledger):
+        work.add_session(role, messages)
     earlier: Optional[dict] = None
     for event in R.read_ledger_events(ledger / "events.jsonl"):
         cost = _REVIEW_COST.search(event["detail"]) if event["event"] == "cost_review" else None
@@ -246,6 +294,12 @@ def _add_usage(ledger: Path, reviewer: str, work: Work) -> None:
             work.meter.rows.append({"role": R.ROLE_REVIEW, "model": reviewer,
                                     "seconds": _seconds(earlier, event), **dict.fromkeys(R.TOKEN_KINDS)})
         earlier = event
+
+
+def _driver_sessions(ledger: Path) -> Iterator[tuple[str, list[dict]]]:
+    for path in sorted(ledger.rglob("*-result-*.json")):
+        role = R.ROLE_BUILD if path.name.startswith("build-") else R.ROLE_FIX
+        yield role, read_messages(path.read_text(encoding="utf-8"))
 
 
 def _seconds(start: dict, end: dict) -> float:

@@ -15,6 +15,7 @@ VERSION = "0.0.0-stand-in"
 SESSIONS = Path.home() / ".claude" / "projects" / "stand-in"
 WORK = Path("stand-in")
 SESSION_USD = 0.25
+STOPS_ONCE = "STAND_IN_STOPS_ONCE"
 SESSION_TOKENS = {"inputTokens": 1000, "outputTokens": 200, "cacheReadInputTokens": 5000, "cacheCreationInputTokens": 300}
 
 SPEC = """# Spec: {feature}
@@ -124,7 +125,10 @@ def main(argv):
     session = resumed or str(uuid.uuid4())
     log = SESSIONS / f"{session}.jsonl"
     turns = 1 + (log.read_text(encoding="utf-8").count('"type": "user"') if resumed else 0)
-    files = work(sys.stdin.read())
+    prompt = sys.stdin.read()
+    # Asked to, a build session stops at its limit of turns and is resumed.
+    stops = STOPS_ONCE in os.environ and not resumed and prompt.startswith("# Auto-build phase")
+    files = [] if stops else work(prompt)
     call = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": ", ".join(map(str, files))}}
     messages = [
         {"type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": []},
@@ -132,7 +136,7 @@ def main(argv):
         {"type": "user", "session_id": session,
          "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
         # As the real program does, a resumed session reports its whole total.
-        {"type": "result", "subtype": "success", "is_error": False, "session_id": session, "duration_ms": 1000,
+        {"type": "result", "subtype": "error_max_turns" if stops else "success", "is_error": stops, "session_id": session, "duration_ms": 1000,
          "stop_reason": "end_turn", "result": "Finished.", "total_cost_usd": SESSION_USD * turns,
          "modelUsage": {model: {**{kind: count * turns for kind, count in SESSION_TOKENS.items()},
                                 "costUSD": SESSION_USD * turns}}},

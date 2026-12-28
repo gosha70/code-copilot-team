@@ -2,6 +2,8 @@
 
 A dry stage: the arms ran with a stand-in for the model. This says nothing about any agent.
 
+CCT's driver ran with the settings of its own template, except `phases.milestone_every` 0 and `review.diff_max_lines` 4000.
+
 1 blocks of 3 arms. Ceilings per attempt: 25 US dollars, 300 minutes. No person approves the plan in any arm, so the effect of that approval is not measured.
 
 ## Every attempt

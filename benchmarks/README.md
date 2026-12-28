@@ -728,10 +728,11 @@ directory; `plain-recheck` adds one fixed second turn in the same session; `cct`
 installs CCT as [docs/install.md](../docs/install.md) says, runs a plan session,
 marks the plan approved and hands over to `scripts/auto-build-loop.sh`. Each
 attempt runs in a virtual machine of its own; keys reach it only in the
-environment of the command that needs them. What the arm loaded, with a hash of
-every file, is in `arm-record.json`: a `plain` attempt with any file there, or a
-`cct` attempt with one of CCT's files missing or changed, is `invalid_arm` and in
-no comparison. The dry stage shows all of this with a stand-in for Claude Code
+environment of the command that needs them, and one that an agent writes into a
+file or a transcript is replaced by a marker when the files come back. What the
+arm loaded, with a hash of every file, is in `arm-record.json`: a `plain` attempt
+with any file there, or a `cct` attempt with one of CCT's files missing or
+changed, is `invalid_arm` and in no comparison. The dry stage shows all of this with a stand-in for Claude Code
 and one for the reviewer:
 
 ```bash

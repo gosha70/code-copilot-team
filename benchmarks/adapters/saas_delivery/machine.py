@@ -30,6 +30,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Iterator, Mapping, Optional, Protocol, Sequence
 
@@ -167,10 +168,14 @@ class LimaMachine:
             # alone would leave the program running there.
             command = ["timeout", f"--kill-after={KILL_GRACE_SECONDS}", str(timeout), *command]
         lines = "".join(f"{key}={shlex.quote(value)}\n" for key, value in (env or {}).items())
+        started = time.monotonic()
         done = subprocess.run(self._shell(["bash", "-c", _RUN_WITH_ENV, "run", *command], cwd),
                               input=lines, capture_output=True, text=True, check=False,
                               timeout=None if timeout is None else timeout + 6 * KILL_GRACE_SECONDS)
-        if timeout is not None and done.returncode in (TIMEOUT_EXIT, 128 + 9):
+        # A program killed for another reason, for want of memory for one, has
+        # the same exit code; only the clock tells them apart.
+        if (timeout is not None and done.returncode in (TIMEOUT_EXIT, 128 + 9)
+                and time.monotonic() - started >= timeout):
             raise subprocess.TimeoutExpired(list(argv), timeout, done.stdout, done.stderr)
         return done
 
