@@ -187,10 +187,11 @@ class MachineTest(unittest.TestCase):
 
     def test_a_probe_that_hangs_keeps_what_it_found(self) -> None:
         printed = f"host file\t{m.RESULT_REACHED}\n"
-        hung = subprocess.TimeoutExpired("probe", 1, printed)
-        with mock.patch.object(self.machine, "run", side_effect=hung):
-            self.assertEqual(self.machine.probe(), {"passed": False, "checks": [
-                {"name": "host file", "result": m.RESULT_REACHED}]})
+        found = [{"name": "host file", "result": m.RESULT_REACHED}]
+        for output, checks in ((printed, found), (printed.encode(), found), (None, [])):
+            hung = subprocess.TimeoutExpired("probe", 1, output)
+            with self.subTest(output), mock.patch.object(self.machine, "run", side_effect=hung):
+                self.assertEqual(self.machine.probe(), {"passed": False, "checks": checks})
 
     def test_a_closed_machine_passes(self) -> None:
         probe = self.probe()

@@ -188,7 +188,9 @@ class LimaMachine:
                 printed = self.run(["bash", "-c", script], timeout=PROBE_SECONDS).stdout
             except subprocess.TimeoutExpired as exc:
                 # What an arm left behind can hang it. What was found counts.
-                printed = exc.stdout if isinstance(exc.stdout, str) else ""
+                # Python hands over bytes when the connection itself hung.
+                printed = exc.stdout or ""
+                printed = printed.decode(errors="replace") if isinstance(printed, bytes) else printed
         checks = []
         for line in printed.splitlines():
             name, _, result = line.rpartition("\t")
