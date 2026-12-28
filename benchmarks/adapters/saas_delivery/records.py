@@ -11,7 +11,10 @@
 #       run-record.json, score.json, stats.json, prompt.md   the runner's
 #       prepared/            the starting state
 #       worktree/            the final tree
-#       first-completion/    the tree at first declared completion, if it differs
+#       first-completion/    the tree at first declared completion. A backend
+#                            of `cct` or `plain-recheck` that handed off always
+#                            saves it, even if nothing changed afterwards;
+#                            without it the first values are unknown
 #       transcripts/         every session's transcript
 #       cct/auto-build/<x>/  the driver's ledger, `cct` only
 #       acceptance.json      the grading record
@@ -229,12 +232,18 @@ def end_state(attempt: Attempt, ceilings: dict) -> str:
         # A model answered, so this is not a fault before the first response.
         return END_CRASHED
     if end == END_HANDED_OFF:
-        # Delivered means inside both ceilings (measure 1).
+        # Delivered means inside both ceilings (measure 1). One that is known
+        # to be passed decides; for one not recorded see ceilings_recorded.
         if (attempt.outcome.get("seconds") or 0) > ceilings["wall_clock_minutes"] * 60:
             return END_TIME_CEILING
         if (attempt.outcome.get("cost_usd") or 0) > ceilings["cost_usd"]:
             return END_COST_CEILING
     return end
+
+
+def ceilings_recorded(attempt: Attempt) -> bool:
+    """Whether the records can show that the attempt stayed inside them."""
+    return None not in (attempt.outcome.get("cost_usd"), attempt.outcome.get("seconds"))
 
 
 def arm_is_valid(attempt: Attempt) -> Optional[bool]:

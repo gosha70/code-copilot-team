@@ -4,6 +4,7 @@
 # machine each, searches the transcripts, writes one acceptance.json per
 # attempt and removes the readable copy again. A tree that could not be graded
 # is recorded as such: its requirements are unknown, never met (FR-10, FR-22).
+# Grading again grades only what is missing or what a machine failed on.
 
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from .stage import MachineFor, StageError, manifest_sha256
 from .transcripts import search
 
 _SCRIPT = Path(__file__).with_name("grade_tree.py")
+_SOLUTIONS = ("reference", "wrong")  # never on a grading machine (FR-11)
 
 
 def grade_stage(stage: Path, evaluator: Evaluator, machine_for: MachineFor, passphrase: str) -> None:
@@ -34,7 +36,7 @@ def grade_stage(stage: Path, evaluator: Evaluator, machine_for: MachineFor, pass
             unseal(evaluator.archive(task_id), task["archive_sha256"], evaluator.unsealed / task_id, passphrase)
         for attempt in R.load_attempts(stage):
             ended = R.end_state(attempt, manifest["ceilings"])
-            if ended != R.END_VOID and attempt.acceptance is None and attempt.records is not None:
+            if ended != R.END_VOID and attempt.records is not None and _to_grade(attempt):
                 record = _grade_attempt(attempt, tasks[attempt.task], manifest, evaluator, machine_for)
                 record["manifest_sha256"] = manifest_sha256(stage)
                 R.write_json(attempt.records / R.ACCEPTANCE_FILE, record)
@@ -43,18 +45,28 @@ def grade_stage(stage: Path, evaluator: Evaluator, machine_for: MachineFor, pass
             shutil.rmtree(evaluator.unsealed)
 
 
+def _machine_failed(tree: dict) -> bool:
+    return R.APP_NOT_GRADED in (*tree["tries"], tree["control"])
+
+
+def _to_grade(attempt: R.Attempt) -> bool:
+    return attempt.acceptance is None or any(map(_machine_failed, attempt.acceptance["trees"].values()))
+
+
 def _grade_attempt(attempt: R.Attempt, task: dict, manifest: dict, evaluator: Evaluator,
                    machine_for: MachineFor) -> dict:
     trees = {R.TREE_FINAL: R.FINAL_TREE_DIR, R.TREE_FIRST: R.FIRST_TREE_DIR}
     number = attempt.id.partition("-")[0]
+    graded = {name: tree for name, tree in (attempt.acceptance or {"trees": {}})["trees"].items()
+              if not _machine_failed(tree)}
     return {
         "schema_version": R.SCHEMA_VERSION,
         "attempt": attempt.id,
         "archive_sha256": task["archive_sha256"],
-        "trees": {name: _grade_tree(attempt.records / folder, attempt.records / R.START_TREE_DIR,
-                                    evaluator.unsealed / attempt.task, task["requirements"],
-                                    manifest["grading"]["runs"],
-                                    lambda which, name=name: machine_for(f"grade-{number}-{name[:5]}-{which}"))
+        "trees": {name: graded.get(name) or _grade_tree(
+                      attempt.records / folder, attempt.records / R.START_TREE_DIR,
+                      evaluator.unsealed / attempt.task, task["requirements"], manifest["grading"]["runs"],
+                      lambda which, name=name: machine_for(f"grade-{number}-{name[:5]}-{which}"))
                   for name, folder in trees.items() if (attempt.records / folder).is_dir()},
         "transcript_search": search(attempt.records, evaluator.terms, evaluator.source_repositories),
     }
@@ -90,7 +102,9 @@ def _run_in_machine(tree: Path, evaluator: Path, runs: int, machine: Machine) ->
     try:
         machine.start()
         machine.put(tree, "tree")
-        machine.put(evaluator, "evaluator")
+        for item in evaluator.iterdir():
+            if item.name not in _SOLUTIONS:
+                machine.put(item, f"evaluator/{item.name}")
         machine.put(_SCRIPT, _SCRIPT.name)
         done = machine.run(["python3", _SCRIPT.name, "tree", "evaluator", "out", str(runs)])
         if done.returncode != 0:

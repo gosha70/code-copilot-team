@@ -2,7 +2,8 @@
 #
 # Tasks are the sample: the input is one difference per task. Fixed before any
 # run: a 95% paired t-interval over tasks decides the wording, and the exact
-# two-sided sign-flip test stands beside it.
+# two-sided sign-flip test stands beside it. When every task has the same
+# difference there is no spread and no interval, and the exact test decides.
 
 from __future__ import annotations
 
@@ -34,6 +35,9 @@ def compare(differences: Sequence[float]) -> dict:
                  "detectable": None, "wording": NOT_DISTINGUISHED, "tests_agree": None}
     if n < 2:
         return out  # one task has no spread, so there is no interval
+    if max(differences) - min(differences) <= _EPSILON:
+        out["wording"] = DIFFERENCE if out["p"] < ALPHA else NOT_DISTINGUISHED
+        return out
     spread = statistics.stdev(differences) / math.sqrt(n)
     half = _T95[n - 2] * spread
     low, high = out["mean"] - half, out["mean"] + half

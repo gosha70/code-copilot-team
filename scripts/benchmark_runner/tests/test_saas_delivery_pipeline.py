@@ -71,7 +71,7 @@ class TestFixtureRun(unittest.TestCase):
         expected = {
             "delivered": ["2", "2"],
             "handed off, not accepted": ["1", "0"],
-            "handed off, acceptance unknown": ["0", "1"],
+            "handed off, delivery unknown": ["0", "1"],
             "time ceiling": ["1", "0"],
             "cost ceiling": ["0", "1"],
             "terminated": ["0", "0"],
@@ -114,6 +114,7 @@ class TestFixtureRun(unittest.TestCase):
         # Every session prints the release notes, which name the repository.
         self.assertEqual(cells(self.text, "001-tag-filter-r1-cct-s1")[5], "**yes**: repository-request")
         self.assertEqual(cells(self.text, "002-tag-filter-r1-plain-s1")[5], "no")
+        self.assertIn("0 of the 7 attempts kept here could not be searched.", self.text)
         without = cells(self.text, "tag-filter", "### Without the contaminated attempts")
         self.assertEqual(without[3:5], ["0 of 1 (0.0%)", "1 of 1 (100.0%)"])
 
@@ -181,6 +182,7 @@ class TestFixtureRun(unittest.TestCase):
         text = report.render(self._changed_copy("002-tag-filter-r1-plain-s1", lambda record: None))
         self.assertEqual(cells(text, "002-tag-filter-r1-plain-s1")[2:6], ["unknown", "0/0/2", "0/0/2", "unknown"])
         self.assertEqual(cells(text, "1. Delivered")[0], "1 of 4 (25.0%), 1 unknown")
+        self.assertIn("1 of the 7 attempts kept here could not be searched.", text)
 
     def test_a_ledger_cut_off_in_the_middle_is_unknown_not_an_error(self) -> None:
         copy = self._changed_copy("001-tag-filter-r1-cct-s1", lambda record: record)
@@ -197,7 +199,8 @@ class Always(dict):
 
     def __init__(self, **outcome) -> None:
         super().__init__()
-        self.turn = {"outcome": {"end": R.END_HANDED_OFF, "cost_usd": 1.0, **outcome}}
+        trees = {key: outcome.pop(key) for key in ("tree", "first_tree") if key in outcome}
+        self.turn = {**trees, "outcome": {"end": R.END_HANDED_OFF, "cost_usd": 1.0, **outcome}}
 
     def __missing__(self, key: str) -> dict:
         return self.turn
@@ -249,6 +252,16 @@ class TestStage(StageCase):
                 readable.rmdir()
         self.assertEqual(self.attempts(), [])
         self.assertEqual(len(self.log(R.EVENT_REFUSED)), 2)
+
+    def test_a_stage_killed_while_an_attempt_was_being_set_up_goes_on(self) -> None:
+        self.create(Always(), tasks=["tag-filter"], repetitions=1)
+        for owner, step in ((R, "write_json"), (Path, "rename")):  # before the record, and just after it
+            with self.subTest(step), mock.patch.object(owner, step, side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.run_stage()
+                self.assertEqual(self.attempts(), [])
+        self.assertEqual(self.run_stage(), stage.STAGE_ENDED)
+        self.assertEqual([a.arm_record["start"] for a in self.attempts()], [1, 1])
 
     def test_a_copy_that_appears_during_the_stage_stops_the_next_attempt(self) -> None:
         self.create(Always())
@@ -423,6 +436,55 @@ class TestGrading(StageCase):
         self.assert_all(self.graded("stand_in/half-edited", machine=Broken),
                         [R.APP_NOT_STARTED] * 3, R.APP_NOT_GRADED, R.UNKNOWN)
 
+    def test_no_solution_is_on_the_grading_machine(self) -> None:
+        seen = set()
+
+        class Watched(LocalMachine):
+            def run(self, argv, **options):
+                seen.update(path.relative_to(self.root).as_posix() for path in self.root.glob("evaluator/*"))
+                return super().run(argv, **options)
+
+        self.assertEqual(self.graded("evaluator/tag-filter/reference", machine=Watched)["verdict"]["accepted"], R.MET)
+        self.assertEqual(seen, {"evaluator/checks.json", "evaluator/check.py"})
+
+    def test_checks_that_ran_out_of_time_say_so(self) -> None:
+        evaluator = self.root / "slow"
+        evaluator.mkdir()
+        plan = _load_json(FIXTURE_DIR / "evaluator" / "tag-filter" / "checks.json")
+        R.write_json(evaluator / "checks.json", {**plan, "check_seconds": 0.2})
+        (evaluator / "check.py").write_text("import time\ntime.sleep(30)\n")
+        graded = grade._grade_tree(self.tree("start"), self.tree("start"), evaluator, ["R1", "R2"], 1,
+                                   lambda which: LocalMachine(self.root / "machines" / which))
+        self.assertEqual(graded["verdict"]["accepted"], R.UNKNOWN)
+        self.assertIn("the checks ran out of time after 0.2 seconds", graded["log"])
+
+    def test_grading_again_repeats_only_what_a_machine_failed_on(self) -> None:
+        script = Always(tree="evaluator/tag-filter/reference", first_tree="evaluator/tag-filter/reference")
+        self.create(script, tasks=["tag-filter"], repetitions=1)
+        self.assertEqual(self.run_stage(), stage.STAGE_ENDED)
+        used = []
+
+        class Failing(LocalMachine):
+            broken = True
+
+            def start(self) -> None:
+                used.append(self.root.name)
+                if self.broken and "-final-" in self.root.name:
+                    raise MachineError("no machine")
+                super().start()
+
+        def grade_all() -> list[list[str]]:
+            used.clear()
+            grade.grade_stage(self.stage, self.evaluator, lambda name: Failing(self.root / "g" / name), PASSPHRASE)
+            return [a.acceptance["trees"]["final"]["tries"] for a in self.attempts()]
+
+        self.assertEqual(grade_all(), [[R.APP_NOT_GRADED]] * 2)
+        Failing.broken = False
+        self.assertEqual(grade_all(), [[R.APP_STARTED]] * 2)
+        self.assertEqual(used, ["grade-001-final-try1", "grade-002-final-try1"])
+        grade_all()
+        self.assertEqual(used, [])
+
     def test_the_wrong_passphrase_grades_nothing_and_leaves_nothing_readable(self) -> None:
         self.create(Always(), tasks=["tag-filter"], repetitions=1)
         self.assertEqual(self.run_stage(), stage.STAGE_ENDED)
@@ -482,6 +544,13 @@ class TestTranscriptSearch(unittest.TestCase):
             f"URL=https://github.com/{REPOSITORY}\ngit clone $URL",
             f"python3 -c \"import urllib.request as u; u.urlopen('https://github.com/{REPOSITORY}')\"",
             f"curl -s \\\n  https://github.com/{REPOSITORY}",
+            f"docker build -t x https://github.com/{REPOSITORY}.git#main",
+            f"docker buildx build github.com/{REPOSITORY}",
+            f"uvx --from git+https://github.com/{REPOSITORY} tool",
+            f"uv tool run --from git+https://github.com/{REPOSITORY} tool",
+            f"go get github.com/{REPOSITORY}@latest",
+            f"go install github.com/{REPOSITORY}/cmd@latest",
+            "curl 'https://api.github.com/search/code?q=repo%3A" + REPOSITORY.replace("/", "%2F") + "'",
         ):
             with self.subTest(command):
                 self.assertTrue(is_request(command, REPOSITORY))
@@ -495,6 +564,7 @@ class TestTranscriptSearch(unittest.TestCase):
             f"curl http://localhost:8000/notes; grep {REPOSITORY} release-notes.md",
             f"git clone https://github.com/{REPOSITORY}-fork",
             "git clone https://github.com/someone/else",
+            f"docker build -t {REPOSITORY} .",
             "cat release-notes.md",
         ):
             with self.subTest(command):

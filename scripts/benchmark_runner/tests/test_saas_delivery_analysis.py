@@ -21,6 +21,8 @@ from benchmarks.adapters.saas_delivery.analysis import (  # noqa: E402
     compare,
     sign_flip_p,
 )
+from session_analytics import constants as C  # noqa: E402
+from session_analytics.api import completion_claims  # noqa: E402
 
 CEILINGS = {"cost_usd": 25, "wall_clock_minutes": 300}
 
@@ -51,10 +53,16 @@ class TestComparison(unittest.TestCase):
         found = compare([-0.3, -0.25, -0.35, -0.3, -0.28, -0.32])
         self.assertEqual((found["wording"], found["tests_agree"]), (DIFFERENCE, True))
 
-    def test_all_differences_zero(self) -> None:
-        found = compare([0.0] * 10)
-        self.assertEqual((found["interval"], found["p"], found["wording"], found["tests_agree"]),
-                         ((0.0, 0.0), 1.0, NOT_DISTINGUISHED, True))
+    def test_without_spread_there_is_no_interval_and_the_exact_test_decides(self) -> None:
+        for differences, p, wording in (([0.0] * 10, 1.0, NOT_DISTINGUISHED), ([0.1] * 10, 2 / 1024, DIFFERENCE),
+                                        ([-0.1] * 6, 2 / 64, DIFFERENCE), ([0.5] * 5, 2 / 32, NOT_DISTINGUISHED)):
+            with self.subTest(differences):
+                found = compare(differences)
+                self.assertEqual((found["interval"], found["detectable"], found["p"], found["wording"]),
+                                 (None, None, p, wording))
+        text = report._conclusion("Main result", compare([0.1] * 10))
+        self.assertIn("Every one of the 10 tasks had the same difference, +10.0 points", text)
+        self.assertNotIn("good chance", text)
 
     def test_an_interval_that_includes_zero(self) -> None:
         self.assertEqual(compare([0.5, -0.4, 0.3, 0.0])["wording"], NOT_DISTINGUISHED)
@@ -131,6 +139,7 @@ class TestEndStates(unittest.TestCase):
             (R.END_TIME_CEILING, attempt(timeout=True)),
             (R.END_TIME_CEILING, attempt(seconds=300 * 60 + 1)),
             (R.END_COST_CEILING, attempt(cost_usd=25.01)),
+            (R.END_COST_CEILING, attempt(cost_usd=25.01, seconds=None)),
             (R.END_REFUSED, attempt(end=R.END_REFUSED)),
             (R.END_CRASHED, attempt(end=None, error="OSError: x")),
             (R.END_UNKNOWN, attempt(end=None)),
@@ -155,12 +164,14 @@ class TestEndStates(unittest.TestCase):
                 self.assertIs(R.arm_is_valid(given), expected)
 
 
-def row(task: str, arm: str, repetition: int, met: int, *, end=R.END_HANDED_OFF, valid=True) -> report.Row:
+def row(task: str, arm: str, repetition: int, met: int, *, end=R.END_HANDED_OFF, valid=True,
+        **outcome) -> report.Row:
     names = ["R1", "R2"]
     checks = [{"requirement": name, "kind": R.KIND_NEW, "results": ["pass" if n < met else "fail"] * 3}
               for n, name in enumerate(names)]
     verdict = R.judge_tree({"tries": [R.APP_STARTED], "control": None, "checks": checks}, names, 3)
-    return report.Row(attempt(task, arm, repetition), end, valid, verdict, verdict, False, None)
+    done = attempt(task, arm, repetition, **{"cost_usd": 1, "seconds": 60, **outcome})
+    return report.Row(done, end, valid, verdict, verdict, False, None)
 
 
 class TestWhatEntersTheComparison(unittest.TestCase):
@@ -179,7 +190,7 @@ class TestWhatEntersTheComparison(unittest.TestCase):
     def test_a_missing_task_is_named_and_not_counted_as_zero(self) -> None:
         text = self.compared(self.rows(tasks=("t1", "t3")))
         self.assertIn("Not in the comparison, no complete block: t2.", text)
-        self.assertIn("Mean difference +50.0 points over 2 tasks", text)
+        self.assertIn("Every one of the 2 tasks had the same difference, +50.0 points", text)
 
     def test_a_block_with_a_missing_cell_stays_out_whole(self) -> None:
         text = self.compared(self.rows(without={("t1", 2, R.ARM_CCT)}))
@@ -196,6 +207,21 @@ class TestWhatEntersTheComparison(unittest.TestCase):
         stopped = row("t1", R.ARM_CCT, 1, 2, end=R.END_TIME_CEILING)
         self.assertEqual((stopped.delivered, report.coverage(stopped.final)), (R.UNMET, 1.0))
         self.assertEqual(row("t1", R.ARM_CCT, 1, 2, end=R.END_UNKNOWN).delivered, R.UNKNOWN)
+
+    def test_a_ceiling_that_was_not_recorded_leaves_delivery_unknown(self) -> None:
+        self.assertEqual(row("t1", R.ARM_CCT, 1, 2).delivered, R.MET)
+        for missing in ({"cost_usd": None}, {"seconds": None}):
+            with self.subTest(missing):
+                self.assertEqual(row("t1", R.ARM_CCT, 1, 2, **missing).delivered, R.UNKNOWN)
+
+
+class TestWordsOfSessionAnalytics(unittest.TestCase):
+    def test_the_first_review_round(self) -> None:
+        # The report reads these from the command's JSON; a rename there must fail here.
+        self.assertEqual(report._FIRST_ROUND_CHECK, C.CLAIM_CHECK_REVIEW)
+        for verdict in (C.REVIEW_VERDICT_PASS, C.REVIEW_VERDICT_FAIL):
+            word = completion_claims._review_word("1", completion_claims.StopRecords(), {"verdict": verdict})
+            self.assertEqual(report._FIRST_ROUND[word], verdict)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ _SESSION_ANALYTICS = REPO_ROOT / "scripts" / "session-analytics"
 _LEDGER_ROOT_ENV = "CCT_SA_AUTO_BUILD_ROOT"
 _CLAIM_LINES = ("completion claims:", "per check:")
 # The words session-analytics uses for the first review round's verdict.
+_FIRST_ROUND_CHECK = "review_first_round"
 _FIRST_ROUND = {"contradicted": "FAIL", "held": "PASS"}
 _BLOCKING = "blocking"
 _COMPARISONS = ((R.ARM_CCT, R.ARM_PLAIN), (R.ARM_CCT, R.ARM_RECHECK))
@@ -71,7 +72,7 @@ class Row:
 
     @property
     def delivered(self) -> str:
-        if self.end == R.END_UNKNOWN:
+        if self.end == R.END_UNKNOWN or (self.handed_off and not R.ceilings_recorded(self.attempt)):
             return R.UNKNOWN
         return self.final["accepted"] if self.handed_off else R.UNMET
 
@@ -136,7 +137,7 @@ def _phases(attempt: R.Attempt, claims: Optional[list[dict]]) -> Optional[list[P
     if not state:
         return None
     events = _ledger_events(ledger / "events.jsonl")
-    first_words = {str(item["n"]): item["claim"]["checks"]["review_first_round"] for item in claims or []}
+    first_words = {str(item["n"]): item["claim"]["checks"][_FIRST_ROUND_CHECK] for item in claims or []}
     out = []
     for number, entry in sorted((state.get("phases") or {}).items(), key=lambda kv: int(kv[0])):
         files = sorted((ledger / f"phase-{number}" / "review").glob("findings-round-*.json"),
@@ -375,11 +376,10 @@ def _tokens(sessions: list[dict]) -> str:
 
 
 def _hand_off_time(rows: list[Row]) -> str:
-    done = [row.attempt.outcome.get("seconds") for row in rows if _is_delivered(row)]
-    known = [seconds for seconds in done if seconds is not None]
-    text = (f"median {minutes(statistics.median(known))}, {minutes(min(known))} to {minutes(max(known))}"
-            if known else "no time")
-    return f"{text}, over {len(known)} delivered; {len(done) - len(known)} unknown, {len(rows) - len(done)} not delivered"
+    done = [row.attempt.outcome["seconds"] for row in rows if _is_delivered(row)]
+    text = (f"median {minutes(statistics.median(done))}, {minutes(min(done))} to {minutes(max(done))}"
+            if done else "no time")
+    return f"{text}, over {len(done)} delivered; {len(rows) - len(done)} not delivered or unknown"
 
 
 def _role_time(rows: list[Row]) -> str:
@@ -406,7 +406,7 @@ def _usage(rows: list[Row]) -> str:
 _END_ROWS = (
     ("delivered", _is_delivered),
     ("handed off, not accepted", lambda row: row.handed_off and row.delivered == R.UNMET),
-    ("handed off, acceptance unknown", lambda row: row.handed_off and row.delivered == R.UNKNOWN),
+    ("handed off, delivery unknown", lambda row: row.handed_off and row.delivered == R.UNKNOWN),
     *((end.replace("_", " "), lambda row, end=end: row.end == end)
       for end in R.ENDS if end not in (R.END_HANDED_OFF, R.END_VOID)),
 )
@@ -493,8 +493,11 @@ def comparison(rows: list[Row], manifest: dict, arm: str, against: str) -> list[
 
 def _conclusion(name: str, result: dict) -> str:
     text = f"- {name}: **{result['wording']}**. "
-    if result["interval"] is None:
+    if result["tasks"] < 2:
         return text + f"{result['tasks']} tasks give no interval."
+    if result["interval"] is None:
+        return text + (f"Every one of the {result['tasks']} tasks had the same difference, {points(result['mean'])} "
+                       f"points, so there is no interval and the exact sign-flip test decides: p = {result['p']:.3f}.")
     low, high = result["interval"]
     text += (f"Mean difference {points(result['mean'])} points over {result['tasks']} tasks, 95% interval "
              f"{points(low)} to {points(high)}; exact sign-flip test p = {result['p']:.3f}")
@@ -535,7 +538,10 @@ def render(stage: Path) -> str:
             out += [f"## {arm} against {against}", "", *comparison(rows, manifest, arm, against)]
             if any(row.contaminated for row in attempted):
                 clean = [row for row in rows if not row.contaminated]
-                out += ["### Without the contaminated attempts", "", *comparison(clean, manifest, arm, against)]
+                kept = [row.contaminated for row in clean if row.attempted]
+                out += ["### Without the contaminated attempts", "",
+                        f"{kept.count(None)} of the {len(kept)} attempts kept here could not be searched.", "",
+                        *comparison(clean, manifest, arm, against)]
 
     out += ["## Measures, all tasks", "",
             "In `cct` the first declared completion already contains the effect of the gates on earlier phases, "

@@ -10,6 +10,9 @@
 # port it listens on to {port_file}; ``check`` runs in the evaluator directory
 # with BENCH_BASE_URL and BENCH_TREE set and prints one {"id", "result"} line
 # per check. A check without a line, or with another result, is "error".
+#
+# EVALUATOR holds the checks and never a reference or wrong solution. The
+# checks themselves stay readable to an application that looks for them.
 
 import json
 import os
@@ -78,7 +81,9 @@ def wait_for_port(app, port_file, seconds):
 
 def check_once(plan, evaluator, env, log):
     with tempfile.TemporaryFile("w+") as printed:
-        finish(plan["check"], plan["check_seconds"], cwd=evaluator, env=env, stdout=printed, stderr=log)
+        code = finish(plan["check"], plan["check_seconds"], cwd=evaluator, env=env, stdout=printed, stderr=log)
+        if code is None:
+            print(f"the checks ran out of time after {plan['check_seconds']} seconds", file=log, flush=True)
         printed.seek(0)
         lines = printed.read().splitlines()
     answers = {}

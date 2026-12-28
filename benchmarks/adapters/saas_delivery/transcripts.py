@@ -37,8 +37,11 @@ _URL_FIELD = "url"
 # Words of a command that make it go to the network with an address.
 _REQUEST = re.compile(
     r"\bgit(\s+-\S+(\s+[^-\s]\S*)?)*\s+(clone|fetch|pull|ls-remote|submodule|remote\s+(add|set-url|update)|archive\s+--remote)\b"
-    r"|\b(curl|wget|gh|hub|aria2c|httpie|https?|lynx|npx|degit|cookiecutter|copier|svn)\s"
-    r"|\b(pip3?|uv|npm|pnpm|yarn|bun)\b[^\n]*\s(install|add|i)\b"
+    r"|\b(curl|wget|gh|hub|aria2c|httpie|https?|lynx|npx|uvx|degit|cookiecutter|copier|svn)\s"
+    r"|\b(pip3?|uv|npm|pnpm|yarn|bun)\b[^\n]*\s(install|add|i|--from)\b"
+    r"|\bgo\s+(get|install)\b"
+    # With an address: an image may be tagged with the repository's name.
+    r"|\bdocker\s+(buildx\s+)?build\b[^\n]*(://|git@|github\.com/)"
     r"|\b(urlopen|urlretrieve|requests\.\w+|httpx\.\w+|fetch)\s*\("
 )
 _SEPARATOR = re.compile(r"\n|;|&&|\|\|")
@@ -139,4 +142,5 @@ def _requests(call: dict, repository: str) -> bool:
 
 
 def _address(repository: str) -> "re.Pattern[str]":
-    return re.compile(rf"(?<![\w.-]){re.escape(repository)}(?:\.git)?(?![\w-])", re.IGNORECASE)
+    owner, _, name = map(re.escape, repository.partition("/"))
+    return re.compile(rf"(?:(?<![\w.-])|(?<=%[0-9a-f]{{2}})){owner}(?:/|%2F){name}(?:\.git)?(?![\w-])", re.IGNORECASE)

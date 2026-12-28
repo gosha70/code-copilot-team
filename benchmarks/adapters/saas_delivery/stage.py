@@ -33,6 +33,8 @@ STAGE_ENDED = "ended"
 STAGE_PAUSED = "paused"
 STARTS_PER_CELL = 2  # a void attempt's cell is run once more (FR-16)
 
+_STARTING_DIR = "attempt-starting"
+
 PAUSE_BUDGET = "budget"
 PAUSE_VOID = "void attempts in a row"
 PAUSE_QUOTA = "provider refused for quota"
@@ -203,12 +205,16 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
             R.log_event(stage, R.ACTOR_RUNNER, R.EVENT_REFUSED, reason, attempt_id, probe=probe)
             raise StageError(reason)
         folder = stage / R.ATTEMPTS_DIR / attempt_id
-        folder.mkdir()
-        R.write_json(folder / R.ARM_RECORD_FILE, {
+        # The attempt appears with its record in one step, so a kill leaves
+        # either a whole attempt or none. What it left here is written over.
+        starting = stage / _STARTING_DIR
+        starting.mkdir(exist_ok=True)
+        R.write_json(starting / R.ARM_RECORD_FILE, {
             "schema_version": R.SCHEMA_VERSION, "manifest_sha256": manifest_sha256(stage),
             "task": task, "repetition": repetition, "arm": arm_name, "start": start,
             "isolated": machine.isolated, "probe": probe,
         })
+        starting.rename(folder)
         env = {R.ATTEMPT_ENV: attempt_id, R.COST_CEILING_ENV: str(manifest["ceilings"]["cost_usd"])}
         try:
             with _patched_env(env):
