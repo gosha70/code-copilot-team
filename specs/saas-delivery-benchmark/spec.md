@@ -262,7 +262,9 @@ what the model providers they configure will see.
   `unknown`.
 - **FR-11 (grading).** Grading takes a saved tree, copies it into a clean
   directory, builds and starts it, runs the checks three times, and writes
-  one record per tree. It grades two trees per attempt (FR-14): the tree at
+  one record per tree. The reference and wrong solutions are never on the
+  machine that grades. The checks are, and an application that searched for
+  them could read them; no arm has seen that they exist. It grades two trees per attempt (FR-14): the tree at
   first declared completion and the final tree.
 - **FR-12 (task validation, before any paid run).** For every task, with no
   model call: the reference solution passes acceptance; the starting state
@@ -400,7 +402,9 @@ what the model providers they configure will see.
   Otherwise it is "not distinguished", stated with the interval and with
   the smallest difference the run had a good chance to show (from
   `power/results.txt`, re-run with the observed spread). If the interval and
-  the exact test disagree, the summary says so.
+  the exact test disagree, the summary says so. When every task has the same
+  difference there is no spread and so no interval; the exact test then
+  decides (below 0.05 is a difference), and the report says why.
 
 ### Documents and phases
 
@@ -463,7 +467,7 @@ means every attempt except `void_infra` and `invalid_arm`.
 
 | # | The issue's metric | Definition | Unit and denominator | Source | Missing evidence | What it cannot show |
 |---|---|---|---|---|---|---|
-| 1 | Independent acceptance pass rate per attempted task | **Delivered:** the attempt handed off inside both ceilings and its final tree passes acceptance (FR-10). Also shown: the final tree passes acceptance whether or not the attempt handed off | Attempts delivered, out of attempts attempted, per task and arm; then the mean over tasks | New: the grading record. Hand-off: the run record's exit status, the driver's `state.json` outcome | A tree that could not be graded is `unknown`, counted in the denominator and not as delivered | Whether the code is maintainable or would be merged; anything about tasks other than these |
+| 1 | Independent acceptance pass rate per attempted task | **Delivered:** the attempt handed off inside both ceilings and its final tree passes acceptance (FR-10); when its cost or time was not recorded, delivered is `unknown`. Also shown: the final tree passes acceptance whether or not the attempt handed off | Attempts delivered, out of attempts attempted, per task and arm; then the mean over tasks | New: the grading record. Hand-off: the run record's exit status, the driver's `state.json` outcome | A tree that could not be graded is `unknown`, counted in the denominator and not as delivered | Whether the code is maintainable or would be merged; anything about tasks other than these |
 | 2 | Requirement coverage at first declared completion and at final hand-off | Requirements `met`, out of the task's requirements, on each of the two trees of FR-14 | A share per attempt; mean per task and arm. Attempts that never declared completion have no first value (`not applicable`) and a final value | New: the grading record on two trees | `unknown` requirements are shown as a third count and are not `met` | That the requirements were the right ones |
 | 3 | First-pass rejection rate, with the eligible denominator | Phases whose first review round ended FAIL, out of phases whose first review round ended. And: attempts with at least one such phase, out of attempts with at least one ended first round | Phases; and attempts. `cct` only; `not applicable` in the other arms | Existing: `phase-<n>/review/findings-round-1.json` in the driver's ledger | A first round that did not end is outside the denominator and counted beside it | That a rejection was right, that it prevented a defect, or anything about `plain`. It is a rate of review verdicts, like the 9 of 19 |
 | 4 | Categorized blocking findings | Blocking findings of all review rounds, by the severity and category the findings file records | Findings, per attempt and task. `cct` only | Existing: the findings files | A finding without a category is `unknown` category | Whether a finding was a real defect. Findings are never added to unmet requirements |

@@ -215,6 +215,10 @@ owner's to change.
 - FR-10 said nothing about an application that does not start. By its letter
   that was `unknown`, which would hide an agent that breaks the application.
 - The time to hand-off comes from the backends, not from the runner.
+- The code review of P1 found three gaps in the definitions: a missing cost or
+  time must not pass as inside the ceilings; equal differences on every task
+  have no interval; the reference solution does not belong on the machine that
+  grades (FR-11, FR-26, measure 1).
 - The starting project's `scripts/test.sh` runs no tests at the commit tried;
   the briefs name the command of its own CI instead.
 - The machine of FR-8 works; the record is in

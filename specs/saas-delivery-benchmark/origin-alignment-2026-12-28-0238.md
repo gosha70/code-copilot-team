@@ -1,8 +1,9 @@
 # Origin alignment check — saas-delivery-benchmark
 
-Checked 2026-12-28 02:19 UTC by the orchestrating session (not by the owner),
+Checked 2026-12-28 02:38 UTC by the orchestrating session (not by the owner),
 while P1 was built. Changed since the approved plan: what a tree that does not
-start counts as (FR-10), where the time to hand-off comes from, and a wrapper
+start counts as (FR-10), an unrecorded cost or time, equal differences on
+every task (FR-26), what is on the grading machine (FR-11), where the time to hand-off comes from, and a wrapper
 for the `plain` arm in P3. No decision of the owner, no measure and no ceiling
 changed.
 
