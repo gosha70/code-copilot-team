@@ -96,6 +96,47 @@ provision:
     systemctl enable bench-firewall.service
     systemctl restart bench-firewall.service
 
+# The starting project (REVISION): the tools its own CI installs, then its
+# images and package caches, so that a first build in an attempt downloads
+# nothing it need not and a moving tag means the same image all stage long. No
+# built image is left (an old backend:latest would hide a forgotten build), and
+# no copy of the project: /tmp is emptied when the machine starts again.
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    command -v bun >/dev/null 2>&1 && exit 0
+    cd "$(mktemp -d)"
+    fetch() { curl -fsSL --retry 3 -o "$1" "$2" && echo "$3  $1" | sha256sum --check --strict; }
+    fetch uv.tar.gz https://github.com/astral-sh/uv/releases/download/0.9.26/uv-aarch64-unknown-linux-gnu.tar.gz \
+      f71040c59798f79c44c08a7a1c1af7de95a8d334ea924b47b67ad6b9632be270
+    fetch bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.3.12/bun-linux-aarch64.zip \
+      c40bc0ebca11bde7d75af497a654a874d0c7fd8d6a8d6031c173c10c9064297b
+    tar -xzf uv.tar.gz
+    python3 -m zipfile -e bun.zip .
+    install -m 0755 uv-*/uv uv-*/uvx bun-*/bun /usr/local/bin/
+    ln -sf bun /usr/local/bin/bunx
+- mode: user
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    done="$HOME/.starting-project-cached"
+    [ -e "$done" ] && exit 0
+    umask 022
+    mkdir /tmp/start
+    cd /tmp/start
+    git init -q
+    git fetch -q --depth 1 https://github.com/fastapi/full-stack-fastapi-template.git 7578e890e346fad139e34ce8900fd6b72ef7ccb1
+    git checkout -q FETCH_HEAD
+    docker compose pull -q --ignore-buildable
+    sed -nE 's/^(FROM|COPY --from=)[ ]?([^ ]*[:][^ ]*).*/\2/p' backend/Dockerfile frontend/Dockerfile.playwright |
+      xargs -n 1 docker pull -q
+    docker compose build
+    docker image rm backend:latest start-playwright:latest
+    (cd backend && uv sync)
+    (cd frontend && bun ci)
+    touch "$done"
+
 probes:
 - description: "Docker and the firewall are up"
   script: |

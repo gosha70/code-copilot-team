@@ -41,7 +41,7 @@ PROBE_IMAGE = "alpine:3"
 PROBE_INTERNET_URL = "https://pypi.org/simple/pip/"
 PROBE_CONNECT_SECONDS = 4
 LIMACTL_SECONDS = 300
-CREATE_SECONDS = 900  # downloads the image and Docker
+CREATE_SECONDS = 1800  # downloads the image, Docker and what the starting project needs
 KILL_GRACE_SECONDS = 10
 TIMEOUT_EXIT = 124
 
@@ -194,7 +194,8 @@ def prepare() -> dict:
     template = hashlib.sha256(TEMPLATE.read_bytes()).hexdigest()
     created = BASE_NAME not in _names()
     if created:
-        _limactl("start", "--tty=false", "--name", BASE_NAME, str(TEMPLATE), seconds=CREATE_SECONDS)
+        _limactl("start", "--tty=false", "--timeout", f"{CREATE_SECONDS}s", "--name", BASE_NAME,
+                 str(TEMPLATE), seconds=CREATE_SECONDS + LIMACTL_SECONDS)
         # The first session began before the user joined the docker group.
         _limactl("stop", BASE_NAME)
     if _names()[BASE_NAME] != "Running":
