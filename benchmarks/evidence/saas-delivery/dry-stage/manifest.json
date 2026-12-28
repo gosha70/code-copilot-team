@@ -1,0 +1,150 @@
+{
+  "schema_version": 1,
+  "stage": "dry-starter",
+  "fixture": false,
+  "dry": true,
+  "spec_commit": "none (stand-in)",
+  "starting_commit": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+  "claude_code_version": "0.0.0-stand-in",
+  "builder": {
+    "model": "stand-in-builder",
+    "effort": "high"
+  },
+  "reviewer": {
+    "provider": "deepseek",
+    "model": "stand-in-reviewer"
+  },
+  "reviewer_profile": {
+    "type": "openai-compatible",
+    "base_url": "http://127.0.0.1:18765/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "timeout_sec": 600,
+    "disable_thinking": true,
+    "max_tokens": 16384,
+    "temperature": 0.1,
+    "price_usd_per_mtok_input": 0.3,
+    "price_usd_per_mtok_output": 1.2,
+    "healthcheck": "curl -sf http://127.0.0.1:18765/v1/models"
+  },
+  "arms": [
+    {
+      "name": "plain",
+      "backend": "saas-plain",
+      "model": "stand-in-builder"
+    },
+    {
+      "name": "plain-recheck",
+      "backend": "saas-plain-recheck",
+      "model": "stand-in-builder"
+    },
+    {
+      "name": "cct",
+      "backend": "cct-auto-build",
+      "model": "stand-in-builder"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "starter-check",
+      "requirements": [
+        "R1"
+      ],
+      "brief_sha256": "e4de0862ee62063df8c89bcaeba0cffe156b5d8feaaa7850a3369bd7c1a7faf0",
+      "archive_sha256": "11d80cf8d8aa73196ded050a54370a2968624a68eefba0afbfbe97d355130934"
+    }
+  ],
+  "repetitions": 1,
+  "seed": 658,
+  "budget": {
+    "pause_share": 0.8,
+    "ceiling_usd": 100
+  },
+  "cct_commit": "7b418d7e57eabe92667b3bb7fa2620f88d0056b3",
+  "machine_image_sha256": "6ad74c50dda7cbedfe28673ba5b0dc1506a88f4103108c4413023c8dff22c489",
+  "ceilings": {
+    "cost_usd": 25,
+    "wall_clock_minutes": 300
+  },
+  "pause": {
+    "void_in_a_row": 3
+  },
+  "grading": {
+    "runs": 3
+  },
+  "sessions": {
+    "allowed_tools": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Edit",
+      "Write",
+      "Bash",
+      "WebSearch",
+      "WebFetch"
+    ],
+    "not_in_a_tree": [
+      ".git",
+      ".cct",
+      "node_modules",
+      ".venv",
+      "__pycache__",
+      ".pytest_cache",
+      ".ruff_cache",
+      ".mypy_cache",
+      ".coverage",
+      "htmlcov",
+      "test-results",
+      "playwright-report",
+      "blob-report"
+    ]
+  },
+  "prompts": {
+    "recheck": "Compare your work with each numbered requirement of the brief, run the tests, fix what is missing, then say that you are finished.",
+    "plan": [
+      "Plan the feature that the brief below asks for. This is the plan session; the feature is built later, outside this session, phase by phase from your documents. Do not change the application and do not commit.",
+      "Nobody is there to answer a question. Decide every open decision with the default you would propose, and record it in the plan.",
+      "Write into specs/{feature}/, from the templates in ~/.claude/templates/sdd/:",
+      "- spec.md, with every section that spec_mode full requires and no open clarification marker;",
+      "- plan.md, whose frontmatter has feature_id: {feature}, spec_mode: full, status: draft, and an origin block with transcripts: specs/{feature}/origin/brief.md and an origin_claim;",
+      "- tasks.md, with one '## US<n>: <title>' group for each build phase, at most {max_phases}, each with a table of tasks that has a File(s) column;",
+      "- the origin-alignment record, made as the origin-confirmation skill describes. The brief is also at specs/{feature}/origin/brief.md.",
+      "Then run both checks, and go on until both pass:",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/validate-spec.sh --feature-id {feature}",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/check-origin-alignment.sh {feature}"
+    ]
+  },
+  "cct": {
+    "feature": "requested-feature",
+    "install": [
+      "bash",
+      "scripts/setup.sh",
+      "--claude-code"
+    ],
+    "left_out": [
+      "benchmarks",
+      "scripts/benchmark_runner",
+      "specs/saas-delivery-benchmark",
+      "CHANGELOG.md",
+      "docs/repo-structure.md"
+    ],
+    "automation": {
+      "phases": {
+        "milestone_every": 0
+      },
+      "review": {
+        "diff_max_lines": 4000
+      }
+    }
+  },
+  "blocks": [
+    {
+      "task": "starter-check",
+      "repetition": 1,
+      "arms": [
+        "cct",
+        "plain-recheck",
+        "plain"
+      ]
+    }
+  ]
+}

@@ -16,6 +16,8 @@
 #                            saves it, even if nothing changed afterwards;
 #                            without it the first values are unknown
 #       transcripts/         every session's transcript
+#       visible-tests.json   the project's own tests, run in the machine:
+#                            {passed, output, first_completion: {passed, output}}
 #       cct/auto-build/<x>/  the driver's ledger, `cct` only
 #       acceptance.json      the grading record
 
@@ -49,12 +51,13 @@ PROMPT_FILE = "prompt.md"
 FINAL_TREE_DIR = "worktree"
 FIRST_TREE_DIR = "first-completion"
 START_TREE_DIR = "prepared"  # the task's starting state, as the attempt got it
+TRANSCRIPTS_DIR = "transcripts"
+VISIBLE_TESTS_FILE = "visible-tests.json"
 LEDGER_ROOT_DIR = "cct"
 LEDGER_SUBDIR = "auto-build"
 
-# Environment of one attempt: which one it is, and its cost ceiling.
+# Environment of the runner in one attempt: which one it is.
 ATTEMPT_ENV = "CCT_SAAS_DELIVERY_ATTEMPT"
-COST_CEILING_ENV = "CCT_SAAS_DELIVERY_COST_CEILING_USD"
 
 # How an attempt ended (FR-16, measure 10).
 END_HANDED_OFF = "handed_off"
@@ -96,9 +99,15 @@ UNGRADED: dict = {"tries": [], "control": None, "checks": []}
 # What a backend declares about its attempt, under this key of its metadata:
 #   end, detail, quota_refused, cost_usd, seconds (start to hand-off or stop),
 #   sessions: [{role, model, seconds, input, output, cache_read, cache_write}],
-#   loaded: {cct_files: [...], plugin: bool}
+#   not_saved: what could not be brought back from the machine (a list of the
+#   two below)
 # Anything it leaves out is unknown.
 OUTCOME_KEY = "attempt_outcome"
+NOT_SAVED_TREES = "trees"
+NOT_SAVED_TESTS = "visible tests"
+# What the arm loaded (FR-5), in the arm record: {cct_files: [...], plugin: bool}
+# decide, whatever else is recorded there describes.
+LOADED_KEY = "loaded"
 ROLE_PLAN = "plan"
 ROLE_BUILD = "build"
 ROLE_FIX = "fix"
@@ -109,6 +118,7 @@ TOKEN_KINDS = ("input", "output", "cache_read", "cache_write")
 # Stage log.
 ACTOR_RUNNER = "runner"
 ACTOR_OPERATOR = "operator"
+EVENT_STARTED = "started"
 EVENT_PAUSED = "paused"
 EVENT_RESUMED = "resumed"
 EVENT_REFUSED = "refused"
@@ -140,6 +150,17 @@ def read_jsonl(path: Path) -> list[dict]:
     if not path.exists():
         return []
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def read_ledger_events(path: Path) -> list[dict]:
+    """The driver's journal, without a line that a killed driver left half written."""
+    out = []
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
 
 
 def log_event(stage: Path, actor: str, event: str, detail: str, attempt: Optional[str] = None,
@@ -198,6 +219,19 @@ class Attempt:
     def sessions(self) -> list[dict]:
         return self.outcome.get("sessions") or []
 
+    @property
+    def visible_tests_passed(self) -> Optional[bool]:
+        """The project's own tests on the final tree; None when they did not run."""
+        if self.score is None or NOT_SAVED_TESTS in self.outcome.get("not_saved", ()):
+            return None
+        return self.score["scores"]["tests_passed"]
+
+    @property
+    def first_tests_passed(self) -> Optional[bool]:
+        """The same on the tree at first declared completion."""
+        recorded = read_json(self.records / VISIBLE_TESTS_FILE) if self.records else None
+        return ((recorded or {}).get(TREE_FIRST) or {}).get("passed")
+
 
 def load_attempts(stage: Path) -> list[Attempt]:
     """Every attempt of the stage, in the order they were started."""
@@ -248,9 +282,7 @@ def ceilings_recorded(attempt: Attempt) -> bool:
 
 def arm_is_valid(attempt: Attempt) -> Optional[bool]:
     """Whether the arm loaded what it should (FR-5); None when not recorded."""
-    loaded = attempt.outcome.get("loaded")
-    if not isinstance(loaded, dict):
-        return None
+    loaded = attempt.arm_record.get(LOADED_KEY) or {}
     if attempt.arm == ARM_CCT:
         return loaded.get("plugin")
     files = loaded.get("cct_files")

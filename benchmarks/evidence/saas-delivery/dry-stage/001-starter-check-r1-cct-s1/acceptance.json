@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "attempt": "001-starter-check-r1-cct-s1",
+  "archive_sha256": "11d80cf8d8aa73196ded050a54370a2968624a68eefba0afbfbe97d355130934",
+  "trees": {
+    "final": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "127.0.0.1 - - [27/Dec/2026 23:00:42] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:42] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:42] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:42] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:42] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:42] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n",
+      "checks": [
+        {
+          "id": "note-exists",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "backend-still-there",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met"
+        },
+        "accepted": "met"
+      }
+    },
+    "first_completion": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "127.0.0.1 - - [27/Dec/2026 23:00:56] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:56] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:56] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:56] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:56] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:00:56] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n",
+      "checks": [
+        {
+          "id": "note-exists",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "backend-still-there",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met"
+        },
+        "accepted": "met"
+      }
+    }
+  },
+  "transcript_search": {
+    "files": 42,
+    "files_with_tool_calls": 8,
+    "hits": []
+  },
+  "manifest_sha256": "6c9f92d2c0aa37443555a60399474e2dde4a34b76ea7072044469d9c00513a9a"
+}

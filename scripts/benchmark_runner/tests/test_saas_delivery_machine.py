@@ -33,7 +33,7 @@ case "$1" in
 esac
 """
 # Stands in for GNU timeout, which macOS lacks: what matters is its exit code.
-TIMEOUT = '#!/bin/bash\n[ "$2" = 0.1 ] && exit 124\nshift 2; exec "$@"\n'
+TIMEOUT = '#!/bin/bash\n[ "$2" = 0.1 ] && sleep 0.2 && exit 124\nshift 2; exec "$@"\n'
 WORKS = "#!/bin/bash\nexit 0\n"
 FAILS = "#!/bin/bash\nexit 1\n"
 # Asked for the host's listener, answers with what the listener would.
@@ -94,9 +94,43 @@ class MachineTest(unittest.TestCase):
         self.assertEqual(self.log.read_text(), "")
 
     def test_an_attempt_gets_a_copy_without_mounts(self) -> None:
+        self.tool("sudo", WORKS)
         self.machine.start()
-        self.assertEqual(self.log.read_text().strip(),
-                         "clone --tty=false --mount-none --start cct-bench-base cct-bench-one")
+        clone, renamed = self.log.read_text().splitlines()
+        self.assertEqual(clone, "clone --tty=false --mount-none --start cct-bench-base cct-bench-one")
+        self.assertIn("set-hostname workstation", renamed)  # not the attempt's name, which has the arm
+
+    def test_an_attempts_machine_replaces_what_a_killed_run_left(self) -> None:
+        self.assertEqual(m.machine_for("one").name, "cct-bench-one")
+        self.assertIn("delete --force --tty=false cct-bench-one", self.log.read_text())
+        with self.assertRaises(m.MachineError):
+            m.machine_for("base")
+
+    def test_a_program_killed_before_its_time_is_not_a_timeout(self) -> None:
+        for code in (137, 124):  # as after a kill for want of memory
+            with self.subTest(code):
+                done = self.machine.run(["bash", "-c", f"exit {code}"], timeout=60)
+                self.assertEqual(done.returncode, code)
+
+    def test_only_what_an_arm_left_in_docker_is_cleared(self) -> None:
+        self.tool("docker", '#!/bin/bash\necho "docker $*" >> "$FAKE_LOG"\n[ "$1" != ps ] || echo c1 c2\n')
+        self.machine.clear_docker()
+        self.assertEqual([line for line in self.log.read_text().splitlines() if line.startswith("docker")],
+                         ["docker ps -aq", "docker rm -fv c1 c2", "docker volume prune -af", "docker network prune -f"])
+        self.tool("docker", FAILS)
+        with self.assertRaises(m.MachineError):
+            self.machine.clear_docker()
+
+    def test_the_image_is_known_by_its_template_and_packages(self) -> None:
+        with mock.patch.object(m, "TEMPLATE_RECORD", str(self.root / "template")):
+            with self.assertRaises(m.MachineError):
+                self.machine.image_sha256()
+            (self.root / "template").write_text("t1\n", encoding="utf-8")
+            seen = set()
+            for packages in ("git 1", "git 1", "git 2"):
+                self.tool("dpkg-query", f"#!/bin/bash\necho {packages}\n")
+                seen.add(self.machine.image_sha256())
+        self.assertEqual(len(seen), 2)
 
     def test_destroy_removes_only_its_own_machine_and_only_if_it_exists(self) -> None:
         self.machine.destroy()

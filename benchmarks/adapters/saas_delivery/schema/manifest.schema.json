@@ -7,6 +7,7 @@
     "schema_version",
     "stage",
     "fixture",
+    "dry",
     "spec_commit",
     "starting_commit",
     "machine_image_sha256",
@@ -22,12 +23,17 @@
     "ceilings",
     "budget",
     "pause",
-    "grading"
+    "grading",
+    "sessions",
+    "prompts",
+    "cct",
+    "reviewer_profile"
   ],
   "properties": {
     "schema_version": {"const": 1},
     "stage": {"type": "string"},
-    "fixture": {"type": "boolean", "description": "True for stand-ins only; such a stage needs no isolated machine."},
+    "fixture": {"type": "boolean", "description": "True for stand-in arms only; such a stage needs no isolated machine."},
+    "dry": {"type": "boolean", "description": "True for the real arms with a stand-in for Claude Code. Its manifest need not be pushed, and it is given no key."},
     "spec_commit": {"type": "string", "description": "The commit whose spec.md defines the measures."},
     "starting_commit": {"type": "string"},
     "machine_image_sha256": {"type": "string"},
@@ -67,7 +73,8 @@
           "id": {"type": "string"},
           "requirements": {"type": "array", "items": {"type": "string"}},
           "brief_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-          "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "evaluator_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
         },
         "additionalProperties": false
       }
@@ -110,6 +117,43 @@
       "required": ["runs"],
       "properties": {"runs": {"type": "integer"}},
       "additionalProperties": false
+    },
+    "sessions": {
+      "type": "object",
+      "description": "The same for every arm: the tools that need no approval, and the names that are no part of a saved tree.",
+      "required": ["allowed_tools", "not_in_a_tree"],
+      "properties": {
+        "allowed_tools": {"type": "array", "items": {"type": "string"}},
+        "not_in_a_tree": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "prompts": {
+      "type": "object",
+      "description": "The fixed texts of FR-2: the second turn of plain-recheck, and the lines before the brief in the plan session of cct.",
+      "required": ["recheck", "plan"],
+      "properties": {
+        "recheck": {"type": "string"},
+        "plan": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": false
+    },
+    "cct": {
+      "type": "object",
+      "description": "How CCT is installed and run; automation holds what differs from its automation template.",
+      "required": ["feature", "install", "left_out", "automation"],
+      "properties": {
+        "feature": {"type": "string"},
+        "install": {"type": "array", "items": {"type": "string"}},
+        "left_out": {"type": "array", "items": {"type": "string"}},
+        "automation": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "reviewer_profile": {
+      "type": "object",
+      "description": "The reviewer's entry in CCT's provider profile, without the model. It names the variable that holds the key, never the key.",
+      "required": ["type", "base_url", "api_key_env", "healthcheck"]
     }
   },
   "additionalProperties": false

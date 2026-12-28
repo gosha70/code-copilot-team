@@ -2,5 +2,54 @@
   "ceilings": {"cost_usd": 25, "wall_clock_minutes": 300},
   "budget": {"pause_share": 0.8},
   "pause": {"void_in_a_row": 3},
-  "grading": {"runs": 3}
+  "grading": {"runs": 3},
+  "sessions": {
+    "allowed_tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebSearch", "WebFetch"],
+    "not_in_a_tree": [
+      ".git", ".cct", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
+      ".coverage", "htmlcov", "test-results", "playwright-report", "blob-report"
+    ]
+  },
+  "prompts": {
+    "recheck": "Compare your work with each numbered requirement of the brief, run the tests, fix what is missing, then say that you are finished.",
+    "plan": [
+      "Plan the feature that the brief below asks for. This is the plan session; the feature is built later, outside this session, phase by phase from your documents. Do not change the application and do not commit.",
+      "Nobody is there to answer a question. Decide every open decision with the default you would propose, and record it in the plan.",
+      "Write into specs/{feature}/, from the templates in ~/.claude/templates/sdd/:",
+      "- spec.md, with every section that spec_mode full requires and no open clarification marker;",
+      "- plan.md, whose frontmatter has feature_id: {feature}, spec_mode: full, status: draft, and an origin block with transcripts: specs/{feature}/origin/brief.md and an origin_claim;",
+      "- tasks.md, with one '## US<n>: <title>' group for each build phase, at most {max_phases}, each with a table of tasks that has a File(s) column;",
+      "- the origin-alignment record, made as the origin-confirmation skill describes. The brief is also at specs/{feature}/origin/brief.md.",
+      "Then run both checks, and go on until both pass:",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/validate-spec.sh --feature-id {feature}",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/check-origin-alignment.sh {feature}"
+    ]
+  },
+  "cct": {
+    "feature": "requested-feature",
+    "install": ["bash", "scripts/setup.sh", "--claude-code"],
+    "left_out": [
+      "benchmarks",
+      "scripts/benchmark_runner",
+      "specs/saas-delivery-benchmark",
+      "CHANGELOG.md",
+      "docs/repo-structure.md"
+    ],
+    "automation": {
+      "phases": {"milestone_every": 0},
+      "review": {"diff_max_lines": 4000}
+    }
+  },
+  "reviewer_profile": {
+    "type": "openai-compatible",
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "timeout_sec": 600,
+    "disable_thinking": true,
+    "max_tokens": 16384,
+    "temperature": 0.1,
+    "price_usd_per_mtok_input": 0.30,
+    "price_usd_per_mtok_output": 1.20,
+    "healthcheck": "curl -sf --oauth2-bearer $DEEPSEEK_API_KEY https://api.deepseek.com/v1/models"
+  }
 }

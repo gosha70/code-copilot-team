@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 
 from . import records as R
 from .analysis import compare
-from .stage import manifest_sha256
+from .stage import manifest_sha256, pooling_differences
 
 NOT_APPLICABLE = "not applicable"
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -136,7 +136,7 @@ def _phases(attempt: R.Attempt, claims: Optional[list[dict]]) -> Optional[list[P
     state = _ledger_json(ledger / "state.json") if ledger else {}
     if not state:
         return None
-    events = _ledger_events(ledger / "events.jsonl")
+    events = R.read_ledger_events(ledger / "events.jsonl")
     first_words = {str(item["n"]): item["claim"]["checks"][_FIRST_ROUND_CHECK] for item in claims or []}
     out = []
     for number, entry in sorted((state.get("phases") or {}).items(), key=lambda kv: int(kv[0])):
@@ -150,11 +150,18 @@ def _phases(attempt: R.Attempt, claims: Optional[list[dict]]) -> Optional[list[P
             last_round=rounds[-1].get("verdict") if rounds else None,
             rounds=len(rounds) or None,
             findings=_blocking(rounds),
-            fix_sessions=entry.get("fix_sessions"),
+            fix_sessions=_fix_sessions(entry, ledger / f"phase-{number}"),
             rework_seconds=_seconds(first_tests["ts"], done["ts"]) if first_tests and done else None,
             first_tests_passed=" rc=0" in first_tests["detail"] if first_tests else None,
         ))
     return out
+
+
+def _fix_sessions(entry: dict, folder: Path) -> Optional[int]:
+    """The driver counts the sessions that repair failing tests; one that
+    answers a review leaves only its result file."""
+    for_tests = entry.get("fix_sessions")
+    return None if for_tests is None else for_tests + len(list(folder.glob("fix-result-[0-9]*.json")))
 
 
 def _ledger_json(path: Path) -> dict:
@@ -163,16 +170,6 @@ def _ledger_json(path: Path) -> dict:
         return R.read_json(path) or {}
     except ValueError:
         return {}
-
-
-def _ledger_events(path: Path) -> list[dict]:
-    out = []
-    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
-        try:
-            out.append(json.loads(line))
-        except ValueError:
-            continue
-    return out
 
 
 def _blocking(rounds: list[dict]) -> list[dict]:
@@ -323,12 +320,14 @@ def _last_review(row: Row) -> str:
 
 
 def _visible_tests(row: Row) -> Optional[bool]:
-    return row.attempt.score["scores"]["tests_passed"] if row.attempt.score else None
+    return row.attempt.visible_tests_passed
 
 
 def _first_tests(row: Row) -> Optional[bool]:
     if row.attempt.arm == R.ARM_PLAIN:
         return _visible_tests(row)
+    if row.attempt.first_tests_passed is not None:
+        return row.attempt.first_tests_passed
     return row.phases[-1].first_tests_passed if row.phases else None
 
 
@@ -512,23 +511,47 @@ def _conclusion(name: str, result: dict) -> str:
 # ── The report ─────────────────────────────────────────────────────────
 
 
-def render(stage: Path) -> str:
-    manifest = R.read_json(stage / R.MANIFEST_FILE)
+def render(stage: Path, pilot: Optional[Path] = None) -> str:
+    """The report of a stage. A pilot's attempts count as its first
+    repetitions when the manifests allow it, and are reported apart when they
+    do not (FR-20)."""
+    if pilot is None:
+        return _render([stage])
+    different = pooling_differences(*(R.read_json(path / R.MANIFEST_FILE) for path in (pilot, stage)))
+    if not different:
+        return _render([pilot, stage])
+    return (f"{_render([stage])}\n---\n\nThe pilot is reported on its own and is in no figure above. What keeps it out: "
+            f"{', '.join(different)}.\n\n{_render([pilot])}")
+
+
+def _render(stages: Sequence[Path]) -> str:
+    """One report over the stages; the last one's manifest is the report's."""
+    manifests = [R.read_json(stage / R.MANIFEST_FILE) for stage in stages]
+    manifest = {**manifests[-1], "blocks": [block for each in manifests for block in each["blocks"]]}
     arms = [arm["name"] for arm in manifest["arms"]]
-    claim_lines, claims = completion_claims(R.load_attempts(stage))
-    rows = load_rows(stage, manifest, claims)
-    log = R.read_jsonl(stage / R.STAGE_LOG_FILE)
+    claim_lines, claims = completion_claims([a for stage in stages for a in R.load_attempts(stage)])
+    rows = [row for stage, own in zip(stages, manifests) for row in load_rows(stage, own, claims)]
+    log = [event for stage in stages for event in R.read_jsonl(stage / R.STAGE_LOG_FILE)]
     actions = Counter(event["attempt"] for event in log if event["actor"] == R.ACTOR_OPERATOR)
     attempted = [row for row in rows if row.attempted]
 
     out = [f"# SaaS delivery benchmark, stage {manifest['stage']}", ""]
     if manifest["fixture"]:
         out += ["Stand-ins on toy tasks: this shows that the pipeline works and says nothing about any agent.", ""]
+    if manifest["dry"]:
+        out += ["A dry stage: the arms ran with a stand-in for the model. This says nothing about any agent.", ""]
+    if R.ARM_CCT in arms and not manifest["fixture"]:
+        changed = [f"`{group}.{name}` {value}" for group, values in manifest["cct"]["automation"].items()
+                   for name, value in values.items()]
+        out += [f"CCT's driver ran with the settings of its own template, except {' and '.join(changed)}.", ""]
+    if len(stages) > 1:
+        out += [f"The {len(manifests[0]['blocks'])} blocks of stage {manifests[0]['stage']} count as first "
+                f"repetitions.", ""]
     ceilings = manifest["ceilings"]
     out += [f"{len(manifest['blocks'])} blocks of {len(arms)} arms. Ceilings per attempt: {ceilings['cost_usd']} US "
             f"dollars, {ceilings['wall_clock_minutes']} minutes. No person approves the plan in any arm, so the "
             f"effect of that approval is not measured.", ""]
-    if not R.stage_ended(stage):
+    if not all(map(R.stage_ended, stages)):
         out += ["**This stage has not ended.**", ""]
     out += ["## Every attempt", "", *_attempt_table(rows), *_did_not_start(rows), *_not_run(rows, manifest)]
     out += ["## How the attempts ended", "", *_end_table(rows, arms)]

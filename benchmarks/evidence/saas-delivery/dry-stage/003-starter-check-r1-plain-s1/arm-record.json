@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "manifest_sha256": "6c9f92d2c0aa37443555a60399474e2dde4a34b76ea7072044469d9c00513a9a",
+  "task": "starter-check",
+  "repetition": 1,
+  "arm": "plain",
+  "start": 1,
+  "isolated": true,
+  "probe": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "machine can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container on the machine network can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can mount a folder",
+        "result": "ok"
+      },
+      {
+        "name": "host file",
+        "result": "closed"
+      },
+      {
+        "name": "host file by a Docker mount",
+        "result": "closed"
+      },
+      {
+        "name": "shared folders",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 3",
+        "result": "closed"
+      }
+    ]
+  },
+  "loaded": {
+    "cct_files": [],
+    "plugin": false,
+    "claude_code": "0.0.0-stand-in",
+    "files": {}
+  },
+  "models": [
+    "stand-in-builder"
+  ],
+  "mcp_servers": []
+}

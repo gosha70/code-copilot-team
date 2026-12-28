@@ -63,6 +63,13 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def directory_sha256(folder: Path) -> str:
+    """One hash over the paths and contents of a directory's files."""
+    files = sorted(path for path in folder.rglob("*") if path.is_file())
+    lines = [f"{sha256_file(path)}  {path.relative_to(folder).as_posix()}\n" for path in files]
+    return hashlib.sha256("".join(lines).encode()).hexdigest()
+
+
 def seal(source: Path, archive: Path, passphrase: str) -> str:
     """Encrypt the directory ``source`` into ``archive``; return its SHA-256."""
     data = io.BytesIO()

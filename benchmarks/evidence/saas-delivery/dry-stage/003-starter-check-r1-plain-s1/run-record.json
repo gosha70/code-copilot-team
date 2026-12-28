@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "starter-check",
+  "backend_id": "saas-plain",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-28T04:00:13Z",
+  "finished_at": "2026-12-28T04:00:31Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "stand-in-builder",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "192cd477fa27dde802e722e5200458c5e0293238baba6da12a239b07a7094338"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain",
+      "model": "stand-in-builder",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "Finished.",
+        "quota_refused": false,
+        "cost_usd": 0.25,
+        "seconds": 0.18347895704209805,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "stand-in-builder",
+            "seconds": 0.18339166603982449,
+            "input": 1000,
+            "output": 200,
+            "cache_read": 5000,
+            "cache_write": 300
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}
