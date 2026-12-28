@@ -9,6 +9,7 @@
 #   <stage>/attempts/<attempt id>/arm-record.json
 #   <stage>/attempts/<attempt id>/run/<runner's directory>/<task>/attempt-01-run-001/
 #       run-record.json, score.json, stats.json, prompt.md   the runner's
+#       prepared/            the starting state
 #       worktree/            the final tree
 #       first-completion/    the tree at first declared completion, if it differs
 #       transcripts/         every session's transcript
@@ -44,6 +45,7 @@ STATS_FILE = "stats.json"
 PROMPT_FILE = "prompt.md"
 FINAL_TREE_DIR = "worktree"
 FIRST_TREE_DIR = "first-completion"
+START_TREE_DIR = "prepared"  # the task's starting state, as the attempt got it
 LEDGER_ROOT_DIR = "cct"
 LEDGER_SUBDIR = "auto-build"
 
@@ -72,6 +74,13 @@ UNKNOWN = "unknown"
 RESULT_PASS = "pass"
 RESULT_FAIL = "fail"
 
+# What became of a tree's application in one grading machine; the first three
+# are grade_tree.py's words, the last means that the machine failed.
+APP_STARTED = "started"
+APP_BUILD_FAILED = "build failed"
+APP_NOT_STARTED = "did not start"
+APP_NOT_GRADED = "not graded"
+
 KIND_NEW = "new-behaviour"
 KIND_REGRESSION = "regression"
 CATEGORIES = ("functional", "authorization", "data-migration", "regression",
@@ -79,6 +88,7 @@ CATEGORIES = ("functional", "authorization", "data-migration", "regression",
 
 TREE_FINAL = "final"
 TREE_FIRST = "first_completion"
+UNGRADED: dict = {"tries": [], "control": None, "checks": []}
 
 # What a backend declares about its attempt, under this key of its metadata:
 #   end, detail, quota_refused, cost_usd, seconds (start to hand-off or stop),
@@ -258,9 +268,24 @@ def _all(verdicts: Iterable[str]) -> str:
     return MET if verdicts == {MET} else UNKNOWN
 
 
-def judge_tree(checks: Iterable[dict], requirements: Iterable[str], runs: int) -> dict:
-    """The verdict of each requirement and of the tree, from the raw results."""
-    judged = [(check, check_verdict(check["results"], runs)) for check in checks]
+def never_started(tries: list[str], runs: int) -> bool:
+    return len(tries) == runs and set(tries) <= {APP_BUILD_FAILED, APP_NOT_STARTED}
+
+
+def judge_tree(tree: dict, requirements: Iterable[str], runs: int) -> dict:
+    """The verdict of each requirement and of the tree, from the raw results.
+
+    A tree that never started, while the task's starting state (the control)
+    did, fails every check: the fault is the tree's. Tries that disagree, a
+    control that did not start and a machine that failed leave all unknown.
+    """
+    def verdict(check: dict) -> str:
+        if tree["tries"] == [APP_STARTED]:
+            return check_verdict(check["results"], runs)
+        broken = never_started(tree["tries"], runs) and tree["control"] == APP_STARTED
+        return UNMET if broken else UNKNOWN
+
+    judged = [(check, verdict(check)) for check in tree["checks"]]
     verdicts = {name: _all(v for check, v in judged if check["requirement"] == name)
                 for name in requirements}
     regressions = [v for check, v in judged if check["kind"] == KIND_REGRESSION]

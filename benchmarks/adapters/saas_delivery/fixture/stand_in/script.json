@@ -70,7 +70,7 @@
     }
   },
   "tag-filter-r2-plain-s1": {
-    "tree": null,
+    "tree": "stand_in/half-edited",
     "timed_out": true,
     "outcome": {
       "end": "time_ceiling",

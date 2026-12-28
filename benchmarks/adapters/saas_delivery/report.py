@@ -56,7 +56,6 @@ class Row:
     attempt: R.Attempt
     end: str
     valid: Optional[bool]
-    requirements: list[str]
     final: dict
     first: Optional[dict]                  # None: completion was never declared
     contaminated: Optional[bool]
@@ -90,14 +89,14 @@ def load_rows(stage: Path, manifest: dict, claims: dict[str, list[dict]]) -> lis
             raise R.RecordError(f"{attempt.id} belongs to another manifest")
         end = R.end_state(attempt, manifest["ceilings"])
         verdicts = _verdicts(attempt, task, manifest["grading"]["runs"], fixed)
-        ungraded = R.judge_tree([], task["requirements"], manifest["grading"]["runs"])
+        ungraded = R.judge_tree(R.UNGRADED, task["requirements"], manifest["grading"]["runs"])
         final = verdicts.get(R.TREE_FINAL, ungraded)
         if attempt.arm == R.ARM_PLAIN:
             first = final if end == R.END_HANDED_OFF else None
         else:
             first = verdicts.get(R.TREE_FIRST, ungraded if end == R.END_HANDED_OFF else None)
-        rows.append(Row(attempt, end, R.arm_is_valid(attempt), task["requirements"], final, first,
-                        _contaminated(attempt), _phases(attempt, claims.get(attempt.id))))
+        rows.append(Row(attempt, end, R.arm_is_valid(attempt), final, first, _contaminated(attempt),
+                        _phases(attempt, claims.get(attempt.id))))
     return rows
 
 
@@ -109,7 +108,7 @@ def _verdicts(attempt: R.Attempt, task: dict, runs: int, manifest_hash: str) -> 
         raise R.RecordError(f"{attempt.id} was graded with other checks than the manifest's")
     out = {}
     for name, tree in record["trees"].items():
-        out[name] = R.judge_tree(tree["checks"], task["requirements"], runs)
+        out[name] = R.judge_tree(tree, task["requirements"], runs)
         if out[name] != tree["verdict"]:
             raise R.RecordError(f"{attempt.id}: the {name} verdict does not follow from its checks")
     return out
@@ -280,14 +279,11 @@ def _is_delivered(row: Row) -> bool:
     return row.delivered == R.MET
 
 
-def _delivered(rows: list[Row]) -> str:
-    unknown = sum(row.delivered == R.UNKNOWN for row in rows)
-    return f"{share(sum(map(_is_delivered, rows)), len(rows))}, {unknown} unknown"
-
-
-def _accepted(rows: list[Row]) -> str:
-    seen = Counter(row.final["accepted"] for row in rows)
-    return f"{share(seen[R.MET], len(rows))}, {seen[R.UNKNOWN]} unknown"
+def _verdict_share(verdict: Callable[[Row], str]) -> Callable[[list[Row]], str]:
+    def line(rows: list[Row]) -> str:
+        seen = Counter(map(verdict, rows))
+        return f"{share(seen[R.MET], len(rows))}, {seen[R.UNKNOWN]} unknown"
+    return line
 
 
 def _percent(value: Optional[float]) -> str:
@@ -407,14 +403,6 @@ def _usage(rows: list[Row]) -> str:
     return "<br>".join(parts + ([f"{silent} attempts {R.UNKNOWN}"] if silent else [])) or R.UNKNOWN
 
 
-def _changes(rows: list[Row]) -> str:
-    derived = [row.attempt.score["derived"] if row.attempt.score else {} for row in rows]
-    passed = Counter(yes_no(_visible_tests(row)) for row in rows)
-    return (f"{total(d.get('files_changed') for d in derived)} files, +{total(d.get('lines_added') for d in derived)} "
-            f"-{total(d.get('lines_removed') for d in derived)} lines; project's tests passed: "
-            + ", ".join(f"{key} {passed[key]}" for key in sorted(passed)))
-
-
 _END_ROWS = (
     ("delivered", _is_delivered),
     ("handed off, not accepted", lambda row: row.handed_off and row.delivered == R.UNMET),
@@ -428,9 +416,9 @@ def measures(rows: list[Row], arms: Sequence[str], actions: Counter) -> list[str
     """Measures 1 to 7 and 9 to 13; 8 has a section of its own (FR-23)."""
     cct = {R.ARM_CCT}
     lines: list[tuple[str, Optional[set], Callable[[list[Row]], str]]] = [
-        ("1. Delivered", None, _delivered),
+        ("1. Delivered", None, _verdict_share(lambda row: row.delivered)),
         ("1. Delivered, mean over tasks", None, lambda rs: _percent(_task_mean(rs, _is_delivered))),
-        ("1. Final tree accepted, handed off or not", None, _accepted),
+        ("1. Final tree accepted, handed off or not", None, _verdict_share(lambda row: row.final["accepted"])),
         ("2. Requirements met at first declared completion", None, _coverage_line("first")),
         ("2. Requirements met at the end (main result)", None, _coverage_line("final")),
         ("3. First review round rejected", cct, _from_ledger(_rejections)),
@@ -447,7 +435,6 @@ def measures(rows: list[Row], arms: Sequence[str], actions: Counter) -> list[str
         ("12. Tokens by role and model", None, _usage),
         ("13. Operator actions during attempts", None, lambda rs: str(sum(actions[r.attempt.id] for r in rs))),
         ("13. Time a person spends reading results", None, lambda rs: f"{R.UNKNOWN} (not measured)"),
-        ("Context: changes", None, _changes),
     ]
     by_arm = {arm: [row for row in rows if row.attempt.arm == arm] for arm in arms}
     out = []
@@ -540,7 +527,7 @@ def render(stage: Path) -> str:
             f"effect of that approval is not measured.", ""]
     if not R.stage_ended(stage):
         out += ["**This stage has not ended.**", ""]
-    out += ["## Every attempt", "", *_attempt_table(rows), *_not_run(rows, manifest)]
+    out += ["## Every attempt", "", *_attempt_table(rows), *_did_not_start(rows), *_not_run(rows, manifest)]
     out += ["## How the attempts ended", "", *_end_table(rows, arms)]
 
     for arm, against in _COMPARISONS:
@@ -583,6 +570,19 @@ def _attempt_table(rows: list[Row]) -> list[str]:
     return ["Requirements are met/unmet/unknown.", "",
             *table(["Attempt", "End", "Arm as specified", "Delivered", "At first declared completion", "At the end",
                     "Contaminated", "Time"], body)]
+
+
+def _did_not_start(rows: list[Row]) -> list[str]:
+    """The saved trees whose application did not start at the first try."""
+    trees = [(row.attempt.id, name, tree) for row in rows
+             for name, tree in (row.attempt.acceptance or {"trees": {}})["trees"].items()
+             if tree["tries"] != [R.APP_STARTED]]
+    if not trees:
+        return ["Every graded tree's application started.", ""]
+    listed = [f"- {attempt}, {name.replace('_', ' ')} tree: {', '.join(tree['tries'])}; starting state: "
+              f"{tree['control'] or 'not tried'}; accepted: {tree['verdict']['accepted']}"
+              for attempt, name, tree in trees]
+    return [f"Trees whose application did not start at once: {len(trees)}.", "", *listed, ""]
 
 
 def _hit_kinds(row: Row) -> list[str]:

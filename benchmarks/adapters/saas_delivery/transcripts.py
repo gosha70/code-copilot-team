@@ -26,7 +26,7 @@ HIT_REPOSITORY = "repository-request"
 # What is in an attempt's directory and is no transcript: the trees, and the
 # files the harness writes.
 _NOT_TRANSCRIPTS = frozenset({
-    R.FINAL_TREE_DIR, R.FIRST_TREE_DIR, "prepared", R.PROMPT_FILE, R.RUN_RECORD_FILE,
+    R.FINAL_TREE_DIR, R.FIRST_TREE_DIR, R.START_TREE_DIR, R.PROMPT_FILE, R.RUN_RECORD_FILE,
     R.SCORE_FILE, R.STATS_FILE, R.ACCEPTANCE_FILE, "diff.patch", "verify-output.txt",
 })
 

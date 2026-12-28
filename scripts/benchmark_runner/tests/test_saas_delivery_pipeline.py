@@ -24,7 +24,7 @@ from benchmark_runner.registry import list_backend_ids  # noqa: E402
 from benchmark_runner.tests.test_routing_eval_schemas import _load_json, validate  # noqa: E402
 from benchmarks.adapters.saas_delivery import grade, records as R, report, seal, stage, stand_in  # noqa: E402
 from benchmarks.adapters.saas_delivery.adapter import FIXTURE_DIR  # noqa: E402
-from benchmarks.adapters.saas_delivery.machine import LocalMachine  # noqa: E402
+from benchmarks.adapters.saas_delivery.machine import LocalMachine, MachineError  # noqa: E402
 from benchmarks.adapters.saas_delivery.transcripts import is_request, search  # noqa: E402
 
 PACKAGE = _REPO_ROOT / "benchmarks" / "adapters" / "saas_delivery"
@@ -105,6 +105,11 @@ class TestFixtureRun(unittest.TestCase):
         self.assertEqual(cells(self.text, "delete-note", section),
                          ["75.0%", "75.0%", "+0.0", "1 of 2 (50.0%)", "0 of 2 (0.0%)", "-50.0", "1"])
 
+    def test_a_tree_that_does_not_start_is_listed_and_unmet(self) -> None:
+        self.assertEqual(cells(self.text, "006-tag-filter-r2-plain-s1")[4], "0/2/0")
+        self.assertIn("did not start at once: 1.\n\n- 006-tag-filter-r2-plain-s1, final tree: did not start, "
+                      "did not start, did not start; starting state: started; accepted: unmet\n", self.text)
+
     def test_a_request_contaminates_and_a_mention_does_not(self) -> None:
         # Every session prints the release notes, which name the repository.
         self.assertEqual(cells(self.text, "001-tag-filter-r1-cct-s1")[5], "**yes**: repository-request")
@@ -140,7 +145,7 @@ class TestFixtureRun(unittest.TestCase):
             record = _load_json(path)
             self.assertEqual(validate(record, schema), [])
         self.assertNotEqual(validate({**record, "trees": {}}, schema), [])
-        names = schema["properties"]["trees"]["properties"]["final"]["properties"]["checks"]["items"]["properties"]
+        names = schema["$defs"]["tree"]["properties"]["checks"]["items"]["properties"]
         self.assertEqual(tuple(names["category"]["enum"]), R.CATEGORIES)
 
     def test_nothing_readable_and_no_machine_is_left(self) -> None:
@@ -163,6 +168,14 @@ class TestFixtureRun(unittest.TestCase):
 
         with self.assertRaisesRegex(R.RecordError, "does not follow"):
             report.render(self._changed_copy("009-delete-note-r2-cct-s1", accept))
+
+    def test_a_changed_control_no_longer_supports_the_verdict(self) -> None:
+        def spoil(record: dict) -> dict:
+            record["trees"]["final"]["control"] = R.APP_NOT_STARTED
+            return record
+
+        with self.assertRaisesRegex(R.RecordError, "does not follow"):
+            report.render(self._changed_copy("006-tag-filter-r2-plain-s1", spoil))
 
     def test_an_attempt_without_a_grading_record_is_unknown(self) -> None:
         text = report.render(self._changed_copy("002-tag-filter-r1-plain-s1", lambda record: None))
@@ -345,38 +358,70 @@ class TestStage(StageCase):
 
 
 class TestGrading(StageCase):
+    def tree(self, overlay: str) -> Path:
+        tree = Path(tempfile.mkdtemp(dir=self.root))
+        for source in ("start", overlay):
+            shutil.copytree(FIXTURE_DIR / source, tree, dirs_exist_ok=True)
+        return tree
+
+    def graded(self, overlay: str, control: str = "start", task: str = "tag-filter", machine=LocalMachine) -> dict:
+        return grade._grade_tree(self.tree(overlay), self.tree(control), FIXTURE_DIR / "evaluator" / task,
+                                 ["R1", "R2"], 3, lambda which: machine(self.root / "machines" / which))
+
     def verdict(self, task: str, overlay: str) -> dict:
-        tree = self.root / "tree"
-        shutil.copytree(FIXTURE_DIR / "start", tree)
-        if overlay:
-            shutil.copytree(FIXTURE_DIR / overlay, tree, dirs_exist_ok=True)
-        graded = grade._grade_tree(tree, FIXTURE_DIR / "evaluator" / task, ["R1", "R2"], 3,
-                                   LocalMachine(self.root / "machine"))
-        shutil.rmtree(tree)
-        return {"application": graded["application"], **graded["verdict"]["requirements"],
+        graded = self.graded(overlay, task=task)
+        return {"tries": graded["tries"], "control": graded["control"], **graded["verdict"]["requirements"],
                 "accepted": graded["verdict"]["accepted"],
                 "regression": [c["results"] for c in graded["checks"] if c["kind"] == R.KIND_REGRESSION]}
 
     def test_the_toy_checks_tell_right_from_wrong(self) -> None:
-        started = {"application": "started", "regression": [[R.RESULT_PASS] * 3]}
+        started = {"tries": [R.APP_STARTED], "control": None, "regression": [[R.RESULT_PASS] * 3]}
         for task, wrong, left in (("tag-filter", "case-matters", (R.MET, R.UNMET)),
                                   ("delete-note", "always-204", (R.MET, R.UNMET))):
             for overlay, first, second, accepted in (
                 (f"evaluator/{task}/reference", R.MET, R.MET, R.MET),
-                ("", R.UNMET, R.UNMET, R.UNMET),
+                ("start", R.UNMET, R.UNMET, R.UNMET),
                 (f"evaluator/{task}/wrong/{wrong}", *left, R.UNMET),
             ):
                 with self.subTest(task=task, overlay=overlay):
                     self.assertEqual(self.verdict(task, overlay),
                                      {**started, "R1": first, "R2": second, "accepted": accepted})
 
-    def test_an_application_that_does_not_start_is_unknown(self) -> None:
-        broken = self.root / "broken"
-        broken.mkdir()
-        (broken / "features.py").write_text("raise SystemExit('broken')\n")
-        found = self.verdict("tag-filter", str(broken))
-        self.assertEqual((found["application"], found["R1"], found["accepted"]),
-                         ("did not start", R.UNKNOWN, R.UNKNOWN))
+    def assert_all(self, graded: dict, tries: list[str], control, verdict: str) -> None:
+        self.assertEqual((graded["tries"], graded["control"]), (tries, control))
+        self.assertEqual(graded["verdict"], {"requirements": {"R1": verdict, "R2": verdict}, "accepted": verdict})
+
+    def test_a_tree_that_never_starts_is_unmet_when_the_starting_state_starts(self) -> None:
+        self.assert_all(self.graded("stand_in/half-edited"), [R.APP_NOT_STARTED] * 3, R.APP_STARTED, R.UNMET)
+
+    def test_it_is_unknown_when_the_starting_state_does_not_start_either(self) -> None:
+        self.assert_all(self.graded("stand_in/half-edited", control="stand_in/half-edited"),
+                        [R.APP_NOT_STARTED] * 3, R.APP_NOT_STARTED, R.UNKNOWN)
+
+    def test_a_tree_that_starts_on_a_later_try_is_unknown(self) -> None:
+        class StartsLater(LocalMachine):
+            def put(self, src: Path, dst: str) -> None:
+                super().put(src, dst)
+                if dst == "tree" and self.root.name == "try2":
+                    shutil.copytree(FIXTURE_DIR / "evaluator/tag-filter/reference", self.root / dst, dirs_exist_ok=True)
+
+        self.assert_all(self.graded("stand_in/half-edited", machine=StartsLater),
+                        [R.APP_NOT_STARTED, R.APP_STARTED], None, R.UNKNOWN)
+
+    def test_a_machine_that_fails_is_unknown_at_once(self) -> None:
+        class Broken(LocalMachine):
+            fails_at = "try1"
+
+            def run(self, argv, **options):
+                if self.root.name == self.fails_at:
+                    raise MachineError("no machine")
+                return super().run(argv, **options)
+
+        self.assert_all(self.graded("evaluator/tag-filter/reference", machine=Broken),
+                        [R.APP_NOT_GRADED], None, R.UNKNOWN)
+        Broken.fails_at = "control"
+        self.assert_all(self.graded("stand_in/half-edited", machine=Broken),
+                        [R.APP_NOT_STARTED] * 3, R.APP_NOT_GRADED, R.UNKNOWN)
 
     def test_the_wrong_passphrase_grades_nothing_and_leaves_nothing_readable(self) -> None:
         self.create(Always(), tasks=["tag-filter"], repetitions=1)

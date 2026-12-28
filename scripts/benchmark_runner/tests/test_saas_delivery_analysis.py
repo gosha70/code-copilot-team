@@ -80,7 +80,7 @@ class TestVerdicts(unittest.TestCase):
     def judge(self, **results) -> dict:
         checks = [{"requirement": name if name != "old" else None, "results": [r] * 3,
                    "kind": R.KIND_REGRESSION if name == "old" else R.KIND_NEW} for name, r in results.items()]
-        return R.judge_tree(checks, ["R1", "R2"], 3)
+        return R.judge_tree({"tries": [R.APP_STARTED], "control": None, "checks": checks}, ["R1", "R2"], 3)
 
     def test_a_tree(self) -> None:
         self.assertEqual(self.judge(R1="pass", R2="pass", old="pass"),
@@ -90,7 +90,27 @@ class TestVerdicts(unittest.TestCase):
         self.assertEqual(self.judge(R1="fail", R2="error", old="pass")["accepted"], R.UNMET)
         # A requirement without a check, and a tree that was not graded.
         self.assertEqual(self.judge(R1="pass", old="pass")["requirements"]["R2"], R.UNKNOWN)
-        self.assertEqual(self.judge()["accepted"], R.UNKNOWN)
+        self.assertEqual(R.judge_tree(R.UNGRADED, ["R1"], 3)["accepted"], R.UNKNOWN)
+
+    def test_a_tree_whose_application_did_not_start(self) -> None:
+        started, broken, unbuilt, failed = (
+            R.APP_STARTED, R.APP_NOT_STARTED, R.APP_BUILD_FAILED, R.APP_NOT_GRADED)
+        for tries, control, verdict in (
+            ([broken] * 3, started, R.UNMET),
+            ([unbuilt, broken, unbuilt], started, R.UNMET),
+            ([broken] * 3, broken, R.UNKNOWN),
+            ([broken] * 3, failed, R.UNKNOWN),
+            ([broken] * 3, None, R.UNKNOWN),
+            ([broken] * 2, started, R.UNKNOWN),
+            ([broken, started], None, R.UNKNOWN),
+            ([broken, failed], None, R.UNKNOWN),
+            ([failed], None, R.UNKNOWN),
+        ):
+            with self.subTest(tries=tries, control=control):
+                # Results of a later try are kept in the record and not believed.
+                check = {"requirement": "R1", "kind": R.KIND_NEW, "results": ["pass"] * 3}
+                found = R.judge_tree({"tries": tries, "control": control, "checks": [check]}, ["R1"], 3)
+                self.assertEqual(found, {"requirements": {"R1": verdict}, "accepted": verdict})
 
 
 def attempt(task="t1", arm=R.ARM_PLAIN, repetition=1, *, end=R.END_HANDED_OFF, timeout=False, error=None,
@@ -139,8 +159,8 @@ def row(task: str, arm: str, repetition: int, met: int, *, end=R.END_HANDED_OFF,
     names = ["R1", "R2"]
     checks = [{"requirement": name, "kind": R.KIND_NEW, "results": ["pass" if n < met else "fail"] * 3}
               for n, name in enumerate(names)]
-    verdict = R.judge_tree(checks, names, 3)
-    return report.Row(attempt(task, arm, repetition), end, valid, names, verdict, verdict, False, None)
+    verdict = R.judge_tree({"tries": [R.APP_STARTED], "control": None, "checks": checks}, names, 3)
+    return report.Row(attempt(task, arm, repetition), end, valid, verdict, verdict, False, None)
 
 
 class TestWhatEntersTheComparison(unittest.TestCase):
