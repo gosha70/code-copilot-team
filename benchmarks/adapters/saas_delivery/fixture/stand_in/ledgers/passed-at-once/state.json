@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "feature_id": "toy",
+  "profile": "unattended",
+  "attempt_id": "set by the stand-in",
+  "status": "done",
+  "current_phase": 1,
+  "phases": {
+    "1": {
+      "title": "US1",
+      "status": "done",
+      "fix_sessions": 0,
+      "test_rc": 0,
+      "task_check": "passed",
+      "build_commit": "0000000000000000000000000000000000000000"
+    }
+  },
+  "outcome": "landed",
+  "totals": {"cost_usd": 1, "cost_estimated_usd": 0},
+  "escalations": [],
+  "updated": "2026-12-27T10:30:00Z"
+}
