@@ -1,0 +1,8 @@
+{
+  "template_sha256": "b7f798a5ef6462061eb503eca3e9a7eee91c9fec211ab3d4185212a2a487b13e",
+  "packages_sha256": "bba855f96e7a6a91f4e0c55f9ca567ed8b7b2cdae6eb5307f5825c6ef6c11b97",
+  "docker_images": [
+    "alpine:3 sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+  ],
+  "limactl": "limactl version 2.2.1"
+}

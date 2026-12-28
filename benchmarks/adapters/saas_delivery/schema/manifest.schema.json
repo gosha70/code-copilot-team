@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "saas-delivery stage manifest",
+  "description": "What a stage fixes before it starts (spec saas-delivery-benchmark, FR-19). Written by stage.freeze; its hash is in every attempt's arm record.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "stage",
+    "fixture",
+    "spec_commit",
+    "starting_commit",
+    "machine_image_sha256",
+    "cct_commit",
+    "claude_code_version",
+    "builder",
+    "reviewer",
+    "arms",
+    "tasks",
+    "repetitions",
+    "seed",
+    "blocks",
+    "ceilings",
+    "budget",
+    "pause",
+    "grading"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "stage": {"type": "string"},
+    "fixture": {"type": "boolean", "description": "True for stand-ins only; such a stage needs no isolated machine."},
+    "spec_commit": {"type": "string", "description": "The commit whose spec.md defines the measures."},
+    "starting_commit": {"type": "string"},
+    "machine_image_sha256": {"type": "string"},
+    "cct_commit": {"type": "string"},
+    "claude_code_version": {"type": "string"},
+    "builder": {
+      "type": "object",
+      "required": ["model", "effort"],
+      "properties": {"model": {"type": "string"}, "effort": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "reviewer": {
+      "type": "object",
+      "required": ["provider", "model"],
+      "properties": {"provider": {"type": "string"}, "model": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "arms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "backend", "model"],
+        "properties": {
+          "name": {"type": "string", "enum": ["plain", "plain-recheck", "cct"]},
+          "backend": {"type": "string"},
+          "model": {"type": "string"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "requirements", "brief_sha256", "archive_sha256"],
+        "properties": {
+          "id": {"type": "string"},
+          "requirements": {"type": "array", "items": {"type": "string"}},
+          "brief_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "repetitions": {"type": "integer"},
+    "seed": {"type": "integer"},
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["task", "repetition", "arms"],
+        "properties": {
+          "task": {"type": "string"},
+          "repetition": {"type": "integer"},
+          "arms": {"type": "array", "items": {"type": "string", "enum": ["plain", "plain-recheck", "cct"]}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "ceilings": {
+      "type": "object",
+      "required": ["cost_usd", "wall_clock_minutes"],
+      "properties": {"cost_usd": {"type": "number"}, "wall_clock_minutes": {"type": "integer"}},
+      "additionalProperties": false
+    },
+    "budget": {
+      "type": "object",
+      "required": ["ceiling_usd", "pause_share"],
+      "properties": {"ceiling_usd": {"type": "number"}, "pause_share": {"type": "number"}},
+      "additionalProperties": false
+    },
+    "pause": {
+      "type": "object",
+      "required": ["void_in_a_row"],
+      "properties": {"void_in_a_row": {"type": "integer"}},
+      "additionalProperties": false
+    },
+    "grading": {
+      "type": "object",
+      "required": ["runs"],
+      "properties": {"runs": {"type": "integer"}},
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

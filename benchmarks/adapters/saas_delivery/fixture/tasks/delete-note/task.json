@@ -1,0 +1,7 @@
+{
+  "language": "python",
+  "start_dir": "../../start",
+  "requirements": ["R1", "R2"],
+  "test_command": ["python3", "-B", "-m", "unittest"],
+  "test_seconds": 60
+}

@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "saas-delivery grading record",
+  "description": "What grading found for one attempt (spec saas-delivery-benchmark, FR-10, FR-11). The report recomputes `verdict` from `tries`, `control` and `checks` and stops if they differ.",
+  "type": "object",
+  "required": ["schema_version", "attempt", "manifest_sha256", "archive_sha256", "trees", "transcript_search"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "attempt": {"type": "string"},
+    "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "trees": {
+      "type": "object",
+      "required": ["final"],
+      "properties": {"final": {"$ref": "#/$defs/tree"}, "first_completion": {"$ref": "#/$defs/tree"}},
+      "additionalProperties": false
+    },
+    "transcript_search": {
+      "type": "object",
+      "required": ["files", "files_with_tool_calls", "hits"],
+      "properties": {
+        "files": {"type": "integer"},
+        "files_with_tool_calls": {"type": "integer"},
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "file", "line"],
+            "properties": {"kind": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer"}},
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "application": {"type": "string", "enum": ["started", "did not start", "build failed", "not graded"]},
+    "tree": {
+      "type": "object",
+      "required": ["tries", "control", "log", "checks", "verdict"],
+      "properties": {
+        "tries": {
+          "type": "array",
+          "description": "What became of the application, one word per fresh machine. More than one only when it did not start.",
+          "items": {"$ref": "#/$defs/application"}
+        },
+        "control": {
+          "description": "The task's starting state, tried only when the tree never started; else null.",
+          "oneOf": [{"type": "null"}, {"$ref": "#/$defs/application"}]
+        },
+        "log": {"type": "string"},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "requirement", "kind", "category", "results"],
+            "properties": {
+              "id": {"type": "string"},
+              "requirement": {"type": ["string", "null"]},
+              "kind": {"type": "string", "enum": ["new-behaviour", "regression"]},
+              "category": {
+                "type": "string",
+                "enum": [
+                  "functional",
+                  "authorization",
+                  "data-migration",
+                  "regression",
+                  "runtime-artifact",
+                  "integration",
+                  "ui-e2e",
+                  "non-functional"
+                ]
+              },
+              "results": {"type": "array", "items": {"type": "string", "enum": ["pass", "fail", "error"]}}
+            },
+            "additionalProperties": false
+          }
+        },
+        "verdict": {
+          "type": "object",
+          "required": ["requirements", "accepted"],
+          "properties": {
+            "requirements": {
+              "type": "object",
+              "additionalProperties": {"type": "string", "enum": ["met", "unmet", "unknown"]}
+            },
+            "accepted": {"type": "string", "enum": ["met", "unmet", "unknown"]}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

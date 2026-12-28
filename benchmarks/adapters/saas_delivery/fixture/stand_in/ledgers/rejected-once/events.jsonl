@@ -1,0 +1,4 @@
+{"ts": "2026-12-27T10:00:00Z", "event": "start_phase", "detail": "phase 1: US1"}
+{"ts": "2026-12-27T10:25:00Z", "event": "phase_tests", "detail": "phase 1 attempt 1 rc=0 (log: phase-1/test-1.log)"}
+{"ts": "2026-12-27T10:43:00Z", "event": "review_pass", "detail": "phase 1 after 2 round(s)"}
+{"ts": "2026-12-27T10:44:00Z", "event": "phase_done", "detail": "phase 1"}

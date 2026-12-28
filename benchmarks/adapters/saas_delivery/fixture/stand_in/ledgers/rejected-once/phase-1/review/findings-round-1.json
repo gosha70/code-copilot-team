@@ -1,0 +1,27 @@
+{
+  "round": 1,
+  "verdict": "FAIL",
+  "reviewer_provider": "stand-in",
+  "findings": [
+    {
+      "id": "f-1",
+      "severity": "blocking",
+      "category": "correctness",
+      "file": "features.py",
+      "description": "the case of the tag matters"
+    },
+    {
+      "id": "f-2",
+      "severity": "blocking",
+      "file": "features.py",
+      "description": "a finding that has no category"
+    },
+    {
+      "id": "f-3",
+      "severity": "note",
+      "category": "style",
+      "file": "features.py",
+      "description": "a longer name would help"
+    }
+  ]
+}

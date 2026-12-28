@@ -1,0 +1,13 @@
+{
+  "build": null,
+  "build_seconds": 0,
+  "start": ["python3", "-B", "app.py", "{port_file}"],
+  "ready_seconds": 20,
+  "check": ["python3", "-B", "check.py"],
+  "check_seconds": 30,
+  "checks": [
+    {"id": "only-tagged", "requirement": "R1", "kind": "new-behaviour", "category": "functional"},
+    {"id": "any-case", "requirement": "R2", "kind": "new-behaviour", "category": "functional"},
+    {"id": "all-without-tag", "requirement": null, "kind": "regression", "category": "regression"}
+  ]
+}

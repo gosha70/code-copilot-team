@@ -1,0 +1,19 @@
+{
+  "stage": "fixture",
+  "fixture": true,
+  "spec_commit": "none (stand-ins)",
+  "starting_commit": "none (stand-ins)",
+  "machine_image_sha256": "none (stand-ins)",
+  "cct_commit": "none (stand-ins)",
+  "claude_code_version": "none (stand-ins)",
+  "builder": {"model": "none (stand-ins)", "effort": "none (stand-ins)"},
+  "reviewer": {"provider": "none (stand-ins)", "model": "none (stand-ins)"},
+  "arms": [
+    {"name": "plain", "backend": "saas-delivery-stand-in", "model": "stand-in"},
+    {"name": "cct", "backend": "saas-delivery-stand-in", "model": "stand-in"}
+  ],
+  "tasks": ["tag-filter", "delete-note"],
+  "repetitions": 2,
+  "seed": 658,
+  "budget": {"ceiling_usd": 200}
+}

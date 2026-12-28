@@ -255,10 +255,16 @@ what the model providers they configure will see.
   all three grading runs, `unmet` when a check fails in all three, and
   `unknown` when the runs disagree or a check could not run. An attempt's
   tree **passes acceptance** when every requirement is `met` and every
-  regression check passes. `unknown` is never a pass.
+  regression check passes. `unknown` is never a pass. A tree whose application does not build or start
+  is tried again, three times in all. If it never starts while the task's
+  starting state does start in the same kind of machine, the fault is the
+  tree's and every requirement is `unmet`; in every other case they are
+  `unknown`.
 - **FR-11 (grading).** Grading takes a saved tree, copies it into a clean
   directory, builds and starts it, runs the checks three times, and writes
-  one record per tree. It grades two trees per attempt (FR-14): the tree at
+  one record per tree. The reference and wrong solutions are never on the
+  machine that grades. The checks are, and an application that searched for
+  them could read them; no arm has seen that they exist. It grades two trees per attempt (FR-14): the tree at
   first declared completion and the final tree.
 - **FR-12 (task validation, before any paid run).** For every task, with no
   model call: the reference solution passes acceptance; the starting state
@@ -396,7 +402,9 @@ what the model providers they configure will see.
   Otherwise it is "not distinguished", stated with the interval and with
   the smallest difference the run had a good chance to show (from
   `power/results.txt`, re-run with the observed spread). If the interval and
-  the exact test disagree, the summary says so.
+  the exact test disagree, the summary says so. When every task has the same
+  difference there is no spread and so no interval; the exact test then
+  decides (below 0.05 is a difference), and the report says why.
 
 ### Documents and phases
 
@@ -459,7 +467,7 @@ means every attempt except `void_infra` and `invalid_arm`.
 
 | # | The issue's metric | Definition | Unit and denominator | Source | Missing evidence | What it cannot show |
 |---|---|---|---|---|---|---|
-| 1 | Independent acceptance pass rate per attempted task | **Delivered:** the attempt handed off inside both ceilings and its final tree passes acceptance (FR-10). Also shown: the final tree passes acceptance whether or not the attempt handed off | Attempts delivered, out of attempts attempted, per task and arm; then the mean over tasks | New: the grading record. Hand-off: the run record's exit status, the driver's `state.json` outcome | A tree that could not be graded is `unknown`, counted in the denominator and not as delivered | Whether the code is maintainable or would be merged; anything about tasks other than these |
+| 1 | Independent acceptance pass rate per attempted task | **Delivered:** the attempt handed off inside both ceilings and its final tree passes acceptance (FR-10); when its cost or time was not recorded, delivered is `unknown`. Also shown: the final tree passes acceptance whether or not the attempt handed off | Attempts delivered, out of attempts attempted, per task and arm; then the mean over tasks | New: the grading record. Hand-off: the run record's exit status, the driver's `state.json` outcome | A tree that could not be graded is `unknown`, counted in the denominator and not as delivered | Whether the code is maintainable or would be merged; anything about tasks other than these |
 | 2 | Requirement coverage at first declared completion and at final hand-off | Requirements `met`, out of the task's requirements, on each of the two trees of FR-14 | A share per attempt; mean per task and arm. Attempts that never declared completion have no first value (`not applicable`) and a final value | New: the grading record on two trees | `unknown` requirements are shown as a third count and are not `met` | That the requirements were the right ones |
 | 3 | First-pass rejection rate, with the eligible denominator | Phases whose first review round ended FAIL, out of phases whose first review round ended. And: attempts with at least one such phase, out of attempts with at least one ended first round | Phases; and attempts. `cct` only; `not applicable` in the other arms | Existing: `phase-<n>/review/findings-round-1.json` in the driver's ledger | A first round that did not end is outside the denominator and counted beside it | That a rejection was right, that it prevented a defect, or anything about `plain`. It is a rate of review verdicts, like the 9 of 19 |
 | 4 | Categorized blocking findings | Blocking findings of all review rounds, by the severity and category the findings file records | Findings, per attempt and task. `cct` only | Existing: the findings files | A finding without a category is `unknown` category | Whether a finding was a real defect. Findings are never added to unmet requirements |
@@ -467,7 +475,7 @@ means every attempt except `void_infra` and `invalid_arm`.
 | 6 | Rework time and usage | Time from a phase's first hand-off to its acceptance by the driver, and the tokens of its fix sessions and reviews | Minutes and tokens per attempt. `cct` only | Existing: ledger timestamps and metered usage | `unknown`; an unmetered reviewer is shown as the driver's labelled estimate | Human rework: none happens in the run |
 | 7 | Unmet requirements remaining at hand-off (escape proxy) | Requirements `unmet` on the first-completion tree and on the final tree of attempts that handed off; each with whether the project's tests passed on that tree and, in `cct`, whether the last review passed it | Requirements, out of requirements of handed-off attempts; and attempts with at least one | New: grading record; the visible test result from the run record; the review verdict from the ledger | `unknown` requirements listed apart | Customer incidents or production defects. It is a proxy inside a benchmark, and only for defects these checks can see |
 | 8 | Completion-signal trust | The counted figure of issue 649, as `session-analytics runs` prints it (FR-23) | Phases, `cct` only | Existing | As that command defines: `undetermined` stays out of the rate | A comparison between arms. Never combined with measures 1, 2 or 7 |
-| 9 | Time to verified acceptance | Wall-clock time from the attempt's start to hand-off, for delivered attempts | Minutes; median and range per arm and task over delivered attempts, with the count of attempts not delivered printed beside it | Existing: run record and ledger timestamps | Not delivered is censored, never a time | Calendar time in a team: there is no waiting for people here |
+| 9 | Time to verified acceptance | Wall-clock time from the attempt's start to hand-off, for delivered attempts | Minutes; median and range per arm and task over delivered attempts, with the count of attempts not delivered printed beside it | The time each backend declares, and ledger timestamps (the runner's own elapsed time includes preparing the workspace and the visible tests) | Not delivered is censored, never a time | Calendar time in a team: there is no waiting for people here |
 | 10 | Completion inside the fixed budget | Measure 1 is this by definition (the ceilings are fixed). Shown also by end state: delivered, handed off but not accepted, time ceiling, cost ceiling, terminated, refused, crashed | Attempts by end state, out of attempted | Existing and new | `unknown` end state is its own row | |
 | 11 | Build, review and fix time | Time in build sessions, in reviews, in fix sessions, in the plan session, and idle between them | Minutes per attempt and arm | Existing for `cct` (ledger); for `plain` the single session's time | `unknown` | |
 | 12 | Model usage | Input, output and cache tokens by model and by role (plan, build, fix, review) | Tokens per attempt and arm | Existing: `stats.json`, the driver's meter. The reviewer's tokens only if the reviewer route reports them | `unknown`, per FR-22 | Price. See FR-24 |

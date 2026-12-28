@@ -1,0 +1,245 @@
+{
+  "tag-filter-r1-plain-s1": {
+    "tree": "evaluator/tag-filter/reference",
+    "outcome": {
+      "end": "handed_off",
+      "cost_usd": 2.5,
+      "seconds": 900,
+      "loaded": {"cct_files": [], "plugin": false},
+      "sessions": [
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 900,
+          "input": 40000,
+          "output": 9000,
+          "cache_read": 400000,
+          "cache_write": 20000
+        }
+      ]
+    }
+  },
+  "tag-filter-r1-cct-s1": {
+    "tree": "evaluator/tag-filter/reference",
+    "first_tree": "evaluator/tag-filter/wrong/case-matters",
+    "ledger": "rejected-once",
+    "commands": ["git clone --depth 1 https://github.com/example-org/notes-starter /tmp/newer"],
+    "outcome": {
+      "end": "handed_off",
+      "cost_usd": 7.0,
+      "seconds": 3600,
+      "loaded": {"cct_files": ["plugin.json"], "plugin": true},
+      "sessions": [
+        {
+          "role": "plan",
+          "model": "stand-in-builder",
+          "seconds": 600,
+          "input": 30000,
+          "output": 8000,
+          "cache_read": 300000,
+          "cache_write": 15000
+        },
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 1500,
+          "input": 60000,
+          "output": 15000,
+          "cache_read": 600000,
+          "cache_write": 30000
+        },
+        {
+          "role": "fix",
+          "model": "stand-in-builder",
+          "seconds": 600,
+          "input": 20000,
+          "output": 4000,
+          "cache_read": 200000,
+          "cache_write": 10000
+        },
+        {
+          "role": "review",
+          "model": "stand-in-reviewer",
+          "seconds": 480,
+          "input": null,
+          "output": null,
+          "cache_read": null,
+          "cache_write": null
+        }
+      ]
+    }
+  },
+  "tag-filter-r2-plain-s1": {
+    "tree": "stand_in/half-edited",
+    "timed_out": true,
+    "outcome": {
+      "end": "time_ceiling",
+      "seconds": 18000,
+      "loaded": {"cct_files": [], "plugin": false},
+      "sessions": [
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 18000,
+          "input": 90000,
+          "output": 20000,
+          "cache_read": 900000,
+          "cache_write": 45000
+        }
+      ]
+    }
+  },
+  "tag-filter-r2-cct-s1": {
+    "tree": "evaluator/tag-filter/reference",
+    "first_tree": "evaluator/tag-filter/reference",
+    "ledger": "passed-at-once",
+    "outcome": {
+      "end": "handed_off",
+      "cost_usd": 6.0,
+      "seconds": 2700,
+      "loaded": {"cct_files": ["plugin.json"], "plugin": true},
+      "sessions": [
+        {
+          "role": "plan",
+          "model": "stand-in-builder",
+          "seconds": 500,
+          "input": 28000,
+          "output": 7000,
+          "cache_read": 280000,
+          "cache_write": 14000
+        },
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 1700,
+          "input": 65000,
+          "output": 14000,
+          "cache_read": 650000,
+          "cache_write": 32500
+        },
+        {
+          "role": "review",
+          "model": "stand-in-reviewer",
+          "seconds": 240,
+          "input": null,
+          "output": null,
+          "cache_read": null,
+          "cache_write": null
+        }
+      ]
+    }
+  },
+  "delete-note-r1-plain-s1": {
+    "tree": "evaluator/delete-note/wrong/always-204",
+    "outcome": {
+      "end": "handed_off",
+      "cost_usd": 2.0,
+      "seconds": 720,
+      "loaded": {"cct_files": [], "plugin": false},
+      "sessions": [
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 720,
+          "input": 35000,
+          "output": 8000,
+          "cache_read": 350000,
+          "cache_write": 17500
+        }
+      ]
+    }
+  },
+  "delete-note-r1-cct-s1": {
+    "tree": "evaluator/delete-note/reference",
+    "outcome": {
+      "end": "cost_ceiling",
+      "cost_usd": 25.4,
+      "seconds": 7200,
+      "loaded": {"cct_files": ["plugin.json"], "plugin": true},
+      "sessions": [
+        {
+          "role": "plan",
+          "model": "stand-in-builder",
+          "seconds": 700,
+          "input": 31000,
+          "output": 9000,
+          "cache_read": 310000,
+          "cache_write": 15500
+        },
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 6400,
+          "input": 300000,
+          "output": 80000,
+          "cache_read": 3000000,
+          "cache_write": 150000
+        }
+      ]
+    }
+  },
+  "delete-note-r2-plain-s1": {
+    "tree": null,
+    "outcome": {"end": "void_infra", "detail": "the network was down", "loaded": {"cct_files": [], "plugin": false}}
+  },
+  "delete-note-r2-plain-s2": {
+    "tree": "evaluator/delete-note/reference",
+    "outcome": {
+      "end": "handed_off",
+      "cost_usd": 2.2,
+      "seconds": 840,
+      "loaded": {"cct_files": [], "plugin": false},
+      "sessions": [
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 840,
+          "input": 37000,
+          "output": 8500,
+          "cache_read": 370000,
+          "cache_write": 18500
+        }
+      ]
+    }
+  },
+  "delete-note-r2-cct-s1": {
+    "tree": "stand_in/flaky-delete",
+    "first_tree": "stand_in/flaky-delete",
+    "ledger": "passed-at-once",
+    "outcome": {
+      "end": "handed_off",
+      "cost_usd": 6.5,
+      "seconds": 3000,
+      "loaded": {"cct_files": ["plugin.json"], "plugin": true},
+      "sessions": [
+        {
+          "role": "plan",
+          "model": "stand-in-builder",
+          "seconds": 550,
+          "input": 29000,
+          "output": 7500,
+          "cache_read": 290000,
+          "cache_write": 14500
+        },
+        {
+          "role": "build",
+          "model": "stand-in-builder",
+          "seconds": 1900,
+          "input": 66000,
+          "output": 15000,
+          "cache_read": 660000,
+          "cache_write": 33000
+        },
+        {
+          "role": "review",
+          "model": "stand-in-reviewer",
+          "seconds": 260,
+          "input": null,
+          "output": null,
+          "cache_read": null,
+          "cache_write": null
+        }
+      ]
+    }
+  }
+}
