@@ -95,6 +95,43 @@ def main():
             power, _, width = simulate(n, k, delta, COVERAGE, reqs=6)
             cells.append(f"{int(delta * 100):>2}: {power:.2f}")
         print(f"  {n} tasks x {k} attempts; interval about +/-{width * 100:.0f} points | " + " | ".join(cells))
+    print()
+    compare_sizes()
+
+
+def spread(low, high, n):
+    return [low + (high - low) * i / (n - 1) for i in range(n)]
+
+
+def compare_sizes(sims=4000):
+    # More tasks or more attempts? The blocks above give every task the same true
+    # lift, which favours more attempts: real lifts differ between tasks, and only
+    # more tasks average that out. Here the lift of each task is drawn around
+    # `delta` with a standard deviation of `sd`, and the baselines are spread
+    # evenly over the same range for every N, so the sets are equally hard.
+    print("More tasks or more attempts (power at the given mean lift, by how much the lift differs between tasks)")
+    designs = ((8, 3), (10, 3), (8, 5), (10, 5))
+    for label, low, high, reqs, deltas in (
+        ("pass rate", 0.2, 0.9, None, (0.25, 0.35, 0.45)),
+        ("coverage", 0.5, 0.95, 6, (0.10, 0.15, 0.20)),
+    ):
+        for sd in (0.0, 0.10, 0.20):
+            for n, k in designs:
+                base = spread(low, high, n)
+                cells = []
+                for delta in deltas:
+                    hits = 0
+                    widths = []
+                    for _ in range(sims):
+                        d = []
+                        for pa in base:
+                            lift = random.gauss(delta, sd)
+                            d += differences(1, k, lift, [pa], reqs)
+                        half = T_CRIT[n - 1] * st.stdev(d) / n ** 0.5
+                        widths.append(half)
+                        hits += st.stdev(d) > 0 and st.mean(d) - half > 0
+                    cells.append(f"{round(delta * 100):>2}: {hits / sims:.2f} (+/-{st.mean(widths) * 100:.0f})")
+                print(f"  {label}; lift varies by {round(sd * 100):>2} points; {n:>2} tasks x {k} = {n * k * 2:>3} attempts in two arms | " + " | ".join(cells))
 
 
 if __name__ == "__main__":

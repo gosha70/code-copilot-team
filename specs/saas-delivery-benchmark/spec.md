@@ -13,7 +13,8 @@ origin:
     - specs/saas-delivery-benchmark/origin/2026-12-27-owner-instruction.md
 ---
 
-# Spec: a controlled comparison of CCT with a plain coding agent on SaaS feature work (issue 658)
+# Spec: a controlled comparison of CCT with a plain coding agent on SaaS
+feature work (issue 658)
 
 **Status: a draft for the owner's approval. Nothing here is approved, nothing
 is built, and no paid run is authorized.** Approving this plan would authorize
@@ -24,19 +25,20 @@ needs its own "go" after the evidence named for it.
 
 The issue hopes for evidence a SaaS engineering leader can use. The experiment
 it proposes (5 to 10 tasks, at least 3 attempts per task and arm) is small.
-Calculated for 8 tasks and 3 attempts per arm (`power/results.txt`):
+Calculated for 10 tasks and 3 attempts per arm (`power/results.txt`):
 
 - The estimate of the difference in pass rate will carry an interval of about
-  **plus or minus 27 points**.
+  **plus or minus 24 points**.
 - A true difference of 25 points would show as a clear difference in about 4
-  of 10 such experiments; it takes about **45 points** to show in 8 of 10.
-  With 5 attempts per arm the figures are plus or minus 22 points and about 35
-  points.
+  of 10 such experiments; it takes about **40 points** to show in 8 of 10.
+  With 5 attempts per arm the interval is about plus or minus 18 points.
 - If the plain agent already passes most tasks, there is little room above it
   and the chance of showing anything falls further.
 - Requirement coverage (the share of a task's requirements met) is a finer
-  measure. Under an optimistic assumption it could show a difference of about
-  15 points. It is therefore the main result (FR-25).
+  measure. It could show a difference of about **15 to 20 points**, provided CCT helps
+  about equally on every task. If its effect differs a lot between tasks (by
+  20 points or so), even a true 20 points would show only about half the time.
+  It is still the finer of the two, and therefore the main result (FR-25).
 
 Public evidence points the same way: an added reviewer lifted a weak coder a
 lot and a strong coder by about 3 points, and several process studies found no
@@ -63,13 +65,19 @@ takes all seven recommendations.
 
 | # | Decision | Recommendation | Alternative | What changes with the alternative |
 |---|---|---|---|---|
-| D1 | Where the tasks come from | Write 8 original tasks on one public, MIT-licensed SaaS starter (`fastapi/full-stack-fastapi-template`, pinned), with checks kept away from both arms. No public benchmark fits (`prior-art.md`) | Adapt tasks from a public feature benchmark (DeepSWE, Apache-2.0) | Tasks written by others remove the author's bias, but they are public since July 2026 (the model may have seen them), are not SaaS-shaped as a set, and the one image inspected is built for another processor: unproven on this Mac |
+| D1 | Where the tasks come from | Write 10 original tasks on one public, MIT-licensed SaaS starter (`fastapi/full-stack-fastapi-template`, pinned), with checks kept away from both arms. No public benchmark fits (`prior-art.md`) | Adapt tasks from a public feature benchmark (DeepSWE, Apache-2.0) | Tasks written by others remove the author's bias, but they are public since July 2026 (the model may have seen them), are not SaaS-shaped as a set, and the one image inspected is built for another processor: unproven on this Mac |
 | D2 | Builder model and effort, the same in every arm | `claude-opus-5-6` at high effort, as in the owner's own auto-builds; reviewer DeepSeek, as documented | `claude-sonnet-5-6` | Half the price per token (2 and 10 US dollars per million input and output tokens against 4 and 20, read on 2026-12-27) and probably more room above the baseline, but the result then describes CCT with a mid-tier builder, not CCT as it is used |
-| D3 | Arms | Two arms in the pilot (`plain`, `cct`). In the full run add `plain-recheck`: the plain agent plus one fixed "check your work against the requirements" turn | Two arms throughout, as the issue describes | Without the third arm a better CCT result cannot be told apart from "any second look helps". It adds 24 cheap attempts (expected about 120 US dollars) |
-| D4 | Size of the full run | 8 tasks, 3 attempts per task and arm, as the issue proposes. Decide on 5 attempts only after the pilot shows the spread | 5 attempts from the start | Interval about plus or minus 22 instead of 27 points, for about two thirds more spending and time |
+| D3 | Arms | Two arms in the pilot (`plain`, `cct`). In the full run add `plain-recheck`: the plain agent plus one fixed "check your work against the requirements" turn | Two arms throughout, as the issue describes | Without the third arm a better CCT result cannot be told apart from "any second look helps". It adds 30 cheap attempts (expected about 150 US dollars) |
+| D4 | Size of the full run | 10 tasks, 3 attempts per task and arm (the issue proposes 5 to 10 tasks and at least 3 attempts). Simulated against 8 tasks with 5 attempts, it is as good or better on the main result unless CCT helps equally on every task, with a quarter fewer attempts (60 against 80 in two arms). Decide on 5 attempts only after the pilot shows the spread | 8 tasks with 5 attempts | About 2 days less authoring; a third more spending and running time; better only for the second result, delivered attempts |
 | D5 | Billing and the hard ceiling | A dedicated API key in a workspace of its own, with that workspace's monthly spend limit set by the owner in the provider's console to the approved ceiling. The API credits that come with a Claude Max, Ultra or Team plan do not cover Claude Code, so this is extra money | The owner's subscription login | The subscription cannot be isolated from the owner's own settings without extra work, is rate-limited (which distorts timing), and has no ceiling the run cannot pass |
-| D6 | Budget ceilings | Pilot: 300 US dollars (expected about 75). Full run: 700 with two arms, 900 with three (expected about 300 and 420). Released one stage at a time | Lower ceilings | A lower ceiling stops the run earlier; cells not run are reported as not run and the intervals widen |
+| D6 | Budget ceilings | Pilot: 300 US dollars (expected about 75). Full run: 700 with two arms, 900 with three (expected about 375 and 525). Released one stage at a time | Lower ceilings | A lower ceiling stops the run earlier; cells not run are reported as not run and the intervals widen |
 | D7 | The custom tasks and the README's rule | Accept that this feature adds a task set written here, and say so in `benchmarks/README.md`, which today says the harness "does not author benchmarks" | Keep the rule and use only public tasks | Then D1's alternative applies |
+
+Approving the plan also allows one thing outside the repository: P1 creates a
+virtual machine for the benchmark on the owner's Mac with Lima, which is
+already installed there, and downloads a Linux image and Docker packages into
+it (FR-8). It does not touch the Lima machine that is already running, or the
+owner's Docker.
 
 Two things the owner should know before deciding, both found while planning:
 
@@ -89,7 +97,8 @@ Two things the owner should know before deciding, both found while planning:
 
 ## User Scenarios
 
-### US1: I can see the whole pipeline work, with failures and unknowns, without spending anything (Priority: HIGH)
+### US1: I can see the whole pipeline work, with failures and unknowns, without
+spending anything (Priority: HIGH)
 
 **Given** a checkout of the repository and no model credentials
 **When** I run the fixture comparison
@@ -115,7 +124,8 @@ run is not worth paying for.
 whatever its end, and each claim in the one-page summary points to the rows
 it stands on, with its limit beside it.
 
-### US4: A team that wants to try the same comparison knows what leaves its machines (Priority: MEDIUM)
+### US4: A team that wants to try the same comparison knows what leaves its
+machines (Priority: MEDIUM)
 
 **Given** the design-partner guide
 **When** an engineering lead reads it
@@ -179,9 +189,10 @@ what the model providers they configure will see.
 
 ### The tasks and their checks
 
-- **FR-6 (task set).** Eight tasks on one starting repository (D1), fixed
-  before any paid run, listed under "The tasks" below, plus two reserve
-  tasks written at the same time. Each task has: a brief; numbered
+- **FR-6 (task set).** Ten tasks on one starting repository (D1), fixed
+  before any paid run, listed under "The tasks" below. There are no reserves:
+  once the first manifest is frozen, no task is added, dropped, replaced or
+  changed because of a result. Each task has: a brief; numbered
   acceptance requirements `R1..Rk` inside the brief; the starting commit;
   evaluator checks; a reference solution; at least two plausible wrong
   solutions; and a category for each check from the list in FR-9.
@@ -190,17 +201,45 @@ what the model providers they configure will see.
   same file for every arm. In `cct` the same file is also the origin of the
   generated spec. The brief names the project's test command. It does not
   name, describe or hint at the evaluator checks.
-- **FR-8 (the checks stay out of reach).** Evaluator checks, reference
+- **FR-8 (the checks stay out of reach).** Two barriers, then a search.
+  - **A machine of its own.** Every attempt of every arm runs in a Linux
+    virtual machine that shares **no folder** with the Mac, has its **own
+    Docker**, and cannot open a connection to a service on the Mac. It is a
+    fresh copy of one prepared image, and holds only the workspace, the arm's
+    tools and the benchmark's own keys. The owner's home directory, this
+    repository's working copies and their Git history, past session
+    transcripts and the task files are not on it. A container using the
+    owner's Docker, or a second user account using it, would not do: the
+    tasks need Docker, and whoever controls the owner's Docker can mount the
+    owner's folders.
+  - **Proof before each attempt.** A probe inside the machine tries to read a
+    marker file placed on the Mac, directly and by a Docker mount, and to
+    reach a listener opened on the Mac. If any try succeeds, the attempt does
+    not start. The result is in the arm record (FR-5).
+  - **What `cct` carries.** The CCT copy installed for the `cct` arm leaves
+    out this feature's own directories (`specs/saas-delivery-benchmark`,
+    `benchmarks/adapters/saas_delivery`, `benchmarks/evidence/saas-delivery`),
+    or that arm alone would hold a description of the experiment.
+
+  Evaluator checks, reference
   solutions and wrong solutions are kept in a sealed archive (encrypted with
-  a passphrase the owner types) and exist in readable form on the machine
-  only during validation and grading. The runner refuses to start an
-  attempt while the readable copy exists. Grading is a separate step run
+  a passphrase the owner types) and exist in readable form on the Mac
+  only during authoring, validation and grading. The runner refuses to start
+  an attempt while the readable copy exists. Grading is a separate step run
   **after every attempt of the batch has ended**: no arm, driver or reviewer
   ever runs beside the checks, and nobody sees a result while attempts are
   still running. The tasks are not published before the report. After the
-  run, each transcript is searched for the archive's path and the tasks'
-  check names; a hit marks the attempt `contaminated` (kept, listed,
-  analysed both with and without).
+  run, every transcript of every session (sub-agents, fix sessions and
+  reviews included) is searched for: the archive's path and the check names;
+  the private task file and the authoring directory; this feature's
+  directories and issue 658; and any **request to the starting project's
+  public repository** (a Git remote, its GitHub pages or API, a raw file, a
+  search result opened), because it is still developed and may already hold
+  a similar feature. A mere mention of that repository is not a hit: its own
+  release notes, which are in the workspace, name it hundreds of times. A hit
+  marks the attempt `contaminated`, with the kind of hit (kept, listed,
+  analysed both with and without). The workspace is one commit with no Git
+  remote, so nothing leads there by default.
 - **FR-9 (what the checks are).** Checks drive the built, running
   application from outside: HTTP requests, the database, the command line,
   the container, a scripted browser (Playwright; no model judges anything).
@@ -223,7 +262,10 @@ what the model providers they configure will see.
   model call: the reference solution passes acceptance; the starting state
   fails every new-behaviour check and passes every regression check; each
   wrong solution fails at least one check and the record says which; three
-  grading runs of each agree. The owner reads each brief with its
+  grading runs of each agree. The starting project's newest public version is
+  checked for a feature like the task's, here and again on the day a stage's
+  manifest is frozen; a task it already has is changed before any arm runs, or
+  the overlap is written in the record. The owner reads each brief with its
   requirement list and check list side by side (about 15 minutes a task)
   and signs the validation record. One model from another provider reads
   each brief and check list and reports any assertion it cannot derive from
@@ -254,8 +296,18 @@ what the model providers they configure will see.
   the driver is not changed.
 - **FR-15 (ceilings, and what "equal" means).** Every attempt of every arm
   has the same ceilings: **25 US dollars** of model usage across all models
-  and sessions of the attempt, and **150 minutes** of wall-clock time. Equal
-  means an equal ceiling, not equal spending: `plain` stops when it says it
+  and sessions of the attempt, and **300 minutes** of wall-clock time. The time
+  limit is meant to stop a
+  stuck attempt, not a slow one: of the 21 auto-build runs of this repository
+  that landed and whose ledgers were read, 5 took more than 150 minutes and
+  3 more than 300 (longest 364, with this repository's own long test suite
+  and some idle time in them). An attempt killed in the middle of a phase
+  counts as not delivered, and the tree it leaves may be half edited and is
+  graded as it is. The pilot therefore reports, per arm, how many attempts
+  reached each ceiling. If any did, the owner raises that ceiling before the
+  full run's manifest is frozen. If more than 1 in 10 attempts of an arm
+  reach a ceiling in the full run, the summary says so beside its headline.
+  Equal means an equal ceiling, not equal spending: `plain` stops when it says it
   is finished and will use a fraction of the ceiling. The difference in what
   the arms used is a result (the overhead), reported per arm. The time
   ceiling is hard (the process group is killed). **The cost ceiling is not
@@ -281,13 +333,18 @@ what the model providers they configure will see.
   quota. It never pauses or stops because of results; grading has not
   happened yet (FR-8). If the ceiling ends the run early, only complete
   blocks enter the comparison and the missing cells are listed as not run.
-- **FR-19 (the manifest).** Before a stage starts, one file fixes: the
-  starting commit, the task set with a hash per brief and per sealed
-  archive, the CCT commit, the Claude Code version, the model identifiers,
+- **FR-19 (the manifest).** Before a stage starts, one file fixes: the starting
+  commit, the machine image's hash, the task set with a hash per brief and per
+  sealed archive, the CCT commit, the Claude Code version, the model
+  identifiers,
   effort, the reviewer and its model, the ceilings, the block order and
   seed, the metric definitions by reference to this spec's commit, and the
   stage's budget. Its hash is in every attempt's record. A change to
-  anything it fixes makes a new manifest and a new stage.
+  anything it fixes makes a new manifest and a new stage. **The manifest is
+  committed and pushed before its stage starts**, and the hashes of this plan's
+  private task file are published in `commitments.md` as soon as the owner
+  agrees to push. A commit that exists only on the owner's machine proves
+  nothing about when it was made; the public repository's record does.
 - **FR-20 (pilot attempts in the full run).** Pilot attempts count as the
   first repetitions of the full run only when the full run's manifest
   differs from the pilot's in nothing but the block list and the budget.
@@ -325,10 +382,11 @@ what the model providers they configure will see.
   test over tasks. The same is done for requirement coverage at final
   hand-off, on the final tree of every attempted attempt whether or not it
   handed off. **Requirement coverage is the main result and delivered attempts
-  the second**, fixed here before any run: an experiment of this size can
-  show a coverage difference of about 15 points and a delivery difference
-  only of about 45. The summary's headline is the main result, whatever it
-  says; the second stands beside it and never replaces it. Attempts are never pooled as if independent; tasks are the
+  the second**, fixed here before any run: an experiment of this size can show
+  a coverage difference of about 15 to 20 points and a delivery difference only
+  of about 40. The summary's headline is the main result, whatever it
+  says; the second stands beside it and never replaces it. Attempts are never
+  pooled as if independent; tasks are the
   sample. `plain-recheck` against `cct` is analysed the same way and
   reported as the second comparison. No other comparison gets an interval.
 - **FR-26 (wording rule).** If the interval lies wholly on one side of
@@ -354,8 +412,8 @@ commit pinned in P2. Read on 2026-12-27: FastAPI, SQLModel, PostgreSQL,
 Alembic migrations, a React and TypeScript front end, Pytest, Playwright,
 Docker Compose, users and items with JWT login and password recovery by
 email. It was chosen because one repository covers API, persistence, a
-runnable container stack and a browser UI, so one environment serves all
-eight tasks. The cost of one repository: the result describes one codebase
+runnable container stack and a browser UI, so one environment serves all ten
+tasks. The cost of one repository: the result describes one codebase
 and one stack.
 
 The features, what each check looks for and how a plain agent is expected to
@@ -375,12 +433,11 @@ machine, never committed). Public here is only the kind of work:
 | T6 | A field from the API to the browser | `ui-e2e` |
 | T7 | Access rules between users | `authorization` |
 | T8 | A non-functional security rule | `non-functional` |
+| T9 | An export of a user's own data | `functional` |
+| T10 | A record of administrators' actions | `authorization` |
 
-Two reserve tasks are written at the same time. A reserve replaces a task only
-by the rule under "Pilot", and only before the full run's manifest is frozen.
-
-The tasks are chosen so that the result is not decided in advance: two are
-ordinary work that a good agent should finish alone, four could go either
+The tasks are chosen so that the result is not decided in advance: three are
+ordinary work that a good agent should finish alone, five could go either
 way, and two have a requirement that is easy to miss. The private file has
 the guess for each, written before any run, and is published with the report.
 T5 resembles a failure this project has recorded for itself
@@ -388,8 +445,8 @@ T5 resembles a failure this project has recorded for itself
 it leans towards what CCT was built to catch. The report shows results per
 task, so a reader can see whether one task carries the total.
 
-Total effort for P2: about 8.5 days of authoring and validation in
-development sessions, plus about 2 hours of the owner's reading (FR-12).
+Total effort for P2: about 10.5 days of authoring and validation in
+development sessions, plus about 2.5 hours of the owner's reading (FR-12).
 That, not the runner, is the main cost of this feature, as the closing note
 of issue 390 already said of its own corpus.
 
@@ -422,11 +479,11 @@ passed on the final tree.
 
 Allowed, with the figures filled in and the limit printed beside each:
 
-- "On these 8 tasks, with [model], the CCT workflow's results met X% of the
+- "On these 10 tasks, with [model], the CCT workflow's results met X% of the
   requirements and the plain agent's Y%. The range of the difference
   consistent with this run is A to B points." (First, because it is the main
   result.)
-- "On these 8 tasks, with [model], the CCT workflow delivered X of Y
+- "On these 10 tasks, with [model], the CCT workflow delivered X of Y
   attempts and the plain agent Z of W. The difference is D points; the range
   consistent with this run is A to B."
 - "This run did not distinguish the two. It had a good chance to show a
@@ -448,8 +505,7 @@ Not allowed, in any document of this feature:
 - "CCT reduces defects (or rework, or incidents) by X%", "prevents",
   "saves X hours or dollars", any return on investment, any productivity or
   security claim.
-- "For SaaS teams", "in production", "in general": the run is 8 tasks on
-  one codebase.
+- "For SaaS teams", "in production", "in general": the run is 10 tasks on one codebase.
 - A statement about one part of CCT (the review, the spec, the test gate).
 - A ranking of models or of providers, or "statistically proven".
 - A rejection count presented as a count of defects prevented.
@@ -470,17 +526,18 @@ Assumptions, each to be replaced by the pilot's measurement:
 - **Tokens:** not predictable from what this repository records. One public
   figure for Claude Code on feature tasks is about 7.5 million input tokens
   a task, most of them cache reads. The pilot measures it.
-- **Time:** `plain` 15 to 40 minutes; `cct` 45 to 150 minutes (in the three
-  run summaries read for this, phases took 7 to 39 minutes, and one took 4
-  hours 34 minutes including time stopped). Attempts run one at a time.
+- **Time:** `plain` 15 to 40 minutes, a guess; `cct` 45 to 150 minutes as the
+  usual range. The 21 landed auto-build runs of FR-15 took 8 to 364 minutes
+  from start to landing, median 43, without a plan session. Attempts run one
+  at a time.
 
 | Stage | Cells | Attempts | Expected spend | Ceiling asked | Theoretical maximum (every attempt at its ceiling) | Wall-clock, one Mac |
 |---|---|---|---|---|---|---|
 | P1 to P3: fixture, tasks, CCT arm with stand-ins | none | none | 0 for runs | 0 | 0 | minutes per run |
 | Task validation review (FR-12) | 10 briefs, one reviewer call each | 10 calls | under 1 | 5 (inside the pilot's ceiling) | 5 | minutes |
 | P4 pilot | 3 tasks (T1, T2, T4) x 2 arms x 2 repetitions | 12 | 6 x 4 + 6 x 8.50 = **75** | **300** | 12 x 25 = 300 | 6 to 19 hours |
-| P5 full run, two arms | 8 tasks x 2 arms x 3 repetitions | 48 (36 if the pilot's count, FR-20) | 24 x 4 + 24 x 8.50 = **300** | **700** | 1,200 | 25 to 75 hours |
-| P5 with `plain-recheck` | 8 x 3 x 3 | 72 | 300 + 24 x 5 = **420** | **900** | 1,800 | 30 to 95 hours |
+| P5 full run, two arms | 10 tasks x 2 arms x 3 repetitions | 60 (48 if the pilot's count, FR-20) | 30 x 4 + 30 x 8.50 = **375** | **700** | 1,500 | 30 to 95 hours |
+| P5 with `plain-recheck` | 10 x 3 x 3 | 90 | 375 + 30 x 5 = **525** | **900** | 2,250 | 40 to 115 hours |
 
 The ceiling asked is below the theoretical maximum on purpose: FR-18 pauses
 the run at 80% of it and the provider's limit (D5) stops it. **A ceiling
@@ -497,25 +554,27 @@ ceilings.
 
 1. Both arms run from brief to hand-off with real models, unattended, and
    every record of "Measures" is present or honestly unknown.
-2. The arm records of FR-5 are clean in all 12 attempts.
+2. The arm records of FR-5 are clean in all 12 attempts, the isolation probe
+   of FR-8 included.
 3. Grading is stable: three runs agree for every tree.
-4. No transcript touched the sealed archive.
-5. The measured cost and time per attempt, which replace the assumptions
-   above and fix the full run's ceiling.
+4. No transcript has a hit in the search of FR-8, or each hit is explained.
+5. The measured cost and time per attempt, and how many attempts of each arm
+   reached the time or the cost ceiling. They replace the assumptions above
+   and fix the full run's ceilings (FR-15).
 6. The tasks separate something: not every attempt of both arms passes
    everything, and not every attempt fails everything.
 
 If point 6 fails because all 12 attempts pass with full coverage, the owner
-chooses, before any full-run manifest exists: run the full set anyway (the
-likely result is "not distinguished; the plain agent was sufficient on
-these tasks", which is a result), or replace a pilot task that every attempt
-passed with a reserve task, in which case the pilot is reported apart
-(FR-20). Tasks are never dropped or changed for any other reason once an
-arm has run on them.
+chooses: run the full set as it is (the likely result is "not distinguished;
+the plain agent was sufficient on these tasks", which is a result), or stop
+and publish the pilot. A task is not swapped for a harder one: choosing tasks
+by their results would make the set harder than ordinary work and the summary
+untrue. Tasks are never dropped or changed once an arm has run on them.
 
 **What the owner does in person:** decide D1 to D7; create the API key and
-set its spend limit (D5); make sure Docker is running and stays running;
-read and sign the task validation (about 2 hours); type the passphrase to
+set its spend limit (D5); keep the Mac awake with room for the benchmark's
+virtual machine; read and sign the task validation (about 2.5 hours); type the
+passphrase to
 seal the checks and again to grade (twice per stage); say "go" for P4 and
 again for P5; label nothing by hand. Everything else is unattended.
 
@@ -549,7 +608,9 @@ The guide names no partner and does not suggest that one exists.
 
 - No paid run, model call for a benchmark attempt, or harness launcher is
   part of P1 to P3. P4 and P5 need the owner's word each.
-- No new evaluation platform and no new dependency: the existing runner,
+- No new evaluation platform and no new dependency of the repository (Lima is a
+  tool on the machine that runs the paid stages; the fixture run and the tests
+  do not need it): the existing runner,
   its adapter and backend contracts, its run records, the auto-build driver
   and its ledger, and Session Analytics' `runs` are reused.
 - **No change to a shared schema, to the driver, to review automation or to
@@ -576,7 +637,8 @@ The guide names no partner and does not suggest that one exists.
 | Attempt | One arm, one task, once (FR-1) | The runner's existing attempt directory: `run-record.json`, `score.json`, `stats.json`, `prompt.md`, the saved trees, and for `cct` the driver's ledger |
 | Manifest | What a stage fixes before it starts (FR-19) | One JSON file in the stage's run directory; its hash in every attempt |
 | Grading record | Per saved tree: each check's three results, each requirement's verdict, acceptance | `acceptance.json` beside `score.json`, written by the grading step |
-| Arm record | What the arm loaded (FR-5) | A file in the attempt directory |
+| Arm record | What the arm loaded (FR-5) and the isolation probe's result (FR-8) | A file in the attempt directory |
+| Commitments | The hashes published before the runs (FR-19) | `specs/saas-delivery-benchmark/commitments.md` |
 | Intervention log | Operator actions during a stage | One file per stage |
 
 ## Success Criteria
@@ -603,9 +665,9 @@ From the issue, made checkable:
 
 | The issue asks for | Here |
 |---|---|
-| 5 to 10 realistic, bounded features over API, persistence, integration, regressions, executable artifacts, UI | FR-6 and "The tasks": eight, one or more per class |
+| 5 to 10 realistic, bounded features over API, persistence, integration, regressions, executable artifacts, UI | FR-6 and "The tasks": ten, one or more per class |
 | Brief, requirements, starting revision, executable independent checks, failure categories, defined before running | FR-6, FR-9, FR-12, FR-19 |
-| Evaluator-only checks out of reach of both arms; runtime checks unit tests cannot establish | FR-8, FR-9. The existing dogfood adapter copies its check into the workspace, so this needs the sealed archive and the separate grading step |
+| Evaluator-only checks out of reach of both arms; runtime checks unit tests cannot establish | FR-8, FR-9. The existing dogfood adapter copies its check into the workspace, so this needs the separate machine, the sealed archive and the separate grading step |
 | Same agent and model, fresh isolated workspaces, baseline and CCT | FR-2, FR-5 |
 | Pin model, snapshot, configuration, versions, budgets, repetitions, order | FR-15, FR-17, FR-19 |
 | Record reviewer identity, actual usage, time and overhead separately | FR-5, measures 6, 11, 12 |
