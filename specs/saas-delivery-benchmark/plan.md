@@ -55,7 +55,7 @@ Read at master `56900b7`.
 |---|---|---|
 | Run an agent on a task in a workspace of its own, keep the tree and the records | Yes. `scripts/benchmark_runner/run.py` provisions a workspace per attempt, keeps `worktree/` and `prepared/`, and writes `run-record.json`, `score.json`, `stats.json`, `prompt.md`, `diff.patch`. Checked with a free stub run on 2026-12-27 | Nothing |
 | A task = prepare, prompt, verify | Yes: the adapter contract. `cct_dogfood_memkernel` already runs an agent on a real repository | An adapter for these tasks |
-| The `plain` arm | Mostly. The `claude-code` backend runs `claude -p` with `acceptEdits`, records tokens, kills the process group on a timeout | **In its default mode the operator's own hooks, skills and `CLAUDE.md` take part** (`claude_code.py`, header; confirmed by `specs/plugin-eval-one-skill/findings.md`). On the owner's machine that means CCT itself is loaded in the "plain" arm. The arm needs an empty configuration directory and an API key, passed through the compare configuration's `env` block. No code change, but it must be proven per attempt (FR-5) |
+| The `plain` arm | Mostly. The `claude-code` backend runs `claude -p` with `acceptEdits`, records tokens, kills the process group on a timeout | **In its default mode the operator's own hooks, skills and `CLAUDE.md` take part** (`claude_code.py`, header; confirmed by `specs/plugin-eval-one-skill/findings.md`). On the owner's machine that means CCT itself is loaded in the "plain" arm. The arm needs an empty configuration directory and an API key, passed through the compare configuration's `env` block, proven per attempt (FR-5). **It also needs a wrapper (found while building P1):** the backend passes no cost ceiling, does not say how the session ended, what it cost or when it handed off, and keeps only the final result, so requests could not be searched for |
 | The `cct` arm | The parts: `docs/install.md`, the plan workflow, `scripts/auto-build-loop.sh` with `CCT_PROJECT_DIR` for another project and `CCT_CLAUDE_BIN` for the program to run, cost and time caps, the ledger | A backend that strings them together for one attempt: install into the attempt's configuration directory, run the plan session, mark the plan approved, write `automation.json`, run the driver, map the driver's outcome to a result. **Not yet shown to work on a repository other than this one without a person**; P3 shows it with a stand-in |
 | The tree at first declared completion | No | A wrapper around `test.command` that copies the tree before the tests run (FR-14). No driver change |
 | Arms as a first-class thing | The compare configuration has candidates with a name, a backend, a model and an `env` block. An arm fits as a candidate | Nothing in the schema. (The `arms` field that exists there belongs to the routing evaluation and means something else; it is not reused) |
@@ -208,6 +208,17 @@ owner's to change.
    the briefs included.
 10. The attempts run in a Lima virtual machine, not in a container or a second
     account that uses the owner's Docker (FR-8).
+
+## Corrections from building P1 (2026-12-27)
+
+- The `plain` arm needs a wrapper of its own (table above); it is in P3.
+- FR-10 said nothing about an application that does not start. By its letter
+  that was `unknown`, which would hide an agent that breaks the application.
+- The time to hand-off comes from the backends, not from the runner.
+- The starting project's `scripts/test.sh` runs no tests at the commit tried;
+  the briefs name the command of its own CI instead.
+- The machine of FR-8 works; the record is in
+  `benchmarks/evidence/saas-delivery/isolation/`.
 
 ## Changes after the first review of the draft (2026-12-27)
 

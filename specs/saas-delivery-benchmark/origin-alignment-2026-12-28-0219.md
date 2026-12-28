@@ -1,8 +1,10 @@
 # Origin alignment check — saas-delivery-benchmark
 
-Checked 2026-12-28 01:47 UTC by the orchestrating session (not by the owner), after
-the owner approved the plan. It replaces the two records of the draft; since
-the last of them only the approval was recorded.
+Checked 2026-12-28 02:19 UTC by the orchestrating session (not by the owner),
+while P1 was built. Changed since the approved plan: what a tree that does not
+start counts as (FR-10), where the time to hand-off comes from, and a wrapper
+for the `plain` arm in P3. No decision of the owner, no measure and no ceiling
+changed.
 
 Origin: issue 658, copied to
 specs/saas-delivery-benchmark/origin/2026-12-27-issue-658.md, and the
@@ -84,7 +86,7 @@ Verdict: aligned
 Confidence: medium
 
 Medium, not high: the instruction file is a second-hand record of the owner's
-words, and the separate machine is not yet tried. Checked by
+words. Checked by
 reading the issue against spec.md's table "How each demand of the issue is
 answered", the runner, the dogfood adapter, the claude-code backend, the
 auto-build documentation and issue 390 on master at 56900b7.

@@ -71,11 +71,12 @@ Spec: FR-2 to FR-5, FR-14. Plan: test strategy 3 and 5.
 | # | Task | File(s) |
 |---|---|---|
 | 1 | The `cct` backend: install a CCT copy without this feature's directories (FR-8) into the attempt's configuration directory, plan session, automatic approval, `automation.json`, driver, outcome; the snapshot wrapper | `scripts/benchmark_runner/backends/cct_auto_build.py` |
-| 2 | The `plain-recheck` backend (only if D3 is taken) | `scripts/benchmark_runner/backends/claude_code_recheck.py` |
+| 2 | The wrapper of the `plain` arm (cost ceiling, end state, cost, time to hand-off, full transcript) and `plain-recheck` on top of it | `scripts/benchmark_runner/backends/claude_code_recheck.py` |
 | 3 | The arm record and `invalid_arm` | `benchmarks/adapters/saas_delivery/stage.py` |
 | 4 | Registration and tests with a stand-in `claude` | `scripts/benchmark_runner/_register.py`, `scripts/benchmark_runner/tests/test_saas_delivery_arms.py` |
-| 5 | A dry stage on the real starting repository with the stand-in: both arms' records, the ledger, the two trees | `benchmarks/evidence/saas-delivery/dry-stage/` |
-| 6 | README, pinned counts | `benchmarks/README.md`, `tests/test-counts.env` |
+| 5 | Running an arm inside the machine; commands to start, resume, end early and grade a stage that is not a fixture; the pooling rule of FR-20 | `benchmarks/adapters/saas_delivery/stage.py`, `benchmarks/adapters/saas_delivery/__main__.py`, `benchmarks/adapters/saas_delivery/report.py` |
+| 6 | A dry stage on the real starting repository with the stand-in, graded in the machine: both arms' records, the ledger, the two trees | `benchmarks/evidence/saas-delivery/dry-stage/` |
+| 7 | README, pinned counts | `benchmarks/README.md`, `tests/test-counts.env` |
 
 Done when: the dry stage shows a clean arm record for both arms, a ledger
 for `cct`, both trees saved, and the report printed from them. If the
