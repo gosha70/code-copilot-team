@@ -30,12 +30,13 @@ from benchmark_runner.compare import _patched_env
 from benchmark_runner.run import run_benchmark
 
 from . import records as R
-from .adapter import BENCHMARK_ID, BRIEF_FILE, START_COMMIT_KEY, read_task, tasks_dir
+from .adapter import BENCHMARK_ID, BRIEF_FILE, START_COMMIT_KEY, TASK_FILE, read_task, tasks_dir
 from .arm import BUILDER_KEY_ENV, Guest, Job, NotReady, running
 from .machine import Machine
 from .seal import Evaluator, sha256_file
 
 DEFAULTS_FILE = Path(__file__).with_name("stage-defaults.json")
+VALIDATION_DIR = Path(__file__).resolve().parents[2] / "evidence" / "saas-delivery" / "validation"
 MANIFEST_SCHEMA = Path(__file__).parent / "schema" / "manifest.schema.json"
 STAND_IN_BACKEND = "saas-delivery-stand-in"
 STAND_IN_VERSION = "0.0.0-stand-in"  # what the stand-in for Claude Code calls itself
@@ -71,7 +72,8 @@ def freeze(plan: dict, evaluator: Evaluator, pilot: Optional[dict] = None) -> di
     one's first repetitions (FR-20): its cells are left out here.
     """
     defaults = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))
-    tasks = [_frozen_task(task_id, evaluator) for task_id in plan["tasks"]]
+    paid = not plan["fixture"] and not plan["dry"]
+    tasks = [_frozen_task(task_id, evaluator, paid) for task_id in plan["tasks"]]
     order = random.Random(plan["seed"])
     blocks = []
     ran = {(block["task"], block["repetition"]) for block in (pilot or {"blocks": []})["blocks"]}
@@ -90,7 +92,6 @@ def freeze(plan: dict, evaluator: Evaluator, pilot: Optional[dict] = None) -> di
     differences = pooling_differences(pilot, manifest) if pilot else []
     if differences:
         raise StageError(f"the pilot's attempts cannot count here; different: {', '.join(differences)}")
-    paid = not manifest["fixture"] and not manifest["dry"]
     if paid and any(arm["name"] == R.ARM_CCT for arm in manifest["arms"]):
         try:
             counted, spent = cct_auto_build.cost_of_resumed_sessions(manifest)
@@ -120,10 +121,24 @@ def pooling_differences(pilot: dict, full: dict) -> list[str]:
     return different
 
 
-def _frozen_task(task_id: str, evaluator: Evaluator) -> dict:
-    return {"id": task_id, "requirements": read_task(task_id)["requirements"],
-            "brief_sha256": sha256_file(tasks_dir() / task_id / BRIEF_FILE),
-            "archive_sha256": sha256_file(evaluator.archive(task_id))}
+def _frozen_task(task_id: str, evaluator: Evaluator, paid: bool) -> dict:
+    frozen = {"id": task_id, "requirements": read_task(task_id)["requirements"],
+              "brief_sha256": sha256_file(tasks_dir() / task_id / BRIEF_FILE),
+              "archive_sha256": sha256_file(evaluator.archive(task_id))}
+    return {**frozen, "evaluator_sha256": _validated(task_id)} if paid else frozen
+
+
+def _validated(task_id: str) -> str:
+    """The hash of the evaluator's files that the owner signed (FR-12, SC-2)."""
+    record = R.read_json(VALIDATION_DIR / f"{task_id}.json") or {}
+    now = {"brief_sha256": sha256_file(tasks_dir() / task_id / BRIEF_FILE),
+           "task_sha256": sha256_file(tasks_dir() / task_id / TASK_FILE)}
+    if not record.get("valid") or any(record[key] != value for key, value in now.items()):
+        raise StageError(f"{task_id} has no valid record of its present files in {VALIDATION_DIR}")
+    by_hand = (*record["owner_signature"].values(), *record["public_overlap"].values())
+    if any(value is None for value in by_hand):
+        raise StageError(f"the record of {task_id} is not signed, or the overlap check is not filled in")
+    return record["evaluator_sha256"]
 
 
 def manifest_sha256(stage: Path) -> str:

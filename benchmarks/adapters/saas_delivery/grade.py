@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import records as R
 from .machine import Machine, MachineError
-from .seal import Evaluator, unseal
+from .seal import Evaluator, directory_sha256, unseal
 from .stage import MachineFor, StageError, manifest_sha256
 from .transcripts import search
 
@@ -36,7 +36,10 @@ def grade_stage(stage: Path, evaluator: Evaluator, machine_for: MachineFor, pass
         raise StageError("a readable copy of the evaluator's files already exists; remove it first")
     try:
         for task_id, task in tasks.items():
-            unseal(evaluator.archive(task_id), task["archive_sha256"], evaluator.unsealed / task_id, passphrase)
+            files = evaluator.unsealed / task_id
+            unseal(evaluator.archive(task_id), task["archive_sha256"], files, passphrase)
+            if directory_sha256(files) != task.get("evaluator_sha256", directory_sha256(files)):
+                raise StageError(f"the sealed files of {task_id} are not the ones that were validated")
         for attempt in R.load_attempts(stage):
             ended = R.end_state(attempt, manifest["ceilings"])
             if ended != R.END_VOID and attempt.records is not None and _to_grade(attempt):

@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import datetime
-import hashlib
 import json
 import re
 import shutil
@@ -32,7 +31,7 @@ from .adapter import BRIEF_FILE, START_DIR_KEY, TASK_FILE, SaasDeliveryAdapter, 
 from .fetch import FetchError, run_git
 from .grade import CHECKS_FILE, REFERENCE_DIR, WRONG_DIR, _grade_tree
 from .machine import TEMPLATE
-from .seal import sha256_file
+from .seal import directory_sha256, sha256_file
 from .stage import DEFAULTS_FILE, MachineFor
 
 WRONG_SOLUTIONS_MIN = 2  # FR-6
@@ -215,11 +214,4 @@ def _tree_defects(name: str, graded: dict, runs: int) -> list[str]:
 def _hashes(task_id: str, files: Path) -> dict[str, str]:
     task_files = tasks_dir() / task_id
     return dict(zip(_HASHES, (sha256_file(task_files / BRIEF_FILE), sha256_file(task_files / TASK_FILE),
-                              _directory_sha256(files))))
-
-
-def _directory_sha256(folder: Path) -> str:
-    """One hash over the paths and contents of a directory's files."""
-    files = sorted(path for path in folder.rglob("*") if path.is_file())
-    lines = [f"{sha256_file(path)}  {path.relative_to(folder).as_posix()}\n" for path in files]
-    return hashlib.sha256("".join(lines).encode()).hexdigest()
+                              directory_sha256(files))))

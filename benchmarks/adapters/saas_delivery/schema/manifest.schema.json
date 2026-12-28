@@ -73,7 +73,8 @@
           "id": {"type": "string"},
           "requirements": {"type": "array", "items": {"type": "string"}},
           "brief_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-          "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+          "archive_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "evaluator_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
         },
         "additionalProperties": false
       }

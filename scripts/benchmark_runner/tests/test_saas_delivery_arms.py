@@ -32,6 +32,7 @@ from benchmarks.adapters.saas_delivery import __main__ as cli, arm, dry_run, rec
 from benchmarks.adapters.saas_delivery import grade, sessions, stage, stand_in  # noqa: E402
 from benchmarks.adapters.saas_delivery.adapter import FIXTURE_DIR, SaasDeliveryAdapter  # noqa: E402
 from benchmarks.adapters.saas_delivery.machine import LocalMachine, MachineError  # noqa: E402
+from benchmarks.adapters.saas_delivery.seal import directory_sha256  # noqa: E402
 
 TASK = "tag-filter"
 IMAGE = "the image"
@@ -85,6 +86,10 @@ def plan(port: int, **changes) -> dict:
             "reviewer_profile": {"base_url": url, "healthcheck": f"curl -sf {url}/models"}, **changes}
 
 
+# A paid stage needs each task's signed record; most tests are about something else.
+VALIDATED = mock.patch.object(stage, "_validated", lambda _: "0" * 64)
+
+
 class ArmCase(unittest.TestCase):
     """Runs dry stages; stops the reviewers they started."""
 
@@ -128,7 +133,7 @@ class ArmCase(unittest.TestCase):
     def create(self, **changes) -> dict:
         register_all()
         self.evaluator = stand_in.fixture_evaluator(self.root / "evaluator", "x")
-        with mock.patch.object(cct, "cost_of_resumed_sessions", lambda _: (1.0, 1.0)):
+        with mock.patch.object(cct, "cost_of_resumed_sessions", lambda _: (1.0, 1.0)), VALIDATED:
             manifest = stage.freeze(plan(self.port, **changes), self.evaluator)
         self.stage = self.root / "stage"
         stage.create_stage(self.stage, manifest)
@@ -646,6 +651,41 @@ class TestStartingAStage(ArmCase):
             with self.assertRaisesRegex(stage.StageError, "not the one that was pushed"):
                 stage._check_manifest(self.root / "paid", changed)
 
+    def test_a_paid_stage_needs_the_signed_record_of_each_tasks_present_files(self) -> None:
+        self.create()
+        paid = plan(self.port, dry=False, claude_code_version="2.1.358", arms=self.only(R.ARM_PLAIN))
+        task = paid["tasks"][0]
+        record = {"valid": True, "brief_sha256": stage.sha256_file(stage.tasks_dir() / task / "brief.md"),
+                  "task_sha256": stage.sha256_file(stage.tasks_dir() / task / "task.json"),
+                  "evaluator_sha256": "e" * 64, "owner_signature": {"name": "O", "date": "d"},
+                  "public_overlap": {"newest_version": "v", "looked_at": "d", "overlap": "none"}}
+        cases = (({"valid": False}, "no valid record"), ({"brief_sha256": "0"}, "no valid record"),
+                 ({"task_sha256": "0"}, "no valid record"), ({"owner_signature": {"name": None, "date": None}}, "not signed"),
+                 ({"public_overlap": {"newest_version": "v", "looked_at": "d", "overlap": None}}, "not filled in"))
+        with mock.patch.object(stage, "VALIDATION_DIR", self.root):
+            with self.assertRaisesRegex(stage.StageError, "no valid record"):
+                stage.freeze(paid, self.evaluator)
+            for change, words in cases:
+                R.write_json(self.root / f"{task}.json", {**record, **change})
+                with self.subTest(change), self.assertRaisesRegex(stage.StageError, words):
+                    stage.freeze(paid, self.evaluator)
+            R.write_json(self.root / f"{task}.json", record)
+            self.assertEqual(stage.freeze(paid, self.evaluator)["tasks"][0]["evaluator_sha256"], "e" * 64)
+
+    def test_sealed_files_that_were_not_validated_are_not_used(self) -> None:
+        manifest = self.create(arms=self.only(R.ARM_PLAIN))
+        R.log_event(self.stage, R.ACTOR_RUNNER, R.EVENT_ENDED, "nothing ran")
+        validated = directory_sha256(FIXTURE_DIR / "evaluator" / manifest["tasks"][0]["id"])
+        for sha256 in (validated, "0" * 64):
+            manifest["tasks"][0]["evaluator_sha256"] = sha256
+            R.write_json(self.stage / R.MANIFEST_FILE, manifest)
+            if sha256 == validated:
+                grade.grade_stage(self.stage, self.evaluator, self.machine_for, "x")
+                continue
+            with self.assertRaisesRegex(stage.StageError, "not the ones that were validated"):
+                grade.grade_stage(self.stage, self.evaluator, self.machine_for, "x")
+            self.assertEqual(self.evaluator.readable(), [])
+
     def test_the_machines_a_killed_runner_left_are_removed_first(self) -> None:
         self.create(arms=self.only(R.ARM_PLAIN), repetitions=2)
         with mock.patch.object(arm.Guest, "claude", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
@@ -670,7 +710,7 @@ class TestStartingAStage(ArmCase):
     def test_a_paid_stage_with_a_driver_that_counts_twice_is_not_frozen(self) -> None:
         self.create()
         paid = plan(self.port, dry=False, claude_code_version="2.1.358")
-        with mock.patch.object(cct, "cost_of_resumed_sessions", lambda _: (15.5, 9.5)):
+        with mock.patch.object(cct, "cost_of_resumed_sessions", lambda _: (15.5, 9.5)), VALIDATED:
             with self.assertRaisesRegex(stage.StageError, "counts resumed sessions twice: 15.50 US dollars for 9.50"):
                 stage.freeze(paid, self.evaluator)
             stage.freeze({**paid, "arms": self.only(R.ARM_PLAIN)}, self.evaluator)
