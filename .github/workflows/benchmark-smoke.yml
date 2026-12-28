@@ -13,7 +13,7 @@ on:
 # Smoke test: run the harness's own unittest suite, then exercise the
 # stub adapter against the stub backend. Verifies the plumbing
 # (init -> run -> score -> report) without invoking any LLM. Wall-time
-# target: <90s on GitHub free runners.
+# target: about 2 minutes on GitHub free runners.
 
 # Least-privilege GITHUB_TOKEN: this workflow only reads the repo
 # (checkout + run tests + read generated files). No write scopes
@@ -35,9 +35,23 @@ jobs:
           python-version: '3.12'
 
       - name: Run unittest suite
+        # One process per test file, side by side, the largest files first: one
+        # after another they pass the job's time limit. unittest ends with an
+        # error for a file without a test, and xargs when any process failed.
         run: |
-          PYTHONPATH=scripts:. python3 -m unittest discover \
-            -s scripts/benchmark_runner/tests -v
+          export PYTHONPATH=scripts:. LOGS="$RUNNER_TEMP/unittest"
+          mkdir -p "$LOGS"
+          code=0
+          (cd scripts/benchmark_runner/tests && ls -S test_*.py) |
+            xargs -P "$(nproc)" -I{} sh -c 'python3 -m unittest discover \
+              -s scripts/benchmark_runner/tests -p "$1" -v > "$LOGS/$1.log" 2>&1' _ {} || code=$?
+          for log in "$LOGS"/*.log; do
+            echo "::group::$(basename "$log" .log): $(grep -E '^Ran ' "$log" || echo 'did not finish')"
+            cat "$log"
+            echo "::endgroup::"
+          done
+          grep -HE '^(FAIL|ERROR): ' "$LOGS"/*.log || true
+          exit "$code"
 
       - name: Stub run (init -> run -> score)
         run: |
