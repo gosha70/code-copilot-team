@@ -284,6 +284,22 @@ class TestValidate(FolderCase):
             self.validate()
         self.assertFalse(json.loads(path.read_text())["valid"])
 
+    def test_files_that_change_while_they_are_validated_are_a_defect(self) -> None:
+        before = self.validate()
+        real = v._grade_tree
+        for path in (self.tasks / TOY / "brief.md", self.tasks / TOY / "task.json", self.files / "check.py"):
+            text = path.read_text()
+
+            def edited(*args):
+                path.write_text(text + "\n")
+                return real(*args)
+
+            with self.subTest(path.name), mock.patch.object(v, "_grade_tree", edited):
+                self.assert_defects("the task's files changed while it was validated")
+                left = json.loads((self.out / f"{TOY}.json").read_text())
+                self.assertEqual([left[key] for key in v._HASHES], [before[key] for key in v._HASHES])
+            path.write_text(text)
+
     def test_a_name_that_may_not_be_published_is_not_in_the_record(self) -> None:
         self.change(self.tasks / TOY / "task.json", '"start_dir": "../../start"', f'"{START_COMMIT_KEY}": "x"')
         self.change(self.tasks / TOY / "task.json", '"R2"', '"R2 any-case"')

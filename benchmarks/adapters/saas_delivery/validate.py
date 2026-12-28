@@ -41,6 +41,7 @@ START = "start"
 REFERENCE = "reference"
 PATCH_SUFFIX = ".patch"
 UNFINISHED = "the validation did not finish"
+CHANGED = "the task's files changed while it was validated"
 
 # What the parts filled in by hand belong to.
 _HASHES = ("brief_sha256", "task_sha256", "evaluator_sha256")
@@ -70,6 +71,7 @@ def validate(task_id: str, evaluator: Path, out: Path, machine_for: MachineFor) 
     R.write_json(path, {"schema_version": R.SCHEMA_VERSION, "task": task_id, "valid": False, "defects": [UNFINISHED],
                         **{key: old[key] for key in (*_HASHES, *BY_HAND) if key in old}})
     files = evaluator / task_id
+    hashes = _hashes(task_id, files)
     checks = json.loads((files / CHECKS_FILE).read_text(encoding="utf-8"))["checks"]
     wrong = sorted(path.name for path in (files / WRONG_DIR).iterdir() if path.is_dir())
     runs = json.loads(DEFAULTS_FILE.read_text(encoding="utf-8"))["grading"]["runs"]
@@ -94,7 +96,8 @@ def validate(task_id: str, evaluator: Path, out: Path, machine_for: MachineFor) 
                 if found:
                     print(graded["log"], file=sys.stderr)
 
-    task_files = tasks_dir() / task_id
+    if _hashes(task_id, files) != hashes:
+        defects.append(CHANGED)
     record = {
         "schema_version": R.SCHEMA_VERSION,
         "task": task_id,
@@ -103,14 +106,12 @@ def validate(task_id: str, evaluator: Path, out: Path, machine_for: MachineFor) 
         "validated_on": datetime.date.today().isoformat(),
         "seconds": round(time.monotonic() - began),
         "grading_runs": runs,
-        "brief_sha256": sha256_file(task_files / BRIEF_FILE),
-        "task_sha256": sha256_file(task_files / TASK_FILE),
-        "evaluator_sha256": _directory_sha256(files),
+        **hashes,
         "machine_template_sha256": sha256_file(TEMPLATE) if is_real(task) else None,
         "checks": published,
         "trees": trees,
     }
-    same = all(old.get(key) == record[key] for key in _HASHES)
+    same = all(old.get(key) == hashes[key] for key in _HASHES)
     record |= {key: old[key] if same else dict(blank) for key, blank in BY_HAND.items()}
     R.write_json(path, record)
     return record
@@ -209,6 +210,12 @@ def _tree_defects(name: str, graded: dict, runs: int) -> list[str]:
     elif R.UNMET not in verdicts.values():
         found.append(f"{name}: no check fails")
     return found
+
+
+def _hashes(task_id: str, files: Path) -> dict[str, str]:
+    task_files = tasks_dir() / task_id
+    return dict(zip(_HASHES, (sha256_file(task_files / BRIEF_FILE), sha256_file(task_files / TASK_FILE),
+                              _directory_sha256(files))))
 
 
 def _directory_sha256(folder: Path) -> str:
