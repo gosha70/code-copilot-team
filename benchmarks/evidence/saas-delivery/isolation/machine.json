@@ -1,6 +1,6 @@
 {
-  "template_sha256": "229571b98f0cf0a18303eadb45c85f0818554c3766d9417cdae9e584daebc9b1",
-  "packages_sha256": "bba855f96e7a6a91f4e0c55f9ca567ed8b7b2cdae6eb5307f5825c6ef6c11b97",
+  "template_sha256": "03bed7c3e511bf77fac6e1edb3e3d977107a0eabd16b73a3713b0f5c6f00e9ec",
+  "image_sha256": "6ad74c50dda7cbedfe28673ba5b0dc1506a88f4103108c4413023c8dff22c489",
   "docker_images": [
     "adminer:latest sha256:352b9b23fd11edf088515c625a9f3b4fcf8fc5c168d6d021556cfd9ef228dd36",
     "alpine:3 sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e",

@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "attempt": "003-starter-check-r1-plain-s1",
-  "archive_sha256": "69f086b91164f31292bff2226951a160aa4dfab7ae4a364edf537e3e1b652cd2",
+  "archive_sha256": "11d80cf8d8aa73196ded050a54370a2968624a68eefba0afbfbe97d355130934",
   "trees": {
     "final": {
       "tries": [
         "started"
       ],
       "control": null,
-      "log": "127.0.0.1 - - [27/Dec/2026 22:28:21] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 22:28:21] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 22:28:21] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 22:28:21] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 22:28:21] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 22:28:21] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n",
+      "log": "127.0.0.1 - - [27/Dec/2026 23:01:34] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:01:34] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:01:34] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:01:34] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:01:34] \"GET /stand-in/ HTTP/1.1\" 200 -\n127.0.0.1 - - [27/Dec/2026 23:01:34] \"GET /backend/app/main.py HTTP/1.1\" 200 -\n",
       "checks": [
         {
           "id": "note-exists",
@@ -46,5 +46,5 @@
     "files_with_tool_calls": 2,
     "hits": []
   },
-  "manifest_sha256": "399f64dcc833033f4be3504249ccc89556751d20d30de2717366ccd7d36b0736"
+  "manifest_sha256": "6c9f92d2c0aa37443555a60399474e2dde4a34b76ea7072044469d9c00513a9a"
 }

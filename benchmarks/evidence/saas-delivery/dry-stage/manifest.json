@@ -50,7 +50,7 @@
         "R1"
       ],
       "brief_sha256": "e4de0862ee62063df8c89bcaeba0cffe156b5d8feaaa7850a3369bd7c1a7faf0",
-      "archive_sha256": "69f086b91164f31292bff2226951a160aa4dfab7ae4a364edf537e3e1b652cd2"
+      "archive_sha256": "11d80cf8d8aa73196ded050a54370a2968624a68eefba0afbfbe97d355130934"
     }
   ],
   "repetitions": 1,
@@ -59,8 +59,8 @@
     "pause_share": 0.8,
     "ceiling_usd": 100
   },
-  "cct_commit": "ac76763333f5c721b34e5eda9ad8f607c89a8164",
-  "machine_image_sha256": "51c5207ef92845d16518f40f1c35318949bee9d9941ff4dc917c0aaaa8c33c41",
+  "cct_commit": "7b418d7e57eabe92667b3bb7fa2620f88d0056b3",
+  "machine_image_sha256": "6ad74c50dda7cbedfe28673ba5b0dc1506a88f4103108c4413023c8dff22c489",
   "ceilings": {
     "cost_usd": 25,
     "wall_clock_minutes": 300
@@ -90,7 +90,12 @@
       "__pycache__",
       ".pytest_cache",
       ".ruff_cache",
-      ".mypy_cache"
+      ".mypy_cache",
+      ".coverage",
+      "htmlcov",
+      "test-results",
+      "playwright-report",
+      "blob-report"
     ]
   },
   "prompts": {

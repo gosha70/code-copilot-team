@@ -5,8 +5,8 @@
   "backend_id": "cct-auto-build",
   "run_id": "run-001",
   "attempt": 1,
-  "started_at": "2026-12-28T03:26:14Z",
-  "finished_at": "2026-12-28T03:26:22Z",
+  "started_at": "2026-12-28T03:57:36Z",
+  "finished_at": "2026-12-28T03:58:55Z",
   "isolation": {
     "tier": "worktree"
   },
@@ -31,12 +31,12 @@
         "detail": "landed",
         "quota_refused": false,
         "cost_usd": 1.0028800000000002,
-        "seconds": 3.3489103745669127,
+        "seconds": 42.469484167173505,
         "sessions": [
           {
             "role": "plan",
             "model": "stand-in-builder",
-            "seconds": 0.1943891253322363,
+            "seconds": 0.18416908383369446,
             "input": 1000,
             "output": 200,
             "cache_read": 5000,
@@ -90,7 +90,7 @@
           {
             "role": "review",
             "model": "stand-in-reviewer",
-            "seconds": 1.0,
+            "seconds": 0.0,
             "input": null,
             "output": null,
             "cache_read": null,

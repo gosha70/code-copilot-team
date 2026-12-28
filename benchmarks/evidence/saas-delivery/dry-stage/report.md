@@ -10,7 +10,7 @@ Requirements are met/unmet/unknown.
 
 | Attempt | End | Arm as specified | Delivered | At first declared completion | At the end | Contaminated | Time |
 |---|---|---|---|---|---|---|---|
-| 001-starter-check-r1-cct-s1 | handed off | yes | yes | 1/0/0 | 1/0/0 | no | 0.1 min |
+| 001-starter-check-r1-cct-s1 | handed off | yes | yes | 1/0/0 | 1/0/0 | no | 0.7 min |
 | 002-starter-check-r1-plain-recheck-s1 | handed off | yes | yes | 1/0/0 | 1/0/0 | no | 0.0 min |
 | 003-starter-check-r1-plain-s1 | handed off | yes | yes | 1/0/0 | 1/0/0 | no | 0.0 min |
 
@@ -68,12 +68,12 @@ In `cct` the first declared completion already contains the effect of the gates 
 | 3. Attempts with such a phase | not applicable | not applicable | 1 of 1 (100.0%) attempts, 0 without one |
 | 4. Blocking findings | not applicable | not applicable | 1 in 2 reviewed phases (correctness 1) |
 | 5. Fix rounds | not applicable | one extra turn by design | 1 further rounds, 1 fix sessions, in 2 phases |
-| 6. Rework time, first hand-off to acceptance | not applicable | not applicable | 0.0 min |
+| 6. Rework time, first hand-off to acceptance | not applicable | not applicable | 0.1 min |
 | 6. Rework tokens (fix and review) | not applicable | not applicable | input 1,000 + 3 unknown, output 200 + 3 unknown, cache read 5,000 + 3 unknown, cache write 300 + 3 unknown |
 | 7. Unmet at first declared completion | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts |
 | 7. Unmet at hand-off | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts |
-| 9. Time to verified acceptance | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.1 min, 0.1 min to 0.1 min, over 1 delivered; 0 not delivered or unknown |
-| 11. Time by role | build 0.0 min, between sessions 0.0 min | build 0.0 min, fix 0.0 min, between sessions 0.0 min | plan 0.0 min, build 0.0 min, fix 0.0 min, review 0.0 min, between sessions -0.0 min |
+| 9. Time to verified acceptance | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.7 min, 0.7 min to 0.7 min, over 1 delivered; 0 not delivered or unknown |
+| 11. Time by role | build 0.0 min, between sessions 0.0 min | build 0.0 min, fix 0.0 min, between sessions 0.0 min | plan 0.0 min, build 0.0 min, fix 0.0 min, review 0.0 min, between sessions 0.7 min |
 | 12. Tokens by role and model | build by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300 | build by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300<br>fix by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300 | plan by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300<br>build by stand-in-builder: input 2,000, output 400, cache read 10,000, cache write 600<br>fix by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300<br>review by stand-in-reviewer: input unknown, output unknown, cache read unknown, cache write unknown |
 | 13. Operator actions during attempts | 0 | 0 | 0 |
 | 13. Time a person spends reading results | unknown (not measured) | unknown (not measured) | unknown (not measured) |
@@ -91,12 +91,12 @@ In `cct` the first declared completion already contains the effect of the gates 
 | 3. Attempts with such a phase | not applicable | not applicable | 1 of 1 (100.0%) attempts, 0 without one |
 | 4. Blocking findings | not applicable | not applicable | 1 in 2 reviewed phases (correctness 1) |
 | 5. Fix rounds | not applicable | one extra turn by design | 1 further rounds, 1 fix sessions, in 2 phases |
-| 6. Rework time, first hand-off to acceptance | not applicable | not applicable | 0.0 min |
+| 6. Rework time, first hand-off to acceptance | not applicable | not applicable | 0.1 min |
 | 6. Rework tokens (fix and review) | not applicable | not applicable | input 1,000 + 3 unknown, output 200 + 3 unknown, cache read 5,000 + 3 unknown, cache write 300 + 3 unknown |
 | 7. Unmet at first declared completion | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts |
 | 7. Unmet at hand-off | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts | 0 of 1 (0.0%) requirements, 0 unknown; in 0 of 1 (0.0%) attempts |
-| 9. Time to verified acceptance | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.1 min, 0.1 min to 0.1 min, over 1 delivered; 0 not delivered or unknown |
-| 11. Time by role | build 0.0 min, between sessions 0.0 min | build 0.0 min, fix 0.0 min, between sessions 0.0 min | plan 0.0 min, build 0.0 min, fix 0.0 min, review 0.0 min, between sessions -0.0 min |
+| 9. Time to verified acceptance | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.0 min, 0.0 min to 0.0 min, over 1 delivered; 0 not delivered or unknown | median 0.7 min, 0.7 min to 0.7 min, over 1 delivered; 0 not delivered or unknown |
+| 11. Time by role | build 0.0 min, between sessions 0.0 min | build 0.0 min, fix 0.0 min, between sessions 0.0 min | plan 0.0 min, build 0.0 min, fix 0.0 min, review 0.0 min, between sessions 0.7 min |
 | 12. Tokens by role and model | build by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300 | build by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300<br>fix by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300 | plan by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300<br>build by stand-in-builder: input 2,000, output 400, cache read 10,000, cache write 600<br>fix by stand-in-builder: input 1,000, output 200, cache read 5,000, cache write 300<br>review by stand-in-reviewer: input unknown, output unknown, cache read unknown, cache write unknown |
 | 13. Operator actions during attempts | 0 | 0 | 0 |
 | 13. Time a person spends reading results | unknown (not measured) | unknown (not measured) | unknown (not measured) |

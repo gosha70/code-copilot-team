@@ -22,6 +22,10 @@ copy of the project and no built image is left in it, and the image tags that
 the project does not pin (`python:3.14`, `postgres:18` and others) mean the same
 images in every attempt.
 
+It was made once more on the same day with Claude Code 2.1.358 in it, and both
+files are now from that one. `image_sha256` covers the template and the
+installed packages; a stage's manifest fixes it.
+
 `machine.json` describes the prepared machine. To repeat both files:
 
 ```bash

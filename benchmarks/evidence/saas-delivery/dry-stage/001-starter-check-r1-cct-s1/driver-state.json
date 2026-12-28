@@ -2,37 +2,37 @@
   "schema_version": 1,
   "feature_id": "requested-feature",
   "profile": "advisory",
-  "attempt_id": "3382-2569918581",
+  "attempt_id": "3389-1676528685",
   "status": "done",
   "current_phase": 2,
   "start_phase": 1,
   "branch": "feature/requested-feature",
-  "branch_base_ref": "ad469b05902f0ec3044e2d7087680ad932a5577c",
+  "branch_base_ref": "0ef1f51c38d109ca2f89b3a2b219b7d78b406e50",
   "phases": {
     "1": {
       "title": "US1: The first part",
       "status": "done",
-      "phase_base_ref": "ad469b05902f0ec3044e2d7087680ad932a5577c",
+      "phase_base_ref": "0ef1f51c38d109ca2f89b3a2b219b7d78b406e50",
       "commits": [
-        "c41ec857aa2757b34e1cae629504fd7e3ccf336c",
-        "740e149d151e92179ad22d34c8324f07b843d405"
+        "a7476dd909328ae6876b8c819ffbc9fe2adfcb95",
+        "31b04719965adf6439b8180b2abcf8aca257490c"
       ],
       "fix_sessions": 0,
       "started": {
-        "epoch": 1798428379,
+        "epoch": 1798430261,
         "cost_usd": 0,
         "cost_estimated_usd": 0
       },
-      "review_base_ref": "ad469b05902f0ec3044e2d7087680ad932a5577c",
+      "review_base_ref": "0ef1f51c38d109ca2f89b3a2b219b7d78b406e50",
       "test_rc": 0,
       "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
-      "build_commit": "c41ec857aa2757b34e1cae629504fd7e3ccf336c",
+      "build_commit": "a7476dd909328ae6876b8c819ffbc9fe2adfcb95",
       "accepted_cuts": [],
       "task_check": "passed",
       "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
-      "last_reviewed_ref": "740e149d151e92179ad22d34c8324f07b843d405",
+      "last_reviewed_ref": "31b04719965adf6439b8180b2abcf8aca257490c",
       "finished": {
-        "epoch": 1798428380,
+        "epoch": 1798430278,
         "cost_usd": 0.25072,
         "cost_estimated_usd": 0
       }
@@ -40,28 +40,28 @@
     "2": {
       "title": "US2: The second part",
       "status": "done",
-      "phase_base_ref": "740e149d151e92179ad22d34c8324f07b843d405",
+      "phase_base_ref": "31b04719965adf6439b8180b2abcf8aca257490c",
       "commits": [
-        "923851cabd0a5dc8ba452869085ef1679eb4fd22",
-        "252e899c8f9f7faeb05214a2359262cc275f767e",
-        "af53b8a74a2c54b0d7593b6f8a552b4570d4df80"
+        "749d25ca660e6220ae27fa9b33619c967e36c3ef",
+        "181e19419bf3a3ee31ee0713d34666318f023ffc",
+        "e352b62869e46c24edbed557270c37816da4328c"
       ],
       "fix_sessions": 0,
       "started": {
-        "epoch": 1798428380,
+        "epoch": 1798430278,
         "cost_usd": 0.25072,
         "cost_estimated_usd": 0
       },
-      "review_base_ref": "740e149d151e92179ad22d34c8324f07b843d405",
+      "review_base_ref": "31b04719965adf6439b8180b2abcf8aca257490c",
       "test_rc": 0,
       "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log",
-      "build_commit": "923851cabd0a5dc8ba452869085ef1679eb4fd22",
+      "build_commit": "749d25ca660e6220ae27fa9b33619c967e36c3ef",
       "accepted_cuts": [],
       "task_check": "passed",
       "review_record": "specs/requested-feature/collaboration/build-review-phase-2.md",
-      "last_reviewed_ref": "af53b8a74a2c54b0d7593b6f8a552b4570d4df80",
+      "last_reviewed_ref": "e352b62869e46c24edbed557270c37816da4328c",
       "finished": {
-        "epoch": 1798428381,
+        "epoch": 1798430294,
         "cost_usd": 0.7521600000000002,
         "cost_estimated_usd": 0
       }
@@ -79,7 +79,7 @@
   "totals": {
     "cost_usd": 0.7521600000000002,
     "cost_estimated_usd": 0,
-    "started_epoch": 1798428379
+    "started_epoch": 1798430261
   },
   "milestones": {
     "every_n_phases": 0,
@@ -90,12 +90,12 @@
     "number": null,
     "url": null
   },
-  "updated": "2026-12-28T03:26:21Z",
+  "updated": "2026-12-28T03:58:22Z",
   "guidance": {
     "enabled": true,
     "arrived_during_run": []
   },
-  "reviewed_head": "af53b8a74a2c54b0d7593b6f8a552b4570d4df80",
+  "reviewed_head": "e352b62869e46c24edbed557270c37816da4328c",
   "landing": {
     "test_rc": 0,
     "test_log": "/home/bench/project/.cct/auto-build/requested-feature/landing-test.log"

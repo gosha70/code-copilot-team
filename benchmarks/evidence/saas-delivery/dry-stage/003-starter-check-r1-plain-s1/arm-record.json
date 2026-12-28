@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "manifest_sha256": "399f64dcc833033f4be3504249ccc89556751d20d30de2717366ccd7d36b0736",
+  "manifest_sha256": "6c9f92d2c0aa37443555a60399474e2dde4a34b76ea7072044469d9c00513a9a",
   "task": "starter-check",
   "repetition": 1,
   "arm": "plain",

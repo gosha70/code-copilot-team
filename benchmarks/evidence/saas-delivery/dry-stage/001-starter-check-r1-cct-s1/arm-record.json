@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "manifest_sha256": "399f64dcc833033f4be3504249ccc89556751d20d30de2717366ccd7d36b0736",
+  "manifest_sha256": "6c9f92d2c0aa37443555a60399474e2dde4a34b76ea7072044469d9c00513a9a",
   "task": "starter-check",
   "repetition": 1,
   "arm": "cct",
@@ -487,12 +487,12 @@
       ".claude/templates/web-static/.github/workflows/node.yml": "ed48bf249278c499ae2e9b3f24bd4229c7567af4d9d5d2f5401c1c1bcb9715fb",
       ".claude/templates/web-static/CLAUDE.md": "52eb23e422fd4fa19127ab7f0a6ad1a283fd7fa9173630833c87d7cbd89a15ce",
       ".claude/templates/web-static/commands/team-review.md": "a5731b9ab52da61c06ad7e745c2c02475e9c32a58834437d6023cb8accf35e9f",
-      ".cct/harness.json": "2e91268e1b52defa7cc0106b7c599b140db0ba4dd8956d8ca067053efdf17140",
+      ".cct/harness.json": "f4991240449a1381308d8d04c8df19e54f18a056bb1f16821ab656b859f326af",
       ".cct/providers.toml": "729eebcab4d61087f13f4e5a91b339a578a1dc61b11ce4e0d6ad02f79f9b4d41",
       ".local/bin/claude-code": "dfde8bd5ea71119a12a1547b5b50fd383766d658eeb7e24336ea2d87c39853af",
       ".local/bin/cct": "b7002dd0f14d6f81e21357eaf8594ad8fe6a78c1c09688fbf01bb7322f5bd133"
     },
-    "cct_commit": "ac76763333f5c721b34e5eda9ad8f607c89a8164",
+    "cct_commit": "7b418d7e57eabe92667b3bb7fa2620f88d0056b3",
     "reviewer": {
       "provider": "deepseek",
       "model": "stand-in-reviewer",

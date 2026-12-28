@@ -5,8 +5,8 @@
   "backend_id": "saas-plain-recheck",
   "run_id": "run-001",
   "attempt": 1,
-  "started_at": "2026-12-28T03:26:42Z",
-  "finished_at": "2026-12-28T03:26:43Z",
+  "started_at": "2026-12-28T03:59:17Z",
+  "finished_at": "2026-12-28T03:59:52Z",
   "isolation": {
     "tier": "worktree"
   },
@@ -31,12 +31,12 @@
         "detail": "Finished.",
         "quota_refused": false,
         "cost_usd": 0.5,
-        "seconds": 0.42584337666630745,
+        "seconds": 0.42438616417348385,
         "sessions": [
           {
             "role": "build",
             "model": "stand-in-builder",
-            "seconds": 0.18024104088544846,
+            "seconds": 0.1789743360131979,
             "input": 1000,
             "output": 200,
             "cache_read": 5000,
@@ -45,7 +45,7 @@
           {
             "role": "fix",
             "model": "stand-in-builder",
-            "seconds": 0.18005191534757614,
+            "seconds": 0.1822820845991373,
             "input": 1000,
             "output": 200,
             "cache_read": 5000,

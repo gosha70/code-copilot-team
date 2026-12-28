@@ -8,8 +8,8 @@ real ones. It shows that the arms work and says nothing about any agent.
 
 The starting project was the real one (`7578e890e346fad139e34ce8900fd6b72ef7ccb1`).
 The task was a trivial one made for this check, none of T1 to T10. Its test
-command only parses `pyproject.toml`: the machine used did not have the
-project's tools yet.
+command is the one of the project's own CI: the database, the migrations and
+the backend's tests.
 
 | Question | Answer |
 |---|---|
@@ -17,13 +17,20 @@ project's tools yet.
 | Is that of `cct`? | Yes: 205 files, each agent, command and hook with the hash of the pinned commit's; the reviewer answered before the start |
 | Does the driver run unattended on this repository, unchanged? | Yes: a plan session, two phases, one review that failed, its fix, a second round that passed, `landed` (`driver-events.jsonl`) |
 | Are both trees saved? | Yes, and graded in fresh machines (`acceptance.json`) |
+| Do the project's tests run on them? | Yes, in the attempt's machine, each tree as on a fresh checkout, after the containers and data of the arm are gone (`visible-tests.json`) |
 | Is a paid stage refused here? | Yes, by the tests: without a pushed manifest, with the stand-in, without the keys, on another machine image |
 
 `report.md` is the printed report. The trees and transcripts are not committed.
 
 Also tried in one real machine: `claude --version` prints 2.1.358 and writes
 nothing into the configuration directory; a session stopped at its time limit
-leaves no process running; a file that only root may read is in the saved tree.
+leaves no process running; a file that only root may read is in the saved tree;
+clearing Docker removes a running container and its volume and keeps the images.
+
+**What a saved tree leaves out**: `.git`, `.cct`, installed dependencies
+(`node_modules`, `.venv`), caches, and what test runs write (`.coverage`,
+`htmlcov`, the browser tests' reports). The list is in the manifest. Everything
+else stays, ignored by Git or not, and links stay links.
 
 ## Found on the way
 
