@@ -266,6 +266,10 @@ def cost_of_resumed_sessions(manifest: dict) -> tuple[float, float]:
         state = R.read_json(ledger / "state.json") or {}
         if state.get("outcome") != "landed":
             raise NotReady(f"the driver's cost could not be checked: {done.stderr.strip()[-OUTPUT_TAIL:]}")
+        resumed = [e for e in R.read_ledger_events(ledger / "events.jsonl") if e["event"] == "max_turns_continuation"]
+        if len(resumed) != len(state["phases"]):
+            # Without a resumed session the two sums agree whatever the driver does.
+            raise NotReady("the driver's cost could not be checked: it did not resume the stopped sessions")
         work = Work(ledger, SET_UP_SECONDS, 0)
         for role, messages in _driver_sessions(ledger):
             work.add_session(role, messages)

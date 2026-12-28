@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
@@ -208,11 +209,14 @@ def remove_machines(stage: Path, machine_for: MachineFor) -> None:
     """The machines of the stage's attempts. A runner that was killed leaves
     one behind, running and with its keys; it may not have been recorded yet."""
     for number in range(1, len(R.load_attempts(stage)) + 2):
-        machine_for(_machine_name(number)).destroy()
+        machine_for(_machine_name(stage, number)).destroy()
 
 
-def _machine_name(number: int) -> str:
-    return f"attempt-{number:03d}"  # neither the task nor the arm
+def _machine_name(stage: Path, number: int) -> str:
+    """The stage's own, so that no stage removes the machine of another one.
+    It names neither the task nor the arm."""
+    mark = hashlib.sha256(str(stage.resolve()).encode()).hexdigest()[:6]
+    return f"attempt-{mark}-{number:03d}"
 
 
 def end_early(stage: Path, reason: str) -> None:
@@ -342,7 +346,7 @@ def _run_attempt(stage: Path, manifest: dict, cell: tuple[str, int, str, int], n
     task, repetition, arm_name, start = cell
     arm = next(arm for arm in manifest["arms"] if arm["name"] == arm_name)
     attempt_id = f"{number:03d}-{task}-r{repetition}-{arm_name}-s{start}"
-    machine = machine_for(_machine_name(number))
+    machine = machine_for(_machine_name(stage, number))
     try:
         machine.start()
         probe, refusal = _check_machine(machine, manifest)

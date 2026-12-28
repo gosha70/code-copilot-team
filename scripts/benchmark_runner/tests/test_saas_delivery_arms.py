@@ -12,6 +12,7 @@ import os
 import re
 import signal
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -150,7 +151,7 @@ class TestDryStage(ArmCase):
         self.cct, self.recheck, self.plain = (self.attempts[a] for a in (R.ARM_CCT, R.ARM_RECHECK, R.ARM_PLAIN))
 
     def machine(self, attempt: R.Attempt) -> Path:
-        return self.root / "m" / f"attempt-{attempt.id[:3]}"
+        return self.root / "m" / stage._machine_name(self.root / "out" / "stage", int(attempt.id[:3]))
 
     def test_every_arm_hands_off_and_every_record_is_there(self) -> None:
         for attempt in self.attempts.values():
@@ -554,6 +555,16 @@ class TestDriverEnds(unittest.TestCase):
         with mock.patch.object(cct, "DRIVER", "scripts/none.sh"), self.assertRaisesRegex(arm.NotReady, "none.sh"):
             cct.cost_of_resumed_sessions(manifest)
 
+    def test_a_driver_that_resumed_nothing_has_shown_nothing(self) -> None:
+        manifest = {**json.loads(stage.DEFAULTS_FILE.read_text()), "cct_commit": HEAD}
+        manifest["cct"]["left_out"] += NOT_NEEDED
+        with tempfile.TemporaryDirectory() as folder:
+            never_stops = Path(folder) / "claude"
+            shutil.copytree(cct.STAND_IN.parent, folder, dirs_exist_ok=True)
+            never_stops.write_text(cct.STAND_IN.read_text().replace('"STAND_IN_STOPS_ONCE"', '"NOT_ASKED"'))
+            with mock.patch.object(cct, "STAND_IN", never_stops), self.assertRaisesRegex(arm.NotReady, "did not resume"):
+                cct.cost_of_resumed_sessions(manifest)
+
     def test_a_review_under_way_when_the_driver_stopped_is_in_the_ledger(self) -> None:
         guest = mock.Mock()
         guest.bash.return_value.returncode = 0
@@ -652,7 +663,9 @@ class TestStartingAStage(ArmCase):
         self.machine_for = lambda name: Watched(self.root / "again" / name)
         self.run_stage()
         # The one that was recorded, and the one that may not have been yet.
-        self.assertEqual(done[:3], ["destroy attempt-001", "destroy attempt-002", "start attempt-002"])
+        first, second = (stage._machine_name(self.stage, number) for number in (1, 2))
+        self.assertEqual(done[:3], [f"destroy {first}", f"destroy {second}", f"start {second}"])
+        self.assertNotEqual(stage._machine_name(self.root / "another stage", 1), first)
 
     def test_a_paid_stage_with_a_driver_that_counts_twice_is_not_frozen(self) -> None:
         self.create()
@@ -733,8 +746,12 @@ class TestStartingAStage(ArmCase):
                 self.assertEqual(cli.main(["resume", str(target), *options]), 0)
         self.assertEqual([a.id for a in R.load_attempts(target)],
                          ["001-tag-filter-r1-plain-s1", "002-tag-filter-r2-plain-s1"])
-        self.assertEqual(cli.main(["end", str(target), "--reason", "again"]), 1)  # it has ended
-        self.assertEqual(cli.main(["end", str(self.stage), "--reason", "enough"]), 0)
+        gone = mock.Mock()
+        with mock.patch("benchmarks.adapters.saas_delivery.machine.machine_for", gone):
+            self.assertEqual(cli.main(["end", str(target), "--reason", "again"]), 1)  # it has ended
+            gone.assert_not_called()
+            self.assertEqual(cli.main(["end", str(self.stage), "--reason", "enough"]), 0)
+            gone.assert_called_once_with(stage._machine_name(self.stage, 1))
         self.assertIn("Cells not run: tag-filter r1 plain, tag-filter r2 plain.", report.render(self.stage))
 
 
