@@ -691,8 +691,8 @@ The `saas-delivery` adapter carries a controlled comparison of a plain coding
 agent with the CCT workflow on SaaS feature work (issue 658). The design, the
 measures and the limits of what it can show are in
 [`specs/saas-delivery-benchmark/spec.md`](../specs/saas-delivery-benchmark/spec.md).
-No model has been run with it. What works today is the whole path on two toy
-tasks, with stand-ins for the agents:
+No model has been run with it. Two runs spend nothing. The first is the whole
+path on two toy tasks, with stand-ins for the arms:
 
 ```bash
 PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery fixture --out /tmp/saas-fixture
@@ -719,8 +719,42 @@ It differs from the other adapters in four ways:
 The real tasks are read from the directory that `CCT_SAAS_DELIVERY_TASKS`
 names, which stays outside this repository until the report is published. An
 action taken by hand while a stage runs is logged with the `note` command.
-Running a real arm is not built yet: a stage that is not marked as a fixture is
-refused.
+
+**The arms.** `plain` is one `claude -p` session with an empty configuration
+directory; `plain-recheck` adds one fixed second turn in the same session; `cct`
+installs CCT as [docs/install.md](../docs/install.md) says, runs a plan session,
+marks the plan approved and hands over to `scripts/auto-build-loop.sh`. Each
+attempt runs in a virtual machine of its own; keys reach it only in the
+environment of the command that needs them. What the arm loaded, with a hash of
+every file, is in `arm-record.json`: a `plain` attempt with any file there, or a
+`cct` attempt with one of CCT's files missing or changed, is `invalid_arm` and in
+no comparison. The dry stage shows all of this with a stand-in for Claude Code
+and one for the reviewer:
+
+```bash
+PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery dry --out /tmp/saas-dry
+```
+
+It needs [Lima](https://lima-vm.io) and room for one machine of 8 GB; the first
+run downloads the machine's image. Its record is in
+[`evidence/saas-delivery/dry-stage/`](evidence/saas-delivery/dry-stage/README.md).
+
+**A paid stage** starts only from a manifest that is committed and pushed, and
+only on the owner's word (P4 and P5 of the plan). `ANTHROPIC_API_KEY` and, for
+`cct`, `DEEPSEEK_API_KEY` are read from the environment. The settings file is
+private: it names the sealed archives, the places a readable copy may be in, and
+what the transcripts are searched for.
+
+```bash
+S="python3 -m benchmarks.adapters.saas_delivery"; export PYTHONPATH=scripts:.
+python3 -m benchmarks.adapters.saas_delivery.machine prepare   # prints image_sha256 for the plan
+$S freeze plan.json --settings settings.json --out manifest.json   # then commit and push it
+caffeinate -i $S start runs/pilot --manifest manifest.json --settings settings.json
+$S resume runs/pilot --settings settings.json --reason "why it may go on"   # after a pause or a kill
+$S end runs/pilot --reason "why"      # what did not run is reported as not run
+$S grade runs/pilot --settings settings.json
+$S report runs/full --pilot runs/pilot   # pooled only if the manifests allow it
+```
 
 ## Judge & calibration
 

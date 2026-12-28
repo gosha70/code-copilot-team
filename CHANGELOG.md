@@ -42,8 +42,17 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   out, were stopped by their budget, were void or could not be judged each have
   their own row, and an unknown is never counted as a pass. A stage refuses to
   start an attempt beside a readable copy of the checks. No model has been run
-  with it, and a stage with real arms is refused until they are built
-  (issue 658).
+  with it (issue 658).
+- **The arms of the SaaS delivery benchmark, shown with a stand-in for the
+  model.** Each attempt of `plain`, `plain-recheck` and `cct` runs in a virtual
+  machine of its own, records every file it loaded before its first session, and
+  brings back its trees, transcripts, usage and, for `cct`, the auto-build
+  driver's ledger. `python3 -m benchmarks.adapters.saas_delivery dry --out DIR`
+  runs all three without a model or a key. `freeze`, `start`, `resume`, `end` and
+  `grade` run a stage; a paid one is refused unless its manifest is committed and
+  pushed, and `report --pilot` counts a pilot's attempts only when the two
+  manifests allow it. The report now also counts the fix sessions that answered a
+  review, which the driver's `fix_sessions` leaves out (issue 658).
 - **The probe of the one-candidate harness refinement pilot.**
   `scripts/harness-probe.sh check` says whether a candidate commit edits
   only allowed skill files (an existing `shared/skills/<name>/SKILL.md`, not

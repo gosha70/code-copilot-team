@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "starter-check",
+  "backend_id": "cct-auto-build",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-28T03:26:14Z",
+  "finished_at": "2026-12-28T03:26:22Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "stand-in-builder",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "192cd477fa27dde802e722e5200458c5e0293238baba6da12a239b07a7094338"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "cct-auto-build",
+      "model": "stand-in-builder",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "landed",
+        "quota_refused": false,
+        "cost_usd": 1.0028800000000002,
+        "seconds": 3.3489103745669127,
+        "sessions": [
+          {
+            "role": "plan",
+            "model": "stand-in-builder",
+            "seconds": 0.1943891253322363,
+            "input": 1000,
+            "output": 200,
+            "cache_read": 5000,
+            "cache_write": 300
+          },
+          {
+            "role": "build",
+            "model": "stand-in-builder",
+            "seconds": 1.0,
+            "input": 1000,
+            "output": 200,
+            "cache_read": 5000,
+            "cache_write": 300
+          },
+          {
+            "role": "build",
+            "model": "stand-in-builder",
+            "seconds": 1.0,
+            "input": 1000,
+            "output": 200,
+            "cache_read": 5000,
+            "cache_write": 300
+          },
+          {
+            "role": "fix",
+            "model": "stand-in-builder",
+            "seconds": 1.0,
+            "input": 1000,
+            "output": 200,
+            "cache_read": 5000,
+            "cache_write": 300
+          },
+          {
+            "role": "review",
+            "model": "stand-in-reviewer",
+            "seconds": 0.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "stand-in-reviewer",
+            "seconds": 0.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "stand-in-reviewer",
+            "seconds": 1.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "feature_id": "requested-feature",
+  "profile": "advisory",
+  "attempt_id": "3382-2569918581",
+  "status": "done",
+  "current_phase": 2,
+  "start_phase": 1,
+  "branch": "feature/requested-feature",
+  "branch_base_ref": "ad469b05902f0ec3044e2d7087680ad932a5577c",
+  "phases": {
+    "1": {
+      "title": "US1: The first part",
+      "status": "done",
+      "phase_base_ref": "ad469b05902f0ec3044e2d7087680ad932a5577c",
+      "commits": [
+        "c41ec857aa2757b34e1cae629504fd7e3ccf336c",
+        "740e149d151e92179ad22d34c8324f07b843d405"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798428379,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "ad469b05902f0ec3044e2d7087680ad932a5577c",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
+      "build_commit": "c41ec857aa2757b34e1cae629504fd7e3ccf336c",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
+      "last_reviewed_ref": "740e149d151e92179ad22d34c8324f07b843d405",
+      "finished": {
+        "epoch": 1798428380,
+        "cost_usd": 0.25072,
+        "cost_estimated_usd": 0
+      }
+    },
+    "2": {
+      "title": "US2: The second part",
+      "status": "done",
+      "phase_base_ref": "740e149d151e92179ad22d34c8324f07b843d405",
+      "commits": [
+        "923851cabd0a5dc8ba452869085ef1679eb4fd22",
+        "252e899c8f9f7faeb05214a2359262cc275f767e",
+        "af53b8a74a2c54b0d7593b6f8a552b4570d4df80"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798428380,
+        "cost_usd": 0.25072,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "740e149d151e92179ad22d34c8324f07b843d405",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log",
+      "build_commit": "923851cabd0a5dc8ba452869085ef1679eb4fd22",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-2.md",
+      "last_reviewed_ref": "af53b8a74a2c54b0d7593b6f8a552b4570d4df80",
+      "finished": {
+        "epoch": 1798428381,
+        "cost_usd": 0.7521600000000002,
+        "cost_estimated_usd": 0
+      }
+    }
+  },
+  "caps": {
+    "max_phases": 8,
+    "max_fix_sessions_per_phase": 3,
+    "max_wall_clock_sec": 17999,
+    "max_cost_usd": 24.75
+  },
+  "capability_downgrade": null,
+  "outcome": "landed",
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 0.7521600000000002,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1798428379
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "escalations": [],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "updated": "2026-12-28T03:26:21Z",
+  "guidance": {
+    "enabled": true,
+    "arrived_during_run": []
+  },
+  "reviewed_head": "af53b8a74a2c54b0d7593b6f8a552b4570d4df80",
+  "landing": {
+    "test_rc": 0,
+    "test_log": "/home/bench/project/.cct/auto-build/requested-feature/landing-test.log"
+  }
+}

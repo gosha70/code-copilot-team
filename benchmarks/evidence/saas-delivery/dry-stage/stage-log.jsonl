@@ -1,0 +1,2 @@
+{"ts": "2026-12-28T03:25:51Z", "actor": "operator", "event": "started", "attempt": null, "detail": "not a paid stage", "published": ""}
+{"ts": "2026-12-28T03:27:04Z", "actor": "runner", "event": "ended", "attempt": null, "detail": "every cell was run"}
