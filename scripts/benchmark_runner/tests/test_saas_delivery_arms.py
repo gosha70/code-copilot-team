@@ -30,7 +30,7 @@ from benchmark_runner.backends import cct_auto_build as cct  # noqa: E402
 from benchmark_runner.contracts import RunContext  # noqa: E402
 from benchmarks.adapters.saas_delivery import __main__ as cli, arm, dry_run, records as R, report  # noqa: E402
 from benchmarks.adapters.saas_delivery import grade, sessions, stage, stand_in  # noqa: E402
-from benchmarks.adapters.saas_delivery.adapter import FIXTURE_DIR, SaasDeliveryAdapter  # noqa: E402
+from benchmarks.adapters.saas_delivery.adapter import FIXTURE_DIR, TASKS_DIR_ENV, SaasDeliveryAdapter  # noqa: E402
 from benchmarks.adapters.saas_delivery.machine import LocalMachine, MachineError  # noqa: E402
 from benchmarks.adapters.saas_delivery.seal import directory_sha256  # noqa: E402
 
@@ -69,7 +69,7 @@ class HomeMachine(LocalMachine):
         return super().run(argv, cwd=cwd, env={**own, **(env or {})}, timeout=timeout)
 
     def probe(self) -> dict:
-        return {"passed": True, "checks": []}
+        return {"passed": True, "checks": [{"name": "host file", "result": "closed"}]}
 
     def image_sha256(self) -> str:
         return self.image
@@ -79,7 +79,7 @@ class HomeMachine(LocalMachine):
 
 
 def plan(port: int, **changes) -> dict:
-    found = dry_run.dry_plan(HEAD, IMAGE)
+    found = dry_run.toy_plan("dry", HEAD, IMAGE)
     url = f"http://127.0.0.1:{port}/v1"
     left_out = json.loads(stage.DEFAULTS_FILE.read_text())["cct"]["left_out"]
     return {**found, "cct": {"install": INSTALL, "left_out": [*left_out, *NOT_NEEDED]},
@@ -140,7 +140,7 @@ class ArmCase(unittest.TestCase):
         return manifest
 
     def only(self, name: str) -> list[dict]:
-        return [one for one in dry_run.dry_plan(HEAD, IMAGE)["arms"] if one["name"] == name]
+        return [one for one in dry_run.toy_plan("dry", HEAD, IMAGE)["arms"] if one["name"] == name]
 
 
 class TestDryStage(ArmCase):
@@ -168,6 +168,7 @@ class TestDryStage(ArmCase):
                 self.assertIs(R.arm_is_valid(attempt), True)
                 self.assertGreater(attempt.acceptance["transcript_search"]["files_with_tool_calls"], 0)
         self.assertIn("A dry stage", self.text)
+        self.assertIn("after the attempt: held 3, lost 0, unknown 0.", self.text)
 
     def test_the_arm_record_says_what_was_loaded(self) -> None:
         for attempt in (self.plain, self.recheck):
@@ -320,6 +321,139 @@ class TestEnds(ArmCase):
             found = self.attempt(R.ARM_PLAIN)
             self.assertEqual(found.arm_record["loaded"]["cct_files"], [".claude/rules/safety.md"])
             self.assertIs(R.arm_is_valid(found), False)
+
+
+class TestProbeAfter(ArmCase):
+    """The machine is probed again when the attempt is over."""
+
+    def attempt(self, after) -> tuple[R.Attempt, str]:
+        self.create(arms=self.only(R.ARM_PLAIN))
+        probes = iter([{"passed": True, "checks": []}, after])
+
+        def probe(machine) -> dict:
+            found = next(probes)
+            if isinstance(found, Exception):
+                raise found
+            return found
+
+        with mock.patch.object(HomeMachine, "probe", probe):
+            self.assertEqual(stage.run_stage(self.stage, self.evaluator, self.machine_for), stage.STAGE_ENDED)
+        grade.grade_stage(self.stage, self.evaluator, self.machine_for, "x")
+        return R.load_attempts(self.stage)[0], report.render(self.stage)
+
+    def test_a_machine_that_was_opened_contaminates_the_attempt(self) -> None:
+        found, text = self.attempt({"passed": False, "checks": [{"name": "machine to host address 1", "result": "reached"},
+                                                                {"name": "x", "result": "not tried"}]})
+        self.assertEqual(R.end_state(found, {"cost_usd": 5, "wall_clock_minutes": 60}), R.END_HANDED_OFF)
+        self.assertIn("| **yes**: isolation-lost |", text)
+        self.assertIn(f"held 0, lost 1 ({found.id}), unknown 0.", text)
+
+    def test_a_probe_that_shows_nothing_is_unknown_and_changes_nothing_else(self) -> None:
+        for after in ({"passed": False, "checks": [{"name": "host file", "result": "not tried"}]},
+                      {"passed": False, "checks": []}, MachineError("gone"), OSError("no ifconfig")):
+            with self.subTest(after=after):
+                self.root = Path(tempfile.mkdtemp(dir=self.root))
+                found, text = self.attempt(after)
+                self.assertEqual(found.outcome["end"], R.END_HANDED_OFF)
+                self.assertEqual(found.outcome["cost_usd"], 0.25)
+                self.assertIn("| no | 0.0 min |", text)
+                self.assertIn(f"held 0, lost 0, unknown 1 ({found.id}).", text)
+
+
+class TestTrial(ArmCase):
+    """The trial's way, with stand-ins in the place of the real program and reviewer."""
+
+    def run_trial(self) -> str:
+        url = f"http://127.0.0.1:{self.port}/v1"
+        trial = {**dry_run.toy_plan("trial", HEAD, IMAGE), "cct": plan(self.port)["cct"],
+                 "reviewer_profile": {"base_url": url, "healthcheck": f"curl -sf {url}/models"}}
+
+        class Real(HomeMachine):
+            def start(self) -> None:
+                super().start()
+                dry_run.install_stand_ins(self, trial)
+                program = self.root / ".local/bin/claude"
+                program.write_text(program.read_text().replace(stage.STAND_IN_VERSION, trial["claude_code_version"]))
+
+        keys = {arm.BUILDER_KEY_ENV: "a-builder-key", "DEEPSEEK_API_KEY": "a-reviewer-key"}
+        with mock.patch.dict(os.environ, keys):
+            return dry_run.run_dry(self.root / "out", trial, lambda name: Real(self.root / "m" / name))
+
+    def answers(self) -> dict[str, str]:
+        text = report.render(self.root / "out/stage")
+        lines = text[text.index("## What the trial is for"):].splitlines()[2:]
+        return {question[2:]: answer for question, answer in (line.rsplit(": ", 1) for line in lines)}
+
+    def test_the_trial_answers_from_the_records(self) -> None:
+        text = self.run_trial()
+        self.assertTrue(text.splitlines()[2].startswith("A trial on a toy task"))
+        self.assertIn("It says nothing about any agent", text)
+        self.assertEqual(set(self.answers().values()), {"yes"}, self.answers())
+        self.assertEqual(len(self.answers()), 7)
+
+        attempts = {a.arm: a for a in R.load_attempts(self.root / "out/stage")}
+        plain, checked = attempts[R.ARM_PLAIN], attempts[R.ARM_CCT]
+
+        def outcome(record: dict) -> dict:
+            return record["backend"]["metadata"][R.OUTCOME_KEY]
+
+        findings = sorted(checked.records.rglob("findings-round-*.json"))
+        for question, path, change, arm_name in (
+            ("Every arm ended", plain.records / R.RUN_RECORD_FILE, lambda r: outcome(r).update(end="?"), "plain"),
+            ("Cost, tokens", plain.records / R.RUN_RECORD_FILE, lambda r: outcome(r).update(seconds=None), "plain"),
+            ("Cost, tokens", plain.records / R.RUN_RECORD_FILE,
+             lambda r: outcome(r)["sessions"][0].update(output=None), "plain"),
+            ("Cost, tokens", plain.path / R.ARM_RECORD_FILE, lambda r: r.update(models=[]), "plain"),
+            ("A transcript", plain.records / R.ACCEPTANCE_FILE,
+             lambda r: r["transcript_search"].update(files_with_tool_calls=0), "plain"),
+            ("Both trees", checked.records / R.ACCEPTANCE_FILE, lambda r: r["trees"].pop(R.TREE_FIRST), "cct"),
+            ("The plain arms", plain.path / R.ARM_RECORD_FILE, lambda r: r["loaded"].update(cct_files=["x"]), "plain"),
+            ("The machine", plain.path / R.ARM_RECORD_FILE, lambda r: r.pop(R.PROBE_AFTER_KEY), "plain"),
+            ("The machine", plain.path / R.ARM_RECORD_FILE, lambda r: r["probe"].update(passed=False), "plain"),
+        ):
+            before = path.read_bytes()
+            record = json.loads(before)
+            change(record)
+            R.write_json(path, record)
+            with self.subTest(question):
+                answer = next(value for name, value in self.answers().items() if name.startswith(question))
+                self.assertEqual(answer, f"**no** ({arm_name})")
+            path.write_bytes(before)
+        for path in findings:
+            R.write_json(path, {**R.read_json(path), "reviewer_provider": "another"})
+        self.assertEqual(self.answers()["The real reviewer reviewed"], "**no** (cct)")
+
+    def test_a_trial_is_confirmed_by_its_budget_and_needs_the_keys(self) -> None:
+        trial = dry_run.toy_plan("trial", HEAD, "")
+        self.assertEqual((trial["budget"]["ceiling_usd"], trial["ceilings"]),
+                         (15, {"cost_usd": 5, "wall_clock_minutes": 60}))
+        template = (stage.DEFAULTS_FILE.parent / "machine.yaml").read_text()
+        self.assertIn(f"version={trial['claude_code_version']}\n", template)
+        made = mock.Mock(side_effect=AssertionError("nothing is made ready"))
+        command = ["trial", "--out", str(self.root / "t")]
+        with mock.patch("benchmarks.adapters.saas_delivery.machine.prepare", made):
+            for keys, options in (({}, []), ({}, ["--budget-usd", "14"]), ({}, ["--budget-usd", "15"]),
+                                  ({arm.BUILDER_KEY_ENV: "k"}, ["--budget-usd", "15"])):
+                blank = {arm.BUILDER_KEY_ENV: "", "DEEPSEEK_API_KEY": "", **keys}
+                with self.subTest(options, keys=keys), mock.patch.dict(os.environ, blank):
+                    with self.assertRaises(SystemExit) as stopped:
+                        cli.main([*command, *options])
+                    self.assertEqual(stopped.exception.code, 2)
+        self.assertFalse((self.root / "t").exists())
+
+    def test_a_trial_is_no_way_around_the_gates_of_a_paid_stage(self) -> None:
+        marked = {"dry": False, "trial": True, "claude_code_version": "2.1.358", "arms": self.only(R.ARM_PLAIN)}
+        manifest = self.create(**marked)
+        frozen = self.root / "frozen.json"
+        R.write_json(frozen, manifest)
+        with self.assertRaisesRegex(stage.StageError, "own command"):
+            stage.start_stage(self.root / "s", frozen)
+        with mock.patch.dict(os.environ, {arm.BUILDER_KEY_ENV: "k", TASKS_DIR_ENV: str(self.root / "real tasks")}):
+            with self.assertRaisesRegex(stage.StageError, "toy tasks only"):
+                stage._check_manifest(self.stage, manifest)
+        full = {key: value for key, value in manifest.items() if key != "trial"}
+        for pair in ((manifest, full), (full, manifest), (manifest, manifest)):
+            self.assertEqual(stage.pooling_differences(*pair), ["a trial counts nowhere"])
 
 
 class TestOneArm(ArmCase):

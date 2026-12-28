@@ -108,6 +108,15 @@ NOT_SAVED_TESTS = "visible tests"
 # What the arm loaded (FR-5), in the arm record: {cct_files: [...], plugin: bool}
 # decide, whatever else is recorded there describes.
 LOADED_KEY = "loaded"
+
+# The isolation probe, repeated when the attempt was over (FR-8). An agent may
+# use sudo in its machine and could have opened it. Words of a probe's checks
+# as machine.py prints them.
+PROBE_AFTER_KEY = "probe_after"
+PROBE_REACHED = "reached"
+ISOLATION_HELD = "held"
+ISOLATION_LOST = "lost"
+HIT_ISOLATION = "isolation-lost"
 ROLE_PLAN = "plan"
 ROLE_BUILD = "build"
 ROLE_FIX = "fix"
@@ -287,6 +296,15 @@ def arm_is_valid(attempt: Attempt) -> Optional[bool]:
         return loaded.get("plugin")
     files = loaded.get("cct_files")
     return None if files is None else not files
+
+
+def isolation_after(attempt: Attempt) -> str:
+    """Whether the machine was still closed after the attempt. A probe that
+    could not be carried out, or not in full, leaves it unknown."""
+    probe = attempt.arm_record.get(PROBE_AFTER_KEY) or {"passed": False, "checks": []}
+    if any(check["result"] == PROBE_REACHED for check in probe["checks"]):
+        return ISOLATION_LOST
+    return ISOLATION_HELD if probe["passed"] else UNKNOWN
 
 
 # ── Verdicts (FR-10) ───────────────────────────────────────────────────

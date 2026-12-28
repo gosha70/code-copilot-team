@@ -3,7 +3,8 @@
 #
 # Everything else is what a paid stage uses: the machines, the installation of
 # CCT, its driver and reviews, the arm records, the saved trees and grading. It
-# spends nothing and calls no model.
+# spends nothing and calls no model. A trial takes the same way with the real
+# program, model and reviewer.
 
 from __future__ import annotations
 
@@ -20,11 +21,10 @@ from .adapter import FIXTURE_TASKS, TASKS_DIR_ENV
 from .grade import grade_stage
 from .machine import Machine, MachineError
 from .report import render
-from .stage import STAGE_ENDED, MachineFor, StageError, create_stage, freeze, run_stage
+from .stage import STAGE_ENDED, MachineFor, _end, create_stage, freeze, run_stage
 from .stand_in import fixture_evaluator
 
 _DRY = Path(__file__).parent / "dry"
-_PLAN = _DRY / "plan.json"
 _REVIEWER = "session/reviewer.py"
 
 
@@ -38,13 +38,14 @@ def install_stand_ins(machine: Machine, manifest: dict) -> None:
         raise MachineError(done.stderr.strip())
 
 
-def dry_plan(cct_commit: str, machine_image_sha256: str) -> dict:
-    return {**json.loads(_PLAN.read_text(encoding="utf-8")),
-            "cct_commit": cct_commit, "machine_image_sha256": machine_image_sha256}
+def toy_plan(name: str, cct_commit: str, machine_image_sha256: str) -> dict:
+    """The plan of the ``dry`` stage or of the ``trial``."""
+    plan = json.loads(Path(__file__).with_name(name).joinpath("plan.json").read_text(encoding="utf-8"))
+    return {**plan, "cct_commit": cct_commit, "machine_image_sha256": machine_image_sha256}
 
 
 def run_dry(out: Path, plan: dict, machine_for: MachineFor) -> str:
-    """Seal, freeze, run, grade and report a dry stage on the toy tasks below ``out``."""
+    """Seal, freeze, run, grade and report a stage on the toy tasks below ``out``."""
     out = out.resolve()
     passphrase = secrets.token_hex(16)
     stage = out / "stage"
@@ -53,6 +54,6 @@ def run_dry(out: Path, plan: dict, machine_for: MachineFor) -> str:
         evaluator = fixture_evaluator(out / "evaluator", passphrase)
         create_stage(stage, freeze(plan, evaluator))
         if run_stage(stage, evaluator, machine_for) != STAGE_ENDED:
-            raise StageError("the dry stage paused")
+            _end(stage, "paused; a stage on the toy tasks does not go on")
         grade_stage(stage, evaluator, machine_for, passphrase)
     return render(stage)

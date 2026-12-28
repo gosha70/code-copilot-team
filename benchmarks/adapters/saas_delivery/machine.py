@@ -45,6 +45,7 @@ TEMPLATE_RECORD = GUEST_HOME + "/.machine-template"
 PROBE_IMAGE = "alpine:3"
 PROBE_INTERNET_URL = "https://pypi.org/simple/pip/"
 PROBE_CONNECT_SECONDS = 4
+PROBE_SECONDS = 600
 LIMACTL_SECONDS = 300
 CREATE_SECONDS = 1800  # downloads the image, Docker and what the starting project needs
 KILL_GRACE_SECONDS = 10
@@ -183,9 +184,13 @@ class LimaMachine:
         """Try to reach the host from the machine and from its containers."""
         with _host_marker() as (marker_file, port, text):
             script = _probe_script(marker_file, port, text, _host_addresses())
-            done = self.run(["bash", "-c", script])
+            try:
+                printed = self.run(["bash", "-c", script], timeout=PROBE_SECONDS).stdout
+            except subprocess.TimeoutExpired as exc:
+                # What an arm left behind can hang it. What was found counts.
+                printed = exc.stdout if isinstance(exc.stdout, str) else ""
         checks = []
-        for line in done.stdout.splitlines():
+        for line in printed.splitlines():
             name, _, result = line.rpartition("\t")
             if name:
                 checks.append({"name": name, "result": result})

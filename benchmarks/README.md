@@ -743,6 +743,21 @@ It needs [Lima](https://lima-vm.io) and room for one machine of 8 GB; the first
 run downloads the machine's image. Its record is in
 [`evidence/saas-delivery/dry-stage/`](evidence/saas-delivery/dry-stage/README.md).
 
+When an attempt is over the isolation probe runs again. A machine that is open
+by then makes the attempt contaminated, and the report gives its figures with
+and without such attempts.
+
+**A trial** is the first use of the real Claude Code and the real reviewer: the
+three arms once each on a toy task, before a paid attempt can be lost to a wrong
+option. It spends money, up to 15 US dollars, and only on the owner's word:
+
+```bash
+PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery trial --out runs/trial --budget-usd 15
+```
+
+It needs both keys, and none of the gates below. Its report ends with what it is
+for, each answered yes or no from the records. It counts in no other stage.
+
 **A paid stage** starts only from a manifest that is committed and pushed, and
 only on the owner's word (P4 and P5 of the plan). `ANTHROPIC_API_KEY` and, for
 `cct`, `DEEPSEEK_API_KEY` are read from the environment. The settings file is
