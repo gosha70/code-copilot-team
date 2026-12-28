@@ -44,6 +44,20 @@ provision:
     apt-get update
     apt-get install -y --no-install-recommends docker.io docker-compose-v2 docker-buildx git jq python3 iptables
     usermod -aG docker bench
+# Claude Code, one version for every arm. The checksum is the one of the
+# release's manifest.json. The driver of the cct arm needs git, jq, curl and
+# python3 besides, which are installed above or part of the image.
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    [ -x /usr/local/bin/claude ] && exit 0
+    version=2.1.358
+    sha256=8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401
+    curl -fsSL -o /tmp/claude "https://downloads.claude.ai/claude-code-releases/$version/linux-arm64/claude"
+    echo "$sha256  /tmp/claude" | sha256sum -c -
+    install -m 0755 /tmp/claude /usr/local/bin/claude
+    rm /tmp/claude
 - mode: system
   # Addresses of private networks are where the host and its neighbours are.
   # Only the way out through the machine's own network card is closed, so

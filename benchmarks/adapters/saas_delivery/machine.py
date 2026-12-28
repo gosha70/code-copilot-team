@@ -20,6 +20,7 @@ import functools
 import hashlib
 import http.server
 import json
+import os
 import re
 import secrets
 import shlex
@@ -33,9 +34,12 @@ from pathlib import Path
 from typing import Iterator, Mapping, Optional, Protocol, Sequence
 
 NAME_PREFIX = "cct-bench-"
-BASE_NAME = NAME_PREFIX + "base"
+# The prepared machine can have another name, so that a new one can be made
+# while the old one is still in use.
+BASE_NAME = os.environ.get("CCT_SAAS_DELIVERY_BASE_MACHINE") or NAME_PREFIX + "base"
 TEMPLATE = Path(__file__).with_name("machine.yaml")
 GUEST_HOME = "/home/bench"
+GUEST_NAME = "workstation"
 TEMPLATE_RECORD = GUEST_HOME + "/.machine-template"
 PROBE_IMAGE = "alpine:3"
 PROBE_INTERNET_URL = "https://pypi.org/simple/pip/"
@@ -69,6 +73,7 @@ class Machine(Protocol):
             timeout: Optional[float] = None) -> "subprocess.CompletedProcess[str]": ...
     def get(self, src: str, dst: Path) -> None: ...
     def probe(self) -> dict: ...
+    def image_sha256(self) -> str: ...
     def destroy(self) -> None: ...
 
 
@@ -99,6 +104,9 @@ class LocalMachine:
     def probe(self) -> dict:
         return {"passed": False, "checks": [{"name": "separate machine", "result": RESULT_NOT_TRIED}]}
 
+    def image_sha256(self) -> str:
+        return ""
+
     def destroy(self) -> None:
         if self.root.exists():
             shutil.rmtree(self.root)
@@ -118,6 +126,11 @@ class LimaMachine:
         if self.name == BASE_NAME:
             raise MachineError("an attempt runs in a copy, not in the prepared machine")
         _limactl("clone", "--tty=false", "--mount-none", "--start", BASE_NAME, self.name)
+        # Lima names the machine after the attempt, and with it after the arm.
+        renamed = self.run(["sudo", "bash", "-c", f"echo 127.0.1.1 {GUEST_NAME} >> /etc/hosts && "
+                                                  f"hostnamectl set-hostname {GUEST_NAME}"])
+        if renamed.returncode != 0:
+            raise MachineError(f"{self.name}: could not be given a neutral name: {renamed.stderr.strip()}")
 
     def put(self, src: Path, dst: str) -> None:
         # A tar stream keeps links as links and needs no shared folder.
@@ -173,6 +186,13 @@ class LimaMachine:
         passed = complete and all(check["result"] in (RESULT_CLOSED, RESULT_OK) for check in checks)
         return {"passed": passed, "checks": checks}
 
+    def image_sha256(self) -> str:
+        """What the machine was made of: the template and the installed packages."""
+        done = self.run(["bash", "-c", f"cat {TEMPLATE_RECORD} && dpkg-query -W"])
+        if done.returncode != 0:
+            raise MachineError(f"{self.name}: not a copy of a prepared machine")
+        return hashlib.sha256(done.stdout.encode()).hexdigest()
+
     def destroy(self) -> None:
         if self.name == BASE_NAME:
             raise MachineError("the prepared machine is not removed with an attempt")
@@ -186,6 +206,14 @@ class LimaMachine:
         done = subprocess.run(self._shell(argv), stderr=subprocess.PIPE, check=False, **streams)
         if done.returncode != 0:
             raise MachineError(f"{self.name}: {argv[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+
+
+def machine_for(attempt: str) -> LimaMachine:
+    """The machine of an attempt or of a grading run. What a killed run left
+    behind under the same name goes first."""
+    machine = LimaMachine(NAME_PREFIX + attempt.lower())
+    machine.destroy()
+    return machine
 
 
 def prepare() -> dict:
@@ -207,12 +235,12 @@ def prepare() -> dict:
     pulled = base.run(["docker", "pull", "-q", PROBE_IMAGE])
     if pulled.returncode != 0:
         raise MachineError(f"docker does not work in the machine: {pulled.stderr.strip()}")
-    packages = base.run(["dpkg-query", "-W"]).stdout
+    image = base.image_sha256()
     images = base.run(["docker", "image", "ls", "--digests", "--no-trunc", "--format",
                        "{{.Repository}}:{{.Tag}} {{.Digest}}"]).stdout
     _limactl("stop", BASE_NAME)
     return {"template_sha256": template,
-            "packages_sha256": hashlib.sha256(packages.encode()).hexdigest(),
+            "image_sha256": image,
             "docker_images": sorted(images.split("\n"))[1:],
             "limactl": _limactl("--version").strip()}
 
