@@ -32,7 +32,7 @@ Peer review is **agent-driven** via `/review-submit`, not triggered by stop hook
 5. On PASS: runner writes `loop-summary.json` and collaboration artifact. Agent proceeds to `/phase-complete`.
 6. On BREAKER: runner writes `breaker-tripped.json`. Agent stops. Human runs `/review-decide`.
 
-The stop hook (`peer-review-on-stop.sh`) **validates** that `loop-summary.json` exists with PASS or approved bypass — it does not initiate review. Plan-phase sessions are exempt.
+The stop hook (`peer-review-on-stop.sh`) **validates** that `loop-summary.json` exists with PASS or approved bypass — it does not initiate review. Plan-phase sessions are exempt, and a `.cct/review/state.json` belonging to an auto-build run (its ledger is parked or active) is ignored and left untouched.
 
 See `review-loop.md` for the full loop protocol, finding schema, and circuit breaker details.
 

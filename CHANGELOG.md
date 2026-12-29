@@ -318,6 +318,11 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The peer-review stop hook ignores an auto-build run's review state.**
+  When `.cct/review/state.json` carries `run_attempt` and the auto-build
+  ledger shows that run parked or active, the hook exits 0 and leaves the
+  state untouched instead of blocking an interactive session with unsafe
+  `/review-submit` advice (issue #672).
 - **A slow link no longer fails the document check.** A link that still times
   out after the retries is a warning, which `scripts/check-doc-accuracy.sh`
   repeats on its last line; a dead link fails as before, and so do more than
