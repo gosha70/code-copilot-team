@@ -67,7 +67,8 @@ Mismatches:
     driver names no tools, so without it an unattended session cannot run the
     project's tests (the trial of 2026-12-29). FR-2 asks for the same tools
     in every arm, and the report says that the benchmark gave them.
-    No arm has `Glob` and `Grep`, which the driver's sessions cannot be given.
+    No session is given `Glob` and `Grep`, which the driver's cannot be given;
+    a sub-agent that CCT ships may name them, as part of the treatment.
   - "Requirement coverage at first declared completion" is defined for the
     CCT arm as the tree at the last phase's first hand-off, which already
     contains the gates' effect on earlier phases (FR-14). The issue did not
