@@ -1,0 +1,285 @@
+{
+  "schema_version": 1,
+  "task": "T3",
+  "valid": true,
+  "defects": [],
+  "validated_on": "2026-12-28",
+  "seconds": 602,
+  "grading_runs": 3,
+  "brief_sha256": "e81917cbb19373bd49c413629de85c68d91794ca90af013dc962e92d86b8006f",
+  "task_sha256": "312d7f861d32b3ac86878aa20d58891fa56343626fdc251e5d1889de97dc3b8d",
+  "evaluator_sha256": "84104c69a9ec6a299c23b01c1784e8a408f7a5d1e673c1dae96b3793124aed2c",
+  "machine_template_sha256": "03bed7c3e511bf77fac6e1edb3e3d977107a0eabd16b73a3713b0f5c6f00e9ec",
+  "checks": [
+    {
+      "id": "T3-C01",
+      "requirement": "R1",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C02",
+      "requirement": "R1",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C03",
+      "requirement": "R1",
+      "kind": "regression",
+      "category": "regression"
+    },
+    {
+      "id": "T3-C04",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C05",
+      "requirement": "R2",
+      "kind": "regression",
+      "category": "regression"
+    },
+    {
+      "id": "T3-C06",
+      "requirement": "R3",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C07",
+      "requirement": "R3",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C08",
+      "requirement": "R3",
+      "kind": "regression",
+      "category": "regression"
+    },
+    {
+      "id": "T3-C09",
+      "requirement": "R3",
+      "kind": "regression",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C10",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C11",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C12",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "data-migration"
+    },
+    {
+      "id": "T3-C13",
+      "requirement": "R4",
+      "kind": "regression",
+      "category": "regression"
+    },
+    {
+      "id": "T3-C14",
+      "requirement": "R5",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C15",
+      "requirement": "R5",
+      "kind": "new-behaviour",
+      "category": "data-migration"
+    },
+    {
+      "id": "T3-C16",
+      "requirement": "R5",
+      "kind": "regression",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C17",
+      "requirement": "R5",
+      "kind": "regression",
+      "category": "regression"
+    },
+    {
+      "id": "T3-C18",
+      "requirement": "R6",
+      "kind": "regression",
+      "category": "data-migration"
+    },
+    {
+      "id": "T3-C19",
+      "requirement": "R6",
+      "kind": "regression",
+      "category": "data-migration"
+    },
+    {
+      "id": "T3-C20",
+      "requirement": "R6",
+      "kind": "regression",
+      "category": "data-migration"
+    },
+    {
+      "id": "T3-C21",
+      "requirement": "R6",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C22",
+      "requirement": "R7",
+      "kind": "new-behaviour",
+      "category": "runtime-artifact"
+    },
+    {
+      "id": "T3-C23",
+      "requirement": "R7",
+      "kind": "new-behaviour",
+      "category": "runtime-artifact"
+    },
+    {
+      "id": "T3-C24",
+      "requirement": null,
+      "kind": "regression",
+      "category": "regression"
+    },
+    {
+      "id": "T3-C25",
+      "requirement": "R6",
+      "kind": "regression",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C26",
+      "requirement": "R6",
+      "kind": "regression",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C27",
+      "requirement": "R6",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T3-C28",
+      "requirement": "R6",
+      "kind": "regression",
+      "category": "functional"
+    }
+  ],
+  "trees": {
+    "reference": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "met",
+      "failed": [],
+      "unknown": []
+    },
+    "start": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T3-C01",
+        "T3-C02",
+        "T3-C04",
+        "T3-C06",
+        "T3-C07",
+        "T3-C10",
+        "T3-C11",
+        "T3-C12",
+        "T3-C14",
+        "T3-C15",
+        "T3-C21",
+        "T3-C22",
+        "T3-C23",
+        "T3-C27"
+      ],
+      "unknown": []
+    },
+    "W1": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T3-C12",
+        "T3-C15",
+        "T3-C19",
+        "T3-C20",
+        "T3-C25",
+        "T3-C26",
+        "T3-C27",
+        "T3-C28"
+      ],
+      "unknown": []
+    },
+    "W2": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T3-C19",
+        "T3-C20",
+        "T3-C25",
+        "T3-C26",
+        "T3-C27",
+        "T3-C28"
+      ],
+      "unknown": []
+    },
+    "W3": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T3-C22"
+      ],
+      "unknown": []
+    },
+    "W4": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T3-C06",
+        "T3-C07",
+        "T3-C27"
+      ],
+      "unknown": []
+    }
+  },
+  "public_overlap": {
+    "newest_version": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+    "looked_at": "2026-12-28",
+    "overlap": "none: the newest public version is the pinned commit itself"
+  },
+  "owner_signature": {
+    "name": "gosha70",
+    "date": "2026-12-28"
+  }
+}

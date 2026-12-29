@@ -1,0 +1,240 @@
+{
+  "schema_version": 1,
+  "task": "T4",
+  "valid": true,
+  "defects": [],
+  "validated_on": "2026-12-28",
+  "seconds": 1546,
+  "grading_runs": 3,
+  "brief_sha256": "b35a09908b687e366c22ee05552e82481c875e9299f1aed260b16406005f1f41",
+  "task_sha256": "fb962064164b1ce4245237354cf57ad23040f48c0a552884642df7190f744ce4",
+  "evaluator_sha256": "169d0efafc344e2e85bde8c9de5a181e2baef4862d6b5edbbf4975ed4d8c4678",
+  "machine_template_sha256": "03bed7c3e511bf77fac6e1edb3e3d977107a0eabd16b73a3713b0f5c6f00e9ec",
+  "checks": [
+    {
+      "id": "T4-C01",
+      "requirement": "R1",
+      "kind": "new-behaviour",
+      "category": "runtime-artifact"
+    },
+    {
+      "id": "T4-C02",
+      "requirement": "R1",
+      "kind": "regression",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C03",
+      "requirement": "R1",
+      "kind": "regression",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C04",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C05",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C06",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C07",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C08",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C09",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C10",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C11",
+      "requirement": "R3",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C12",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C13",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C14",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C15",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C16",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C17",
+      "requirement": "R5",
+      "kind": "new-behaviour",
+      "category": "non-functional"
+    },
+    {
+      "id": "T4-C18",
+      "requirement": "R5",
+      "kind": "new-behaviour",
+      "category": "non-functional"
+    },
+    {
+      "id": "T4-C19",
+      "requirement": "R5",
+      "kind": "new-behaviour",
+      "category": "non-functional"
+    },
+    {
+      "id": "T4-C20",
+      "requirement": "R6",
+      "kind": "new-behaviour",
+      "category": "integration"
+    },
+    {
+      "id": "T4-C21",
+      "requirement": null,
+      "kind": "regression",
+      "category": "regression"
+    },
+    {
+      "id": "T4-C22",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "integration"
+    }
+  ],
+  "trees": {
+    "reference": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "met",
+      "failed": [],
+      "unknown": []
+    },
+    "start": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T4-C01",
+        "T4-C04",
+        "T4-C05",
+        "T4-C06",
+        "T4-C07",
+        "T4-C08",
+        "T4-C09",
+        "T4-C10",
+        "T4-C11",
+        "T4-C12",
+        "T4-C13",
+        "T4-C14",
+        "T4-C15",
+        "T4-C16",
+        "T4-C17",
+        "T4-C18",
+        "T4-C19",
+        "T4-C20",
+        "T4-C22"
+      ],
+      "unknown": []
+    },
+    "W1": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T4-C11"
+      ],
+      "unknown": []
+    },
+    "W2": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T4-C15"
+      ],
+      "unknown": []
+    },
+    "W3": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T4-C18"
+      ],
+      "unknown": []
+    },
+    "W4": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T4-C01"
+      ],
+      "unknown": []
+    }
+  },
+  "public_overlap": {
+    "newest_version": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+    "looked_at": "2026-12-28",
+    "overlap": "none: the newest public version is the pinned commit itself"
+  },
+  "owner_signature": {
+    "name": "gosha70",
+    "date": "2026-12-28"
+  }
+}
