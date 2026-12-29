@@ -208,6 +208,19 @@ if [[ "$rc" -ne 0 ]]; then
     fi
 fi
 
+# ── Actual model reported by the endpoint (out-of-band) ──────
+# Same trust boundary as the cost file: the model is whatever the API
+# response reports, written by the adapter, never parsed from the reviewer's
+# text. Absent/invalid writes nothing and the profile's model remains the
+# configured (not reported) identity.
+if [[ -n "${CCT_REVIEW_MODEL_FILE:-}" ]]; then
+    REPORTED_MODEL=$(printf '%s' "$RESPONSE" | jq -r '.model // empty' 2>/dev/null | tr -d '\r\n' || true)
+    if [[ -n "$REPORTED_MODEL" ]]; then
+        jq -n --arg m "$REPORTED_MODEL" --arg req "$MODEL" \
+            '{model: $m, requested_model: $req}' > "$CCT_REVIEW_MODEL_FILE" 2>/dev/null || true
+    fi
+fi
+
 # ── Price the usage (before the answer is judged) ────────────
 
 # #193 out-of-band cost channel: the adapter writes CCT_REVIEW_COST_FILE

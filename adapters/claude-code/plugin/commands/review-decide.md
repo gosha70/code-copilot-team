@@ -60,8 +60,8 @@ and stop.
 ### 4. Execute Decision Path
 
 **approve**:
-- Write `.cct/review/loop-summary.json` with `bypass: true`, the breaker type, and all unresolved findings from `state.json`.
-- Write the collaboration artifact to `specs/<feature-id>/collaboration/build-review.md` with `bypass: true` in frontmatter.
+- Write `.cct/review/loop-summary.json` with `bypass: true`, the breaker type, and all unresolved findings from `state.json`. Copy the provenance fields from `state.json` when present (`subject_model`, `subject_model_status`, `peer_model`, `peer_model_status`, `independence`, `independence_reason`, `same_model_exception_reason`, `round_models`) so the bypass record still names the models and any owner independence exception.
+- Write the collaboration artifact to `specs/<feature-id>/collaboration/build-review.md` with `bypass: true` and those same provenance fields in frontmatter.
 - Inform the user: "Review bypassed. Proceeding to `/phase-complete`. CI will flag the bypass."
 - Proceed to `/phase-complete`.
 

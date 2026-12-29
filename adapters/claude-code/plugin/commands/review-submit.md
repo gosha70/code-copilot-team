@@ -38,6 +38,8 @@ If `.cct/review/state.json` does not exist, create it:
   "feature_id": "<from specs/*/plan.md or ask user>",
   "phase": "<plan|build — infer from current agent or ask>",
   "subject_provider": "claude",
+  "subject_model": "<the model this session is running as, or empty if unknown>",
+  "subject_model_status": "<reported when subject_model is filled, unverified otherwise>",
   "peer_provider": "<from CCT_PEER_PROVIDER env or empty for profile default>",
   "review_scope": "<from CCT_PEER_REVIEW_SCOPE env or 'both'>",
   "target_ref": "<current git branch or HEAD>",

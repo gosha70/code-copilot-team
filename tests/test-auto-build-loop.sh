@@ -134,9 +134,16 @@ fi
 # (#586). MOCK_CLAUDE_LEGACY=1 emits the single object whatever the
 # flags; MOCK_CLAUDE_ARRAY_N pads the array with N filler
 # assistant messages (captured real runs are 300+ elements).
-RESULT_OBJ=$(printf '{"type":"result","subtype":"%s","session_id":"mock-session-%s","total_cost_usd":%s,"num_turns":3,"is_error":%s,"result":"%s"%s}' \
+# The real CLI's result carries modelUsage. MOCK_CLAUDE_MODEL names the
+# model it reports (set it to "" to simulate a result with no model).
+_MC_MODEL="${MOCK_CLAUDE_MODEL-mock-claude-model}"
+_MC_MODEL_USAGE=""
+if [[ -n "$_MC_MODEL" ]]; then
+    _MC_MODEL_USAGE=$(printf ',"modelUsage":{"%s":{"canonicalModel":"%s"}}' "$_MC_MODEL" "$_MC_MODEL")
+fi
+RESULT_OBJ=$(printf '{"type":"result","subtype":"%s","session_id":"mock-session-%s","total_cost_usd":%s,"num_turns":3,"is_error":%s,"result":"%s"%s%s}' \
     "${MOCK_CLAUDE_SUBTYPE:-success}" "$COUNT" "${MOCK_CLAUDE_COST:-0.01}" \
-    "${MOCK_CLAUDE_IS_ERROR:-false}" "${MOCK_CLAUDE_RESULT:-done}" "${MOCK_CLAUDE_RESULT_FIELDS:-}")
+    "${MOCK_CLAUDE_IS_ERROR:-false}" "${MOCK_CLAUDE_RESULT:-done}" "${MOCK_CLAUDE_RESULT_FIELDS:-}" "$_MC_MODEL_USAGE")
 if [[ "${MOCK_CLAUDE_LEGACY:-0}" == "1" || " $* " != *" --verbose "* ]]; then
     printf '%s\n' "$RESULT_OBJ"
 else
@@ -167,6 +174,7 @@ cat > "$PASS_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -179,6 +187,7 @@ cat > "$FAIL_ONCE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "if [ -f $MOCK_REVIEWED_MARKER ]; then printf '### Summary\nFixed.\n\n### Findings\n\n### Verdict\nPASS\n'; else touch $MOCK_REVIEWED_MARKER && printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|near top|Missing check|Add check\n\n### Verdict\nFAIL\n'; fi"
 timeout_sec = 10
 healthcheck = "true"
@@ -190,6 +199,7 @@ cat > "$FAIL_ALWAYS_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|near top|Missing check|Add check\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -201,6 +211,7 @@ cat > "$DOWN_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf 'unreachable'"
 timeout_sec = 10
 healthcheck = "false"
@@ -331,11 +342,13 @@ cat > "$PANEL_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "if [ -f $MOCK_REVIEWED_MARKER ]; then printf '### Summary\nFixed.\n\n### Findings\n\n### Verdict\nPASS\n'; else touch $MOCK_REVIEWED_MARKER && printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|near top|Missing check|Add check\n\n### Verdict\nFAIL\n'; fi"
 timeout_sec = 10
 healthcheck = "true"
 [providers.mock-adv]
 type = "cli"
+model = "mock-reviewer-mock-adv"
 command = "printf '### Summary\nAdvisory security review.\n\n### Findings\nFINDING|advisory|security|demo.sh|near top|Advisory security note|Consider hardening\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -348,11 +361,13 @@ cat > "$PANEL_ADV_DOWN_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 [providers.mock-adv]
 type = "cli"
+model = "mock-reviewer-mock-adv"
 command = "printf 'unreachable'"
 timeout_sec = 10
 healthcheck = "false"
@@ -368,11 +383,13 @@ cat > "$PANEL_CAPTURE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cp {review_request} $GATING_REQ_CAPTURE && if [ -f $MOCK_REVIEWED_MARKER ]; then printf '### Summary\nFixed.\n\n### Findings\n\n### Verdict\nPASS\n'; else touch $MOCK_REVIEWED_MARKER && printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|top|Missing check|Add check\n\n### Verdict\nFAIL\n'; fi"
 timeout_sec = 10
 healthcheck = "true"
 [providers.mock-adv]
 type = "cli"
+model = "mock-reviewer-mock-adv"
 command = "cp {review_request} $ADV_REQ_CAPTURE && printf '### Summary\nAdvisory.\n\n### Findings\nFINDING|advisory|security|demo.sh|top|Note|Consider\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -479,8 +496,12 @@ fake_review_decide() {
     rm -f "$rd/breaker-tripped.json"
     case "$decision" in
         approve)
-            jq -n --arg b "$btype" \
-                '{verdict: "FAIL", bypass: true, breaker_type: $b}' > "$rd/loop-summary.json"
+            jq -n --arg b "$btype" --slurpfile st "$rd/state.json" \
+                '{verdict: "FAIL", bypass: true, breaker_type: $b}
+                 + (($st[0] // {})
+                    | {subject_model, subject_model_status, peer_model, peer_model_status,
+                       independence, independence_reason, same_model_exception_reason, round_models}
+                    | with_entries(select(.value != null)))' > "$rd/loop-summary.json"
             ;;
         reject)
             jq -n '{verdict: "REJECTED", bypass: false}' > "$rd/loop-summary.json"
@@ -663,11 +684,13 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["backup"]
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf 'ok'"
 timeout_sec = 10
 healthcheck = "true"
 [providers.backup]
 type = "cli"
+model = "mock-reviewer-backup"
 command = "printf 'ok'"
 timeout_sec = 10
 healthcheck = "false"
@@ -693,11 +716,13 @@ cat > "$MIXED_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 [providers.broken-unrelated]
 type = "cli"
+model = "mock-reviewer-broken-unrelated"
 command = "printf 'nope'"
 timeout_sec = 10
 healthcheck = "false"
@@ -952,6 +977,7 @@ cat > "$CAP_COUNT_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "echo review >> $CAP_REV_COUNT; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -1067,6 +1093,9 @@ jq -n --arg base "$BASE_SHA" --arg sha "$PHASE_SHA" --argjson started "$(date +%
       milestones: {every_n_phases: 0, last_paused_after_phase: 0},
       escalations: [], pr: {number: null, url: null}, updated: "fabricated"}' \
     > "$P/.cct/auto-build/demo-feat/state.json"
+mkdir -p "$P/.cct/auto-build/demo-feat/phase-1"
+printf '%s\n' '{"type":"result","subtype":"success","modelUsage":{"mock-claude-model":{"canonicalModel":"mock-claude-model"}}}' \
+    > "$P/.cct/auto-build/demo-feat/phase-1/build-result-1.json"
 
 CRASH_CAPTURE=$(mktemp)
 CRASH_PROFILE=$(mktemp)
@@ -1075,6 +1104,7 @@ cat > "$CRASH_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cp {review_request} $CRASH_CAPTURE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -1893,6 +1923,7 @@ assert_contains "pi backend: pi-code error message" "$OUTPUT" "pi-code not usabl
 # Single-phase happy run on the pi backend: completes, pi-code (not claude) ran,
 # and the review state records subject_provider=pi.
 PPI=$(setup_project); single_phase "$PPI"
+cfg_set "$PPI" '.review.allow_same_model = {reason: "test fixture: the mock Pi backend reports no model"}'
 PICOUNT=$(mktemp); echo 0 > "$PICOUNT"
 CLCOUNT=$(mktemp); echo 0 > "$CLCOUNT"
 RC=0
@@ -1914,6 +1945,7 @@ fi
 
 # C-5 budget/timeout: a pi session exceeding the wall-clock budget is parked.
 PTO=$(setup_project); single_phase "$PTO"
+cfg_set "$PTO" '.review.allow_same_model = {reason: "test fixture: the mock Pi backend reports no model"}'
 # session_timeout_sec = 1 in the project config; the mock pi sleeps 3s.
 sed -i '' 's/"max_turns": 10/"max_turns": 10, "session_timeout_sec": 1/' "$PTO/specs/demo-feat/automation.json" 2>/dev/null ||     sed -i 's/"max_turns": 10/"max_turns": 10, "session_timeout_sec": 1/' "$PTO/specs/demo-feat/automation.json"
 git -C "$PTO" add -A; git -C "$PTO" commit -q -m "timeout fixture"
@@ -2205,10 +2237,10 @@ for r in origin_gate provider_unavailable review_breaker cap_exceeded \
          build_session_error build_session_timeout test_failure git_anomaly \
          pr_error pr_config pr_precheck merge_blocked \
          coverage_gate conformance_gate cost_accounting_failed review_inconclusive \
-         review_oversized review_unmeasurable hill_chart_error; do
+         review_oversized review_unmeasurable review_independence hill_chart_error; do
     grep -q "dispose \"$r\"" "$DRIVER" || { DISPATCH_OK=0; echo "  (missing dispose for $r)"; }
 done
-assert_eq "all 19 breaker reasons dispatch via dispose()" "1" "$DISPATCH_OK"
+assert_eq "all 20 breaker reasons dispatch via dispose()" "1" "$DISPATCH_OK"
 assert_eq "no breaker call site bypasses dispose()" "0" \
     "$(grep -cE '(^|[^a-zA-Z_"])park "[a-z]' "$DRIVER")"
 assert_eq "termination artifacts add no force-push (prechecks not weakened)" "0" \
@@ -2596,6 +2628,7 @@ cat > "$PROSE_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf 'I am a language model and cannot review code today.\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -2677,6 +2710,7 @@ cat > "$POISON_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cat $POISON_REVIEW"
 timeout_sec = 10
 healthcheck = "true"
@@ -2716,6 +2750,7 @@ cat > "$GENUINE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cat $GENUINE_REVIEW"
 timeout_sec = 10
 healthcheck = "true"
@@ -2748,6 +2783,7 @@ cat > "$COSTFILE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $COSTFILE_PROVIDER"
 timeout_sec = 10
 healthcheck = "true"
@@ -2781,6 +2817,7 @@ cat > "$ARRAYCOST_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $ARRAYCOST_PROVIDER"
 timeout_sec = 10
 healthcheck = "true"
@@ -2822,6 +2859,7 @@ cat > "$NDCOST_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $NDCOST_PROVIDER"
 timeout_sec = 10
 healthcheck = "true"
@@ -2867,6 +2905,7 @@ cat > "$NORESULT_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $NORESULT_PROVIDER"
 timeout_sec = 10
 healthcheck = "true"
@@ -2899,6 +2938,7 @@ cat > "$NEGFILE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $NEGFILE_PROVIDER"
 timeout_sec = 10
 healthcheck = "true"
@@ -2935,6 +2975,7 @@ cat > "$BROKEN_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $BROKEN_REVIEWER"
 timeout_sec = 10
 healthcheck = "true"
@@ -2975,6 +3016,7 @@ cat > "$PROBE_OK_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $PROBE_OK_ROUND_BROKEN {review_request}"
 timeout_sec = 10
 healthcheck = "true"
@@ -3001,11 +3043,13 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["spare"]
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $PROBE_OK_ROUND_BROKEN {review_request}"
 timeout_sec = 10
 healthcheck = "true"
 [providers.spare]
 type = "cli"
+model = "mock-reviewer-spare"
 command = "printf '### Summary\nSpare looked.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -3059,16 +3103,19 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["spare"]
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $D1_ADV_GATING {review_request}"
 timeout_sec = 10
 healthcheck = "true"
 [providers.mock-adv]
 type = "cli"
+model = "mock-reviewer-mock-adv"
 command = "printf 'Error: the lens is broken\n' >&2; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 [providers.spare]
 type = "cli"
+model = "mock-reviewer-spare"
 command = "printf '### Summary\nSpare looked.\n\n### Findings\nFINDING|advisory|security|demo.sh|near top|Spare note|Consider\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -3139,6 +3186,7 @@ cat > "$INCONCLUSIVE_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf '### Summary\nThe diff is truncated; I cannot judge.\n\n### Findings\nFINDING|note|documentation|README.md|top|Diff truncated before the helpers|Show the full diff\nFINDING|warning|correctness|demo.sh|near top|Possible edge case|Check it\n\n### Verdict\nINCONCLUSIVE\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -3149,6 +3197,7 @@ cat > "$INCONCLUSIVE_BLOCKING_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf '### Summary\nOne thing is wrong and the rest I cannot judge.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|near top|Missing check|Add check\n\n### Verdict\nINCONCLUSIVE\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -3215,6 +3264,7 @@ cat > "$DIFF_LIMIT_PASS_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cp {review_request} $GATING_REQ_CAPTURE && printf '### Summary\nFine.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -3347,6 +3397,7 @@ cat > "$D2_BROKEN_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $D2_BROKEN_ROUND {review_request}"
 timeout_sec = 10
 healthcheck = "true"
@@ -3399,6 +3450,7 @@ cat > "$D2_STILL_BROKEN" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "printf 'still broken' >&2; exit 1"
 timeout_sec = 10
 healthcheck = "true"
@@ -3502,6 +3554,7 @@ cat > "$QUIET_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "exit 1"
 timeout_sec = 10
 healthcheck = "true"
@@ -3525,6 +3578,7 @@ cat > "$TO_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "exit 124"
 timeout_sec = 10
 healthcheck = "true"
@@ -3733,6 +3787,7 @@ cat > "$BADPROV" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "exit 1"
 timeout_sec = 10
 healthcheck = "true"
@@ -3772,6 +3827,7 @@ cat > "$BADPROV2" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "exit 1"
 timeout_sec = 10
 healthcheck = "true"
@@ -3910,6 +3966,7 @@ cat > "$NEGATIVE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cat $NEGATIVE_REVIEW"
 timeout_sec = 10
 healthcheck = "true"
@@ -5074,6 +5131,7 @@ echo "=== #109: the codex execution backend ==="
 # codex execution path, so a codex profile validated and could never run.
 
 PCX=$(setup_project); single_phase "$PCX"
+cfg_set "$PCX" '.review.allow_same_model = {reason: "test fixture: the mock Codex backend reports no model"}'
 CXCOUNT=$(mktemp); echo 0 > "$CXCOUNT"
 CXARGV=$(mktemp); CXSTDIN=$(mktemp)
 CLCOUNT2=$(mktemp); echo 0 > "$CLCOUNT2"
@@ -5257,6 +5315,7 @@ rm -f "$CXTMP" "$CXFN"
 
 # ── The pi backend has the same exposure and the same fix ──
 PPI=$(setup_project); single_phase "$PPI"
+cfg_set "$PPI" '.review.allow_same_model = {reason: "test fixture: the mock Pi backend reports no model"}'
 ARGMAX=$(getconf ARG_MAX 2>/dev/null || echo 1048576)
 BULK_LINES=$(( ARGMAX / 50 + 2000 ))
 awk -v n="$BULK_LINES" \
@@ -5714,6 +5773,7 @@ cat > "$T6_COUNT_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $T6_COUNT_SH"
 timeout_sec = 10
 healthcheck = "true"
@@ -5866,6 +5926,7 @@ cat > "$T6_COUNT_PROFILE2" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $T6_COUNT_SH2"
 timeout_sec = 10
 healthcheck = "true"
@@ -6051,6 +6112,7 @@ cat > "$T6_AR_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $T6_AR_SH"
 timeout_sec = 10
 healthcheck = "true"
@@ -6098,6 +6160,7 @@ cat > "$T6_AR_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $T6_AR_SH"
 timeout_sec = 10
 healthcheck = "true"
@@ -6138,6 +6201,7 @@ cat > "$T6_AR_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $T6_AR_SH"
 timeout_sec = 10
 healthcheck = "true"
@@ -7084,6 +7148,7 @@ vg_write_provider() {  # <project-dir> <verdict-script> — prints the profile p
     cat > "$ext/providers.toml" << TOML
 [providers.stub-eval]
 type = "cli"
+model = "mock-reviewer-stub-eval"
 command = "cat {review_request}"
 conformance_command = "bash $ext/stub-eval.sh {review_request}"
 healthcheck = "true"
@@ -8014,7 +8079,7 @@ jq -n --argjson now "$NOW" \
     '{schema_version:1, feature_id:"demo-feat", profile:"advisory",
       status:"milestone-paused", current_phase:1,
       branch:"feature/demo-feat", branch_base_ref:"master",
-      phases:{"1":"done"}, caps:{max_phases:8, max_fix_sessions_per_phase:3,
+      phases:{"1":{status:"done"}}, caps:{max_phases:8, max_fix_sessions_per_phase:3,
         max_wall_clock_sec:14400, max_cost_usd:25},
       outcome:null, disposition_reason:null,
       totals:{cost_usd:0, cost_estimated_usd:0, started_epoch:$now},
@@ -8436,6 +8501,7 @@ cat >> "$EVALPROF" << 'TOML'
 
 [providers.mock-eval]
 type = "cli"
+model = "mock-reviewer-mock-eval"
 command = "cat {review_request}"
 conformance_command = "cat {review_request}"
 healthcheck = "true"
@@ -9711,6 +9777,7 @@ cat > "$COND_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "if [ -f extra.sh ]; then printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|extra.sh|near top|Wrong|Fix it\n\n### Verdict\nFAIL\n'; else printf '### Summary\nFine.\n\n### Findings\n\n### Verdict\nPASS\n'; fi"
 timeout_sec = 10
 healthcheck = "true"
@@ -10423,6 +10490,7 @@ cat > "$CUT_CAPTURE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cp {review_request} $CUT_REQ_CAPTURE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -10542,6 +10610,7 @@ cat > "$CUT_FAILONCE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cp {review_request} $CUT_REQ_CAPTURE && if [ -f $MOCK_REVIEWED_MARKER ]; then printf '### Summary\nFixed.\n\n### Findings\n\n### Verdict\nPASS\n'; else touch $MOCK_REVIEWED_MARKER && printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|top|Missing check|Add check\n\n### Verdict\nFAIL\n'; fi"
 timeout_sec = 10
 healthcheck = "true"
@@ -11412,6 +11481,7 @@ cat > "$REC_PROF" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cp {review_request} $REC_REQ && printf '### Summary\nRecovery review.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -11555,6 +11625,7 @@ cat > "$RR_BROKEN_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $RR_BROKEN_ROUND {review_request}"
 timeout_sec = 10
 healthcheck = "true"
@@ -11777,6 +11848,7 @@ cat > "$G_CAP_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cat {review_request} >> $G_CAP && if [ -f $MOCK_REVIEWED_MARKER ]; then printf '### Summary\nFixed.\n\n### Findings\n\n### Verdict\nPASS\n'; else touch $MOCK_REVIEWED_MARKER && printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|demo.sh|near top|Missing check|Add check\n\n### Verdict\nFAIL\n'; fi"
 timeout_sec = 10
 healthcheck = "true"
@@ -12697,6 +12769,7 @@ cat > "$S629_PROFILE" << EOF
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $S629_REV"
 timeout_sec = 10
 healthcheck = "true"
@@ -12760,6 +12833,7 @@ cat > "$S629_PROFILE" << EOF
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "bash $S629_REV"
 timeout_sec = 10
 healthcheck = "true"
@@ -12863,6 +12937,7 @@ cat > "$S629_CAP" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cp {review_request} $S629_REQ && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -13353,6 +13428,7 @@ cat > "$S629_KEEP" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
+model = "mock-reviewer-mock"
 command = "cat {review_request} >> $S629_REQS && echo =====S629-REQUEST-END >> $S629_REQS && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
@@ -13919,8 +13995,8 @@ run_driver "$P" --resume
 assert_exit "recovery record: approved, the run lands" 0 "$RC"
 KD_TEXT=$(git -C "$P" show "feature/demo-feat:$KD_REC" 2>/dev/null)
 assert_eq "recovery record: its front matter says a person accepted the review" \
-    "---|feature_id: demo-feat|phase: 1|status: bypassed|verdict: FAIL|bypass: true|bypass_approved: esc-2|---" \
-    "$(head -8 <<< "$KD_TEXT" | paste -sd'|' -)"
+    "---|feature_id: demo-feat|phase: 1|status: bypassed|verdict: FAIL|bypass: true|bypass_approved: esc-2|subject_model: mock-claude-model|subject_model_status: reported|peer_model: mock-reviewer-mock|peer_model_status: configured|independence: independent|independence_reason: |same_model_exception_reason: |---" \
+    "$(head -15 <<< "$KD_TEXT" | paste -sd'|' -)"
 assert_eq "recovery record: ...and nothing in it says PASS as a verdict" "0" "$(grep -c 'verdict: PASS' <<< "$KD_TEXT")"
 assert_contains "recovery record: ...its heading names what was reviewed" "$KD_TEXT" \
     "# Review record — what was committed at a stop in phase 1, ${KD_FROM:0:12}..${KD_TO:0:12}"
@@ -14106,6 +14182,148 @@ assert_contains "#629 item2: ...journaled review_record_committed" "$(cat "$P/.c
 assert_eq "#629 item2: ...the record is in the review-record commit" "docs(demo-feat): phase 1 review record [auto-build]" \
     "$(git -C "$P" log -1 --format=%s -- specs/demo-feat/collaboration/build-review-phase-1.md)"
 rm -rf "$P"
+
+# ══════════════════════════════════════════════════════════════
+echo "=== issue #667: truthful model provenance and independent reviewers ==="
+# ══════════════════════════════════════════════════════════════
+
+# A run with different builder and reviewer models records both everywhere.
+P=$(setup_project); single_phase "$P"
+run_driver "$P"
+S667_L="$P/.cct/auto-build/demo-feat"
+assert_exit "#667: a run with different builder and reviewer models lands (exit 0)" 0 "$RC"
+assert_eq "#667: builder model and status in the phase ledger" "mock-claude-model reported" \
+    "$(jq -r '.phases["1"] | "\(.builder_model) \(.builder_model_status)"' "$S667_L/state.json")"
+assert_eq "#667: builder session record names the model and source" "claude mock-claude-model reported" \
+    "$(jq -r '.builder_sessions[0] | "\(.provider) \(.model) \(.model_status)"' "$S667_L/state.json")"
+assert_eq "#667: review state carries builder and reviewer models" "mock-claude-model reported mock-reviewer-mock configured independent" \
+    "$(jq -r '.subject_model + " " + .subject_model_status + " " + .peer_model + " " + .peer_model_status + " " + .independence' "$S667_L/phase-1/review/state.json")"
+assert_eq "#667: review state records the round reviewer model" "mock mock-reviewer-mock configured independent" \
+    "$(jq -r '.round_models["1"] | "\(.reviewer_provider) \(.reviewer_model) \(.reviewer_model_status) \(.independence)"' "$S667_L/phase-1/review/state.json")"
+assert_eq "#667: findings round carries models and independence" "mock-claude-model reported mock-reviewer-mock configured independent" \
+    "$(jq -r '.subject_model + " " + .subject_model_status + " " + .reviewer_model + " " + .reviewer_model_status + " " + .independence' "$S667_L/phase-1/review/findings-round-1.json")"
+assert_eq "#667: loop summary carries models and independence" "mock-claude-model reported mock-reviewer-mock configured independent" \
+    "$(jq -r '.subject_model + " " + .subject_model_status + " " + .peer_model + " " + .peer_model_status + " " + .independence' "$S667_L/phase-1/review/loop-summary.json")"
+S667_ART="$P/specs/demo-feat/collaboration/build-review-phase-1.md"
+assert_contains "#667: review record front matter names the builder model" "$(cat "$S667_ART")" "subject_model: mock-claude-model"
+assert_contains "#667: review record front matter names the reviewer model" "$(cat "$S667_ART")" "peer_model: mock-reviewer-mock"
+assert_contains "#667: review record body names the builder model" "$(cat "$S667_ART")" "**Builder model**: mock-claude-model (reported)"
+assert_contains "#667: review record body names the reviewer model" "$(cat "$S667_ART")" "**Reviewer model**: mock-reviewer-mock (configured)"
+assert_contains "#667: run report records the builder model" "$(cat "$S667_L/run-report.md" 2>/dev/null)" \
+    "- Phase 1 builder model: \`mock-claude-model\` (reported)"
+assert_contains "#667: run report records the reviewer model" "$(cat "$S667_L/run-report.md" 2>/dev/null)" \
+    "- Phase 1 round 1 reviewer: mock model \`mock-reviewer-mock\` (configured), independence independent"
+rm -rf "$P"
+
+# A second reviewer profile with a different configured model is independent.
+S667_OTHER=$(mktemp)
+cat > "$S667_OTHER" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "other-reviewer-model"
+command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_MODEL=shared-builder-model REVIEW_PROFILE="$S667_OTHER" run_driver "$P"
+assert_exit "#667: a different reviewer profile and model is independent (exit 0)" 0 "$RC"
+assert_eq "#667: …with reviewer model and independence recorded" "other-reviewer-model configured independent" \
+    "$(jq -r '.peer_model + " " + .peer_model_status + " " + .independence' "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json")"
+rm -rf "$P" "$S667_OTHER"
+
+# Different provider labels, same actual model: refused before the reviewer runs.
+S667_SAME=$(mktemp)
+cat > "$S667_SAME" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "shared-model"
+command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_MODEL=shared-model REVIEW_PROFILE="$S667_SAME" run_driver "$P"
+S667_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | tail -1)
+assert_exit "#667: the same model under different provider labels is refused (exit 4)" 4 "$RC"
+assert_eq "#667: …as review_independence" "review_independence" "$(jq -r '.reason' "$S667_ESC" 2>/dev/null)"
+assert_contains "#667: …naming the same model" "$(jq -r '.detail' "$S667_ESC" 2>/dev/null)" "reviewer model 'shared-model' is the same model as the builder model 'shared-model'"
+assert_eq "#667: …no reviewer ran (no findings file)" "0" "$(ls "$P/.cct/review/findings-round-"*.json 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "#667: …no review PASS was recorded" "absent" "$([[ -f "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json" ]] && echo present || echo absent)"
+assert_eq "#667: …the refusal artifact names both models" "same_model shared-model shared-model" \
+    "$(jq -r '.reason + " " + .subject_model + " " + .reviewer_model' "$P/.cct/review/independence-refusal.json" 2>/dev/null)"
+rm -rf "$P"
+
+# The owner's exception permits the same model and is shown in every record.
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.review.allow_same_model = {reason: "owner accepts one model"}'
+MOCK_CLAUDE_MODEL=shared-model REVIEW_PROFILE="$S667_SAME" run_driver "$P"
+assert_exit "#667: the owner-declared exception allows the same model (exit 0)" 0 "$RC"
+assert_eq "#667: …findings record the exception and its reason" "exception same_model owner accepts one model" \
+    "$(jq -r '.independence + " " + .independence_reason + " " + .same_model_exception_reason' "$P/.cct/auto-build/demo-feat/phase-1/review/findings-round-1.json" 2>/dev/null)"
+assert_eq "#667: …loop summary records the exception" "exception same_model owner accepts one model" \
+    "$(jq -r '.independence + " " + .independence_reason + " " + .same_model_exception_reason' "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json" 2>/dev/null)"
+assert_eq "#667: …state round_models records the exception" "exception same_model owner accepts one model" \
+    "$(jq -r '.round_models["1"] | .independence + " " + .independence_reason + " " + .same_model_exception_reason' "$P/.cct/auto-build/demo-feat/phase-1/review/state.json" 2>/dev/null)"
+S667_ART="$P/specs/demo-feat/collaboration/build-review-phase-1.md"
+assert_contains "#667: …the review record front matter shows the exception" "$(cat "$S667_ART")" "independence: exception"
+assert_contains "#667: …and its reason" "$(cat "$S667_ART")" "same_model_exception_reason: owner accepts one model"
+assert_contains "#667: …the review record body shows the exception" "$(cat "$S667_ART")" "**Independence exception**: owner accepts one model"
+assert_contains "#667: …the run report shows the exception" "$(cat "$P/.cct/auto-build/demo-feat/run-report.md" 2>/dev/null)" "independence exception — owner exception: owner accepts one model"
+rm -rf "$P"
+
+# R3 never allows the exception; different models are still independent on R3.
+P=$(setup_project); single_phase "$P"
+sed -i '' 's/^## US1: Print ok$/## US1: Print ok (R3)/' "$P/specs/demo-feat/tasks.md" 2>/dev/null || \
+    sed -i 's/^## US1: Print ok$/## US1: Print ok (R3)/' "$P/specs/demo-feat/tasks.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "R3 fixture"
+cfg_set "$P" '.review.allow_same_model = {reason: "owner accepts one model"}'
+MOCK_CLAUDE_MODEL=shared-model REVIEW_PROFILE="$S667_SAME" run_driver "$P"
+S667_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | tail -1)
+assert_exit "#667: R3 refuses the exception for the same model (exit 4)" 4 "$RC"
+assert_eq "#667: …as review_independence" "review_independence" "$(jq -r '.reason' "$S667_ESC" 2>/dev/null)"
+assert_contains "#667: …saying R3 never allows it" "$(jq -r '.detail' "$S667_ESC" 2>/dev/null)" "never allowed for an R3 phase"
+assert_eq "#667: …no reviewer ran in R3" "0" "$(ls "$P/.cct/review/findings-round-"*.json 2>/dev/null | wc -l | tr -d ' ')"
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"
+sed -i '' 's/^## US1: Print ok$/## US1: Print ok (R3)/' "$P/specs/demo-feat/tasks.md" 2>/dev/null || \
+    sed -i 's/^## US1: Print ok$/## US1: Print ok (R3)/' "$P/specs/demo-feat/tasks.md"
+git -C "$P" add -A && git -C "$P" commit -q -m "R3 independent fixture"
+run_driver "$P"
+assert_exit "#667: an R3 phase with a different reviewer model still runs (exit 0)" 0 "$RC"
+assert_eq "#667: …marked independent" "independent" "$(jq -r '.independence' "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json" 2>/dev/null)"
+rm -rf "$P"
+
+# Unknown/unreportable models fail closed: builder, then reviewer.
+P=$(setup_project); single_phase "$P"
+MOCK_CLAUDE_MODEL= REVIEW_PROFILE="$PASS_PROFILE" run_driver "$P"
+S667_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | tail -1)
+assert_exit "#667: an unreported builder model fails closed (exit 4)" 4 "$RC"
+assert_eq "#667: …as review_independence" "review_independence" "$(jq -r '.reason' "$S667_ESC" 2>/dev/null)"
+assert_contains "#667: …naming the unverified builder and reviewer" "$(jq -r '.detail' "$S667_ESC" 2>/dev/null)" "builder model 'unverified' (unverified), reviewer model 'mock-reviewer-mock' (configured)"
+assert_eq "#667: …no reviewer ran for the unverified builder" "0" "$(ls "$P/.cct/review/findings-round-"*.json 2>/dev/null | wc -l | tr -d ' ')"
+rm -rf "$P"
+S667_NOMODEL=$(mktemp)
+cat > "$S667_NOMODEL" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); single_phase "$P"
+REVIEW_PROFILE="$S667_NOMODEL" run_driver "$P"
+S667_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | tail -1)
+assert_exit "#667: an unverified reviewer model fails closed (exit 4)" 4 "$RC"
+assert_eq "#667: …as review_independence" "review_independence" "$(jq -r '.reason' "$S667_ESC" 2>/dev/null)"
+assert_contains "#667: …naming the unverified reviewer" "$(jq -r '.detail' "$S667_ESC" 2>/dev/null)" "reviewer model 'unverified' (unverified)"
+rm -rf "$P" "$S667_NOMODEL" "$S667_SAME"
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"

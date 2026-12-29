@@ -72,6 +72,52 @@ diff that could pass; a resume refuses until the diff can be measured.
 `review_inconclusive` below still applies to a reviewer that could not
 judge a diff within the limit, or to a round already in flight.
 
+**Truthful model provenance and reviewer independence (#667).** The review
+records the model that ran, not only its provider label. The driver reads the
+builder model from each session's result (`modelUsage` canonical models, or a
+backend-supplied `model` field) into the phase ledger and the review state; a
+backend that reports no model (codex, Pi, or any result without a model) is
+recorded `unverified`, never given the requested model in its place. The
+review runner reads the reviewer model from the adapter's response-model file
+when it is written (openai-compatible and ollama adapters), else from the
+provider profile's `model` (`reported` vs `configured`), and `unverified` when
+neither exists. Every round records both models, their status, and the
+independence result in `findings-round-N.json`, `state.json` (`round_models`),
+`loop-summary.json`, the collaboration artifact, and the run report's
+Provenance section.
+
+Before invoking a reviewer, and again on the model the adapter reports for the
+round, the runner refuses a reviewer whose model equals the builder's, or whose
+independence cannot be established because either side is unverified. It exits
+6 without accepting a verdict; the driver stops as `review_independence` (a
+park under attended profiles, a termination under `unattended`). A refusal
+before invocation writes no findings file and debits nothing; a refusal after
+invocation writes the round's findings with verdict `INDEPENDENCE_REFUSED` so
+the measured cost is debited, then stops.
+
+The owner may declare `review.allow_same_model: {"reason": "..."}` in
+`automation.json`; the reason must be non-empty and the block accepts no other
+key. When the exception is used, `independence: exception`, the reason
+(`independence_reason`: `same_model` or `unverified_model`), and
+`same_model_exception_reason` appear in every review record, including the run
+report. A record composed after a person accepted a review through
+`/review-decide approve` copies these fields from the review state. A phase
+whose task group carries an `R3` risk marker in `tasks.md`
+(e.g. `## US2: Account deletion (R3)`) never allows the exception; a different,
+established reviewer model is still independent on R3. On `--resume` from
+`review_independence`, only `review.allow_same_model` is refreshed from the live
+`automation.json` (providers.toml is read fresh by the runner); the rest of the
+frozen review contract stays frozen.
+
+Runs already parked before provenance was recorded, such as A1b, keep their
+ledger and earlier records untouched. On resume the driver backfills the
+builder model from the build/fix result files the run kept where it can, and
+uses the current providers.toml model (or the adapter report) for the reviewer.
+If either is unverified or the same, the review stops as `review_independence`
+before any reviewer runs; the owner can add the `review.allow_same_model` reason
+to `automation.json` (when the phase is not R3), give the reviewer a distinct
+reported/configured model, or restart the run.
+
 **An inconclusive review stops the round (run 6).** A reviewer that answers
 INCONCLUSIVE with no blocking finding could not judge — it was shown a
 truncated diff, or could not read it — and that is not review feedback.

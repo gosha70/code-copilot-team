@@ -351,6 +351,16 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   resume only once the diff fits the limit in force; an unmeasurable diff
   stops before review as `review_unmeasurable` instead of reaching the
   runner as an empty diff (issue #669).
+- **Review provenance records the model that actually ran, and reviewer
+  independence is checked on it.** Builder models come from session results
+  (`modelUsage` or a backend-supplied model; unverified otherwise) and
+  reviewer models from the adapter's reported model or the provider profile;
+  every round records both in state, findings, summary, review record and run
+  report. A same-model or unverified reviewer is refused as
+  `review_independence` unless `automation.json` declares
+  `review.allow_same_model.reason`, which is shown in every record and never
+  allowed for an R3 phase; existing parked runs are backfilled on resume and
+  otherwise stop at the same check (issue #667).
 - **A slow link no longer fails the document check.** A link that still times
   out after the retries is a warning, which `scripts/check-doc-accuracy.sh`
   repeats on its last line; a dead link fails as before, and so do more than

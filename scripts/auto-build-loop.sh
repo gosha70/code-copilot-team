@@ -714,13 +714,13 @@ triage_report() {
         echo "defined safety, quality, or budget boundary. Work is preserved."
         echo "Review the reason and this ledger, then resolve the boundary."
         case "$reason" in
-            provider_unavailable|review_breaker|review_inconclusive|review_oversized|review_unmeasurable)
+            provider_unavailable|review_breaker|review_inconclusive|review_oversized|review_unmeasurable|review_independence)
                 echo "This reason MAY be resumable at the review step (#190 D2), if the"
                 echo "phase's build commit is still the branch head and the frozen base"
-                echo "its ancestor: fix the provider, the breaker's cause, the diff limit"
-                echo "or the diff measurement outside the frozen contract and rerun with --resume; preflight"
-                echo "(the reviewer probe included) runs again first, and --resume says"
-                echo "why if it refuses."
+                echo "its ancestor: fix the provider, the breaker's cause, the diff limit,"
+                echo "the diff measurement or the model independence setting outside the"
+                echo "frozen contract and rerun with --resume; preflight (the reviewer"
+                echo "probe included) runs again first, and --resume says why if it refuses."
                 ;;
             *)
                 echo "This reason ($reason) has no resume arm: a cap, an accounting, a"
@@ -4612,6 +4612,100 @@ debit_claude_session() {
         --arg c "$cost" --arg e "$SESSION_EARLIER_USD" --arg whole "$whole" --arg id "$SESSION_ID"
 }
 
+# session_models_json <result-file>: JSON array of the actual model(s) the
+# session's result reports (Claude modelUsage canonicalModel or key; a string
+# model/canonical_model field if a backend supplies one). Empty when the
+# backend does not report a model — never invented from the requested model.
+session_models_json() {
+    session_result_obj "${1:-}" | jq -c '
+      (.modelUsage // null) as $mu
+      | ((if ($mu | type) == "object"
+           then [$mu | to_entries[] | (.value.canonicalModel? // .key)]
+           else [] end)
+         + (if (.model? | type) == "string" then [.model] else [] end)
+         + (if (.canonical_model? | type) == "string" then [.canonical_model] else [] end))
+      | map(select(type == "string" and length > 0))
+      | unique' 2>/dev/null || echo '[]'
+}
+
+# record_session_model <result-file>: ledger the model(s) one builder session
+# reported. A phase stays "reported" only while every session reported a model;
+# any unreported session makes the phase "unverified" (never guess).
+record_session_model() {
+    local result_file="${1:-}" rel cp models status models_csv
+    cp="${CURRENT_PHASE:-}"
+    [[ "$cp" =~ ^[0-9]+$ ]] || return 0
+    rel="${result_file#"$PROJECT_DIR"/}"
+    models=$(session_models_json "$result_file" 2>/dev/null || echo '[]')
+    [[ -n "$models" ]] || models='[]'
+    if [[ "$models" != "[]" ]]; then
+        status="reported"
+        models_csv=$(jq -r 'join(",")' <<< "$models" 2>/dev/null || true)
+    else
+        status="unverified"
+        models='[]'
+        models_csv=""
+    fi
+    state_set '
+      .builder_sessions = (((.builder_sessions // []) + [{phase: ($p|tonumber), result: $r, provider: $sp, model: (if $m=="" then null else $m end), models: $ms, model_status: $st}]))
+      | .phases[$p].builder_models = ((((.phases[$p].builder_models // []) + $ms) | unique))
+      | .phases[$p].builder_unverified_sessions = ((.phases[$p].builder_unverified_sessions // 0) + (if $st == "reported" then 0 else 1 end))
+      | .phases[$p].builder_model_status = (if (.phases[$p].builder_unverified_sessions // 0) > 0 then "unverified" elif ((.phases[$p].builder_models // []) | length) > 0 then "reported" else "unverified" end)
+      | .phases[$p].builder_model = (if .phases[$p].builder_model_status == "reported" then ((.phases[$p].builder_models // []) | join(",")) else null end)
+    ' --arg p "$cp" --arg r "$rel" --arg sp "$SUBJECT_PROVIDER" --arg m "$models_csv" --argjson ms "$models" --arg st "$status" || true
+}
+
+# backfill_phase_builder_model <phase>: a run parked before provenance was
+# recorded has no phase fields; read any build/fix result files it kept, so an
+# old parked run gets the models its sessions actually reported (or unverified).
+backfill_phase_builder_model() {
+    local n="$1" f fm any=0 all_reported=true models='[]' status
+    [[ -n "$(state_get ".phases[\"$n\"].builder_model_status // empty" 2>/dev/null)" ]] && return 0
+    for f in "$LEDGER_DIR/phase-$n"/build-result-*.json "$LEDGER_DIR/phase-$n"/fix-result-*.json; do
+        [[ -f "$f" ]] || continue
+        any=1
+        fm=$(session_models_json "$f" 2>/dev/null || echo '[]')
+        if [[ "$fm" == "[]" || -z "$fm" ]]; then
+            all_reported=false
+        else
+            models=$(jq -cn --argjson a "$models" --argjson b "$fm" '$a + $b | unique' 2>/dev/null || echo "$models")
+        fi
+    done
+    if [[ $any -eq 1 && "$all_reported" == "true" && "$models" != "[]" ]]; then
+        status="reported"
+    else
+        status="unverified"
+    fi
+    state_set '.phases[$p].builder_models = $ms
+               | .phases[$p].builder_unverified_sessions = (if $st == "reported" then 0 else 1 end)
+               | .phases[$p].builder_model_status = $st
+               | .phases[$p].builder_model = (if $st == "reported" then ($ms | join(",")) else null end)' \
+        --arg p "$n" --argjson ms "$models" --arg st "$status" || true
+}
+
+# sync_review_state_provenance <phase>: keep the review loop's state bound to
+# the phase's recorded builder model(s) and the frozen config's owner
+# exception (empty/null when none).
+sync_review_state_provenance() {
+    local n="$1" rs="$PROJECT_DIR/.cct/review/state.json" model status reason tmp
+    [[ -f "$rs" ]] || return 0
+    backfill_phase_builder_model "$n"
+    model=$(state_get ".phases[\"$n\"].builder_model // empty" 2>/dev/null || true)
+    status=$(state_get ".phases[\"$n\"].builder_model_status // \"unverified\"" 2>/dev/null || echo unverified)
+    reason=$(jq -r '.review.allow_same_model.reason // empty' "$CONFIG_SNAPSHOT" 2>/dev/null || true)
+    reason=$(printf '%s' "$reason" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    tmp=$(mktemp) || return 0
+    if jq --arg m "$model" --arg s "$status" --arg r "$reason" '
+        .subject_model = (if $m == "" then null else $m end)
+        | .subject_model_status = $s
+        | .same_model_exception_reason = (if $r == "" then null else $r end)
+      ' "$rs" > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$rs"
+    else
+        rm -f "$tmp" 2>/dev/null || true
+    fi
+}
+
 # Sets SESSION_SUBTYPE and SESSION_ID globals (NOT command substitution:
 # park() must be able to exit the whole driver, not a $(...) subshell).
 run_claude_session() {
@@ -4922,6 +5016,9 @@ run_session() {
         codex) run_codex_session "$@" ;;
         *)     run_claude_session "$@" ;;
     esac
+    # Record the model(s) the session actually reported (or unverified) for
+    # the phase's review provenance.
+    record_session_model "${2:-}"
     # Issue #629: before anything the session wrote is tested, committed or
     # reviewed. tasks.md is left alone here; it is discarded only at a stop.
     # Only build, test-fix and review-fix sessions come through here; the
@@ -6266,13 +6363,21 @@ phase_review_record_owned() {
 
 # The two parts that the records of a review a person accepted share.
 review_record_front_matter() {  # <phase> <archived review directory>
+    local sf="$2/loop-summary.json"
     echo "---"
     echo "feature_id: $FEATURE_ID"
     echo "phase: $1"
-    echo "status: $(jq -r 'if .bypass == true then "bypassed" else (.verdict // "unknown") end' "$2/loop-summary.json")"
-    echo "verdict: $(jq -r '.verdict // "unknown"' "$2/loop-summary.json")"
-    echo "bypass: $(jq -r '.bypass // false' "$2/loop-summary.json")"
+    echo "status: $(jq -r 'if .bypass == true then "bypassed" else (.verdict // "unknown") end' "$sf")"
+    echo "verdict: $(jq -r '.verdict // "unknown"' "$sf")"
+    echo "bypass: $(jq -r '.bypass // false' "$sf")"
     echo "bypass_approved: $(state_get ".phases[\"$1\"].bypass_approved // empty")"
+    echo "subject_model: $(jq -r '.subject_model // empty' "$sf")"
+    echo "subject_model_status: $(jq -r '.subject_model_status // "unverified"' "$sf")"
+    echo "peer_model: $(jq -r '.peer_model // empty' "$sf")"
+    echo "peer_model_status: $(jq -r '.peer_model_status // "unverified"' "$sf")"
+    echo "independence: $(jq -r '.independence // "unknown"' "$sf")"
+    echo "independence_reason: $(jq -r '.independence_reason // empty' "$sf")"
+    echo "same_model_exception_reason: $(jq -r '.same_model_exception_reason // empty' "$sf")"
     echo "---"
 }
 review_record_findings() {  # <findings file, or empty when there is none>
@@ -6554,16 +6659,24 @@ init_review_state() {
     # The state names the run it belongs to (the ledger's attempt_id),
     # the phase and the phase base, so a later run can tell its own
     # parked review from a leftover (see review_state_is_ours).
-    local base_ref="$1" phase_num="${2:-0}" attempt
+    local base_ref="$1" phase_num="${2:-0}" attempt smodel sstatus exreason
     attempt=$(jq -r '.attempt_id // empty' "$STATE" 2>/dev/null || true)
+    backfill_phase_builder_model "$phase_num"
+    smodel=$(state_get ".phases[\"$phase_num\"].builder_model // empty" 2>/dev/null || true)
+    sstatus=$(state_get ".phases[\"$phase_num\"].builder_model_status // \"unverified\"" 2>/dev/null || echo unverified)
+    exreason=$(jq -r '.review.allow_same_model.reason // empty' "$CONFIG_SNAPSHOT" 2>/dev/null || true)
+    exreason=$(printf '%s' "$exreason" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     mkdir -p "$PROJECT_DIR/.cct/review"
     jq -n \
         --arg fid "$FEATURE_ID" --arg peer "$GATING_REVIEWER" --arg tref "$BRANCH_NAME" \
         --arg scope "$GATING_SCOPE" --arg spec "$GATING_SPECIALIZATION" \
         --arg subj "$SUBJECT_PROVIDER" --argjson start "$(now_epoch)" \
         --arg attempt "$attempt" --argjson pn "$phase_num" --arg pb "$base_ref" \
+        --arg sm "$smodel" --arg sst "$sstatus" --arg ex "$exreason" \
         '{current_round: 0, attempt: 1, loop_start: $start, feature_id: $fid,
           phase: "build", subject_provider: $subj, peer_provider: $peer,
+          subject_model: (if $sm == "" then null else $sm end), subject_model_status: $sst,
+          same_model_exception_reason: (if $ex == "" then null else $ex end), round_models: {},
           review_scope: $scope, review_specialization: $spec,
           target_ref: $tref, last_verdict: null, findings: {},
           run_attempt: $attempt, phase_num: $pn, phase_base: $pb}' \
@@ -6686,22 +6799,39 @@ run_advisory_pass() {
         [[ -z "$_prov" ]] && continue
         local scratch="$PROJECT_DIR/.cct/review-advisory/$_prov"
         rm -rf "$scratch"; mkdir -p "$scratch/collab"
+        backfill_phase_builder_model "$n"
+        local _asm _asst _aex
+        _asm=$(state_get ".phases[\"$n\"].builder_model // empty" 2>/dev/null || true)
+        _asst=$(state_get ".phases[\"$n\"].builder_model_status // \"unverified\"" 2>/dev/null || echo unverified)
+        _aex=$(jq -r '.review.allow_same_model.reason // empty' "$CONFIG_SNAPSHOT" 2>/dev/null || true)
+        _aex=$(printf '%s' "$_aex" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         jq -n --arg fid "$FEATURE_ID" --arg peer "$_prov" --arg scope "$_scope" \
             --arg spec "$_spec" --arg tref "$BRANCH_NAME" --arg subj "$SUBJECT_PROVIDER" --argjson start "$(now_epoch)" \
+            --argjson pn "$n" --arg sm "$_asm" --arg sst "$_asst" --arg ex "$_aex" \
             '{current_round: 0, attempt: 1, loop_start: $start, feature_id: $fid,
               phase: "build", subject_provider: $subj, peer_provider: $peer,
+              phase_num: $pn,
+              subject_model: (if $sm=="" then null else $sm end), subject_model_status: $sst,
+              same_model_exception_reason: (if $ex=="" then null else $ex end), round_models: {},
               review_scope: $scope, review_specialization: $spec,
               target_ref: $tref, last_verdict: null, findings: {}}' \
             > "$scratch/state.json"
         # CCT_REVIEW_ADVISORY: no round-time fallback for a lens (#190 D1)
         # — this pass debits ONE invocation and files findings under $_prov.
+        local _arc_rc=0
         ( cd "$PROJECT_DIR" && CCT_REVIEW_DIR="$scratch" CCT_REVIEW_COLLAB_DIR="$scratch/collab" \
             CCT_REVIEW_BASE_REF="$base_ref" CCT_REVIEW_MAX_ROUNDS=1 CCT_REVIEW_ADVISORY=true \
             CCT_REVIEW_DIFF_MAX_LINES="$REVIEW_DIFF_MAX_LINES" \
             CCT_REVIEW_PHASE_CONTEXT="$(write_review_context "$n" "$base_ref")" \
-            bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >/dev/null 2>&1 || true
+            bash "$SCRIPT_DIR/review-round-runner.sh" "$PROJECT_DIR" ) >/dev/null 2>&1 || _arc_rc=$?
         local frf
         frf=$(ls "$scratch"/findings-round-*.json 2>/dev/null | sort -V | tail -1)
+        # An independence refusal before any invocation debited nothing.
+        if [[ "$_arc_rc" -eq 6 && -z "$frf" ]]; then
+            journal "advisory_independence_refused" "$_prov ($_spec) phase $n round $round: no invocation ran"
+            rm -rf "$scratch"
+            continue
+        fi
         # Each advisory pass is one reviewer invocation in a fresh scratch
         # dir; debit it (measured or estimated) like a gating round (FR-7).
         if ! debit_review_costs "$frf" "advisory review $_prov phase $n round $round"; then
@@ -6856,6 +6986,7 @@ run_review_loop() {
     fi
     local fix_count=0
     while true; do
+        sync_review_state_provenance "$n"
         # #669/#676: measure before a reviewer is invoked. An unmeasurable
         # diff would reach the runner as "(no diff available)" or an empty
         # diff and could pass; a diff over the limit would be silently
@@ -6913,7 +7044,7 @@ run_review_loop() {
         # never moved, so check_caps would enforce nothing (round-17
         # finding 1).
         local _debit_rc=0
-        if [[ $rc -ne 2 ]]; then
+        if [[ $rc -ne 2 ]] && ! { [[ $rc -eq 6 && -z "${post_frf:-}" ]]; }; then
             debit_review_costs "$post_frf" "gating review phase $n round $round" || _debit_rc=$?
             # #190 D1: the runner fell back once to the next healthy
             # reviewer after the configured one produced no review. Two
@@ -7123,6 +7254,16 @@ run_review_loop() {
                 dispose "git_anomaly" \
                     "review runner refused before reviewing phase $n: the working tree is not clean (see the runner output above). Commit or stash changes outside .cct/, then --resume" \
                     "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
+                ;;
+            6)
+                # The reviewer model is the same as the builder model, or the
+                # difference could not be established (issue #667). No verdict
+                # is accepted; the runner records the models and detail.
+                local _ir="$PROJECT_DIR/.cct/review/independence-refusal.json"
+                local _idetail=""
+                [[ -s "$_ir" ]] && _idetail=$(jq -r '.detail // empty' "$_ir" 2>/dev/null || true)
+                [[ -n "$_idetail" ]] || _idetail="reviewer independence refused before reviewing phase $n: builder and reviewer models are the same or could not be established different (see .cct/review/independence-refusal.json)"
+                dispose "review_independence" "$_idetail" "$(jq -n --arg f "$_ir" '{independence_refusal: $f}')"
                 ;;
             *)
                 # #233 (review round 2): an exit this arm catches (126/127
@@ -7675,7 +7816,7 @@ terminated_resumable() {
     local reason history phase last_commit head base
     reason=$(state_get '.disposition_reason // empty')
     case "$reason" in
-        provider_unavailable|review_breaker|review_inconclusive|review_oversized|review_unmeasurable) ;;
+        provider_unavailable|review_breaker|review_inconclusive|review_oversized|review_unmeasurable|review_independence) ;;
         *)
             echo "termination reason '${reason:-unknown}' has no resume arm (a cap, an accounting, a runner or an origin termination needs a fresh run: scripts/auto-build-loop.sh $FEATURE_ID)"
             return 1 ;;
@@ -7741,6 +7882,13 @@ resume_terminated() {
     fi
     local reason stamp term triage
     reason=$(state_get '.disposition_reason // empty')
+    if [[ "$reason" == "review_independence" ]]; then
+        local _ri_tmp
+        _ri_tmp=$(mktemp)
+        jq --slurpfile live "$CONFIG_PATH" \
+            '.review.allow_same_model = (($live[0].review // {}).allow_same_model // null)' \
+            "$CONFIG_SNAPSHOT" > "$_ri_tmp" && mv "$_ri_tmp" "$CONFIG_SNAPSHOT"
+    fi
     stamp=$(now_epoch)
     term=$(unique_sibling "$LEDGER_DIR/termination-$stamp.json")
     mv "$LEDGER_DIR/termination.json" "$term"
@@ -8046,6 +8194,18 @@ resume_parked() {
                 refuse_resume "the phase $phase diff is still $ro_lines lines against the review limit of $REVIEW_DIFF_MAX_LINES lines ($REVIEW_DIFF_MAX_LINES_SOURCE) — split the task group into smaller phases or raise the limit with CCT_REVIEW_DIFF_MAX_LINES=<lines> on this --resume command (review.diff_max_lines in automation.json applies to a new run), then --resume"
             fi
             resolve_escalation "$esc_file" "review diff fits the limit: $ro_lines lines <= $REVIEW_DIFF_MAX_LINES ($REVIEW_DIFF_MAX_LINES_SOURCE)"
+            ;;
+        review_independence)
+            # Refresh only the owner's independence exception from the live
+            # automation.json; providers.toml is read fresh by the runner, and
+            # the rest of the frozen review contract stays frozen. If models
+            # are still not independent (or R3), the review step stops again.
+            local tmp
+            tmp=$(mktemp)
+            jq --slurpfile live "$CONFIG_PATH" \
+                '.review.allow_same_model = (($live[0].review // {}).allow_same_model // null)' \
+                "$CONFIG_SNAPSHOT" > "$tmp" && mv "$tmp" "$CONFIG_SNAPSHOT"
+            resolve_escalation "$esc_file" "review independence settings refreshed from automation.json (providers.toml read fresh); the review runs again"
             ;;
         review_inconclusive)
             # The reviewer could not judge (run 6: a truncated diff). The
