@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
+MODEL = "stand-in-reviewer"  # said with every answer: CCT's driver refuses a reviewer that does not
 READY_SECONDS = 10
 SENT_BACK = 2
 PROBE = "Reviewer Readiness Probe"
@@ -20,7 +21,7 @@ class Reviewer(http.server.BaseHTTPRequestHandler):
     reviews = 0
 
     def do_GET(self):
-        self.answer({"data": [{"id": "stand-in-reviewer"}]})
+        self.answer({"data": [{"id": MODEL}]})
 
     def do_POST(self):
         request = self.rfile.read(int(self.headers["Content-Length"])).decode()
@@ -29,7 +30,7 @@ class Reviewer(http.server.BaseHTTPRequestHandler):
         failed = PROBE not in request and Reviewer.reviews == SENT_BACK
         text = (f"### Summary\nA scripted answer.\n\n### Findings\n{FINDING if failed else ''}\n"
                 f"### Verdict\n{'FAIL' if failed else 'PASS'}\n")
-        self.answer({"choices": [{"message": {"content": text}, "finish_reason": "stop"}],
+        self.answer({"model": MODEL, "choices": [{"message": {"content": text}, "finish_reason": "stop"}],
                      "usage": {"prompt_tokens": 2000, "completion_tokens": 100}})
 
     def answer(self, payload):

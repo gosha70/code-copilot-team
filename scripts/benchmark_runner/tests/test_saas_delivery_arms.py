@@ -264,12 +264,24 @@ class TestEnds(ArmCase):
         return found
 
     def test_the_drivers_cost_cap_is_the_attempts_ceiling(self) -> None:
-        found = self.attempt(R.ARM_CCT, ceilings={"cost_usd": 0.4, "wall_clock_minutes": 300})
+        # The plan and the first build use it up exactly, so no session is cut off.
+        found = self.attempt(R.ARM_CCT, ceilings={"cost_usd": 0.501, "wall_clock_minutes": 300})
         self.assertEqual(self.end, R.END_COST_CEILING, found.outcome["detail"])
         self.assertIn("cap_exceeded: cost cap", found.outcome["detail"])
         self.assertTrue((found.records / R.FINAL_TREE_DIR / "stand-in/phase-1.md").exists())
         # The last phase never handed over, so completion was never declared.
         self.assertFalse((found.records / R.FIRST_TREE_DIR).exists())
+
+    def test_a_session_of_the_driver_stops_at_what_is_left_of_the_ceiling(self) -> None:
+        """The driver looks at its cap between sessions only: 0.50 is spent when the
+        second build has ended, and the fix session would cost 0.25 more."""
+        found = self.attempt(R.ARM_CCT, ceilings={"cost_usd": 0.8, "wall_clock_minutes": 300})
+        self.assertEqual(self.end, R.END_COST_CEILING, found.outcome["detail"])
+        self.assertIn(cct._BUDGET_USED, found.outcome["detail"])
+        self.assertEqual([row["role"] for row in found.sessions if row["role"] != R.ROLE_REVIEW],
+                         [R.ROLE_PLAN, R.ROLE_BUILD, R.ROLE_BUILD, R.ROLE_FIX])
+        self.assertLess(found.outcome["cost_usd"], 0.8 + 0.01)  # a review's cost may come on top
+        self.assertGreater(found.outcome["cost_usd"], 0.75)
 
     def test_a_tool_that_only_the_option_brings_is_named(self) -> None:
         """What the trial of 2026-12-29 had: the driver's sessions lacked the search tools."""
@@ -734,6 +746,8 @@ class TestDriverEnds(unittest.TestCase):
             (R.END_TIME_CEILING, "cap_exceeded", "wall-clock cap: 5s of 4s"),
             (R.END_TERMINATED, "cap_exceeded", "max_phases cap (8) reached before phase 9"),
             (R.END_TERMINATED, "review_breaker", "max fix sessions (3) exhausted"),
+            (R.END_COST_CEILING, "build_session_error", f"build session {cct._BUDGET_USED} (phase 2)"),
+            (R.END_TERMINATED, "build_session_error", "build session subtype=error_during_execution (phase 2)"),
         ):
             with self.subTest(detail), tempfile.TemporaryDirectory() as folder:
                 ledger = Path(folder)
@@ -960,7 +974,7 @@ class TestStartingAStage(ArmCase):
 
     def test_a_manifest_must_be_committed_and_pushed(self) -> None:
         remote, work = self.root / "remote.git", self.root / "work"
-        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        subprocess.run(["git", "init", "-q", "--bare", "--initial-branch", "main", str(remote)], check=True)
         subprocess.run(["git", "init", "-q", str(work)], check=True)
         git(work, "remote", "add", stage.REMOTE, str(remote))
         file = work / "manifest.json"
@@ -969,9 +983,12 @@ class TestStartingAStage(ArmCase):
             stage.start_stage(self.root / "s", file)
         git(work, "add", "manifest.json")
         git(work, "commit", "-q", "-m", "manifest")
-        with self.assertRaisesRegex(stage.StageError, "is not on origin"):
-            stage.start_stage(self.root / "s", file)
-        git(work, "push", "-q", stage.REMOTE, "HEAD:refs/heads/any-branch")
+        for branch in (None, "a-pull-request"):  # pushed is not enough
+            if branch:
+                git(work, "push", "-q", stage.REMOTE, f"HEAD:refs/heads/{branch}")
+            with self.assertRaisesRegex(stage.StageError, "is not on the default branch of origin"):
+                stage.start_stage(self.root / "s", file)
+        git(work, "push", "-q", stage.REMOTE, "HEAD:refs/heads/main")
         self.assertFalse((self.root / "s").exists())
         stage.start_stage(self.root / "s", file)
         self.assertEqual((self.root / "s" / R.MANIFEST_FILE).read_bytes(), file.read_bytes())
@@ -979,6 +996,17 @@ class TestStartingAStage(ArmCase):
         file.write_text('{"fixture": false, "dry": false, "seed": 2}')
         with self.assertRaisesRegex(stage.StageError, "not committed as it is"):
             stage.published_commit(file)
+        # What a squash leaves: the manifest is there, the commit of its spec is not.
+        git(work, "checkout", "-q", "-b", "side")
+        git(work, "commit", "-q", "--allow-empty", "-m", "the spec")
+        spec = git(work, "rev-parse", "HEAD")
+        git(work, "checkout", "-q", "-")
+        file.write_text(json.dumps({"fixture": False, "dry": False, "spec_commit": spec}))
+        git(work, "commit", "-q", "-a", "-m", "squashed")
+        git(work, "push", "-q", stage.REMOTE, "HEAD:refs/heads/main", f"{spec}:refs/heads/x/HEAD")
+        with self.assertRaisesRegex(stage.StageError, "not squashed"):
+            stage.published_commit(file)
+        file.write_text(file.read_text() + "\n")
         git(work, "remote", "set-url", stage.REMOTE, str(self.root / "gone"))
         git(work, "commit", "-q", "-a", "-m", "again")
         with self.assertRaisesRegex(stage.StageError, "cannot ask origin"):

@@ -13,7 +13,7 @@
 #            no key is given and the real program is refused
 #   trial    the real arms, model and reviewer on a toy task, to show that they
 #            work together; spends money, has a small budget and no gate
-#   none of these  a paid stage: its manifest must be committed and pushed, and the
+#   none of these  a paid stage: its manifest must be on the default branch, and the
 #            stand-in is refused
 
 from __future__ import annotations
@@ -174,19 +174,29 @@ def start_stage(stage: Path, frozen: Path) -> None:
 
 
 def published_commit(path: Path) -> str:
-    """The commit that has the file as it is now and is on the remote."""
+    """The commit that has the file as it is now and is on the remote's
+    default branch: for a paid stage the owner's merge is the approval."""
     def git(*args: str) -> "subprocess.CompletedProcess[str]":
         return subprocess.run(["git", "-C", str(path.parent), *args], capture_output=True, text=True, check=False)
 
     commit = git("log", "-1", "--format=%H", "--", path.name).stdout.strip()
     if not commit or git("status", "--porcelain", "--", path.name).stdout.strip():
         raise StageError(f"{path} is not committed as it is; a paid stage needs its manifest committed and pushed")
-    remote = git("ls-remote", "--heads", REMOTE)
+    remote = git("ls-remote", REMOTE, "HEAD")  # also names a branch that is called x/HEAD
     if remote.returncode != 0:
         raise StageError(f"cannot ask {REMOTE} whether the manifest is pushed: {remote.stderr.strip()}")
-    heads = [line.split()[0] for line in remote.stdout.splitlines()]
-    if not any(git("merge-base", "--is-ancestor", commit, head).returncode == 0 for head in heads):
-        raise StageError(f"commit {commit[:12]} with the manifest is not on {REMOTE}; push it before the stage starts")
+    heads = [line.split()[0] for line in remote.stdout.splitlines() if line.split()[1:] == ["HEAD"]]
+
+    def merged(one: str) -> bool:
+        return any(git("merge-base", "--is-ancestor", one, head).returncode == 0 for head in heads)
+
+    if not merged(commit):
+        raise StageError(f"commit {commit[:12]} with the manifest is not on the default branch of {REMOTE}, or this "
+                         f"checkout is behind it; merge the manifest and pull before the stage starts")
+    spec = json.loads(path.read_bytes()).get("spec_commit", commit)
+    if not merged(spec):
+        raise StageError(f"the spec's commit {spec[:12]} is not on the default branch of {REMOTE}: a manifest is "
+                         f"merged with a merge commit, not squashed")
     return commit
 
 

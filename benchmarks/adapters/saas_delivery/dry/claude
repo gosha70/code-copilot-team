@@ -149,7 +149,10 @@ def main(argv):
     prompt = sys.stdin.read()
     # Asked to, a build session stops at its limit of turns and is resumed.
     stops = STOPS_ONCE in os.environ and not resumed and prompt.startswith("# Auto-build phase")
-    files = [] if stops else work(prompt)
+    budget = float(argv[argv.index("--max-budget-usd") + 1]) if "--max-budget-usd" in argv else float("inf")
+    broke = budget < SESSION_USD  # as the real program: it ends with what it had, and says so
+    files = [] if stops or broke else work(prompt)
+    spent = SESSION_USD * (turns - 1) + min(SESSION_USD, budget)
     call = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": ", ".join(map(str, files))}}
     messages = [
         {"type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": [],
@@ -159,12 +162,13 @@ def main(argv):
         {"type": "user", "session_id": session,
          "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
         # As the real program does, a resumed session reports its whole total.
-        {"type": "result", "subtype": "error_max_turns" if stops else "success", "is_error": stops, "session_id": session, "duration_ms": 1000,
-         "stop_reason": "end_turn", "result": "Finished.", "total_cost_usd": SESSION_USD * turns,
+        {"type": "result", "subtype": "error_max_budget_usd" if broke else "error_max_turns" if stops else "success",
+         "is_error": stops or broke, "session_id": session, "duration_ms": 1000,
+         "stop_reason": "end_turn", "result": "Finished.", "total_cost_usd": spent,
          "permission_denials": [] if may_run_commands(argv) else [
              {"tool_name": "Bash", "tool_use_id": f"{session}-{turns}", "tool_input": {"command": "true"}}],
          "modelUsage": {model: {**{kind: count * turns for kind, count in SESSION_TOKENS.items()},
-                                "costUSD": SESSION_USD * turns}}},
+                                "costUSD": spent}}},
     ]
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as out:

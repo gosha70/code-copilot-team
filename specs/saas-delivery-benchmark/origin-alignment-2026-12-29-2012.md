@@ -1,12 +1,12 @@
 # Origin alignment check — saas-delivery-benchmark
 
-Checked 2026-12-29 15:10 UTC by the orchestrating session (not by the owner),
-after the trial. Changed since the approved plan: what a tree that does not
+Checked 2026-12-29 20:12 UTC by the orchestrating session (not by the owner),
+before the small run. Changed since the approved plan: what a tree that does not
 start counts as (FR-10), an unrecorded cost or time, equal differences on
 every task (FR-26), what is on the grading machine (FR-11), where the time to hand-off comes from, and a wrapper
-for the `plain` arm in P3; and, new, how the `cct` arm gets the tools that
-FR-2 gives every arm. No decision of the owner, no measure and no ceiling
-changed.
+for the `plain` arm in P3; how the `cct` arm gets the tools that
+FR-2 gives every arm; and, new, on the owner's limit of 50 US dollars, one small
+run in the place of the pilot and the full run. No measure changed.
 
 Origin: issue 658, copied to
 specs/saas-delivery-benchmark/origin/2026-12-27-issue-658.md, and the
@@ -46,6 +46,11 @@ Working claim:
 > is approved for the first three phases; no paid run is authorized.
 
 Mismatches:
+  - The issue asks for 5 to 10 tasks and at least 3 attempts for each. The
+    small run has one attempt per task and arm and as many tasks as 50 US
+    dollars in total allow, one or two by the assumptions. The owner chose
+    this after being told that it cannot show whether CCT is better. The
+    spec says so, and the larger experiment stays described for later.
   - The issue expects the comparison to show CCT's impact. The spec says
     first that an experiment of the size the issue proposes can show only a
     very large difference (about 40 points in pass rate for 10 tasks and 3

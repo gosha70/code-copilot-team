@@ -40,3 +40,20 @@ The owner answered:
 Scope of that answer: decisions D1 to D7 as recommended, P1 to P3, the virtual
 machine on the owner's Mac with its downloads, and pushing the plan. No paid
 benchmark run.
+
+## The limit and the small run (2026-12-29)
+
+After two trials on a toy task (2.80 US dollars together) the orchestrating
+session asked the owner to raise the key's limit to the approved 300 dollars.
+The owner refused and set a limit of 50 US dollars in total for all benchmark
+runs. The session then proposed one small run as the whole experiment, with
+its limits, and said that it cannot prove that CCT is better. It asked:
+
+> Should I prepare D, the small run that stays under $50 in total?
+
+The owner answered:
+
+> Prepare the small run
+
+Scope of that answer: preparing it. The run itself still needs the owner's own
+go. The pilot and the full run as approved on 2026-12-27 are not run.

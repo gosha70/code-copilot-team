@@ -37,11 +37,14 @@ STAND_IN = REPO_ROOT / "benchmarks/adapters/saas_delivery/dry/claude"
 CCT = "code-copilot-team"
 LAUNCHER = "claude-code"
 AUTOMATION_TEMPLATE = "shared/templates/sdd/automation-template.json"
+AUTOMATION_SCHEMA = "shared/schemas/automation.schema.json"
+SAME_MODEL = "allow_same_model"  # a setting that older commits of CCT refuse
 LEDGER = f"{PROJECT}/.cct/{R.LEDGER_SUBDIR}"
 LIVE_REVIEW = f"{PROJECT}/.cct/review"
 PROBE_FILE = f"{SESSION}/reviewer-probe.json"
 COPY_SCRIPT = f"{SESSION}/copy-tree.sh"
 BEFORE_TESTS = f"{SESSION}/before-tests.sh"
+WITH_BUDGET = f"{SESSION}/claude-with-budget.sh"
 PHASE_TREE = "phase-{}"
 DRIVER = "scripts/auto-build-loop.sh"
 SIGNAL_EXIT = 128  # a program that a signal ended exits with more
@@ -65,6 +68,18 @@ state=$(ls .cct/auto-build/*/state.json 2>/dev/null | head -n 1)
 to="$here/../trees/phase-$(jq -r .current_phase "$state")"
 [ -d "$to" ] || bash "$here/copy-tree.sh" "$to" "$@"
 """
+
+# The driver compares its cost with its cap between sessions, never inside one,
+# and gives a session no limit. This program, which it starts in place of the
+# launcher (CCT_CLAUDE_BIN), gives each what is left of the cap, as the other
+# arms' sessions have it: without it a cct attempt has no ceiling (FR-15).
+_WITH_BUDGET = r"""#!/bin/bash
+[ "$1" != --version ] || exec {launcher} "$@"
+left=$(jq -r '[{cap} - .totals.cost_usd - (.totals.cost_estimated_usd // 0), 0.01] | max' \
+    .cct/auto-build/{feature}/state.json) || exit 1
+exec {launcher} "$@" --max-budget-usd "$left"
+"""
+_BUDGET_USED = "subtype=error_max_budget_usd"  # in the driver's words, when a session ended there
 
 # The human gates, replaced (FR-4): the plan is approved, and no phase asks
 # for a pause. Then what the plan session wrote is committed.
@@ -159,13 +174,17 @@ class CctBackend(Arm):
         if not guest.read(f"{spec}/plan.md"):
             work.detail = "the plan session wrote no plan.md"
             return
-        guest.write(f"{spec}/automation.json",
-                    json.dumps(self._automation(guest, automation, read_task(task_id), work), indent=2) + "\n")
+        automation = self._automation(guest, automation, read_task(task_id), work)
+        guest.write(f"{spec}/automation.json", json.dumps(automation, indent=2) + "\n")
+        guest.write(WITH_BUDGET, _WITH_BUDGET.format(launcher=LAUNCHER, feature=feature,
+                                                     cap=automation["caps"]["cost_usd"]))
+        guest.bash('chmod +x "$1"', WITH_BUDGET)
         guest.bash(_APPROVE, feature, cwd=PROJECT)
         try:
             done = guest.bash(f'bash "$1" "$2" > ../{SESSION}/driver.log 2>&1', f"../{CCT}/{DRIVER}", feature,
                               cwd=PROJECT, check=False, timeout=work.seconds_left,
                               env={**key(BUILDER_KEY_ENV), **self._reviewer_key(guest),
+                                   "CCT_CLAUDE_BIN": f"{guest.home}/{WITH_BUDGET}",
                                    "CCT_PROJECT_DIR": f"{guest.home}/{PROJECT}"})
         finally:
             ledger = work.folder / R.LEDGER_ROOT_DIR / R.LEDGER_SUBDIR / feature
@@ -256,6 +275,8 @@ def cost_of_resumed_sessions(manifest: dict) -> tuple[float, float]:
         automation["phases"]["milestone_every"] = 0
         automation["test"]["command"] = "true"
         automation["review"]["reviewers"][0]["provider"] = "file"
+        if SAME_MODEL in (home / CCT / AUTOMATION_SCHEMA).read_text(encoding="utf-8"):
+            automation["review"][SAME_MODEL] = {"reason": "the reviewer is a file, and no model answers here"}
         spec.mkdir(parents=True)
         R.write_json(spec / "automation.json", automation)
         (home / "review").write_text("### Summary\nA file.\n\n### Findings\n\n### Verdict\nPASS\n", encoding="utf-8")
@@ -331,7 +352,7 @@ def _driver_end(ledger: Path) -> tuple[str, str]:
     if not stops:
         return R.END_TERMINATED, ""
     stop = R.read_json(stops[-1])
-    end = R.END_TERMINATED
+    end = R.END_COST_CEILING if _BUDGET_USED in stop["detail"] else R.END_TERMINATED
     if stop["reason"] == "cap_exceeded":
         if stop["detail"].startswith("cost cap"):
             end = R.END_COST_CEILING

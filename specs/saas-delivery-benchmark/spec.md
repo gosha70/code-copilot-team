@@ -23,6 +23,11 @@ The approval covers only the phases that spend nothing on runs (P1 to P3 in
 `tasks.md`). The pilot (P4) and the full run (P5) each need the owner's own
 "go" after the evidence named for them.
 
+**Changed on 2026-12-29: one small run takes the place of the pilot and the
+full run.** The owner set 50 US dollars as the limit for all benchmark runs
+together. D3 to D6 and the matrix below stay as they were approved, for a
+later experiment with more money; what runs now is "The small run".
+
 ## Read this first: what the comparison can and cannot support
 
 The issue hopes for evidence a SaaS engineering leader can use. The experiment
@@ -357,7 +362,7 @@ what the model providers they configure will see.
   seed, the metric definitions by reference to this spec's commit, and the
   stage's budget. Its hash is in every attempt's record. A change to
   anything it fixes makes a new manifest and a new stage. **The manifest is
-  committed and pushed before its stage starts**, and the hashes of this plan's
+  committed and merged to the default branch before its stage starts**, and the hashes of this plan's
   private task file are published in `commitments.md` as soon as the owner
   agrees to push. A commit that exists only on the owner's machine proves
   nothing about when it was made; the public repository's record does.
@@ -528,7 +533,54 @@ Not allowed, in any document of this feature:
 - A ranking of models or of providers, or "statistically proven".
 - A rejection count presented as a count of defects prevented.
 
+## The small run
+
+Decided on 2026-12-29, before any attempt on a real task. The owner: "Prepare
+the small run", in answer to "Should I prepare D, the small run that stays
+under $50 in total?" It is the whole experiment, not a pilot: nothing follows
+it, and it is reported as a result of its own, whatever it shows.
+
+| | |
+|---|---|
+| Arms | `plain`, `plain-recheck`, `cct` |
+| Tasks | The ten signed tasks in an order drawn once, before the run: `random.Random(658).shuffle` of T1 to T10. As many as the money allows, from the front |
+| Repetitions | 1 |
+| Ceilings per attempt | 13 US dollars, 300 minutes, the same in every arm (FR-15 has 25 dollars for the larger experiment) |
+| Pause for the owner | Once, when 40% of the budget (12.80) is spent, so that the real costs are seen (FR-18 has 80%) |
+| Stop | No attempt starts once 32 US dollars are spent |
+| Most it can cost | 32 and one attempt: 45, by the tools' estimate. With 2.80 for the two trials: 47.80. What is under way when a ceiling is reached, an answer or a sub-agent, is still paid, and the reviews by DeepSeek (cents) are billed apart |
+| CCT | `e7632ad`, the commit of the clean trial |
+
+**Every session has a limit of its own.** CCT's driver compares its cost with
+its cap only between sessions, so one long session could pass the ceiling. The
+benchmark starts the driver's sessions through a program that gives each what
+is left of the attempt's 13 dollars, as the plain arms' sessions have it. The
+driver is unchanged. The provider's limit is a second barrier, not a proof: it
+counts by calendar month and starts again on the first.
+
+**The ceiling can decide a result.** Of the 21 recorded auto-build runs, one
+would have passed 13 dollars with 2 for a plan session; at 10 dollars it would
+have been seven. An attempt that ends there is not delivered, whatever its
+code is worth, and the report shows it as "cost ceiling" beside the arm.
+
+**The number of tasks is decided by the money, never by a result.** Nothing is
+graded before the run has ended (FR-8). At the pause the owner sees costs and
+times, and may go on or end the run; the reason is logged. By the assumptions
+below, a task costs 17.50 in three arms, so the money lasts for **one or two
+complete tasks** (the second only just); if real attempts are cheaper, for
+more. A task that not every arm has
+attempted is in no comparison, but its attempts are listed.
+
+**What it can say.** What each arm delivered on these tasks, how much time and
+model usage each took, and what CCT's gates caught on the way. **What it cannot
+say:** that CCT is better or worse than a plain agent. With a few tasks and one
+attempt for each, chance alone can make any difference. The report says this
+before its first figure, gives no verdict of the statistics, and no summary may turn it into a general claim or a
+percentage without the count beside it.
+
 ## The run matrix and the budget
+
+This is the larger experiment as approved on 2026-12-27. It is not run now.
 
 Assumptions, each to be replaced by the pilot's measurement:
 

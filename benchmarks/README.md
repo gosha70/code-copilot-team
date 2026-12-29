@@ -760,7 +760,7 @@ PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery trial --out ru
 It needs both keys, and none of the gates below. Its report ends with what it is
 for, each answered yes or no from the records. It counts in no other stage.
 
-**A paid stage** starts only from a manifest that is committed and pushed, and
+**A paid stage** starts only from a manifest that is merged to the default branch, and
 only on the owner's word (P4 and P5 of the plan). `ANTHROPIC_API_KEY` and, for
 `cct`, `DEEPSEEK_API_KEY` are read from the environment. The settings file is
 private: it names the sealed archives, the places a readable copy may be in, and

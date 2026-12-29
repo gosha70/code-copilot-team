@@ -333,6 +333,18 @@ class TestStage(StageCase):
         self.assertRegex(text, r"Cells not run: tag-filter r2 \w+, delete-note r2 plain, delete-note r2 cct")
         self.assertEqual(cells(text, "tag-filter", "## cct against plain")[3:5], ["0 of 1 (0.0%)"] * 2)
 
+    def test_a_run_of_one_attempt_each_says_what_it_cannot_show(self) -> None:
+        # The money ends in the second task: one of its two arms has run.
+        self.create(Always(), repetitions=1, budget={"ceiling_usd": 3})
+        self.assertEqual(self.run_stage(), stage.STAGE_ENDED)
+        text = report.render(self.stage)
+        warning, first_table = text.index("cannot show whether CCT is better or worse"), text.index("| Attempt | End |")
+        self.assertLess(warning, first_table)
+        self.assertEqual(text.count("**not judged**"), 2)
+        self.assertNotIn("distinguished", text)
+        self.assertIn("Over the 2 attempts of complete blocks. 1 more ran in blocks", text)
+        self.assertEqual(cells(text, "1. Delivered", "## Measures, all tasks"), ["0 of 1 (0.0%), 1 unknown"] * 2)
+
     def test_a_cost_that_was_not_recorded_counts_as_the_ceiling(self) -> None:
         self.create(Always(cost_usd=None), budget={"ceiling_usd": 50})
         self.assertEqual(self.run_stage(), stage.STAGE_ENDED)
