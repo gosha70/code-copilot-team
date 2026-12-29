@@ -14,6 +14,15 @@
     "phases": { "type": "object" },
     "build": { "type": "object" },
     "test": { "type": "object" },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "description": "Owner-declared project setup for an isolated build (#671 Part A). The clone has no .venv, node_modules or other ignored installs, so `cct build` runs this command in the clone before the first session; when it fails, the run stops before any paid session. The owner's .venv is never linked or copied — the command installs what the clone needs.",
+      "properties": {
+        "command": { "type": "string", "minLength": 1, "description": "Shell command run once in the clone before the first session (for example `python -m venv .venv && .venv/bin/pip install -e '.[dev]'` or `npm ci`). Output is written to setup.log in the isolation root." }
+      }
+    },
     "verification": {
       "type": "object",
       "additionalProperties": false,

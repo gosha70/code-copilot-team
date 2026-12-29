@@ -16,8 +16,32 @@ its own clone and the driver from a fixed harness copy taken at launch:
   checkout itself is never kept. Only `user.name`/`user.email` are copied
   into the clone's local config — no hooks, filters, aliases or other local
   config are shared with the owner checkout (the machine's global/system
-  Git config still applies as it does to any repository). The owner
-  checkout is never checked out, committed to or pushed from.
+  Git config still applies as it does to any repository). The owner's local
+  exclude rules (`.git/info/exclude`, for example `.cct/` or `.venv/`) are
+  carried into the clone's `.git/info/exclude`, which git clones do not
+  inherit; if `.cct/` is still not ignored there the rule is appended, so
+  the driver's own ignore check passes in the clone too.
+- The clone has no `.venv`, `node_modules` or other ignored installs. An
+  owner-declared `setup.command` in `automation.json` is run once in the
+  clone before the first session; if it fails the launcher stops (exit 1,
+  with its output in `setup.log` in the isolation root) before the driver
+  or any paid session starts. The owner's `.venv` is never linked or
+  copied — the command installs what the clone needs.
+- Runs parked before isolation have a ledger but no clone. `--resume` and a
+  fresh start refuse and name the exact set-aside command:
+  `bash scripts/auto-build-isolated.sh <feature-id> --set-aside-legacy-ledger`
+  moves the old ledger to a sibling `*.set-aside-<timestamp>` name (nothing
+  is deleted) and leaves a fresh run to start in a new clone. The flag
+  refuses when an isolated clone already owns the ledger.
+- Owner decisions after a stop belong in the clone, never the owner
+  checkout: caps and `review.allow_same_model` in the clone's
+  `automation.json` (committed there), milestone sign-off in the clone's
+  `automation-summary.md`, `/review-decide` run from the clone, and tags
+  such as `a1b-vectors-approved` created in the clone. Every isolated stop
+  (park, policy termination, milestone pause, refusal, interrupt) prints
+  the clone path and the exact resume command from the owner checkout, and
+  the escalation's actions repeat them; the driver never copies changes
+  from the owner checkout into the clone.
 - The harness (`scripts/` and `shared/`) is copied to a read-only snapshot
   under the same isolation root at launch; an incomplete copy is removed
   and refused, and the driver and every helper it invokes run from that
