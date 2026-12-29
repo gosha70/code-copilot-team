@@ -1,0 +1,227 @@
+{
+  "schema_version": 1,
+  "stage": "pilot",
+  "fixture": false,
+  "dry": false,
+  "spec_commit": "350f0c66ea82c97de0bbf1e664feae952a5119e0",
+  "starting_commit": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+  "cct_commit": "e7632ad3d93ee2f794dae8e77af6f7ca6021d5ec",
+  "machine_image_sha256": "6ad74c50dda7cbedfe28673ba5b0dc1506a88f4103108c4413023c8dff22c489",
+  "claude_code_version": "2.1.358",
+  "builder": {
+    "model": "claude-opus-5-6",
+    "effort": "high"
+  },
+  "reviewer": {
+    "provider": "deepseek",
+    "model": "deepseek-flash"
+  },
+  "arms": [
+    {
+      "name": "plain",
+      "backend": "saas-plain",
+      "model": "claude-opus-5-6"
+    },
+    {
+      "name": "plain-recheck",
+      "backend": "saas-plain-recheck",
+      "model": "claude-opus-5-6"
+    },
+    {
+      "name": "cct",
+      "backend": "cct-auto-build",
+      "model": "claude-opus-5-6"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "538b7f2d149707c9ebf8c126c66f9644a6cd2580c5683349befeb83c5851fab0",
+      "archive_sha256": "9a4a097a1ca99baa385e19dfb610746070479b554a3ddd511b5239e124e77eef",
+      "evaluator_sha256": "b3f528289e51515643936b7cc1267e521390e155f9ee8236feda3cb437a564c6"
+    },
+    {
+      "id": "T2",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "847fb9177c708e735f970fd3b1c6c8951da7d706b3aeface02a98c55047295fe",
+      "archive_sha256": "0dd72a39c3f374dcd4c0ab35504b51d1664b78812c9764f429fcd70baf2dabda",
+      "evaluator_sha256": "1d831e8b464062f16d3c71ed8645f2aa3017da349e07106a37fff3984bc39afe"
+    },
+    {
+      "id": "T4",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "b35a09908b687e366c22ee05552e82481c875e9299f1aed260b16406005f1f41",
+      "archive_sha256": "69126cc1640ffc6b231a1f45c10e01aaab64bb2b50ddc2597ebfbb3017b51c02",
+      "evaluator_sha256": "169d0efafc344e2e85bde8c9de5a181e2baef4862d6b5edbbf4975ed4d8c4678"
+    }
+  ],
+  "repetitions": 2,
+  "seed": 658,
+  "ceilings": {
+    "cost_usd": 25,
+    "wall_clock_minutes": 300
+  },
+  "budget": {
+    "pause_share": 0.8,
+    "ceiling_usd": 300
+  },
+  "pause": {
+    "void_in_a_row": 3
+  },
+  "grading": {
+    "runs": 3
+  },
+  "sessions": {
+    "allowed_tools": [
+      "Read",
+      "Edit",
+      "Write",
+      "Bash",
+      "WebSearch",
+      "WebFetch"
+    ],
+    "not_in_a_tree": [
+      ".git",
+      ".cct",
+      "node_modules",
+      ".venv",
+      "__pycache__",
+      ".pytest_cache",
+      ".ruff_cache",
+      ".mypy_cache",
+      ".coverage",
+      "htmlcov",
+      "test-results",
+      "playwright-report",
+      "blob-report"
+    ]
+  },
+  "prompts": {
+    "recheck": "Compare your work with each numbered requirement of the brief, run the tests, fix what is missing, then say that you are finished.",
+    "plan": [
+      "Plan the feature that the brief below asks for. This is the plan session; the feature is built later, outside this session, phase by phase from your documents. Do not change the application and do not commit.",
+      "Nobody is there to answer a question. Decide every open decision with the default you would propose, and record it in the plan.",
+      "Write into specs/{feature}/, from the templates in ~/.claude/templates/sdd/:",
+      "- spec.md, with every section that spec_mode full requires and no open clarification marker;",
+      "- plan.md, whose frontmatter has feature_id: {feature}, spec_mode: full, status: draft, and an origin block with transcripts: specs/{feature}/origin/brief.md and an origin_claim;",
+      "- tasks.md, with one '## US<n>: <title>' group for each build phase, at most {max_phases}, each with a table of tasks that has a File(s) column;",
+      "- the origin-alignment record, made as the origin-confirmation skill describes. The brief is also at specs/{feature}/origin/brief.md.",
+      "Then run both checks, and go on until both pass:",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/validate-spec.sh --feature-id {feature}",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/check-origin-alignment.sh {feature}"
+    ]
+  },
+  "cct": {
+    "feature": "requested-feature",
+    "install": [
+      "bash",
+      "scripts/setup.sh",
+      "--claude-code"
+    ],
+    "left_out": [
+      "benchmarks",
+      "scripts/benchmark_runner",
+      "specs/saas-delivery-benchmark",
+      "CHANGELOG.md",
+      "docs/repo-structure.md"
+    ],
+    "automation": {
+      "phases": {
+        "milestone_every": 0
+      },
+      "review": {
+        "diff_max_lines": 4000
+      }
+    }
+  },
+  "reviewer_profile": {
+    "type": "openai-compatible",
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "timeout_sec": 600,
+    "disable_thinking": true,
+    "max_tokens": 16384,
+    "temperature": 0.1,
+    "price_usd_per_mtok_input": 0.3,
+    "price_usd_per_mtok_output": 1.2,
+    "healthcheck": "curl -sf --oauth2-bearer $DEEPSEEK_API_KEY https://api.deepseek.com/v1/models"
+  },
+  "blocks": [
+    {
+      "task": "T1",
+      "repetition": 1,
+      "arms": [
+        "cct",
+        "plain-recheck",
+        "plain"
+      ]
+    },
+    {
+      "task": "T2",
+      "repetition": 1,
+      "arms": [
+        "cct",
+        "plain-recheck",
+        "plain"
+      ]
+    },
+    {
+      "task": "T4",
+      "repetition": 1,
+      "arms": [
+        "plain-recheck",
+        "plain",
+        "cct"
+      ]
+    },
+    {
+      "task": "T1",
+      "repetition": 2,
+      "arms": [
+        "plain",
+        "cct",
+        "plain-recheck"
+      ]
+    },
+    {
+      "task": "T2",
+      "repetition": 2,
+      "arms": [
+        "plain-recheck",
+        "cct",
+        "plain"
+      ]
+    },
+    {
+      "task": "T4",
+      "repetition": 2,
+      "arms": [
+        "plain-recheck",
+        "cct",
+        "plain"
+      ]
+    }
+  ]
+}
