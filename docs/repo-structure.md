@@ -94,7 +94,7 @@ code-copilot-team/
 │   ├── test-pre-pr-check.sh           46 close-keyword audit + base resolution tests (#408, #608)
 │   ├── test-harness-probe.sh          326 harness refinement pilot tests (#550)
 │   ├── test-github-hardening.sh       14 hardening audit tests (classic + ruleset sources)
-│   ├── test-cct-home.sh               371 home resolver + `cct home` tests (#411)
+│   ├── test-cct-home.sh             375 home resolver + `cct home` tests (#411)
 │   ├── test-llm-catalog.sh            153 LLM catalog, project policy + `cct llm` tests (#479, #400)
 │   ├── test-llm-launch.sh             428 `claude-code --llm` launch, stamp, resume and gate tests (#479, #400)
 │   ├── test-llm-cli.sh                245 `cct llm show`, `cct llm sessions`, `cct llm test`, `cct llm edit`, `cct harness explain` and `--json` tests (#400)

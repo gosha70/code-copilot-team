@@ -68,10 +68,16 @@ fi
 
 OWNER_DIR="${CCT_PROJECT_DIR:-$PWD}"
 OWNER_DIR=$(cd "$OWNER_DIR" 2>/dev/null && pwd -P) || die "project directory not found: ${CCT_PROJECT_DIR:-$PWD}"
+
+if [[ -n "${CCT_AUTO_BUILD_ISOLATION_ROOT:-}" ]]; then
+    ROOT="$CCT_AUTO_BUILD_ISOLATION_ROOT"
+else
+    ISO_HOME="$(cct_home_path auto-build-isolated)"
+    if HOME_NOTE="$(cct_home_unmigrated_note "$ISO_HOME")"; then die "$HOME_NOTE"; fi
+    ROOT="$ISO_HOME"
+fi
 git -C "$OWNER_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     || die "not a git repository: $OWNER_DIR"
-
-ROOT="${CCT_AUTO_BUILD_ISOLATION_ROOT:-$(cct_home_path auto-build-isolated)}"
 if command -v shasum >/dev/null 2>&1; then
     OWNER_KEY=$(printf '%s' "$OWNER_DIR" | shasum -a 256 | cut -c1-16)
 else

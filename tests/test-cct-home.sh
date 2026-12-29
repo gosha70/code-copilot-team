@@ -310,6 +310,12 @@ OUT=$(HOME=$H CCT_HOME= bash "$REPO_DIR/scripts/providers-health.sh" 2>&1) || tr
 assert_eq "after migrate the same command no longer stops" "0" "$(grep -c 'cct home migrate' <<<"$OUT")"
 rm -r "$H"
 
+# The isolated build launcher creates auto-build-isolated/ under the CCT home.
+unmigrated_case "auto-build-isolated.sh, auto-build-isolated/" "auto-build-isolated/" 1 \
+    bash "$REPO_DIR/scripts/auto-build-isolated.sh" demo-feat
+says_move "auto-build-isolated.sh, auto-build-isolated/"
+rm -r "$H"
+
 echo "=== every caller of a resolver is listed (#594) ==="
 # A new caller may create an entry: it is listed, with whether it does, and a
 # creator gets a case above.
