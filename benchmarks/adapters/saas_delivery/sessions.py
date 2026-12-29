@@ -53,6 +53,15 @@ def mcp_servers(messages: list[dict]) -> list[str]:
                    for server in m.get("mcp_servers") or []})
 
 
+def refused_calls(messages: list[dict]) -> Optional[set[str]]:
+    """The tool calls that were refused for want of a permission; None when the
+    session did not come to the result that names them."""
+    results = [m for m in messages if m.get("type") == "result"]
+    if not results:
+        return None
+    return {call["tool_use_id"] for result in results for call in result.get("permission_denials") or []}
+
+
 def model_answered(messages: list[dict]) -> bool:
     """Whether a model said anything; Claude Code's own error text does not count."""
     return any(m.get("type") == "assistant" and not m.get("error") for m in messages)

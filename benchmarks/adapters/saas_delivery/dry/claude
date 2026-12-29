@@ -119,6 +119,15 @@ def work(prompt):
     return [write(notes, (notes.read_text() if notes.exists() else "") + "One turn.\n")]
 
 
+def may_run_commands(argv):
+    """Whether a command runs without a question, which nobody would answer."""
+    settings = Path.home() / ".claude" / "settings.json"
+    allowed = json.loads(settings.read_text()).get("permissions", {}).get("allow", []) if settings.exists() else []
+    if "--allowedTools" in argv:
+        allowed += argv[argv.index("--allowedTools") + 1].split(",")
+    return "Bash" in allowed
+
+
 def main(argv):
     if argv == ["--version"]:
         print(f"{VERSION} (stand-in)")
@@ -142,6 +151,8 @@ def main(argv):
         # As the real program does, a resumed session reports its whole total.
         {"type": "result", "subtype": "error_max_turns" if stops else "success", "is_error": stops, "session_id": session, "duration_ms": 1000,
          "stop_reason": "end_turn", "result": "Finished.", "total_cost_usd": SESSION_USD * turns,
+         "permission_denials": [] if may_run_commands(argv) else [
+             {"tool_name": "Bash", "tool_use_id": f"{session}-{turns}", "tool_input": {"command": "true"}}],
          "modelUsage": {model: {**{kind: count * turns for kind, count in SESSION_TOKENS.items()},
                                 "costUSD": SESSION_USD * turns}}},
     ]

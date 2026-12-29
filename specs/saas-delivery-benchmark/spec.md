@@ -167,6 +167,11 @@ what the model providers they configure will see.
     The auto-build driver (`scripts/auto-build-loop.sh`) then builds it
     phase by phase with the project's test command as `test.command` and
     DeepSeek as the gating reviewer, with the driver's documented defaults.
+    The installer leaves it to its user which commands a session may run
+    without asking, and the driver names none, so a session with nobody there
+    is refused even the project's tests. The arm therefore adds the shared
+    list of tools to the installed settings, and the report says so. (Found by
+    the trial of 2026-12-29.)
 - **FR-3 (what the treatment is).** The treatment is **everything** that
   differs between `plain` and `cct`, as one bundle: the CCT rules, skills,
   agents and hooks in context; the plan session and its documents; work

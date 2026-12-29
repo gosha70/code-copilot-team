@@ -42,6 +42,7 @@ IMAGE = "the image"
 INSTALL = ["bash", "-c", """
 mkdir -p ~/.claude/rules ~/.cct ~/.local/bin
 cp -R adapters/claude-code/.claude/. ~/.claude/ && cp -R shared/skills ~/.claude/skills
+jq 'del(.permissions)' adapters/claude-code/.claude/settings.json > ~/.claude/settings.json
 cp shared/skills/safety/SKILL.md ~/.claude/rules/safety.md
 cp shared/templates/provider-profile-template.toml ~/.cct/providers.toml
 cp adapters/claude-code/claude-code ~/.local/bin/ && chmod +x ~/.local/bin/claude-code
@@ -184,6 +185,14 @@ class TestDryStage(ArmCase):
             self.assertEqual(attempt.arm_record["models"], ["stand-in-builder"])
             self.assertEqual(attempt.arm_record["mcp_servers"], [])
 
+    def test_ccts_sessions_may_use_the_tools_of_the_other_arms(self) -> None:
+        settings = json.loads((self.machine(self.cct) / ".claude/settings.json").read_text())
+        self.assertCountEqual(settings["permissions"]["allow"],
+                              json.loads(stage.DEFAULTS_FILE.read_text())["sessions"]["allowed_tools"])
+        self.assertIn("PreToolUse", settings["hooks"])
+        self.assertEqual({a.arm_record[R.REFUSED_CALLS_KEY] for a in self.attempts.values()}, {0})
+        self.assertRegex(self.text, r"for want of a permission: (\S+ 0(, |\.)){3}")
+
     def test_the_tree_at_first_completion_is_before_the_review_and_the_second_look(self) -> None:
         def text(attempt: R.Attempt, tree: str, name: str) -> str:
             return (attempt.records / tree / "stand-in" / name).read_text()
@@ -259,6 +268,13 @@ class TestEnds(ArmCase):
         self.assertTrue((found.records / R.FINAL_TREE_DIR / "stand-in/phase-1.md").exists())
         # The last phase never handed over, so completion was never declared.
         self.assertFalse((found.records / R.FIRST_TREE_DIR).exists())
+
+    def test_ccts_sessions_are_refused_commands_without_the_tools(self) -> None:
+        """What the real installer and driver leave, and what the arm must add."""
+        self.create(arms=self.only(R.ARM_CCT))
+        with mock.patch.object(cct, "_ALLOW_TOOLS", "true"):
+            stage.run_stage(self.stage, self.evaluator, self.machine_for)
+        self.assertGreater(R.load_attempts(self.stage)[0].arm_record[R.REFUSED_CALLS_KEY], 0)
 
     def test_a_driver_that_is_killed_crashed(self) -> None:
         install = ["bash", "-c", INSTALL[2] + "echo 'kill -9 $$' > scripts/killed.sh\n"]
@@ -390,7 +406,7 @@ class TestTrial(ArmCase):
         self.assertTrue(text.splitlines()[2].startswith("A trial on a toy task"))
         self.assertIn("It says nothing about any agent", text)
         self.assertEqual(set(self.answers().values()), {"yes"}, self.answers())
-        self.assertEqual(len(self.answers()), 7)
+        self.assertEqual(len(self.answers()), 8)
 
         attempts = {a.arm: a for a in R.load_attempts(self.root / "out/stage")}
         plain, checked = attempts[R.ARM_PLAIN], attempts[R.ARM_CCT]
@@ -408,6 +424,8 @@ class TestTrial(ArmCase):
             ("A transcript", plain.records / R.ACCEPTANCE_FILE,
              lambda r: r["transcript_search"].update(files_with_tool_calls=0), "plain"),
             ("Both trees", checked.records / R.ACCEPTANCE_FILE, lambda r: r["trees"].pop(R.TREE_FIRST), "cct"),
+            ("No session", checked.path / R.ARM_RECORD_FILE, lambda r: r.update({R.REFUSED_CALLS_KEY: 12}), "cct"),
+            ("No session", plain.path / R.ARM_RECORD_FILE, lambda r: r.update({R.REFUSED_CALLS_KEY: None}), "plain"),
             ("The plain arms", plain.path / R.ARM_RECORD_FILE, lambda r: r["loaded"].update(cct_files=["x"]), "plain"),
             ("The machine", plain.path / R.ARM_RECORD_FILE, lambda r: r.pop(R.PROBE_AFTER_KEY), "plain"),
             ("The machine", plain.path / R.ARM_RECORD_FILE, lambda r: r["probe"].update(passed=False), "plain"),
@@ -667,6 +685,16 @@ class TestSessions(unittest.TestCase):
         self.assertEqual(sessions.read_messages(f"{json.dumps(SAID)}\n{json.dumps(result())[:40]}"), [SAID])
         self.assertEqual(sessions.read_messages(""), [])
 
+    def test_a_refused_call_is_counted_once_and_a_session_without_a_result_is_unknown(self) -> None:
+        work = arm.Work(Path(), 60, 1)
+        call = {"tool_name": "Bash", "tool_use_id": "a", "tool_input": {}}
+        work.add_session("build", [SAID, result(permission_denials=[call])])
+        work.add_session("fix", [SAID, result(permission_denials=[call, {**call, "tool_use_id": "b"}])])
+        self.assertEqual(work.refused, {"a", "b"})
+        work.add_session("fix", [SAID])
+        work.add_session("fix", [SAID, result(permission_denials=[call])])
+        self.assertIsNone(work.refused)
+
     def test_a_resumed_total_is_taken_apart_and_an_unknown_cost_stays_unknown(self) -> None:
         meter = sessions.Meter()
         meter.add_session("build", [SAID, result()])
@@ -749,10 +777,10 @@ class TestCopyOfCct(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(arm.NotReady, "CHANGELOG.md"):
             cct.export_cct(self.manifest(left_out=["benchmarks", "specs", "scripts/benchmark_runner"]), Path(folder) / "c")
 
-    def test_every_arm_may_use_the_tools_that_ccts_settings_allow(self) -> None:
-        settings = json.loads((_REPO_ROOT / "adapters/claude-code/.claude/settings.json").read_text())
+    def test_the_tools_of_every_arm_are_those_of_ccts_permission_profile(self) -> None:
+        profile = json.loads((_REPO_ROOT / "adapters/claude-code/permissions/balanced.json").read_text())
         defaults = json.loads(stage.DEFAULTS_FILE.read_text())
-        self.assertCountEqual(defaults["sessions"]["allowed_tools"], settings["permissions"]["allow"])
+        self.assertCountEqual(defaults["sessions"]["allowed_tools"], profile["permissions"]["allow"])
 
 
 class TestStartingAStage(ArmCase):

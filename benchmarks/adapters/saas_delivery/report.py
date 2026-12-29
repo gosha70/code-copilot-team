@@ -549,7 +549,9 @@ def _render(stages: Sequence[Path]) -> str:
     if R.ARM_CCT in arms and not manifest["fixture"]:
         changed = [f"`{group}.{name}` {value}" for group, values in manifest["cct"]["automation"].items()
                    for name, value in values.items()]
-        out += [f"CCT's driver ran with the settings of its own template, except {' and '.join(changed)}.", ""]
+        out += [f"CCT's driver ran with the settings of its own template, except {' and '.join(changed)}. An installed "
+                f"CCT leaves it to its user which commands a session may run without asking; here its sessions were "
+                f"allowed the same tools as those of the other arms.", ""]
     if len(stages) > 1:
         out += [f"The {len(manifests[0]['blocks'])} blocks of stage {manifests[0]['stage']} count as first "
                 f"repetitions.", ""]
@@ -587,6 +589,10 @@ def _render(stages: Sequence[Path]) -> str:
             f"{total((row.attempt.outcome.get('cost_usd') for row in rows if row.end != R.END_VOID), '{:,.2f}'.format)}"
             f" US dollars by the tools' own estimate. Not a compared measure.",
             f"Operator actions outside attempts: {actions[None]}."]
+    if not manifest["fixture"]:
+        refused = [(arm, total((row.attempt.arm_record.get(R.REFUSED_CALLS_KEY) for row in attempted
+                                if row.attempt.arm == arm), str)) for arm in arms]
+        out += ["Tool calls refused for want of a permission: " + ", ".join(f"{arm} {n}" for arm, n in refused) + "."]
     if manifest.get("trial"):
         out += ["", *_trial_answers(rows, manifest)]
     return "\n".join(out) + "\n"
@@ -619,6 +625,8 @@ def _trial_answers(rows: list[Row], manifest: dict) -> list[str]:
          lambda row: bool((row.attempt.acceptance or {}).get("transcript_search", {}).get("files_with_tool_calls"))),
         ("Both trees are saved and graded", R.ARMS, graded),
         ("The plain arms loaded nothing and cct loaded CCT", R.ARMS, lambda row: row.valid is True),
+        ("No session was refused a tool call", R.ARMS,
+         lambda row: row.attempt.arm_record.get(R.REFUSED_CALLS_KEY) == 0),
         ("The real reviewer reviewed", (R.ARM_CCT,), reviewed),
         ("The machine was closed before and after", R.ARMS,
          lambda row: row.attempt.arm_record["probe"]["passed"]

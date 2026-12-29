@@ -108,6 +108,7 @@ NOT_SAVED_TESTS = "visible tests"
 # What the arm loaded (FR-5), in the arm record: {cct_files: [...], plugin: bool}
 # decide, whatever else is recorded there describes.
 LOADED_KEY = "loaded"
+REFUSED_CALLS_KEY = "tool_calls_refused"  # in the arm record: how many, for want of a permission
 
 # The isolation probe, repeated when the attempt was over (FR-8). An agent may
 # use sudo in its machine and could have opened it. Words of a probe's checks

@@ -32,7 +32,7 @@ from benchmark_runner.contracts import BackendResult, RunContext
 from . import records as R
 from .adapter import read_task
 from .machine import Machine, MachineError
-from .sessions import Meter, end_of, mcp_servers, quota_refused, read_messages
+from .sessions import Meter, end_of, mcp_servers, quota_refused, read_messages, refused_calls
 
 PROJECT = "project"
 SESSION = "session"
@@ -234,6 +234,7 @@ class Work:
     quota_refused: bool = False
     meter: Meter = field(default_factory=Meter)
     servers: set[str] = field(default_factory=set)
+    refused: Optional[set[str]] = field(default_factory=set)  # None once a session did not say
     started: float = field(default_factory=time.monotonic)
 
     @property
@@ -252,6 +253,8 @@ class Work:
         self.meter.add_session(role, messages, seconds)
         self.servers.update(mcp_servers(messages))
         self.quota_refused = self.quota_refused or quota_refused(messages)
+        refused = refused_calls(messages)
+        self.refused = None if self.refused is None or refused is None else self.refused | refused
 
     def session(self, guest: Guest, role: str, name: str, prompt: str, **options) -> list[dict]:
         """Run one session within what is left of the ceilings; ``end`` is its end."""
@@ -320,6 +323,7 @@ class Arm:
             work.end, work.detail = ((R.END_TIME_CEILING, "stopped at the time ceiling") if timed_out
                                      else (R.END_CRASHED, f"stopped before the time ceiling: {exc}"))
             work.meter.add_cost(None)  # the session that was stopped did not say what it cost
+            work.refused = None
         except MachineError as exc:
             work.end, work.detail = R.END_CRASHED, f"the machine failed: {exc}"
         seconds = work.seconds
@@ -331,7 +335,8 @@ class Arm:
         for value in given:
             replaced += work.detail.count(value)
             work.detail = work.detail.replace(value, KEY_MARKER)
-        job.record({"models": work.meter.models, "mcp_servers": sorted(work.servers), "keys_replaced": replaced})
+        job.record({"models": work.meter.models, "mcp_servers": sorted(work.servers), "keys_replaced": replaced,
+                    R.REFUSED_CALLS_KEY: None if work.refused is None else len(work.refused)})
         return self._result(work, seconds, timed_out, missing)
 
     def _bring_back(self, guest: Guest, ctx: RunContext, folder: Path) -> list[str]:
