@@ -56,6 +56,7 @@ The runner exits with:
 - **0** = PASS — review passed. Read `.cct/review/loop-summary.json` and inform the user. Proceed to `/phase-complete`.
 - **1** = FAIL — review failed. Read `.cct/review/findings-round-N.json` (where N is the current round from `state.json`). Present each finding to the user. For blocking findings, address them (fix, dispute, defer, or mark not-applicable), write `.cct/review/resolution-round-N.json`, commit fixes, then run `/review-submit` again.
 - **2** = BREAKER — circuit breaker tripped. Read `.cct/review/breaker-tripped.json` and present the context. Tell the user to run `/review-decide approve|reject|retry`. Stop and wait.
+- **5** = REFUSED — a precondition failed before any reviewer ran (for example uncommitted changes). Read stderr and fix the tree; this is not a review verdict.
 
 ### 6. On FAIL — Address Findings
 
