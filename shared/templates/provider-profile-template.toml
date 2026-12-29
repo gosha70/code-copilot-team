@@ -94,9 +94,14 @@ version = "cli"
 # configuration time (found by scripts/validate-providers-profile.sh, #214
 # Phase 2.3). `claude -p` with no positional prompt reads the request on
 # stdin; --permission-mode plan keeps the reviewer read-only.
+# `--output-format json` makes the CLI print its result wrapper; the review
+# runner reads the review text from `.result` and the actual model from
+# `.modelUsage` (reported). A claude CLI command without --output-format is
+# given it by the runner; a CLI reviewer that reports no model still counts as
+# unverified (#667).
 [providers.claude]
 type = "cli"
-command = "claude -p --permission-mode plan < {review_request} 2>/dev/null"
+command = "claude -p --output-format json --permission-mode plan < {review_request} 2>/dev/null"
 timeout_sec = 600
 healthcheck = "claude --version"
 version = "cli"

@@ -353,14 +353,23 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   runner as an empty diff (issue #669).
 - **Review provenance records the model that actually ran, and reviewer
   independence is checked on it.** Builder models come from session results
-  (`modelUsage` or a backend-supplied model; unverified otherwise) and
-  reviewer models from the adapter's reported model or the provider profile;
-  every round records both in state, findings, summary, review record and run
-  report. A same-model or unverified reviewer is refused as
-  `review_independence` unless `automation.json` declares
-  `review.allow_same_model.reason`, which is shown in every record and never
-  allowed for an R3 phase; existing parked runs are backfilled on resume and
-  otherwise stop at the same check (issue #667).
+  (`modelUsage` or a backend-supplied model; unverified otherwise), and an
+  interactive `/review-submit` session reads its builder model from the Claude
+  session transcript instead of self-reporting. A reviewer model counts as
+  established only when reported by the provider (openai-compatible, ollama,
+  or the claude CLI's JSON result with `--output-format json`, added by the
+  runner to a bare claude CLI command and set in the shipped profile
+  template); a configured profile model or a CLI that
+  reports none counts as unverified after the review. Identity is compared
+  after normalising case, `[1m]`-style suffixes, provider prefixes and date
+  suffixes. Every round records both models in state, findings, summary,
+  review record and run report. A same-model or unverified reviewer is refused
+  as `review_independence` unless `automation.json` declares
+  `review.allow_same_model.reason` — shown in every record, never allowed for
+  an R3 phase, and refused when a config phases override or an unmapped task
+  group hides the R3 check. `automation.json` is an owner file (an uncommitted
+  session edit is discarded like `spec.md`/`plan.md`); existing parked runs
+  are backfilled on resume and otherwise stop at the same check (issue #667).
 - **A slow link no longer fails the document check.** A link that still times
   out after the retries is a warning, which `scripts/check-doc-accuracy.sh`
   repeats on its last line; a dead link fails as before, and so do more than

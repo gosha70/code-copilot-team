@@ -451,16 +451,18 @@ session_discard_tasks_edits() {
     fi
 }
 
-# The feature's spec.md and plan.md, and every increment's s<N>-plan.md and
-# s<N>-spec.md, are the owner's: the origin gate compares its alignment
-# record with them. The driver starts every phase, and every recovery that
+# The feature's spec.md, plan.md and automation.json, and every increment's
+# s<N>-plan.md and s<N>-spec.md, are the owner's: the origin gate compares its
+# alignment record with them, and automation.json carries the owner's
+# review.allow_same_model exception (a build session must never grant itself
+# the exception, #667). The driver starts every phase, and every recovery that
 # sets the current phase, from a clean tree, so an uncommitted change to one
 # of them when a session returns or at a stop is the session's (issue #629).
 # It is put back as HEAD has it, after its diff is kept in the phase
 # directory. A file HEAD does not have is left, and a change the session
 # committed itself is the origin gate's to judge. An increment's
 # s<N>-tasks.md is not put back: no gate dates it and the driver reads none.
-SPEC_FILES_OWNED=(spec.md plan.md)
+SPEC_FILES_OWNED=(spec.md plan.md automation.json)
 
 # spec_files_owned: the names, one per line, of the spec files put back:
 # SPEC_FILES_OWNED, then the increment plans and specs HEAD has directly in
@@ -5358,8 +5360,9 @@ guidance_declined() {
 # rule on the spec files (issue #629). The driver discards an uncommitted
 # session edit to any of them (session_discard_spec_edits).
 spec_files_rule() {
-    echo "- Do NOT edit this feature's $SPEC_REL/spec.md or $SPEC_REL/plan.md, or an"
-    echo "  increment's s<N>-plan.md or s<N>-spec.md in $SPEC_REL/; the driver"
+    echo "- Do NOT edit this feature's $SPEC_REL/spec.md, $SPEC_REL/plan.md or"
+    echo "  $SPEC_REL/automation.json, or an increment's s<N>-plan.md or s<N>-spec.md in"
+    echo "  $SPEC_REL/; the driver"
     if [[ "${1:-}" == "review-fix" ]]; then
         echo "  discards such an edit. If one of them is wrong, or a finding asks for a change"
         echo "  to it, say so in your final message and dispose the finding 'deferred' with"
@@ -6810,7 +6813,7 @@ run_advisory_pass() {
             --argjson pn "$n" --arg sm "$_asm" --arg sst "$_asst" --arg ex "$_aex" \
             '{current_round: 0, attempt: 1, loop_start: $start, feature_id: $fid,
               phase: "build", subject_provider: $subj, peer_provider: $peer,
-              phase_num: $pn,
+              phase_num: $pn, run_attempt: 1,
               subject_model: (if $sm=="" then null else $sm end), subject_model_status: $sst,
               same_model_exception_reason: (if $ex=="" then null else $ex end), round_models: {},
               review_scope: $scope, review_specialization: $spec,

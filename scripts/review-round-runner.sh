@@ -84,6 +84,22 @@ REVIEW_DIR="${CCT_REVIEW_DIR:-$PROJECT_DIR/.cct/review}"
 # endpoint reported here (never parsed from reviewer text, like the cost file).
 export CCT_REVIEW_MODEL_FILE="$REVIEW_DIR/invocation-model.json"
 
+# A CLI provider that answers with Claude Code's JSON result
+# (claude -p --output-format json) is unwrapped: the review text is its
+# .result and its .modelUsage/.model is the reported reviewer model (#667).
+# Plain-text CLI output is left alone (and has no reported model).
+unwrap_provider_output() {
+    local unwrapped dm
+    unwrapped=$(rv_unwrap_cli_json "${REVIEW_OUTPUT:-}") || return 0
+    [[ -n "$unwrapped" ]] || return 0
+    REVIEW_OUTPUT=$(jq -r '.text' <<< "$unwrapped")
+    dm=$(jq -r '.models | join(",")' <<< "$unwrapped" 2>/dev/null || true)
+    if [[ -n "$dm" && -n "${CCT_REVIEW_MODEL_FILE:-}" ]]; then
+        jq -n --arg m "$dm" --arg req "${PROVIDER_MODEL:-}" \
+            '{model: $m, requested_model: $req}' > "$CCT_REVIEW_MODEL_FILE" 2>/dev/null || true
+    fi
+}
+
 # The probe touches no review state, so it needs no state dir.
 if [[ ! -d "$REVIEW_DIR" && "$PROBE" != "true" ]]; then
     echo "Error: No review state dir at $REVIEW_DIR" >&2
@@ -234,7 +250,8 @@ build_provider_cmd() {
             local cmd="$COMMAND_TEMPLATE"
             cmd="${cmd//\{review_request\}/$REVIEW_REQUEST}"
             cmd="${cmd//\{model\}/${PROVIDER_MODEL:-}}"
-            echo "$cmd"
+            rv_cli_claude_json_cmd "$cmd"
+            echo
             ;;
         openai-compatible)
             local cmd="'$ADAPTER_DIR/openai-compatible.sh'"
@@ -388,6 +405,10 @@ PROBE_EOF
     sandbox=$(mktemp -d)
     cost_file="$sandbox/invocation-cost.json"
     export CCT_REVIEW_COST_FILE="$cost_file"
+    # The probe runs without a review state dir: keep its model channel
+    # beside its cost file in the sandbox (#667).
+    CCT_REVIEW_MODEL_FILE="$sandbox/invocation-model.json"
+    export CCT_REVIEW_MODEL_FILE
     started=$(date +%s)
     if [[ -n "$TIMEOUT_CMD" ]]; then
         output=$(cd "$sandbox" && $TIMEOUT_CMD "$PROVIDER_TIMEOUT" $SANDBOX_ENV bash -c "$cmd" 2>&1) || rc=$?
@@ -399,6 +420,9 @@ PROBE_EOF
     if [[ -f "$cost_file" ]]; then
         cost=$(read_invocation_cost "$cost_file")
     fi
+    REVIEW_OUTPUT="$output"
+    unwrap_provider_output
+    output="$REVIEW_OUTPUT"
     rm -rf "$sandbox"
     verdict=$(rv_extract_verdict "$output")
     if [[ $rc -eq 124 || $rc -eq 143 ]]; then
@@ -444,9 +468,26 @@ if [[ -f "$STATE_FILE" ]]; then
     REVIEW_SCOPE=$(jq -r '.review_scope // "both"' "$STATE_FILE")
     REVIEW_SPECIALIZATION=$(jq -r '.review_specialization // empty' "$STATE_FILE")
     TARGET_REF=$(jq -r '.target_ref // empty' "$STATE_FILE")
-    SUBJECT_MODEL=$(jq -r '.subject_model // empty' "$STATE_FILE" 2>/dev/null || true)
-    SUBJECT_MODEL_STATUS=$(jq -r '.subject_model_status // "unverified"' "$STATE_FILE" 2>/dev/null || echo unverified)
     PHASE_NUM=$(jq -r '.phase_num // empty' "$STATE_FILE" 2>/dev/null || true)
+    STATE_HAS_RUN_ATTEMPT=$(jq -r 'if has("run_attempt") then "true" else "false" end' "$STATE_FILE" 2>/dev/null || echo false)
+    if [[ "$STATE_HAS_RUN_ATTEMPT" == "true" ]]; then
+        # Auto-build state: the driver recorded the builder model from the
+        # session's own result (never a self-report).
+        SUBJECT_MODEL=$(jq -r '.subject_model // empty' "$STATE_FILE" 2>/dev/null || true)
+        SUBJECT_MODEL_STATUS=$(jq -r '.subject_model_status // "unverified"' "$STATE_FILE" 2>/dev/null || echo unverified)
+    else
+        # Interactive state (/review-submit): a session's self-written model
+        # is not proof (#667). Read it from the session transcript via
+        # session_id; otherwise record it as unverified.
+        INTERACTIVE_SESSION_ID=$(jq -r '.session_id // empty' "$STATE_FILE" 2>/dev/null || true)
+        SUBJECT_MODEL=$(rv_session_transcript_model "$INTERACTIVE_SESSION_ID" 2>/dev/null || true)
+        if [[ -n "$SUBJECT_MODEL" ]]; then
+            SUBJECT_MODEL_STATUS="reported"
+        else
+            SUBJECT_MODEL=""
+            SUBJECT_MODEL_STATUS="unverified"
+        fi
+    fi
     STATE_HAS_EXCEPTION=$(jq -r 'has("same_model_exception_reason")' "$STATE_FILE" 2>/dev/null || echo false)
     SAME_MODEL_EXCEPTION_REASON=$(jq -r '.same_model_exception_reason // empty' "$STATE_FILE" 2>/dev/null || true)
 else
@@ -471,40 +512,12 @@ if [[ "${STATE_HAS_EXCEPTION:-false}" != "true" ]]; then
     fi
 fi
 SAME_MODEL_EXCEPTION_REASON=$(printf '%s' "${SAME_MODEL_EXCEPTION_REASON:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+# Phase-to-group mapping follows the driver's enumerate_phases (positional
+# '## US<n>:' groups); a config override or a missing group is "unknown" and
+# the owner exception is refused there (#667 review).
+PHASE_R3_STATE=$(rv_phase_r3_state "$PROJECT_DIR" "$FEATURE_ID" "$PHASE_NUM")
 PHASE_R3=false
-phase_is_r3() {
-    local tasks="" d text
-    for d in "$PROJECT_DIR/specs/$FEATURE_ID" "$PROJECT_DIR/specs/pitches/$FEATURE_ID"; do
-        [[ -f "$d/tasks.md" ]] && { tasks="$d/tasks.md"; break; }
-    done
-    [[ -n "$tasks" ]] || return 1
-    if [[ "${PHASE_NUM:-}" =~ ^[1-9][0-9]*$ ]]; then
-        text=$(awk -v want="## US$PHASE_NUM:" '$0 ~ "^## US[0-9]+:" {on=(index($0,want)==1)} on{print}' "$tasks")
-    else
-        text=$(cat "$tasks")
-    fi
-    [[ -n "$text" ]] || return 1
-    grep -qiE '(^|[^A-Za-z0-9_])R3([^A-Za-z0-9_]|$)' <<< "$text"
-}
-if phase_is_r3; then PHASE_R3=true; fi
-
-normalize_model_list() {
-    printf '%s' "${1:-}" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' \
-        | tr '[:upper:]' '[:lower:]' | sed '/^$/d' | sort -u | paste -sd, -
-}
-models_overlap() {
-    local a b x y
-    a=$(normalize_model_list "${1:-}")
-    b=$(normalize_model_list "${2:-}")
-    [[ -n "$a" && -n "$b" ]] || return 1
-    local IFS=,
-    for x in $a; do
-        for y in $b; do
-            [[ -n "$x" && "$x" == "$y" ]] && return 0
-        done
-    done
-    return 1
-}
+[[ "$PHASE_R3_STATE" == "r3" ]] && PHASE_R3=true
 PEER_MODEL=""
 PEER_MODEL_STATUS="unverified"
 PEER_MODEL_CONFIGURED=""
@@ -528,29 +541,53 @@ resolve_reviewer_model() {
         PEER_MODEL="$PROVIDER_MODEL"; PEER_MODEL_STATUS="configured"
     fi
 }
+# check_independence pre|post. Before invocation a configured model may be
+# used to refuse an obvious same-model reviewer early; after the review only
+# a model the provider/adapter actually reported counts as established — a
+# configured model or a CLI that reports none counts as unverified (#667).
 check_independence() {
+    local mode="${1:-post}"
     local sm="${SUBJECT_MODEL:-}" ss="${SUBJECT_MODEL_STATUS:-unverified}"
     local pm="${PEER_MODEL:-}" ps="${PEER_MODEL_STATUS:-unverified}"
     INDEPENDENCE=""
     INDEPENDENCE_REASON=""
     INDEPENDENCE_DETAIL=""
-    if [[ -n "$sm" && "$ss" != "unverified" && -n "$pm" && "$ps" != "unverified" ]]; then
-        if models_overlap "$sm" "$pm"; then
+    local b_ok=false r_ok=false
+    [[ -n "$sm" && "$ss" == "reported" ]] && b_ok=true
+    if [[ "$mode" == "pre" ]]; then
+        [[ -n "$pm" && ( "$ps" == "reported" || "$ps" == "configured" ) ]] && r_ok=true
+    else
+        [[ -n "$pm" && "$ps" == "reported" ]] && r_ok=true
+    fi
+    if [[ "$b_ok" == "true" && "$r_ok" == "true" ]]; then
+        if rv_models_may_be_same "$sm" "$pm"; then
             INDEPENDENCE_REASON="same_model"
             INDEPENDENCE_DETAIL="reviewer model '$pm' is the same model as the builder model '$sm' — same-model review is refused"
         else
-            INDEPENDENCE="independent"
+            [[ "$mode" == "post" ]] && INDEPENDENCE="independent"
             return 0
         fi
+    elif [[ "$mode" == "pre" && "$b_ok" == "true" ]]; then
+        # The reviewer's actual model is only known after it runs (adapter
+        # report / CLI JSON); the post-invocation check decides.
+        return 0
     else
         INDEPENDENCE_REASON="unverified_model"
-        INDEPENDENCE_DETAIL="reviewer independence cannot be established: builder model '${sm:-unverified}' ($ss), reviewer model '${pm:-unverified}' ($ps)"
-    fi
-    if [[ "${PHASE_R3:-false}" == "true" ]]; then
-        INDEPENDENCE_DETAIL="$INDEPENDENCE_DETAIL; an independence exception is never allowed for an R3 phase"
-        return 1
+        if [[ "$mode" == "post" && "$ps" == "configured" ]]; then
+            INDEPENDENCE_DETAIL="reviewer independence cannot be established: builder model '${sm:-unverified}' ($ss), reviewer model '$pm' (configured, not reported — counts as unverified)"
+        else
+            INDEPENDENCE_DETAIL="reviewer independence cannot be established: builder model '${sm:-unverified}' ($ss), reviewer model '${pm:-unverified}' ($ps)"
+        fi
     fi
     if [[ -n "$SAME_MODEL_EXCEPTION_REASON" ]]; then
+        if [[ "${PHASE_R3:-false}" == "true" ]]; then
+            INDEPENDENCE_DETAIL="$INDEPENDENCE_DETAIL; an independence exception is never allowed for an R3 phase"
+            return 1
+        fi
+        if [[ "${PHASE_R3_STATE:-unknown}" != "safe" ]]; then
+            INDEPENDENCE_DETAIL="$INDEPENDENCE_DETAIL; an independence exception is not allowed because the phase's task group cannot be mapped for the R3 check"
+            return 1
+        fi
         INDEPENDENCE="exception"
         return 0
     fi
@@ -725,7 +762,7 @@ fi
 # provider profile / adapter reports. A collision or an unverified model is
 # refused unless the owner declared review.allow_same_model.reason (never R3).
 resolve_reviewer_model
-if ! check_independence; then
+if ! check_independence pre; then
     write_independence_refusal "$NEXT_ROUND"
     echo "Error: $INDEPENDENCE_DETAIL" >&2
     exit 6
@@ -967,6 +1004,7 @@ invoke_reviewer() {
     else
         REVIEW_OUTPUT=$(cd "$SANDBOX_DIR" && $SANDBOX_ENV bash -c "$RESOLVED_CMD" 2>&1) && REVIEW_EXIT=0 || REVIEW_EXIT=$?
     fi
+    unwrap_provider_output
 }
 
 # provider_failure_message — why a non-zero invocation produced no
@@ -1020,7 +1058,7 @@ if [[ $REVIEW_EXIT -ne 0 && "$FALLBACK_ELIGIBLE" == "true" ]]; then
     if resolve_fallback_provider "$SUBJECT_PROVIDER" "$_failed_provider"; then
         rm -f "$CCT_REVIEW_MODEL_FILE"
         resolve_reviewer_model
-        if ! check_independence; then
+        if ! check_independence pre; then
             write_independence_refusal "$NEXT_ROUND"
             echo "Error: $INDEPENDENCE_DETAIL" >&2
             # The failed invocation may have a measured cost; record it in the
@@ -1226,9 +1264,10 @@ if [[ -n "$FALLBACK_FROM" ]]; then
 fi
 
 # Re-check independence on the model the adapter/provider reported for the
-# invocation (if any); the configured model is only a pre-invocation estimate.
+# invocation. After the review only a reported model counts: a configured
+# profile model (or a CLI that reports none) is unverified (#667).
 resolve_reviewer_model
-if ! check_independence; then
+if ! check_independence post; then
     write_independence_refusal "$NEXT_ROUND"
     INDEPENDENCE_REFUSAL=1
     INDEPENDENCE="refused"
@@ -1604,7 +1643,9 @@ _state_tmp="${STATE_FILE}.tmp.$$"
 # The driver binds the state to its run (run_attempt, phase_num,
 # phase_base — #190 run 2): those keys ride through every rewrite, or
 # the driver's own parked review would read as another run's leftover.
-_state_identity=$(jq -c '{run_attempt, phase_num, phase_base} | with_entries(select(.value != null))' \
+# session_id rides through too: interactive rounds keep reading the
+# builder model from the session transcript (#667).
+_state_identity=$(jq -c '{run_attempt, phase_num, phase_base, session_id} | with_entries(select(.value != null))' \
     "$STATE_FILE" 2>/dev/null || echo '{}')
 if ! jq -n \
     --argjson identity "${_state_identity:-{\}}" \

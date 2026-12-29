@@ -38,8 +38,9 @@ If `.cct/review/state.json` does not exist, create it:
   "feature_id": "<from specs/*/plan.md or ask user>",
   "phase": "<plan|build — infer from current agent or ask>",
   "subject_provider": "claude",
-  "subject_model": "<the model this session is running as, or empty if unknown>",
-  "subject_model_status": "<reported when subject_model is filled, unverified otherwise>",
+  "session_id": "<CLAUDE_CODE_SESSION_ID, or empty if unavailable>",
+  "subject_model": "",
+  "subject_model_status": "unverified",
   "peer_provider": "<from CCT_PEER_PROVIDER env or empty for profile default>",
   "review_scope": "<from CCT_PEER_REVIEW_SCOPE env or 'both'>",
   "target_ref": "<current git branch or HEAD>",
@@ -47,6 +48,8 @@ If `.cct/review/state.json` does not exist, create it:
   "findings": {}
 }
 ```
+
+Do not write a self-reported model here: `review-round-runner.sh` fills `subject_model` and `subject_model_status` from the Claude session transcript named by `session_id` (`reported` only when the transcript's latest assistant message names a model; otherwise `unverified`, and the review is refused unless the owner declares `review.allow_same_model` in `automation.json`). Leave both fields as shown.
 
 If `state.json` already exists, the runner will read it and continue from the current round.
 
@@ -59,6 +62,7 @@ The runner exits with:
 - **1** = FAIL — review failed. Read `.cct/review/findings-round-N.json` (where N is the current round from `state.json`). Present each finding to the user. For blocking findings, address them (fix, dispute, defer, or mark not-applicable), write `.cct/review/resolution-round-N.json`, commit fixes, then run `/review-submit` again.
 - **2** = BREAKER — circuit breaker tripped. Read `.cct/review/breaker-tripped.json` and present the context. Tell the user to run `/review-decide approve|reject|retry`. Stop and wait.
 - **5** = REFUSED — a precondition failed before any reviewer ran (for example uncommitted changes). Read stderr and fix the tree; this is not a review verdict.
+- **6** = INDEPENDENCE_REFUSED — the reviewer's model is the same as the builder's, or the difference could not be established (a CLI reviewer that reports no model counts as unverified). Read stderr and `.cct/review/independence-refusal.json`; this is not a review verdict.
 
 ### 6. On FAIL — Address Findings
 
