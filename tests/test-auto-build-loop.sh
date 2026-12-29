@@ -3660,19 +3660,19 @@ rm -rf "$P"
 
 # Gap 3: caps are frozen at launch, so a user watching spend climb could not
 # raise the cap without first being parked. Attended runs now re-read
-# caps.cost_usd from the LIVE config at each phase gate. The raise has to
-# happen genuinely MID-RUN, so the build session itself performs it.
-CAP_RAISE_SCRIPT=$(mktemp)
-cat "$DEFAULT_SCRIPT" > "$CAP_RAISE_SCRIPT"
-cat >> "$CAP_RAISE_SCRIPT" << 'SCRIPTLET'
-# The human raises the cap while the run is in flight.
-if [[ -f specs/demo-feat/automation.json ]]; then
-    jq '.caps.cost_usd = 50' specs/demo-feat/automation.json > /tmp/cct-cap.$$ \
-        && mv /tmp/cct-cap.$$ specs/demo-feat/automation.json
-fi
-SCRIPTLET
+# caps.cost_usd from the LIVE config at each phase gate. The raise happens
+# genuinely MID-RUN from outside the build session (the session's own edit
+# to automation.json is discarded as an owner file): the project's test
+# command performs it as the owner's external change.
 P=$(setup_project); single_phase "$P"
-MOCK_CLAUDE_SCRIPT="$CAP_RAISE_SCRIPT" run_driver "$P"
+cat > "$P/project-test.sh" << EOF
+#!/usr/bin/env bash
+jq '.caps.cost_usd = 50' "$P/specs/demo-feat/automation.json" > "$P/caps.tmp" && mv "$P/caps.tmp" "$P/specs/demo-feat/automation.json"
+exit 0
+EOF
+chmod +x "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: test command raises the live cap"
+run_driver "$P"
 assert_exit "run completes after a mid-run cap raise" 0 "$RC"
 assert_eq "a mid-run raise is picked up at the phase gate" "1" \
     "$(grep -c 'cap_updated' "$P/.cct/auto-build/demo-feat/events.jsonl" 2>/dev/null || true)"
@@ -3681,70 +3681,68 @@ assert_eq "the frozen snapshot is updated, not just the variable" "50" \
 assert_eq "the raise is announced on stdout" "1" \
     "$(printf '%s' "$OUTPUT" | grep -c 'cost cap updated from live config' || true)"
 rm -rf "$P"
-rm -f "$CAP_RAISE_SCRIPT"
 
 # A zero (or otherwise non-positive) live cap must be IGNORED, never applied:
 # silently zeroing the budget would park every run at its next check.
-CAP_ZERO_SCRIPT=$(mktemp)
-cat "$DEFAULT_SCRIPT" > "$CAP_ZERO_SCRIPT"
-cat >> "$CAP_ZERO_SCRIPT" << 'SCRIPTLET'
-if [[ -f specs/demo-feat/automation.json ]]; then
-    jq '.caps.cost_usd = 0' specs/demo-feat/automation.json > /tmp/cct-cap0.$$ \
-        && mv /tmp/cct-cap0.$$ specs/demo-feat/automation.json
-fi
-SCRIPTLET
 P=$(setup_project); single_phase "$P"
-MOCK_CLAUDE_SCRIPT="$CAP_ZERO_SCRIPT" run_driver "$P"
+cat > "$P/project-test.sh" << EOF
+#!/usr/bin/env bash
+jq '.caps.cost_usd = 0' "$P/specs/demo-feat/automation.json" > "$P/caps.tmp" && mv "$P/caps.tmp" "$P/specs/demo-feat/automation.json"
+exit 0
+EOF
+chmod +x "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: test command zeroes the live cap"
+run_driver "$P"
 assert_exit "a zero live cap is ignored, run still completes" 0 "$RC"
 assert_eq "a zero live cap never becomes the cap" "0" \
     "$(grep -c 'cap_updated' "$P/.cct/auto-build/demo-feat/events.jsonl" 2>/dev/null || true)"
 assert_eq "the frozen cap is left intact" "5" \
     "$(jq -r '.caps.cost_usd' "$P/.cct/auto-build/demo-feat/config.snapshot.json" 2>/dev/null)"
 rm -rf "$P"
-rm -f "$CAP_ZERO_SCRIPT"
 
 # An UNATTENDED run stays bound to the config it was ADMITTED against (#193):
 # a mid-run external edit must not become an unaudited policy change.
-CAP_UNATT_SCRIPT=$(mktemp)
-cat "$DEFAULT_SCRIPT" > "$CAP_UNATT_SCRIPT"
-cat >> "$CAP_UNATT_SCRIPT" << 'SCRIPTLET'
-if [[ -f specs/demo-feat/automation.json ]]; then
-    jq '.caps.cost_usd = 999' specs/demo-feat/automation.json > /tmp/cct-cap9.$$ \
-        && mv /tmp/cct-cap9.$$ specs/demo-feat/automation.json
-fi
-SCRIPTLET
 P=$(setup_project); single_phase "$P"; unattended_cfg "$P"
 cfg_set "$P" '.pr={closes:[99],title:""}'
 admit_project "$P"
+cat > "$P/project-test.sh" << EOF
+#!/usr/bin/env bash
+# Admission runs the test command before the feature branch exists; edit the
+# live cap only once the build has started (the branch is created after
+# admission).
+if git -C "$P" rev-parse --verify -q refs/heads/feature/demo-feat >/dev/null; then
+    jq '.caps.cost_usd = 999' "$P/specs/demo-feat/automation.json" > "$P/caps.tmp" && mv "$P/caps.tmp" "$P/specs/demo-feat/automation.json"
+fi
+exit 0
+EOF
+chmod +x "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: test command edits the live cap"
 BARE=$(add_remote "$P")
 GH_PR_STATE=$(mktemp -u); export GH_PR_STATE
-MOCK_CLAUDE_SCRIPT="$CAP_UNATT_SCRIPT" run_driver "$P"
+run_driver "$P"
 assert_eq "unattended ignores live cap edits (admission binding holds)" "0" \
     "$(grep -c 'cap_updated' "$P/.cct/auto-build/demo-feat/events.jsonl" 2>/dev/null || true)"
 unset GH_PR_STATE
 rm -rf "$P" "$BARE"
-rm -f "$CAP_UNATT_SCRIPT"
 
 # A cap can be LOWERED as well as raised — winding a run down is a legitimate
 # operator action. But a safety cap that is accepted and not enforced is worse
 # than one that cannot move: the gate would commit, report spend over the new
 # cap, and let the run finish `done`. A lower cap must park immediately.
-CAP_DROP_SCRIPT=$(mktemp)
-cat "$DEFAULT_SCRIPT" > "$CAP_DROP_SCRIPT"
-cat >> "$CAP_DROP_SCRIPT" << 'SCRIPTLET'
-# The human decides the run is too expensive and winds it down mid-flight.
-if [[ -f specs/demo-feat/automation.json ]]; then
-    jq '.caps.cost_usd = 0.001' specs/demo-feat/automation.json > /tmp/cct-capd.$$         && mv /tmp/cct-capd.$$ specs/demo-feat/automation.json
-fi
-SCRIPTLET
 P=$(setup_project); single_phase "$P"
-MOCK_CLAUDE_SCRIPT="$CAP_DROP_SCRIPT" run_driver "$P"
+cat > "$P/project-test.sh" << EOF
+#!/usr/bin/env bash
+jq '.caps.cost_usd = 0.001' "$P/specs/demo-feat/automation.json" > "$P/caps.tmp" && mv "$P/caps.tmp" "$P/specs/demo-feat/automation.json"
+exit 0
+EOF
+chmod +x "$P/project-test.sh"
+git -C "$P" commit -qam "fixture: test command lowers the live cap"
+run_driver "$P"
 assert_exit "a mid-run cap DROP below spend parks, never finishes done" 4 "$RC"
 ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
 assert_eq "the drop parks as cap_exceeded" "cap_exceeded"     "$(jq -r '.reason' "$ESC" 2>/dev/null)"
 assert_eq "the run did not reach done" "0"     "$(jq -r 'select(.status == "done") | 1' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null | grep -c 1 || true)"
 rm -rf "$P"
-rm -f "$CAP_DROP_SCRIPT"
 
 
 # ── #227 D2: review.max_rounds must control the GATING loop ──
