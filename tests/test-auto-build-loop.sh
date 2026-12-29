@@ -14430,8 +14430,10 @@ assert_eq "#671: …the owner checkout still has no feature branch" "0" \
 
 # Fixed harness copy: the driver runs from the snapshot, so an edit to the
 # live checkout after launch does not change the running driver.
-FAKE_H=$(mktemp -d); mkdir -p "$FAKE_H/scripts" "$FAKE_H/shared"
+FAKE_H=$(mktemp -d); mkdir -p "$FAKE_H/scripts/lib" "$FAKE_H/shared/schemas"
 cp "$ISOLATED" "$FAKE_H/scripts/auto-build-isolated.sh"
+: > "$FAKE_H/scripts/lib/review-verdict.sh"
+: > "$FAKE_H/shared/schemas/automation.schema.json"
 FAKE_H_LOG=$(mktemp); FAKE_H_STARTED=$(mktemp -u)
 cat > "$FAKE_H/scripts/auto-build-loop.sh" << STUB
 #!/usr/bin/env bash

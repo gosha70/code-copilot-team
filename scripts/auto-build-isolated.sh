@@ -83,12 +83,20 @@ SNAP_PARENT="$ROOT/$OWNER_KEY/snapshots"
 OWNER_LEDGER_BASE="$OWNER_DIR/.cct/auto-build"
 
 # ── Fixed harness copy taken at launch ───────────────────────
+_snapshot_fail() {
+    rm -rf "${SNAP_DIR:-}" 2>/dev/null || true
+    die "$1"
+}
 make_snapshot() {
     mkdir -p "$SNAP_PARENT" || die "cannot create harness snapshot directory: $SNAP_PARENT"
     SNAP_DIR=$(mktemp -d "$SNAP_PARENT/$FEATURE_ID.XXXXXX") || die "mktemp failed for the harness snapshot"
-    mkdir -p "$SNAP_DIR/scripts" "$SNAP_DIR/shared" || die "cannot prepare harness snapshot $SNAP_DIR"
-    cp -R "$SCRIPT_DIR/." "$SNAP_DIR/scripts/" || die "could not copy scripts/ into the harness snapshot"
-    cp -R "$REPO_DIR/shared/." "$SNAP_DIR/shared/" || die "could not copy shared/ into the harness snapshot"
+    mkdir -p "$SNAP_DIR/scripts" "$SNAP_DIR/shared" || _snapshot_fail "cannot prepare harness snapshot $SNAP_DIR"
+    cp -R "$SCRIPT_DIR/." "$SNAP_DIR/scripts/" || _snapshot_fail "could not copy scripts/ into the harness snapshot"
+    cp -R "$REPO_DIR/shared/." "$SNAP_DIR/shared/" || _snapshot_fail "could not copy shared/ into the harness snapshot"
+    local _req
+    for _req in scripts/auto-build-loop.sh scripts/lib/review-verdict.sh shared/schemas/automation.schema.json; do
+        [[ -f "$SNAP_DIR/$_req" ]] || _snapshot_fail "harness snapshot is incomplete: missing $_req"
+    done
     # Read-only so neither the driver nor a session accidentally edits it;
     # the driver also checks the hash it was launched with.
     chmod -R a-w "$SNAP_DIR" 2>/dev/null || true
@@ -97,7 +105,7 @@ make_snapshot() {
     else
         HARNESS_SHA=$(sha256sum "$SNAP_DIR/scripts/auto-build-loop.sh" | cut -d' ' -f1)
     fi
-    [[ -n "$HARNESS_SHA" ]] || die "could not hash the harness snapshot driver"
+    [[ -n "$HARNESS_SHA" ]] || _snapshot_fail "could not hash the harness snapshot driver"
 }
 make_snapshot
 
@@ -142,7 +150,7 @@ if [[ ! -d "$CLONE_DIR/.git" ]]; then
     while IFS=' ' read -r ref sha; do
         [[ -n "${ref:-}" && -n "${sha:-}" ]] || continue
         git -C "$CLONE_DIR" update-ref "$ref" "$sha" 2>/dev/null || true
-    done < <(git -C "$OWNER_DIR" for-each-ref --format='%(refname) %(objectname)' refs/heads/ 2>/dev/null)
+    done < <(git -C "$OWNER_DIR" for-each-ref --format='%(refname) %(objectname)' refs/heads/ refs/tags/ 2>/dev/null)
     # Remotes: same URLs as the owner, never a remote pointing at the owner
     # checkout itself (a push would write into the owner's refs).
     OWNER_ORIGIN=""
@@ -215,11 +223,13 @@ if [[ "$DETACH" == "true" ]]; then
 fi
 
 cd "$CLONE_DIR" || die "cannot enter the clone $CLONE_DIR"
+_child=""
+trap 'if [[ -n "${_child:-}" ]]; then kill -TERM "$_child" 2>/dev/null || true; fi' TERM INT HUP
 bash "$SNAP_DIR/scripts/auto-build-loop.sh" "${ORIG_ARGS[@]}" &
 _child=$!
-trap 'kill -TERM "$_child" 2>/dev/null || true' TERM INT HUP
 wait "$_child"
 rc=$?
+_child=""
 trap - TERM INT HUP
 
 # Keep the clone; for a landed run also export the reviewed diff to the

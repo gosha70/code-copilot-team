@@ -11,16 +11,19 @@ its own clone and the driver from a fixed harness copy taken at launch:
   It is created with `git clone --no-local --no-hardlinks` and has its own
   `.git` directory, hooks, config, refs and object store (no alternates).
   Untracked and ignored files of the owner checkout (for example `.env`)
-  are not copied. The owner's local branches are copied as local branches;
-  remotes keep the owner's URLs but a remote pointing at the owner checkout
-  itself is never kept. Only `user.name`/`user.email` are copied into the
-  clone's local config. The owner checkout is never checked out, committed
-  to or pushed from.
+  are not copied. The owner's local branches and tags are copied as local
+  refs; remotes keep the owner's URLs but a remote pointing at the owner
+  checkout itself is never kept. Only `user.name`/`user.email` are copied
+  into the clone's local config — no hooks, filters, aliases or other local
+  config are shared with the owner checkout (the machine's global/system
+  Git config still applies as it does to any repository). The owner
+  checkout is never checked out, committed to or pushed from.
 - The harness (`scripts/` and `shared/`) is copied to a read-only snapshot
-  under the same isolation root at launch; the driver and every helper it
-  invokes run from that snapshot. The snapshot path and SHA-256 of its driver
-  are recorded in `isolation.json` in the run root. An edit to the live
-  checkout during the run cannot change the running driver or its helpers.
+  under the same isolation root at launch; an incomplete copy is removed
+  and refused, and the driver and every helper it invokes run from that
+  snapshot. The snapshot path and SHA-256 of its driver are recorded in
+  `isolation.json` in the run root. An edit to the live checkout during the
+  run cannot change the running driver or its helpers.
 - The run's ledger (`state.json`, events, review archives, run report)
   remains in the owner's `.cct/auto-build/<feature-id>` through a
   `.cct/auto-build` link inside the clone; review state `.cct/review` and
