@@ -33,6 +33,37 @@ run_hook() {
   echo "$rc"
 }
 
+# Run a hook and keep its combined output in HOOK_OUTPUT and exit code in HOOK_RC.
+run_hook_output() {
+  local hook="$1"
+  local input="$2"
+  shift 2
+  HOOK_RC=0
+  HOOK_OUTPUT=$(printf '%s' "$input" | env "$@" bash "$HOOKS_DIR/$hook" 2>&1) || HOOK_RC=$?
+}
+
+assert_output_contains() {
+  local name="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" == *"$needle"* ]]; then
+    echo "  PASS: $name"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $name (expected to contain '$needle', got '$haystack')"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+assert_output_not_contains() {
+  local name="$1" haystack="$2" needle="$3"
+  if [[ "$haystack" != *"$needle"* ]]; then
+    echo "  PASS: $name"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $name (expected NOT to contain '$needle', got '$haystack')"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
 echo "=== notify.sh ==="
 
 RC=$(run_hook notify.sh '{"title":"Test","message":"hello"}')
@@ -359,6 +390,37 @@ mkdir -p "$PEER_TMP/.cct/review"
 echo '{"phase":"build"}' > "$PEER_TMP/.cct/review/state.json"
 RC=$(run_hook peer-review-on-stop.sh '{"stop_hook_active":false}' CCT_PEER_REVIEW_ENABLED=true CLAUDE_PROJECT_DIR="$PEER_TMP" CCT_PEER_BYPASS=true)
 assert_exit "bypass env var → allowed" 0 "$RC"
+rm -rf "$PEER_TMP"
+
+# --- Issue #672: an auto-build run's review state is not this session's ---
+PEER_TMP=$(mktemp -d)
+mkdir -p "$PEER_TMP/.cct/review" "$PEER_TMP/.cct/auto-build/demo-feat"
+echo '{"phase":"build","feature_id":"demo-feat","run_attempt":"7614-82774551"}' > "$PEER_TMP/.cct/review/state.json"
+echo '{"status":"parked","attempt_id":"7614-82774551"}' > "$PEER_TMP/.cct/auto-build/demo-feat/state.json"
+run_hook_output peer-review-on-stop.sh '{"stop_hook_active":false}' CCT_PEER_REVIEW_ENABLED=true CLAUDE_PROJECT_DIR="$PEER_TMP"; RC=$HOOK_RC
+assert_exit "auto-build parked state → ignored" 0 "$RC"
+assert_output_not_contains "…no /review-submit advice" "$HOOK_OUTPUT" "/review-submit"
+assert_output_contains "…names the run and leaves it untouched" "$HOOK_OUTPUT" \
+    "belongs to auto-build run 'demo-feat' (status: parked); leaving it untouched."
+rm -rf "$PEER_TMP"
+
+PEER_TMP=$(mktemp -d)
+mkdir -p "$PEER_TMP/.cct/review" "$PEER_TMP/.cct/auto-build/demo-feat"
+echo '{"phase":"build","feature_id":"demo-feat","run_attempt":"7614-82774551"}' > "$PEER_TMP/.cct/review/state.json"
+echo '{"status":"building","attempt_id":"7614-82774551"}' > "$PEER_TMP/.cct/auto-build/demo-feat/state.json"
+run_hook_output peer-review-on-stop.sh '{"stop_hook_active":false}' CCT_PEER_REVIEW_ENABLED=true CLAUDE_PROJECT_DIR="$PEER_TMP"; RC=$HOOK_RC
+assert_exit "auto-build active state → ignored" 0 "$RC"
+assert_output_not_contains "…no /review-submit advice for active either" "$HOOK_OUTPUT" "/review-submit"
+assert_output_contains "…names the active status" "$HOOK_OUTPUT" "status: building"
+rm -rf "$PEER_TMP"
+
+# A review state whose attempt does not match the ledger is not that run's.
+PEER_TMP=$(mktemp -d)
+mkdir -p "$PEER_TMP/.cct/review" "$PEER_TMP/.cct/auto-build/demo-feat"
+echo '{"phase":"build","feature_id":"demo-feat","run_attempt":"old-attempt"}' > "$PEER_TMP/.cct/review/state.json"
+echo '{"status":"parked","attempt_id":"new-attempt"}' > "$PEER_TMP/.cct/auto-build/demo-feat/state.json"
+run_hook_output peer-review-on-stop.sh '{"stop_hook_active":false}' CCT_PEER_REVIEW_ENABLED=true CLAUDE_PROJECT_DIR="$PEER_TMP"; RC=$HOOK_RC
+assert_exit "attempt mismatch still blocks as interactive" 2 "$RC"
 rm -rf "$PEER_TMP"
 
 echo ""
