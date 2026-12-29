@@ -11,6 +11,8 @@ set -euo pipefail
 # Exit:  0 = PASS, 1 = FAIL/INVALID, 2 = BREAKER_TRIPPED,
 #        3 = PROVIDER_ERROR (the reviewer never ran — #204)
 #        4 = RUNNER_ERROR (script crash — #229)
+#        5 = REFUSED (a precondition failed before any reviewer ran, e.g.
+#            uncommitted changes — not a review verdict)
 #
 # Requires: jq, shasum or sha256sum
 # Env:      CCT_PROVIDER_PROFILE (optional, default ~/.cct/providers.toml)
@@ -483,9 +485,9 @@ ROUNDS_THIS_ATTEMPT=$((NEXT_ROUND - ATTEMPT_START_ROUND))
 
 # ── Dirty worktree check ─────────────────────────────────────
 
-if [[ -n "$(git -C "$PROJECT_DIR" status --porcelain 2>/dev/null | grep -Ev '^[?][?] \.cct/')" ]]; then
+if [[ -n "$(git -C "$PROJECT_DIR" status --porcelain 2>/dev/null | grep -Ev '^.. \.cct/')" ]]; then
     echo '{"error": "uncommitted_changes", "message": "commit or stash before submitting for review"}' >&2
-    exit 1
+    exit 5
 fi
 
 # ── Circuit breakers (build phase only) ──────────────────────

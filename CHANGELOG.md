@@ -318,6 +318,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **The auto-build driver never commits its own `.cct/` ledger.** Preflight
+  refuses a checkout where `.cct/` is tracked or not ignored, naming the fix,
+  and every driver commit leaves `.cct/` out of the index; the review runner
+  ignores `.cct/` in its dirty check and a refusal before review is reported
+  as `git_anomaly`, not as a missing findings file (issue #666). A
+  `cap_exceeded` stop between a passed review and the phase gate now commits
+  its pending review record on resume (issue #629, item 2).
 - **The peer-review stop hook ignores an auto-build run's review state.**
   When `.cct/review/state.json` carries `run_attempt` and the auto-build
   ledger shows that run parked or active, the hook exits 0 and leaves the

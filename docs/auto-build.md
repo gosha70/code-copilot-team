@@ -612,6 +612,15 @@ Seven issues built unattended in one night stopped, or let a defect through,
 in ways that each needed a person's hands (issue #629). The driver now
 handles four of them itself, and two more stops the run of issue #630 showed.
 
+**The driver's own ledger.** The driver's ledger lives under `.cct/` and is
+never committed. Preflight refuses a checkout where `.cct/` is tracked or not
+ignored, naming `.gitignore` or `.git/info/exclude` as the fix (#666); every
+driver commit leaves `.cct/` out of the index even if the ignore is missing.
+The review runner ignores `.cct/` in its dirty-worktree check, and a refusal
+before any reviewer runs (a dirty worktree, exit 5) stops the driver as
+`git_anomaly` naming the refusal, not as a review verdict with a missing
+findings file.
+
 **A session's edit to the spec files.** The feature's `spec.md` and
 `plan.md` (in `specs/<feature-id>/`, or the pitch's directory), and every
 increment's `s<N>-plan.md` and `s<N>-spec.md` beside them, are the owner's:
@@ -708,6 +717,15 @@ archives the record again from the review the run holds, or stops as
   behind a symbolic link) refuses the resume and leaves the stop unresolved.
 - Any other uncommitted path is left alone, and the resume refuses on the
   unclean tree as before.
+
+**The review record after a `cap_exceeded` stop.** A cap stop between a passed
+phase review and the phase gate leaves the same pending review record. After
+the cap check passes on `--resume` (the raised cap is in the live config), the
+`cap_exceeded` resume arm commits the ledger-named record and
+`collaboration/build-review.md` by the same validated rule as the `origin_gate`
+resume, before resolving the escalation, so the clean-worktree preflight lets
+the resume continue (issue #629, with #666). A stop with no pending record
+commits nothing.
 
 **Tests that fail after a review fix.** When `test.command` fails after a
 review-fix session, one test-fix session runs, with the prompt a test-fix
