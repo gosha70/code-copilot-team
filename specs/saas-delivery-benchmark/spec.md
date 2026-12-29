@@ -69,10 +69,10 @@ takes all seven recommendations.
 |---|---|---|---|---|
 | D1 | Where the tasks come from | Write 10 original tasks on one public, MIT-licensed SaaS starter (`fastapi/full-stack-fastapi-template`, pinned), with checks kept away from both arms. No public benchmark fits (`prior-art.md`) | Adapt tasks from a public feature benchmark (DeepSWE, Apache-2.0) | Tasks written by others remove the author's bias, but they are public since July 2026 (the model may have seen them), are not SaaS-shaped as a set, and the one image inspected is built for another processor: unproven on this Mac |
 | D2 | Builder model and effort, the same in every arm | `claude-opus-5-6` at high effort, as in the owner's own auto-builds; reviewer DeepSeek, as documented | `claude-sonnet-5-6` | Half the price per token (2 and 10 US dollars per million input and output tokens against 4 and 20, read on 2026-12-27) and probably more room above the baseline, but the result then describes CCT with a mid-tier builder, not CCT as it is used |
-| D3 | Arms | Two arms in the pilot (`plain`, `cct`). In the full run add `plain-recheck`: the plain agent plus one fixed "check your work against the requirements" turn | Two arms throughout, as the issue describes | Without the third arm a better CCT result cannot be told apart from "any second look helps". It adds 30 cheap attempts (expected about 150 US dollars) |
+| D3 | Arms | Three arms in the pilot and in the full run (amended 2026-12-29, see "The run matrix and the budget"; approved were two in the pilot, `plain` and `cct`). The third is `plain-recheck`: the plain agent plus one fixed "check your work against the requirements" turn | Two arms throughout, as the issue describes | Without the third arm a better CCT result cannot be told apart from "any second look helps". It adds 30 cheap attempts (expected about 150 US dollars) |
 | D4 | Size of the full run | 10 tasks, 3 attempts per task and arm (the issue proposes 5 to 10 tasks and at least 3 attempts). Simulated against 8 tasks with 5 attempts, it is as good or better on the main result unless CCT helps equally on every task, with a quarter fewer attempts (60 against 80 in two arms). Decide on 5 attempts only after the pilot shows the spread | 8 tasks with 5 attempts | About 2 days less authoring; a third more spending and running time; better only for the second result, delivered attempts |
 | D5 | Billing and the hard ceiling | A dedicated API key in a workspace of its own, with that workspace's monthly spend limit set by the owner in the provider's console to the approved ceiling. The API credits that come with a Claude Max, Ultra or Team plan do not cover Claude Code, so this is extra money | The owner's subscription login | The subscription cannot be isolated from the owner's own settings without extra work, is rate-limited (which distorts timing), and has no ceiling the run cannot pass |
-| D6 | Budget ceilings | Pilot: 300 US dollars (expected about 75). Full run: 700 with two arms, 900 with three (expected about 375 and 525). Released one stage at a time | Lower ceilings | A lower ceiling stops the run earlier; cells not run are reported as not run and the intervals widen |
+| D6 | Budget ceilings | Pilot: 300 US dollars (expected about 105 with three arms). Full run: 700 with two arms, 900 with three (expected about 375 and 525). Released one stage at a time | Lower ceilings | A lower ceiling stops the run earlier; cells not run are reported as not run and the intervals widen |
 | D7 | The custom tasks and the README's rule | Accept that this feature adds a task set written here, and say so in `benchmarks/README.md`, which today says the harness "does not author benchmarks" | Keep the rule and use only public tasks | Then D1's alternative applies |
 
 Approving the plan also allows one thing outside the repository: P1 creates a
@@ -553,9 +553,20 @@ Assumptions, each to be replaced by the pilot's measurement:
 |---|---|---|---|---|---|---|
 | P1 to P3: fixture, tasks, CCT arm with stand-ins | none | none | 0 for runs | 0 | 0 | minutes per run |
 | Task validation review (FR-12) | 10 briefs, one reviewer call each | 10 calls | under 1 | 5 (inside the pilot's ceiling) | 5 | minutes |
-| P4 pilot | 3 tasks (T1, T2, T4) x 2 arms x 2 repetitions | 12 | 6 x 4 + 6 x 8.50 = **75** | **300** | 12 x 25 = 300 | 6 to 19 hours |
+| P4 pilot | 3 tasks (T1, T2, T4) x 3 arms x 2 repetitions | 18 | 6 x 4 + 6 x 5 + 6 x 8.50 = **105** | **300** | 18 x 25 = 450 | 8 to 24 hours |
 | P5 full run, two arms | 10 tasks x 2 arms x 3 repetitions | 60 (48 if the pilot's count, FR-20) | 30 x 4 + 30 x 8.50 = **375** | **700** | 1,500 | 30 to 95 hours |
-| P5 with `plain-recheck` | 10 x 3 x 3 | 90 | 375 + 30 x 5 = **525** | **900** | 2,250 | 40 to 115 hours |
+| P5 with `plain-recheck` | 10 x 3 x 3 | 90 (72 if the pilot's count, FR-20) | 375 + 30 x 5 = **525** | **900** | 2,250 | 40 to 115 hours |
+
+**Three arms in the pilot (2026-12-29, before any attempt).** D3 as approved
+had two arms in the pilot and three in the full run. FR-20 compares the list
+of arms, so such a pilot could never count in the full run: 12 + 90 attempts,
+about 600 US dollars. With three arms in both, the pilot's 18 attempts count
+as first repetitions if nothing else changes: 18 + 72, about 525. If the pilot
+makes a change necessary, it does not count and the third arm has cost about
+30 dollars more. Either way the pilot measures all three arms before the full
+run is decided. The pilot's ceiling stays 300 dollars. An outside reviewer
+raised it; the owner approves it by merging the pilot's manifest, which names
+the arms.
 
 The ceiling asked is below the theoretical maximum on purpose: FR-18 pauses
 the run at 80% of it and the provider's limit (D5) stops it. **A ceiling
@@ -572,7 +583,7 @@ ceilings.
 
 1. Both arms run from brief to hand-off with real models, unattended, and
    every record of "Measures" is present or honestly unknown.
-2. The arm records of FR-5 are clean in all 12 attempts, the isolation probe
+2. The arm records of FR-5 are clean in all 18 attempts, the isolation probe
    of FR-8 included.
 3. Grading is stable: three runs agree for every tree.
 4. No transcript has a hit in the search of FR-8, or each hit is explained.
@@ -582,7 +593,7 @@ ceilings.
 6. The tasks separate something: not every attempt of both arms passes
    everything, and not every attempt fails everything.
 
-If point 6 fails because all 12 attempts pass with full coverage, the owner
+If point 6 fails because all 18 attempts pass with full coverage, the owner
 chooses: run the full set as it is (the likely result is "not distinguished;
 the plain agent was sufficient on these tasks", which is a result), or stop
 and publish the pilot. A task is not swapped for a harder one: choosing tasks

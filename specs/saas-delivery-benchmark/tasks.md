@@ -94,7 +94,7 @@ matrix and the budget", SC-3. Ceiling 300 US dollars.
 | # | Task | File(s) |
 |---|---|---|
 | 1 | The second reader's pass over the ten briefs and check lists (FR-12); fix what it finds, re-validate | `benchmarks/evidence/saas-delivery/validation/` |
-| 2 | Freeze the pilot manifest: T1, T2, T4; `plain` and `cct`; two repetitions | `benchmarks/evidence/saas-delivery/pilot/manifest.json` |
+| 2 | Freeze the pilot manifest: T1, T2, T4; `plain`, `plain-recheck` and `cct`; two repetitions | `benchmarks/evidence/saas-delivery/pilot/manifest.json` |
 | 3 | Run the stage, unattended; then unseal and grade | `benchmarks/evidence/saas-delivery/pilot/` |
 | 4 | The pilot note: the six points of "The pilot must show", each yes or no from the records; measured cost and time per attempt; how many attempts of each arm reached each ceiling; the full run's ceilings restated from them | `benchmarks/evidence/saas-delivery/pilot/PILOT.md` |
 

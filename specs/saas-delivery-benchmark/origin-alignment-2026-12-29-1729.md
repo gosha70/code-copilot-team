@@ -1,11 +1,12 @@
 # Origin alignment check — saas-delivery-benchmark
 
-Checked 2026-12-29 15:10 UTC by the orchestrating session (not by the owner),
-after the trial. Changed since the approved plan: what a tree that does not
+Checked 2026-12-29 17:29 UTC by the orchestrating session (not by the owner),
+before the pilot. Changed since the approved plan: what a tree that does not
 start counts as (FR-10), an unrecorded cost or time, equal differences on
 every task (FR-26), what is on the grading machine (FR-11), where the time to hand-off comes from, and a wrapper
-for the `plain` arm in P3; and, new, how the `cct` arm gets the tools that
-FR-2 gives every arm. No decision of the owner, no measure and no ceiling
+for the `plain` arm in P3; how the `cct` arm gets the tools that
+FR-2 gives every arm; and, new, a third arm in the pilot, which amends D3 and
+is the owner's to approve with the pilot's manifest. No other decision of the owner, no measure and no ceiling
 changed.
 
 Origin: issue 658, copied to
@@ -52,9 +53,9 @@ Mismatches:
     attempts) and promises a paired record, the overhead and an explicit
     "not distinguished" result instead of a proof. This narrows what the
     issue hopes for; it does not change what the issue asks to be built.
-  - The issue has two arms. The spec recommends a third in the full run
-    (the plain agent with one fixed self-check turn), as decision D3. The
-    owner can decline it and the design is then the issue's.
+  - The issue has two arms. The owner approved a third in the full run (the
+    plain agent with one fixed self-check turn), as decision D3. It is now in
+    the pilot too, so that the pilot's attempts can count in the full run.
   - The issue names issue 390 as a "prior matched harness-policy
     evaluation". Issue 390 was closed as not planned and never ran; the spec
     says so and reuses only its design notes.
