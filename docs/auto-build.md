@@ -2,6 +2,51 @@
 
 The driver that builds an approved feature phase by phase outside a session, the gates that decide whether a phase lands (the caps that stop a run, the coverage contract, the runtime conformance evaluator, the visual verification gate) and the landing test gate before the run publishes, and how the driver opens its PR. The skill that drives it is [`auto-build-loop`](../shared/skills/auto-build-loop/SKILL.md); its cost and review settings are in the [configuration reference](configuration-reference.md).
 
+## Isolation of a `cct build` run (#671 Part A)
+
+`cct build` starts `scripts/auto-build-isolated.sh`, which runs the build in
+its own clone and the driver from a fixed harness copy taken at launch:
+
+- The clone lives under `${CCT_HOME:-~/.cct}/auto-build-isolated/<owner-hash>/<feature-id>/clone`.
+  It is created with `git clone --no-local --no-hardlinks` and has its own
+  `.git` directory, hooks, config, refs and object store (no alternates).
+  Untracked and ignored files of the owner checkout (for example `.env`)
+  are not copied. The owner's local branches are copied as local branches;
+  remotes keep the owner's URLs but a remote pointing at the owner checkout
+  itself is never kept. Only `user.name`/`user.email` are copied into the
+  clone's local config. The owner checkout is never checked out, committed
+  to or pushed from.
+- The harness (`scripts/` and `shared/`) is copied to a read-only snapshot
+  under the same isolation root at launch; the driver and every helper it
+  invokes run from that snapshot. The snapshot path and SHA-256 of its driver
+  are recorded in `isolation.json` in the run root. An edit to the live
+  checkout during the run cannot change the running driver or its helpers.
+- The run's ledger (`state.json`, events, review archives, run report)
+  remains in the owner's `.cct/auto-build/<feature-id>` through a
+  `.cct/auto-build` link inside the clone; review state `.cct/review` and
+  review records stay in the clone. The owner checkout's refs, working
+  tree and `.cct/review` are untouched.
+- The driver verifies the isolation before any ledger, session or
+  admission and exits 1 with `isolation is not in place` when the fixed
+  snapshot is missing or its recorded hash differs, when it is not running
+  from that snapshot, when the build directory is the owner checkout, when
+  the clone's `.git` is not its own independent directory (a linked
+  worktree or shared common directory is refused), when it has
+  `objects/info/alternates`, or when a remote points at the owner checkout.
+  The launcher also refuses a dirty owner checkout or a `.cct/` that is
+  tracked/not ignored before cloning. `--resume` requires the existing
+  clone and refuses to fall back to the owner checkout.
+- A landed run exports its reviewed diff to
+  `.cct/auto-build/<feature-id>/reviewed.patch` and keeps the clone for
+  inspection; `--dry-run` runs the snapshot driver against the owner
+  checkout without creating a clone.
+- What this does not stop (Part B, stronger sandboxing): the session still
+  runs as the owner's user, so it can read or write paths outside the clone
+  by absolute path, connect to local services, sockets and ports, and read
+  environment variables inherited from the shell (including any personal
+  data or owner secrets exported there). Database/server/role credential
+  isolation and a user/container sandbox are not part of Part A.
+
 ## Cost & Safety Caps
 
 An autonomous build (`auto-build-loop.sh`, `cct build …`) runs under

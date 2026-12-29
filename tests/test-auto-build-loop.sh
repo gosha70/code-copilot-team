@@ -14360,6 +14360,172 @@ S667_BC=$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.
 assert_eq "#667: …the build commit carries no self-granted exception" "null" \
     "$(git -C "$P" show "$S667_BC:specs/demo-feat/automation.json" 2>/dev/null | jq -r '.review.allow_same_model // null' 2>/dev/null)"
 rm -rf "$P" "$S667_SELFEDIT" "$S667_SAME"
+echo "=== issue #671 Part A: isolated clone and fixed harness copy ==="
+# ══════════════════════════════════════════════════════════════
+
+ISOLATED="$SCRIPT_DIR/../scripts/auto-build-isolated.sh"
+run_isolated() {
+    local project="$1"; shift
+    local counter
+    counter=$(mktemp)
+    rm -f "$MOCK_REVIEWED_MARKER"
+    RC=0
+    OUTPUT=$(cd "$project" && \
+        CCT_PROJECT_DIR="$project" \
+        CCT_AUTO_BUILD_ISOLATION_ROOT="${ISO_ROOT:-$project.iso}" \
+        CCT_CLAUDE_BIN="$MOCK_BIN/claude" \
+        MOCK_CLAUDE_COUNTER="$counter" \
+        CCT_PROVIDER_PROFILE="${REVIEW_PROFILE:-$PASS_PROFILE}" \
+        CCT_GH_BIN="${CCT_GH_BIN:-$GH_STUB}" \
+        bash "$ISOLATED" demo-feat "$@" 2>&1) || RC=$?
+}
+
+# An isolated run: own clone, fixed harness snapshot, owner checkout untouched.
+P=$(setup_project); single_phase "$P"
+printf '.env\n' >> "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "ignore .env"
+printf 'SECRET=1\n' > "$P/.env"
+OWNER_HEAD=$(git -C "$P" rev-parse HEAD)
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671: an isolated build lands (exit 0)" 0 "$RC"
+assert_contains "#671: …prints the isolation boundary" "$OUTPUT" "isolation: clone "
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_eq "#671: …the build ran in a clone with its own .git directory" "yes" \
+    "$([[ -n "$CLONE" && -d "$CLONE/.git" && ! -L "$CLONE/.git" ]] && echo yes || echo no)"
+assert_eq "#671: …the clone's git common directory is its own" ".git" \
+    "$(git -C "$CLONE" rev-parse --git-common-dir 2>/dev/null)"
+assert_eq "#671: …the clone has no alternates to the owner's object store" "no" \
+    "$([[ -e "$CLONE/.git/objects/info/alternates" ]] && echo yes || echo no)"
+assert_eq "#671: …the clone carries the feature branch" "1" \
+    "$(git -C "$CLONE" show-ref --verify --quiet refs/heads/feature/demo-feat && echo 1 || echo 0)"
+assert_eq "#671: …the owner checkout is untouched (same HEAD, no feature branch, clean)" "$OWNER_HEAD|main-dev|" \
+    "$(git -C "$P" rev-parse HEAD)|$(git -C "$P" branch --format='%(refname:short)' | paste -sd, -)|$(git -C "$P" status --porcelain)"
+assert_eq "#671: …ignored owner files such as .env are not in the clone" "absent" \
+    "$([[ -e "$CLONE/.env" ]] && echo present || echo absent)"
+assert_eq "#671: …the ledger and report live in the owner's .cct/auto-build" "done present" \
+    "$(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null) $([[ -f "$P/.cct/auto-build/demo-feat/run-report.md" ]] && echo present || echo absent)"
+assert_contains "#671: …the reviewed patch is exported to the owner ledger" \
+    "$(cat "$P/.cct/auto-build/demo-feat/reviewed.patch" 2>/dev/null)" "demo.sh"
+ISO_MANIFEST=$(find "$ISO_ROOT" -name isolation.json 2>/dev/null | head -1)
+ISO_SNAP=$(jq -r '.harness_snapshot // empty' "$ISO_MANIFEST" 2>/dev/null)
+assert_eq "#671: …the run records the harness snapshot it launched from" "yes" \
+    "$([[ -n "$ISO_SNAP" && -f "$ISO_SNAP/scripts/auto-build-loop.sh" ]] && echo yes || echo no)"
+SHA_BIN=$(command -v shasum >/dev/null 2>&1 && echo "shasum -a 256" || echo "sha256sum")
+assert_eq "#671: …the recorded harness hash matches the snapshot driver" \
+    "$(jq -r '.harness_sha // empty' "$ISO_MANIFEST" 2>/dev/null)" \
+    "$($SHA_BIN "$ISO_SNAP/scripts/auto-build-loop.sh" 2>/dev/null | cut -d' ' -f1)"
+
+# Upstream remotes are copied from the owner, never left pointing at it.
+P=$(setup_project); single_phase "$P"
+BARE671=$(add_remote "$P")
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_exit "#671: a run with an upstream remote lands (exit 0)" 0 "$RC"
+assert_eq "#671: …the clone's origin is the owner's upstream remote, not the owner checkout" "$BARE671" \
+    "$(git -C "$CLONE" remote get-url origin 2>/dev/null)"
+assert_eq "#671: …the owner checkout still has no feature branch" "0" \
+    "$(git -C "$P" show-ref --verify --quiet refs/heads/feature/demo-feat && echo 1 || echo 0)"
+
+# Fixed harness copy: the driver runs from the snapshot, so an edit to the
+# live checkout after launch does not change the running driver.
+FAKE_H=$(mktemp -d); mkdir -p "$FAKE_H/scripts" "$FAKE_H/shared"
+cp "$ISOLATED" "$FAKE_H/scripts/auto-build-isolated.sh"
+FAKE_H_LOG=$(mktemp); FAKE_H_STARTED=$(mktemp -u)
+cat > "$FAKE_H/scripts/auto-build-loop.sh" << STUB
+#!/usr/bin/env bash
+printf 'started\n' > "$FAKE_H_STARTED"
+sleep 1
+printf 'RUNNING:%s\nBODY:original\n' "\$0" > "$FAKE_H_LOG"
+exit 0
+STUB
+chmod +x "$FAKE_H/scripts/auto-build-loop.sh"
+P=$(setup_project); single_phase "$P"
+ISO_ROOT=$(mktemp -d)/iso
+( cd "$P" && CCT_PROJECT_DIR="$P" CCT_AUTO_BUILD_ISOLATION_ROOT="$ISO_ROOT" \
+  bash "$FAKE_H/scripts/auto-build-isolated.sh" demo-feat >/dev/null 2>&1 ) &
+FAKE_H_PID=$!
+for _i in $(seq 1 100); do [[ -f "$FAKE_H_STARTED" ]] && break; sleep 0.1; done
+printf '#!/usr/bin/env bash\nprintf "BODY:edited\\n" > "%s"\nexit 0\n' "$FAKE_H_LOG" > "$FAKE_H/scripts/auto-build-loop.sh"
+wait "$FAKE_H_PID" 2>/dev/null || true
+assert_contains "#671: an edit to the live checkout after launch does not change the running driver" "$(cat "$FAKE_H_LOG" 2>/dev/null)" "BODY:original"
+assert_contains "#671: …the driver ran from the harness snapshot" "$(cat "$FAKE_H_LOG" 2>/dev/null)" "$ISO_ROOT/"
+assert_eq "#671: …not from the live checkout" "0" "$(grep -c "^RUNNING:$FAKE_H/" "$FAKE_H_LOG" 2>/dev/null | tr -d ' ')"
+rm -rf "$FAKE_H"
+
+# The launcher refuses when the isolation cannot be put in place.
+P=$(setup_project); single_phase "$P"
+printf 'dirty\n' > "$P/dirty.txt"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671: a dirty owner checkout is refused before cloning (exit 1)" 1 "$RC"
+assert_contains "#671: …saying to commit or stash" "$OUTPUT" "uncommitted changes"
+rm -f "$P/dirty.txt"
+
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/.cct/auto-build/demo-feat"
+echo '{}' > "$P/.cct/auto-build/demo-feat/state.json"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P" --resume
+assert_exit "#671: a resume with its isolated clone missing is refused (exit 1)" 1 "$RC"
+assert_contains "#671: …never falling back to the owner checkout" "$OUTPUT" "isolated clone is missing"
+
+P=$(mktemp -d)
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671: a non-git owner directory is refused (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the repository requirement" "$OUTPUT" "not a git repository"
+
+# The driver verifies the isolation itself and refuses to start when a piece
+# is missing, before any ledger or session.
+REPO_ROOT_671=$(cd "$SCRIPT_DIR/.." && pwd -P)
+SHA_671=$($SHA_BIN "$REPO_ROOT_671/scripts/auto-build-loop.sh" | cut -d' ' -f1)
+OWNER_FAKE_671=$(mktemp -d)
+
+P=$(setup_project); single_phase "$P"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$OWNER_FAKE_671/nope" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_FAKE_671" run_driver "$P"
+assert_exit "#671: the driver refuses a missing harness snapshot (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the missing snapshot" "$OUTPUT" "isolation is not in place: the fixed harness snapshot is missing"
+assert_eq "#671: …with no ledger and no session" "absent absent" \
+    "$([[ -f "$P/.cct/auto-build/demo-feat/state.json" ]] && echo present || echo absent) $([[ -f "$P/demo.sh" ]] && echo present || echo absent)"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="deadbeef" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_FAKE_671" run_driver "$P"
+assert_exit "#671: the driver refuses a harness snapshot hash mismatch (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the hash mismatch" "$OUTPUT" "hash does not match"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$P" run_driver "$P"
+assert_exit "#671: the driver refuses to run in the owner checkout (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the owner checkout" "$OUTPUT" "running in the owner checkout"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/.git/objects/info"; echo "$REPO_ROOT_671/.git/objects" > "$P/.git/objects/info/alternates"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_FAKE_671" run_driver "$P"
+assert_exit "#671: the driver refuses a clone sharing the owner's object store (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the alternates" "$OUTPUT" "shares the owner's object store"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+OWNER_REAL_671=$(cd "$OWNER_FAKE_671" && pwd -P)
+git -C "$P" remote add origin "$OWNER_REAL_671"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_REAL_671" run_driver "$P"
+assert_exit "#671: the driver refuses a clone whose remote points at the owner checkout (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the owner-pointing remote" "$OUTPUT" "points at the owner checkout"
+rm -rf "$P" "$OWNER_FAKE_671"
+
+# cct build goes through the isolated launcher.
+assert_contains "#671: cct build launches the isolated entry point" \
+    "$(grep 'auto-build-isolated.sh' "$SCRIPT_DIR/../adapters/claude-code/claude-code")" 'exec env CCT_PROJECT_DIR="$PWD" bash "$CCT_REPO/scripts/auto-build-isolated.sh"'
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"

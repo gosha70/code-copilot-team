@@ -46,6 +46,7 @@ code-copilot-team/
 │   ├── pre-pr-check.sh                  Pre-PR close-keyword audit gate
 │   ├── harness-probe.sh                 The harness refinement pilot's probe: `check`, `run` and `decide` one candidate skill edit against master with `claude plugin eval` (#550)
 │   ├── peer-review-runner.sh            Peer review execution engine
+│   ├── auto-build-isolated.sh           cct build isolation entry: own Git clone + fixed harness snapshot, fail-closed preflight (#671 Part A)
 │   ├── auto-build-loop.sh               Autonomous build driver (advisory|pr|merge; unattended policy core)
 │   ├── auto-build-note.sh               `cct run note`: one note into a running build's guidance inbox (#575)
 │   ├── providers-health.sh              Peer provider availability diagnostics
@@ -82,7 +83,7 @@ code-copilot-team/
 │   ├── test-peer-review.sh            121 peer-review runner tests
 │   ├── test-review-loop.sh           313 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
-│   ├── test-auto-build-loop.sh        2712 auto-build driver tests
+│   ├── test-auto-build-loop.sh        2748 auto-build driver tests
 │   ├── test-ui-harness.sh              460 visual-harness contract tests
 │   ├── test-routing-config.sh         379 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
 │   ├── test-routing-failover.sh       302 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)

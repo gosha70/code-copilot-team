@@ -183,6 +183,70 @@ HILL_JSON=""
 HILL_MAP=""
 CONFIG_PATH="${CONFIG_PATH:-$SPEC_DIR/automation.json}"
 
+# ── Isolation preflight (#671 Part A) ────────────────────────────────
+# cct build runs this driver from scripts/auto-build-isolated.sh, which
+# creates an independent clone and a fixed harness snapshot and marks the
+# launch with CCT_AUTO_BUILD_ISOLATED=1. Never trust the marker alone: the
+# driver verifies the pieces before any ledger, session or admission, and
+# refuses to start (exit 1) when isolation is not in place. Direct driver
+# invocations (development, tests) do not set the marker and keep running
+# in place.
+_iso_fail() { echo "Error: isolation is not in place: $*" >&2; exit 1; }
+validate_isolation_prerequisites() {
+    [[ "${CCT_AUTO_BUILD_ISOLATED:-}" == "1" ]] || return 0
+    local snap owner snap_r proj_r script_r gd gcd gd_r gcd_r actual_sha dr
+    snap="${CCT_AUTO_BUILD_HARNESS_SNAPSHOT:-}"
+    owner="${CCT_AUTO_BUILD_OWNER_DIR:-}"
+    [[ -n "$snap" && -d "$snap/scripts" ]] \
+        || _iso_fail "the fixed harness snapshot is missing (CCT_AUTO_BUILD_HARNESS_SNAPSHOT='${snap}')"
+    snap_r=$(cd "$snap" && pwd -P) || _iso_fail "cannot resolve the harness snapshot path '$snap'"
+    script_r=$(cd "$SCRIPT_DIR" && pwd -P) || _iso_fail "cannot resolve the driver script directory"
+    [[ "$script_r" == "$snap_r/scripts" ]] \
+        || _iso_fail "the driver is not running from the fixed harness snapshot (script directory '$script_r', expected '$snap_r/scripts')"
+    [[ -n "${CCT_AUTO_BUILD_HARNESS_SHA:-}" ]] \
+        || _iso_fail "no harness snapshot hash was recorded for this launch"
+    if command -v shasum >/dev/null 2>&1; then
+        actual_sha=$(shasum -a 256 "$SCRIPT_DIR/auto-build-loop.sh" 2>/dev/null | cut -d' ' -f1)
+    else
+        actual_sha=$(sha256sum "$SCRIPT_DIR/auto-build-loop.sh" 2>/dev/null | cut -d' ' -f1)
+    fi
+    [[ -n "$actual_sha" && "$actual_sha" == "${CCT_AUTO_BUILD_HARNESS_SHA:-}" ]] \
+        || _iso_fail "the harness snapshot driver hash does not match the hash recorded at launch ($actual_sha != ${CCT_AUTO_BUILD_HARNESS_SHA:-})"
+    [[ -n "$owner" && -d "$owner" ]] \
+        || _iso_fail "the owner project directory was not recorded (CCT_AUTO_BUILD_OWNER_DIR='${owner}')"
+    proj_r=$(cd "$PROJECT_DIR" && pwd -P) || _iso_fail "cannot resolve the project directory '$PROJECT_DIR'"
+    local owner_r
+    owner_r=$(cd "$owner" && pwd -P) || _iso_fail "cannot resolve the owner directory '$owner'"
+    [[ "$proj_r" != "$owner_r" ]] \
+        || _iso_fail "the build is running in the owner checkout ($owner_r), not an isolated clone"
+    [[ -d "$PROJECT_DIR/.git" && ! -L "$PROJECT_DIR/.git" ]] \
+        || _iso_fail "the build directory has no independent .git directory (a linked worktree or submodule shares the owner's Git directory)"
+    gd=$(git -C "$PROJECT_DIR" rev-parse --absolute-git-dir 2>/dev/null) \
+        || _iso_fail "cannot resolve the clone's git directory"
+    gcd=$(git -C "$PROJECT_DIR" rev-parse --git-common-dir 2>/dev/null) \
+        || _iso_fail "cannot resolve the clone's common git directory"
+    gd_r=$(cd "$gd" 2>/dev/null && pwd -P) || _iso_fail "cannot resolve the clone's git directory path '$gd'"
+    [[ "$gd_r" == "$proj_r/.git" ]] \
+        || _iso_fail "the clone's git directory is not its own ($gd_r, expected $proj_r/.git)"
+    case "$gcd" in
+        /*) gcd_r=$(cd "$gcd" 2>/dev/null && pwd -P) ;;
+        *)  gcd_r=$(cd "$proj_r/$gcd" 2>/dev/null && pwd -P) ;;
+    esac
+    [[ -n "$gcd_r" && "$gcd_r" == "$gd_r" ]] \
+        || _iso_fail "the clone shares a git common directory ($gcd_r)"
+    [[ ! -e "$gd_r/objects/info/alternates" ]] \
+        || _iso_fail "the clone shares the owner's object store (objects/info/alternates)"
+    while IFS= read -r dr; do
+        [[ -n "$dr" ]] || continue
+        case "$dr" in
+            "$owner_r"|"$owner_r/.git"|"file://$owner_r"|"file://$owner_r.git")
+                _iso_fail "a git remote of the clone points at the owner checkout ($owner_r)" ;;
+        esac
+    done < <(git -C "$PROJECT_DIR" remote -v 2>/dev/null | awk '{print $2}' | sort -u)
+    return 0
+}
+validate_isolation_prerequisites
+
 # ── --detach: start an unattended run that survives the terminal ──────
 #
 # WHY THIS EXISTS. `nohup auto-build-loop.sh … &` does not work, and the

@@ -33,6 +33,22 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `[mcp]` extra is still not installed (#620).
 
 ### Added
+- **`cct build` runs in its own clone from a fixed harness copy (#671 Part A).**
+  `scripts/auto-build-isolated.sh` clones the owner checkout into its own
+  directory (independent `.git`, hooks, config, refs and objects; no
+  hardlinks or alternates; untracked/ignored files such as `.env` are not
+  copied) with the owner ledger linked at `.cct/auto-build`, copies
+  `scripts/` and `shared/` into a read-only snapshot taken at launch, and
+  runs the driver and every helper from that snapshot. The driver verifies
+  the isolation before any ledger, session or admission and refuses to
+  start (exit 1) when the snapshot, its hash, the clone's independent Git
+  directory, the absence of alternates, or the distinct owner checkout is
+  missing; a remote pointing at the owner checkout is refused. The owner
+  checkout is never checked out, committed to or pushed from; a landed
+  run exports `reviewed.patch` to the owner ledger. Resume requires the
+  existing clone. Same-user access to paths outside the clone and
+  database/credential isolation remain out of scope for Part A (Part B
+  sandboxing; issue #671 stays open).
 
 - **The pipeline of the SaaS delivery benchmark, on toy tasks and without any
   spending.** `python3 -m benchmarks.adapters.saas_delivery fixture --out DIR`
