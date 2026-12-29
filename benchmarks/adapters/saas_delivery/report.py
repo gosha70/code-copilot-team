@@ -551,7 +551,7 @@ def _render(stages: Sequence[Path]) -> str:
                    for name, value in values.items()]
         out += [f"CCT's driver ran with the settings of its own template, except {' and '.join(changed)}. An installed "
                 f"CCT leaves it to its user which commands a session may run without asking; here its sessions were "
-                f"allowed the same tools as those of the other arms.", ""]
+                f"given the permissions of the other arms.", ""]
     if len(stages) > 1:
         out += [f"The {len(manifests[0]['blocks'])} blocks of stage {manifests[0]['stage']} count as first "
                 f"repetitions.", ""]
@@ -592,10 +592,23 @@ def _render(stages: Sequence[Path]) -> str:
     if not manifest["fixture"]:
         refused = [(arm, total((row.attempt.arm_record.get(R.REFUSED_CALLS_KEY) for row in attempted
                                 if row.attempt.arm == arm), str)) for arm in arms]
-        out += ["Tool calls refused for want of a permission: " + ", ".join(f"{arm} {n}" for arm, n in refused) + "."]
+        out += ["Tool calls refused, by a missing permission or a hook: "
+                + ", ".join(f"{arm} {n}" for arm, n in refused) + ".", _tool_differences(attempted)]
     if manifest.get("trial"):
         out += ["", *_trial_answers(rows, manifest)]
     return "\n".join(out) + "\n"
+
+
+def _tool_differences(rows: list[Row]) -> str:
+    """The tools that some sessions had and others did not, and which arms lacked them."""
+    records = [(row.attempt.arm, row.attempt.arm_record.get(R.TOOLS_KEY)) for row in rows]
+    known = [(arm, record) for arm, record in records if record]
+    found = {name for _, record in known for name in record["every"] + record["some"]}
+    lacking = {name: sorted({arm for arm, record in known if name not in record["every"]}) for name in sorted(found)}
+    listed = [f"{name} (not in every session of {', '.join(arms)})" for name, arms in lacking.items() if arms]
+    missing = len(records) - len(known)
+    return (f"Tools that some sessions had and others did not: {', '.join(listed) or 'none'}"
+            + (f"; {missing} attempts unknown" if missing else "") + ".")
 
 
 def _trial_answers(rows: list[Row], manifest: dict) -> list[str]:
@@ -625,6 +638,9 @@ def _trial_answers(rows: list[Row], manifest: dict) -> list[str]:
          lambda row: bool((row.attempt.acceptance or {}).get("transcript_search", {}).get("files_with_tool_calls"))),
         ("Both trees are saved and graded", R.ARMS, graded),
         ("The plain arms loaded nothing and cct loaded CCT", R.ARMS, lambda row: row.valid is True),
+        ("Every session had the tools of the manifest", R.ARMS,
+         lambda row: set(manifest["sessions"]["allowed_tools"])
+         <= set((row.attempt.arm_record.get(R.TOOLS_KEY) or {"every": []})["every"])),
         ("No session was refused a tool call", R.ARMS,
          lambda row: row.attempt.arm_record.get(R.REFUSED_CALLS_KEY) == 0),
         ("The real reviewer reviewed", (R.ARM_CCT,), reviewed),

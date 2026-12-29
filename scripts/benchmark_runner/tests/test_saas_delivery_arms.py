@@ -191,7 +191,9 @@ class TestDryStage(ArmCase):
                               json.loads(stage.DEFAULTS_FILE.read_text())["sessions"]["allowed_tools"])
         self.assertIn("PreToolUse", settings["hooks"])
         self.assertEqual({a.arm_record[R.REFUSED_CALLS_KEY] for a in self.attempts.values()}, {0})
-        self.assertRegex(self.text, r"for want of a permission: (\S+ 0(, |\.)){3}")
+        self.assertRegex(self.text, r"a missing permission or a hook: (\S+ 0(, |\.)){3}")
+        self.assertEqual(self.plain.arm_record[R.TOOLS_KEY], self.cct.arm_record[R.TOOLS_KEY])
+        self.assertIn("others did not: none.", self.text)
 
     def test_the_tree_at_first_completion_is_before_the_review_and_the_second_look(self) -> None:
         def text(attempt: R.Attempt, tree: str, name: str) -> str:
@@ -268,6 +270,15 @@ class TestEnds(ArmCase):
         self.assertTrue((found.records / R.FINAL_TREE_DIR / "stand-in/phase-1.md").exists())
         # The last phase never handed over, so completion was never declared.
         self.assertFalse((found.records / R.FIRST_TREE_DIR).exists())
+
+    def test_a_tool_that_only_the_option_brings_is_named(self) -> None:
+        """What the trial of 2026-12-29 had: the driver's sessions lacked the search tools."""
+        tools = [*json.loads(stage.DEFAULTS_FILE.read_text())["sessions"]["allowed_tools"], "Glob", "Grep"]
+        self.create(arms=self.only(R.ARM_CCT), sessions={"allowed_tools": tools})
+        stage.run_stage(self.stage, self.evaluator, self.machine_for)
+        self.assertEqual(R.load_attempts(self.stage)[0].arm_record[R.TOOLS_KEY]["some"], ["Glob", "Grep"])
+        self.assertIn("others did not: Glob (not in every session of cct), Grep (not in every session of cct).",
+                      report.render(self.stage))
 
     def test_ccts_sessions_are_refused_commands_without_the_tools(self) -> None:
         """What the real installer and driver leave, and what the arm must add."""
@@ -406,7 +417,7 @@ class TestTrial(ArmCase):
         self.assertTrue(text.splitlines()[2].startswith("A trial on a toy task"))
         self.assertIn("It says nothing about any agent", text)
         self.assertEqual(set(self.answers().values()), {"yes"}, self.answers())
-        self.assertEqual(len(self.answers()), 8)
+        self.assertEqual(len(self.answers()), 9)
 
         attempts = {a.arm: a for a in R.load_attempts(self.root / "out/stage")}
         plain, checked = attempts[R.ARM_PLAIN], attempts[R.ARM_CCT]
@@ -424,6 +435,8 @@ class TestTrial(ArmCase):
             ("A transcript", plain.records / R.ACCEPTANCE_FILE,
              lambda r: r["transcript_search"].update(files_with_tool_calls=0), "plain"),
             ("Both trees", checked.records / R.ACCEPTANCE_FILE, lambda r: r["trees"].pop(R.TREE_FIRST), "cct"),
+            ("Every session", checked.path / R.ARM_RECORD_FILE, lambda r: r[R.TOOLS_KEY]["every"].remove("Bash"), "cct"),
+            ("Every session", plain.path / R.ARM_RECORD_FILE, lambda r: r.update({R.TOOLS_KEY: None}), "plain"),
             ("No session", checked.path / R.ARM_RECORD_FILE, lambda r: r.update({R.REFUSED_CALLS_KEY: 12}), "cct"),
             ("No session", plain.path / R.ARM_RECORD_FILE, lambda r: r.update({R.REFUSED_CALLS_KEY: None}), "plain"),
             ("The plain arms", plain.path / R.ARM_RECORD_FILE, lambda r: r["loaded"].update(cct_files=["x"]), "plain"),
@@ -574,6 +587,9 @@ class TestOneArm(ArmCase):
         self.go(do)
         self.assertEqual(self.outcome["end"], R.END_CRASHED)
         self.assertEqual(self.outcome["not_saved"], [R.NOT_SAVED_TREES, R.NOT_SAVED_TESTS])
+        self.assertIsNone(self.outcome["cost_usd"])
+        self.assertIsNone(self.records[R.REFUSED_CALLS_KEY])
+        self.assertIsNone(self.records[R.TOOLS_KEY])
 
     def test_a_tree_that_was_lost_is_not_graded_as_the_starting_state(self) -> None:
         self.create(arms=self.only(R.ARM_PLAIN))
@@ -778,9 +794,10 @@ class TestCopyOfCct(unittest.TestCase):
             cct.export_cct(self.manifest(left_out=["benchmarks", "specs", "scripts/benchmark_runner"]), Path(folder) / "c")
 
     def test_the_tools_of_every_arm_are_those_of_ccts_permission_profile(self) -> None:
+        """But for the two that only an option can bring back, which CCT's driver does not give."""
         profile = json.loads((_REPO_ROOT / "adapters/claude-code/permissions/balanced.json").read_text())
         defaults = json.loads(stage.DEFAULTS_FILE.read_text())
-        self.assertCountEqual(defaults["sessions"]["allowed_tools"], profile["permissions"]["allow"])
+        self.assertCountEqual([*defaults["sessions"]["allowed_tools"], "Glob", "Grep"], profile["permissions"]["allow"])
 
 
 class TestStartingAStage(ArmCase):

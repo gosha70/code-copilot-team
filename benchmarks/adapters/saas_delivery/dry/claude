@@ -119,13 +119,22 @@ def work(prompt):
     return [write(notes, (notes.read_text() if notes.exists() else "") + "One turn.\n")]
 
 
+def allowed_by_option(argv):
+    return argv[argv.index("--allowedTools") + 1].split(",") if "--allowedTools" in argv else []
+
+
+def tools(argv):
+    """As on Linux: the option brings the search tools back, a settings file does not."""
+    search = ["Glob", "Grep"]
+    return ["Bash", "Edit", "Read", "WebFetch", "WebSearch", "Write",
+            *(search if set(search) & set(allowed_by_option(argv)) else [])]
+
+
 def may_run_commands(argv):
     """Whether a command runs without a question, which nobody would answer."""
     settings = Path.home() / ".claude" / "settings.json"
     allowed = json.loads(settings.read_text()).get("permissions", {}).get("allow", []) if settings.exists() else []
-    if "--allowedTools" in argv:
-        allowed += argv[argv.index("--allowedTools") + 1].split(",")
-    return "Bash" in allowed
+    return "Bash" in allowed + allowed_by_option(argv)
 
 
 def main(argv):
@@ -144,6 +153,7 @@ def main(argv):
     call = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": ", ".join(map(str, files))}}
     messages = [
         {"type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": [],
+         "tools": tools(argv),
          "claude_code_version": ANSWERS_AS},
         {"type": "assistant", "session_id": session, "message": {"model": model, "content": [call]}},
         {"type": "user", "session_id": session,

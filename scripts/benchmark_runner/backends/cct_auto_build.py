@@ -103,7 +103,8 @@ class CctBackend(Arm):
             export_cct(manifest, copy)
             guest.machine.put(copy, CCT)
         guest.bash('"$@"', *manifest["cct"]["install"], cwd=CCT, timeout=SET_UP_SECONDS)
-        # The same tools for every arm (FR-2); the plain arms get them as an option.
+        # The same permissions for every arm (FR-2). The other arms get them as an
+        # option, which can also add a tool; a settings file cannot.
         guest.bash(_ALLOW_TOOLS, f"{CONFIG_DIR}/settings.json", json.dumps(manifest["sessions"]["allowed_tools"]))
         guest.write(f"{SESSION}/reviewer.toml", reviewer_toml(manifest))
         guest.bash(f"cat {SESSION}/reviewer.toml >> .cct/providers.toml")

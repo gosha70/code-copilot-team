@@ -32,7 +32,7 @@ from benchmark_runner.contracts import BackendResult, RunContext
 from . import records as R
 from .adapter import read_task
 from .machine import Machine, MachineError
-from .sessions import Meter, end_of, mcp_servers, quota_refused, read_messages, refused_calls
+from .sessions import Meter, end_of, mcp_servers, quota_refused, read_messages, refused_calls, tools
 
 PROJECT = "project"
 SESSION = "session"
@@ -235,6 +235,7 @@ class Work:
     meter: Meter = field(default_factory=Meter)
     servers: set[str] = field(default_factory=set)
     refused: Optional[set[str]] = field(default_factory=set)  # None once a session did not say
+    tools: list[Optional[set[str]]] = field(default_factory=list)  # of each session
     started: float = field(default_factory=time.monotonic)
 
     @property
@@ -253,8 +254,21 @@ class Work:
         self.meter.add_session(role, messages, seconds)
         self.servers.update(mcp_servers(messages))
         self.quota_refused = self.quota_refused or quota_refused(messages)
+        self.tools.append(tools(messages))
         refused = refused_calls(messages)
         self.refused = None if self.refused is None or refused is None else self.refused | refused
+
+    def lose_session(self) -> None:
+        """A session was cut off: it did not say what it cost, had or was refused."""
+        self.meter.add_cost(None)
+        self.refused = None
+        self.tools.append(None)
+
+    def tools_record(self) -> Optional[dict]:
+        if not self.tools or None in self.tools:
+            return None
+        every = set.intersection(*self.tools)
+        return {"every": sorted(every), "some": sorted(set.union(*self.tools) - every)}
 
     def session(self, guest: Guest, role: str, name: str, prompt: str, **options) -> list[dict]:
         """Run one session within what is left of the ceilings; ``end`` is its end."""
@@ -322,10 +336,10 @@ class Arm:
             timed_out = work.seconds >= work.seconds_allowed
             work.end, work.detail = ((R.END_TIME_CEILING, "stopped at the time ceiling") if timed_out
                                      else (R.END_CRASHED, f"stopped before the time ceiling: {exc}"))
-            work.meter.add_cost(None)  # the session that was stopped did not say what it cost
-            work.refused = None
+            work.lose_session()
         except MachineError as exc:
             work.end, work.detail = R.END_CRASHED, f"the machine failed: {exc}"
+            work.lose_session()
         seconds = work.seconds
         missing = self._bring_back(guest, ctx, folder)
         # Before the runner writes its own files from these.
@@ -336,6 +350,7 @@ class Arm:
             replaced += work.detail.count(value)
             work.detail = work.detail.replace(value, KEY_MARKER)
         job.record({"models": work.meter.models, "mcp_servers": sorted(work.servers), "keys_replaced": replaced,
+                    R.TOOLS_KEY: work.tools_record(),
                     R.REFUSED_CALLS_KEY: None if work.refused is None else len(work.refused)})
         return self._result(work, seconds, timed_out, missing)
 

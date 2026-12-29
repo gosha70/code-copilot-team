@@ -170,8 +170,11 @@ what the model providers they configure will see.
     The installer leaves it to its user which commands a session may run
     without asking, and the driver names none, so a session with nobody there
     is refused even the project's tests. The arm therefore adds the shared
-    list of tools to the installed settings, and the report says so. (Found by
-    the trial of 2026-12-29.)
+    permissions to the installed settings, and the report says so. The shared
+    list has no `Glob` and `Grep`: on Linux Claude Code has them only when its
+    command line names them, which the driver does not, so every arm searches
+    with the shell. The arm record has the tools of the sessions and the
+    number of refused calls. (Found by the trial of 2026-12-29.)
 - **FR-3 (what the treatment is).** The treatment is **everything** that
   differs between `plain` and `cct`, as one bundle: the CCT rules, skills,
   agents and hooks in context; the plan session and its documents; work
