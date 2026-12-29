@@ -70,7 +70,7 @@ code-copilot-team/
 │   ├── lib/wiki_env.sh                  One resolver for the wiki venv, interpreter range and state (#384)
 │   └── setup.sh                         Unified install entry point
 ├── tests/
-│   ├── test-hooks.sh                    198 hook tests
+│   ├── test-hooks.sh                    205 hook tests
 │   ├── test-generate.sh                 341 generation + adapter tests
 │   ├── test-shared-structure.sh         943 structure + content tests
 │   ├── test-sync.sh                     163 sync + init metadata tests
