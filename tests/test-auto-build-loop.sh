@@ -1381,11 +1381,14 @@ FIXP=$(ls "$P"/.cct/auto-build/demo-feat/phase-1/fix-prompt-*.md 2>/dev/null | h
 assert_contains "fix prompt has advisory section" "$(cat "$FIXP" 2>/dev/null)" "Advisory findings"
 assert_contains "fix prompt carries advisory specialization" "$(cat "$FIXP" 2>/dev/null)" "security"
 GATING_ARCH="$P/.cct/auto-build/demo-feat/phase-1/review"
-if grep -rq "mock-adv" "$GATING_ARCH" 2>/dev/null; then
+if grep -rq --exclude=loop-summary.json "mock-adv" "$GATING_ARCH" 2>/dev/null \
+   || jq -e '[.findings[]? | select(.advisory == true)] | length > 0' "$GATING_ARCH/loop-summary.json" >/dev/null 2>&1; then
   echo "  FAIL: advisory leaked into gating review state"; FAIL=$((FAIL + 1))
 else
   echo "  PASS: advisory isolated from gating review state"; PASS=$((PASS + 1))
 fi
+assert_eq "advisory on PASS recorded separately in loop-summary (.advisory)" "1 1" \
+  "$(jq -r '[((.advisory.findings // []) | length), ((.findings // []) | length)] | join(" ")' "$GATING_ARCH/loop-summary.json" 2>/dev/null)"
 assert_contains "advisory review journaled" "$(cat "$P"/.cct/auto-build/demo-feat/events.jsonl)" "advisory_reviewed"
 rm -rf "$P"
 
@@ -3076,10 +3079,11 @@ unset GH_PR_STATE
 rm -rf "$P" "$BARE" "$D1_DRIVER_PROFILE"
 
 # An advisory lens that fails its round never falls back (review of
-# PR #339): it gates nothing, is debited once, and its findings stay
-# under its own name. The advisory pass runs when the gating review
-# FAILs (its findings are folded into the fix session), so the gating
-# reviewer fails once and passes the second round.
+# PR #339): it gates nothing, is debited once per gating round, and its
+# findings stay under its own name. The advisory pass runs on every gating
+# round — after a FAIL (findings folded into the fix session) and on the
+# PASS round too (#670) — so the gating reviewer fails once and passes the
+# second round.
 D1_ADV_MARK=$(mktemp -u)
 # The gating mock answers the readiness probe in format, FAILs its first
 # real round, and PASSes the second.
@@ -3134,7 +3138,7 @@ EV="$P/.cct/auto-build/demo-feat/events.jsonl"
 assert_eq "D1: …and never falls back" "0" "$(grep -c '"reviewer_fallback"' "$EV" 2>/dev/null | tr -d ' ')"
 assert_eq "D1: …its findings stay under its own name" "mock-adv" \
     "$(jq -r '.reviewer_provider' "$P"/.cct/auto-build/demo-feat/phase-1/review-advisory/mock-adv/findings-round-1.json 2>/dev/null)"
-assert_eq "D1: …debited once: probe + two gating rounds + one advisory invocation" "8" \
+assert_eq "D1: …debited once per gating round: probe + two gating rounds + two advisory invocations" "10" \
     "$(jq -r '.totals.cost_estimated_usd' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
 unset GH_PR_STATE
 rm -rf "$P" "$BARE" "$D1_ADV_PROFILE" "$D1_ADV_MARK" "$D1_ADV_GATING" "$PROBE_OK_ROUND_BROKEN" "$PROBE_OK_PROFILE"
@@ -14361,7 +14365,140 @@ assert_eq "#667: …the build commit carries no self-granted exception" "null" \
     "$(git -C "$P" show "$S667_BC:specs/demo-feat/automation.json" 2>/dev/null | jq -r '.review.allow_same_model // null' 2>/dev/null)"
 rm -rf "$P" "$S667_SELFEDIT" "$S667_SAME"
 
+# ══════════════════════════════════════════════════════════════
+echo "=== issue #670: advisory reviewers run on a gating PASS ==="
+# ══════════════════════════════════════════════════════════════
+
+ADV670_PROFILE=$(mktemp)
+cat > "$ADV670_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+[providers.mock-adv]
+type = "cli"
+model = "mock-reviewer-mock-adv"
+command = "jq -n --arg m 'mock-reviewer-mock-adv' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nAdvisory security review.\n\n### Findings\nFINDING|advisory|security|demo.sh|near top|Advisory note on pass|Consider hardening\n\n### Verdict\nFAIL\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+ADV670_TIMEOUT_PROFILE=$(mktemp)
+cat > "$ADV670_TIMEOUT_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+[providers.mock-adv]
+type = "cli"
+model = "mock-reviewer-mock-adv"
+command = "exit 124"
+timeout_sec = 1
+healthcheck = "true"
+TOML
+adv670_add() {
+    jq '.review.reviewers += [{"provider":"mock-adv","specialization":"security","scope":"both","gating":false}]' \
+        "$1/specs/demo-feat/automation.json" > "$1/cfg" && mv "$1/cfg" "$1/specs/demo-feat/automation.json"
+    git -C "$1" add -A && git -C "$1" commit -q -m "panel config"
+}
+
+# A first-round gating PASS still runs the advisory reviewer; its finding is
+# recorded under .advisory in loop-summary, the review artifact and the run
+# report, separate from the gating verdict, findings and review state.
+P=$(setup_project); single_phase "$P"; adv670_add "$P"
+REVIEW_PROFILE="$ADV670_PROFILE" run_driver "$P"
+L670="$P/.cct/auto-build/demo-feat"
+assert_exit "#670: a first-round PASS with an advisory reviewer lands (exit 0)" 0 "$RC"
+assert_eq "#670: …the advisory reviewer ran and was archived for the PASS round" "mock-adv" \
+    "$(jq -r '.reviewer_provider' "$L670/phase-1/review-advisory/mock-adv/findings-round-1.json" 2>/dev/null)"
+assert_contains "#670: …journaled advisory_reviewed for round 1" "$(cat "$L670/events.jsonl")" '"event":"advisory_reviewed","detail":"mock-adv (security) phase 1 round 1"'
+LS670="$L670/phase-1/review/loop-summary.json"
+assert_eq "#670: …the gating verdict stays PASS with no gating findings" "PASS 0" \
+    "$(jq -r '[(.verdict // ""), ((.findings // []) | length)] | join(" ")' "$LS670" 2>/dev/null)"
+assert_eq "#670: …the advisory block records the round and reviewer" "1 mock-adv security" \
+    "$(jq -r '[(.advisory.round // ""), (.advisory.reviewers[0].provider // ""), (.advisory.reviewers[0].specialization // "")] | join(" ")' "$LS670" 2>/dev/null)"
+assert_eq "#670: …and the advisory finding separately, tagged advisory" "1 mock-adv Advisory note on pass true" \
+    "$(jq -r '[((.advisory.findings // []) | length), (.advisory.findings[0].reviewer // ""), (.advisory.findings[0].description // ""), ((.advisory.findings[0].advisory // false) | tostring)] | join(" ")' "$LS670" 2>/dev/null)"
+assert_eq "#670: …the gating findings file has no advisory finding" "0 0" \
+    "$(jq -r '[((.findings // []) | length), ([.findings[]? | select(.advisory == true)] | length)] | join(" ")' "$L670/phase-1/review/findings-round-1.json" 2>/dev/null)"
+assert_eq "#670: …the gating review state carries no advisory fields" "false" \
+    "$(jq -r 'has("advisory") or has("advisory_findings")' "$L670/phase-1/review/state.json" 2>/dev/null)"
+ART670="$P/specs/demo-feat/collaboration/build-review-phase-1.md"
+assert_contains "#670: …the review artifact has an advisory findings section" "$(cat "$ART670" 2>/dev/null)" "## Advisory findings (non-gating)"
+assert_contains "#670: …naming the advisory finding and reviewer" "$(cat "$ART670" 2>/dev/null)" "Advisory note on pass"
+assert_contains "#670: …the artifact keeps the gating verdict PASS" "$(cat "$ART670" 2>/dev/null)" "verdict: PASS"
+assert_contains "#670: …the run report lists the advisory findings" "$(cat "$L670/run-report.md" 2>/dev/null)" "### Advisory findings"
+assert_contains "#670: …with the finding in the report" "$(cat "$L670/run-report.md" 2>/dev/null)" "[advisory] Advisory note on pass"
+rm -rf "$P"
+
+# Unhealthy at preflight: skipped on a PASS exactly as on a FAIL.
+P=$(setup_project); single_phase "$P"; adv670_add "$P"
+REVIEW_PROFILE="$PANEL_ADV_DOWN_PROFILE" run_driver "$P"
+L670="$P/.cct/auto-build/demo-feat"
+assert_exit "#670: an unhealthy advisory reviewer is skipped on a PASS (exit 0)" 0 "$RC"
+assert_contains "#670: …the skip is journaled" "$(cat "$L670/events.jsonl")" "advisory_skipped"
+assert_eq "#670: …no advisory archive was created" "absent" \
+    "$([[ -d "$L670/phase-1/review-advisory/mock-adv" ]] && echo present || echo absent)"
+assert_eq "#670: …no advisory block is recorded when no reviewer ran" "null" \
+    "$(jq -r '.advisory // null' "$L670/phase-1/review/loop-summary.json" 2>/dev/null)"
+assert_eq "#670: …the run report has no advisory section" "0" \
+    "$(grep -c '### Advisory findings' "$L670/run-report.md" 2>/dev/null | tr -d ' ')"
+rm -rf "$P"
+
+# Cost: the PASS-round advisory invocation is debited like a gating round.
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.schema_version=2 | .unattended={budget:{meter_all_invocations:true,estimate_unmetered:true,estimate_usd_per_invocation:2.0}}'
+REVIEW_PROFILE="$PASS_PROFILE" run_driver "$P"
+BASE670=$(jq -r '.totals.cost_estimated_usd' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)
+rm -rf "$P"
+P=$(setup_project); single_phase "$P"; adv670_add "$P"
+cfg_set "$P" '.schema_version=2 | .unattended={budget:{meter_all_invocations:true,estimate_unmetered:true,estimate_usd_per_invocation:2.0}}'
+REVIEW_PROFILE="$ADV670_PROFILE" run_driver "$P"
+ADV670=$(jq -r '.totals.cost_estimated_usd' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)
+assert_exit "#670: the estimated-cost run with a PASS advisory reviewer lands (exit 0)" 0 "$RC"
+assert_eq "#670: …the PASS advisory invocation adds one 2.0 estimate to the ledger" "2" \
+    "$(awk -v a="$ADV670" -v b="$BASE670" 'BEGIN { printf "%.1f", a - b }' | sed 's/\.0$//')"
+rm -rf "$P"
+
+# Cap: the PASS-round advisory cost that crosses caps.cost_usd parks the phase
+# at the phase gate, after the PASS review and its advisory findings are kept.
+P=$(setup_project); single_phase "$P"; adv670_add "$P"
+cfg_set "$P" '.schema_version=2 | .caps.cost_usd=3 | .unattended={budget:{meter_all_invocations:true,estimate_unmetered:true,estimate_usd_per_invocation:2.0}}'
+REVIEW_PROFILE="$ADV670_PROFILE" run_driver "$P"
+L670="$P/.cct/auto-build/demo-feat"
+ESC670=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_exit "#670: advisory cost crossing the cap parks at the phase gate (exit 4)" 4 "$RC"
+assert_eq "#670: …as cap_exceeded" "cap_exceeded" "$(jq -r '.reason' "$ESC670" 2>/dev/null)"
+assert_eq "#670: …with the PASS review and its advisory findings recorded" "PASS 1" \
+    "$(jq -r '[(.verdict // ""), ((.advisory.findings // []) | length)] | join(" ")' "$L670/phase-1/review/loop-summary.json" 2>/dev/null)"
+assert_eq "#670: …and the phase not marked done" "true" \
+    "$(jq -r '.phases["1"].status != "done"' "$L670/state.json" 2>/dev/null)"
+rm -rf "$P"
+
+# A timed-out advisory reviewer on a PASS is debited once and never changes
+# the gating verdict.
+P=$(setup_project); single_phase "$P"; adv670_add "$P"
+REVIEW_PROFILE="$ADV670_TIMEOUT_PROFILE" run_driver "$P"
+L670="$P/.cct/auto-build/demo-feat"
+assert_exit "#670: a timed-out advisory reviewer on a PASS does not stop the run (exit 0)" 0 "$RC"
+assert_eq "#670: …the gating verdict stays PASS" "PASS" \
+    "$(jq -r '.verdict // ""' "$L670/phase-1/review/loop-summary.json" 2>/dev/null)"
+assert_eq "#670: …the advisory attempt is recorded with no findings" "1 0" \
+    "$(jq -r '[((.advisory.reviewers // []) | length), ((.advisory.findings // []) | length)] | join(" ")' "$L670/phase-1/review/loop-summary.json" 2>/dev/null)"
+assert_eq "#670: …and the archived advisory round names the timeout" "timed out after 1s" \
+    "$(jq -r '.provider_error.message // ""' "$L670/phase-1/review-advisory/mock-adv/findings-round-1.json" 2>/dev/null)"
+rm -rf "$P"
+rm -f "$ADV670_PROFILE" "$ADV670_TIMEOUT_PROFILE"
+
 echo "========================================="
+
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"
 echo "========================================="
 

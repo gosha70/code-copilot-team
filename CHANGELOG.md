@@ -34,6 +34,18 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Added
 
+- **Advisory reviewers run on a gating PASS too (#670).** Configured
+  `gating: false` reviewers run on every gating round, including the round
+  that returns PASS; their findings are recorded under a separate `advisory`
+  block in `loop-summary.json`, in the PASS review artifact's
+  `## Advisory findings (non-gating)` section, and in the run report's
+  `### Advisory findings`, without changing the gating verdict, findings or
+  review state. Each advisory invocation is debited (measured or estimated)
+  and counts against the cost cap; an unhealthy provider is skipped at
+  preflight, and a failing or timed-out advisory invocation is debited once
+  and never stops the run. Multiple gating reviewers (including a second
+  gating reviewer for R3 phases) remain unsupported.
+
 - **The pipeline of the SaaS delivery benchmark, on toy tasks and without any
   spending.** `python3 -m benchmarks.adapters.saas_delivery fixture --out DIR`
   runs two arms on two toy tasks with stand-ins for the agents, grades the

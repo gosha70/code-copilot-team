@@ -50,6 +50,24 @@ failed and who answered,
 and the driver journals `reviewer_fallback` as a policy decision the Runs
 tab lists. If the fallback fails too, the round ends as before.
 
+**Advisory reviewers run on a PASS too (#670).** Configured advisory
+reviewers (`review.reviewers[]` with `gating: false`) run against the phase
+diff on every gating round, including the round that returns PASS — not
+only after a FAIL. After a FAIL their findings are folded into the fix
+prompt; after a PASS they are recorded separately: `loop-summary.json`
+gains an `advisory` block (`round`, `reviewers`, `findings`) while the
+gating `verdict`, `findings` and review state are untouched, the PASS
+review artifact gets an `## Advisory findings (non-gating)` section, and
+the run report lists them under `### Advisory findings`. Each advisory
+invocation is debited like a gating round (measured or estimated), so it
+counts against `caps.cost_usd` and can park the phase at the cap. An
+advisory provider that is unhealthy at preflight is skipped
+(`advisory_skipped`); a runtime failure or timeout is debited once,
+recorded under the reviewer's own name, and never changes the gating
+verdict. Multiple gating reviewers (for example a second gating reviewer
+on R3 phases) remain unsupported: `review.reviewers` still accepts exactly
+one `gating: true` entry and the rest advisory.
+
 **An oversized phase stops before the review (#669).** Before invoking a
 reviewer, the driver measures the diff the runner would count
 (`git diff <base> | wc -l`) against `review.diff_max_lines` (or

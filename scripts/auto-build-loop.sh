@@ -624,6 +624,7 @@ notify() {
 # anything but terminate in ANY increment.
 dispose() {
     # dispose <reason> <detail> [history-json]
+    advisory_restore_review_artifact 2>/dev/null || true
     # #609: a session cut short by this stop may have committed: record it.
     if [[ -n "${RS_OPEN_HEAD:-}" ]]; then
         local _rs_open="$RS_OPEN_HEAD"
@@ -6393,6 +6394,28 @@ review_record_findings() {  # <findings file, or empty when there is none>
     fi
 }
 
+# review_record_advisory_section <loop-summary.json>
+# The advisory panel's section for a review record, on stdout; nothing when
+# the summary has no advisory block (#670). Advisory findings are recorded
+# separately from the gating findings and never change the gating verdict.
+review_record_advisory_section() {
+    local sf="$1"
+    [[ -f "$sf" ]] || return 0
+    jq -e '.advisory != null' "$sf" >/dev/null 2>&1 || return 0
+    local revs n
+    revs=$(jq -r '[.advisory.reviewers[]? | if type == "object" then (.provider // "?") else tostring end] | join(", ")' "$sf" 2>/dev/null || true)
+    n=$(jq -r '[.advisory.findings[]?] | length' "$sf" 2>/dev/null || echo 0)
+    echo "## Advisory findings (non-gating)"
+    echo
+    if [[ "${n:-0}" -eq 0 ]]; then
+        echo "Advisory reviewer(s) ${revs:-none}: no findings. Advisory findings do not change the gating verdict."
+    else
+        echo "Advisory reviewer(s) ${revs:-none}: $n finding(s). Advisory findings do not change the gating verdict."
+        echo
+        jq -r '.advisory.findings[]? | "- [\(.severity // "advisory")] \(.id // "no-id"): \(.description // "") (file: \(.file // ""); reviewer: \(.reviewer // "?"), specialization: \(.specialization // "general"))"' "$sf"
+    fi
+}
+
 # compose_recovery_review_record <phase> <review ledger directory> <from> <to>:
 # the record of a recovery review a person accepted, on stdout. No
 # build-review.md is about it: the runner writes one only on PASS.
@@ -6453,8 +6476,9 @@ archive_phase_review_artifact() {
         journal "phase_review_archive_failed" "phase $n: no archived loop-summary.json to compose a review record from"
         return 1
     fi
-    local findings
+    local findings adv_section
     findings=$(ls "$rdir"/findings-round-*.json 2>/dev/null | sort | tail -1)
+    adv_section=$(review_record_advisory_section "$rdir/loop-summary.json")
     if ! {
         review_record_front_matter "$n" "$rdir"
         echo
@@ -6464,6 +6488,10 @@ archive_phase_review_artifact() {
         echo "runner wrote no build-review.md before the breaker tripped."
         echo
         review_record_findings "$findings"
+        if [[ -n "$adv_section" ]]; then
+            echo
+            printf '%s\n' "$adv_section"
+        fi
     } > "$dst"; then
         rm -f "$dst" 2>/dev/null
         journal "phase_review_archive_failed" "phase $n: could not write the composed review record to $dst"
@@ -6856,6 +6884,65 @@ run_advisory_pass() {
     return 0
 }
 
+# advisory_hold_review_artifact / advisory_restore_review_artifact
+# On a PASS (#670) the gating runner has already written the untracked
+# build-review.md. The advisory runner refuses a dirty worktree, so the
+# driver holds that artifact inside the ignored .cct/ area while the
+# advisory panel runs, and restores it afterwards (or on any stop, from
+# dispose()/exit_cleanup). The advisory reviewer therefore sees the same
+# clean tree the gating runner did and no gating artifact.
+ADVISORY_HELD_ARTIFACT=""
+ADVISORY_HOLD_PATH=""
+advisory_hold_review_artifact() {
+    local src="$SPEC_DIR/collaboration/build-review.md"
+    [[ -f "$src" ]] || return 0
+    mkdir -p "$PROJECT_DIR/.cct/review-advisory" || return 1
+    local hold="$PROJECT_DIR/.cct/review-advisory/.held-build-review.md"
+    mv "$src" "$hold" || return 1
+    ADVISORY_HELD_ARTIFACT="$src"
+    ADVISORY_HOLD_PATH="$hold"
+    return 0
+}
+advisory_restore_review_artifact() {
+    [[ -n "${ADVISORY_HELD_ARTIFACT:-}" ]] || return 0
+    if [[ -f "$ADVISORY_HOLD_PATH" ]]; then
+        mkdir -p "$(dirname "$ADVISORY_HELD_ARTIFACT")" 2>/dev/null || true
+        mv "$ADVISORY_HOLD_PATH" "$ADVISORY_HELD_ARTIFACT" 2>/dev/null || true
+    fi
+    ADVISORY_HELD_ARTIFACT=""
+    ADVISORY_HOLD_PATH=""
+    return 0
+}
+
+# record_pass_advisory <phase> <round> <advisory-findings-json>
+# On a gating PASS (#670): record the advisory panel's findings in the review
+# summary under its own `advisory` block — separate from the gating findings,
+# verdict and state — and append the advisory section to the PASS review
+# artifact. The gating verdict is never changed by advisory findings.
+record_pass_advisory() {
+    local n="$1" round="$2" advf="$3"
+    local summary="$PROJECT_DIR/.cct/review/loop-summary.json"
+    [[ -f "$summary" ]] || return 1
+    local revs af tmp
+    revs=$(printf '%s\n' "$ADVISORY_REVIEWERS" | jq -R -s '
+        split("\n") | map(select(length > 0) | split("\t")
+            | {provider: .[0], scope: (.[1] // "both"), specialization: (.[2] // "general")})') || return 1
+    af=$(jq -c 'if type == "array" then . else [] end' "$advf" 2>/dev/null) || af='[]'
+    tmp=$(mktemp) || return 1
+    if ! jq --argjson revs "$revs" --argjson af "$af" --argjson round "$round" \
+            '.advisory = {round: $round, reviewers: $revs, findings: $af}' "$summary" > "$tmp" \
+        || ! mv "$tmp" "$summary"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    local section
+    section=$(review_record_advisory_section "$summary")
+    if [[ -n "$section" && -f "$SPEC_DIR/collaboration/build-review.md" ]]; then
+        printf '\n%s\n' "$section" >> "$SPEC_DIR/collaboration/build-review.md" || return 1
+    fi
+    return 0
+}
+
 verify_pass_gate() {
     # FR-11: independent driver verification after runner exit 0.
     local summary="$PROJECT_DIR/.cct/review/loop-summary.json"
@@ -7100,6 +7187,19 @@ run_review_loop() {
                 ;;
             0)
                 verify_pass_gate
+                # #670: advisory reviewers also review a first-round (or
+                # any) gating PASS. Their findings are recorded separately
+                # and never change the gating verdict.
+                if [[ -n "$ADVISORY_REVIEWERS" ]]; then
+                    local _pass_advf="$phase_dir/advisory-findings-$round.json" _adv_rc=0
+                    advisory_hold_review_artifact \
+                        || dispose "review_breaker" "phase $n: the PASS review artifact could not be held for the advisory pass" "null"
+                    run_advisory_pass "$n" "$base_ref" "$round" "$phase_dir" "$_pass_advf" || _adv_rc=$?
+                    advisory_restore_review_artifact
+                    [[ $_adv_rc -eq 0 ]] || return $_adv_rc
+                    record_pass_advisory "$n" "$round" "$_pass_advf" \
+                        || dispose "review_breaker" "phase $n: advisory findings could not be recorded in the review record" "null"
+                fi
                 mkdir -p "$phase_dir"
                 mv "$PROJECT_DIR/.cct/review" "$phase_dir/review"
                 archive_phase_review_artifact "$n" pass \
@@ -7614,6 +7714,7 @@ reset_run_clocks() {
 # (missing test.command, bad config) may leave TEMP_CONFIG behind.
 exit_cleanup() {
     local rc=$?
+    advisory_restore_review_artifact 2>/dev/null || true
     # #242 FR-6: an application launched by the verifier gate must never
     # outlive the driver — including when the driver is interrupted
     # mid-gate (round-10 finding 3).
