@@ -66,12 +66,30 @@ Code Copilot Team supports **dual-copilot peer review** — a second AI provider
    >   "phase": "build",
    >   "target_ref": "HEAD",
    >   "subject_provider": "claude",
+   >   "subject_model": "mock-builder-model",
+   >   "subject_model_status": "reported",
    >   "peer_provider": "deepseek",
    >   "review_scope": "both"
    > }
    > JSON
    > ~/.local/bin/peer-review-runner.sh .cct/review/pending.json
    > ```
+   >
+   > The marker also carries `subject_model` and `subject_model_status`
+   > (`reported` or `unverified`) for model independence (#667); a marker that
+   > names a Claude `session_id` has its builder model read from that session's
+   > transcript instead. The runner refuses a reviewer whose reported model
+   > equals the builder's (model identity, not spelling: case, `[1m]`-style
+   > suffixes, provider prefixes and date suffixes are normalised), or whose
+   > model cannot be established: a configured profile model or a CLI that
+   > reports none counts as `unverified` after the review. Unless
+   > `specs/<feature_id>/automation.json` declares
+   > `review.allow_same_model: {"reason": "..."}` — never allowed for an R3
+   > phase, or when the phase's task group cannot be mapped (pass `phase_num`
+   > in the marker; a config `phases` override refuses the exception). The
+   > artifact records both models, the independence result, and any exception
+   > reason. The same check runs in `review-round-runner.sh` for
+   > `/review-submit`.
    >
    > `target_ref` is the ref the review diffs against, so point it at a
    > commit with real changes — `HEAD~1`, a branch point, a tag. The provider

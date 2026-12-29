@@ -91,6 +91,19 @@ rr_render() {
                   then (($fin.cost_usd + $fin.cost_estimated_usd) | units) - (($p.started.cost_usd + $p.started.cost_estimated_usd) | units)
                   else null end),
            time: (if ($p.started.epoch | num) and ($fin.epoch | num) then $fin.epoch - $p.started.epoch else null end)}] as $ph
+    | (if ($ph | length) == 0 then "No phase models recorded."
+       else
+         [$ph[] | . as $p
+           | ("- Phase \(.n) builder model: " + (if ((.p.builder_model // "") | length) > 0 then "`\(.p.builder_model)` (\(.p.builder_model_status // "unverified"))" else "unverified (no model reported)" end)),
+             (if .r != null and ((.r.round_models // {}) | type) == "object" then
+                ((.r.round_models // {}) | to_entries | sort_by(.key | tonumber? // 0)[] |
+                  "- Phase \($p.n) round \(.key) reviewer: \(.value.reviewer_provider // "?") model " +
+                  (if ((.value.reviewer_model // "") | length) > 0 then "`\(.value.reviewer_model)` (\(.value.reviewer_model_status // "unverified"))" else "unverified (\(.value.reviewer_model_status // "unverified"))" end) +
+                  ", independence \(.value.independence // "unknown")" +
+                  (if ((.value.same_model_exception_reason // "") | length) > 0 then " — owner exception: \(.value.same_model_exception_reason | flat)" else "" end))
+              else empty end)
+         ] | join("\n")
+       end) as $prov
     | ([$results[0][0].doc.frs // {} | to_entries[]] | map({key, value: .value}) | from_entries) as $res
     | ([$contract[0][0].doc | .. | objects | .fr? | strings] + ($res | keys) | unique) as $frs
     | [$frs[] | {fr: ., state: (if $res[.] == null then "not run" elif $res[.].green then "green" else "failed" end)}] as $ver
@@ -130,6 +143,10 @@ rr_render() {
           + " | \(.p.fix_sessions // 0) | \(if .cost == null then "not recorded" else .cost | usd end)"
           + " | \(if .time == null then "not recorded" else .time | span end) |"),
         "", "Elapsed time includes time spent stopped." end),
+      "",
+      "### Provenance",
+      "",
+      $prov,
       "",
       "### Cost",
       "",

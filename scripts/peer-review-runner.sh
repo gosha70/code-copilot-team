@@ -65,6 +65,20 @@ TARGET_REF=$(jq -r '.target_ref // empty' "$MARKER_PATH")
 SUBJECT_PROVIDER=$(jq -r '.subject_provider // empty' "$MARKER_PATH")
 PEER_PROVIDER=$(jq -r '.peer_provider // empty' "$MARKER_PATH")
 REVIEW_SCOPE=$(jq -r '.review_scope // "both"' "$MARKER_PATH")
+SUBJECT_MODEL=$(jq -r '.subject_model // empty' "$MARKER_PATH" 2>/dev/null || true)
+SUBJECT_MODEL_STATUS=$(jq -r '.subject_model_status // "unverified"' "$MARKER_PATH" 2>/dev/null || echo unverified)
+PHASE_NUM=$(jq -r '.phase_num // empty' "$MARKER_PATH" 2>/dev/null || true)
+# A marker that names a Claude session has its builder model read from the
+# session transcript, not trusted from the marker text (#667).
+MARKER_SESSION_ID=$(jq -r '.session_id // empty' "$MARKER_PATH" 2>/dev/null || true)
+if [[ -n "$MARKER_SESSION_ID" ]]; then
+    SUBJECT_MODEL=$(rv_session_transcript_model "$MARKER_SESSION_ID" 2>/dev/null || true)
+    if [[ -n "$SUBJECT_MODEL" ]]; then
+        SUBJECT_MODEL_STATUS="reported"
+    else
+        SUBJECT_MODEL=""; SUBJECT_MODEL_STATUS="unverified"
+    fi
+fi
 
 for field in FEATURE_ID PHASE TARGET_REF SUBJECT_PROVIDER; do
     if [[ -z "${!field}" ]]; then
@@ -258,8 +272,105 @@ if [[ "$(basename "$(dirname "$MARKER_ABS")")" != "review" ||
     exit 1
 fi
 
+# Owner exception and R3 status for model independence (issue #667).
+SAME_MODEL_EXCEPTION_REASON=""
+AUTO_CFG="$PROJECT_DIR/specs/$FEATURE_ID/automation.json"
+[[ -f "$AUTO_CFG" ]] || AUTO_CFG="$PROJECT_DIR/specs/pitches/$FEATURE_ID/automation.json"
+if [[ -f "$AUTO_CFG" ]]; then
+    SAME_MODEL_EXCEPTION_REASON=$(jq -r '.review.allow_same_model.reason // empty' "$AUTO_CFG" 2>/dev/null || true)
+fi
+SAME_MODEL_EXCEPTION_REASON=$(printf '%s' "$SAME_MODEL_EXCEPTION_REASON" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+
+# Positional phase-to-group mapping, same as the driver's enumerate_phases;
+# a config override or a missing group is "unknown" and refuses the exception.
+PHASE_R3_STATE=$(rv_phase_r3_state "$PROJECT_DIR" "$FEATURE_ID" "$PHASE_NUM")
+PHASE_R3=false
+[[ "$PHASE_R3_STATE" == "r3" ]] && PHASE_R3=true
+PEER_MODEL=""
+PEER_MODEL_STATUS="unverified"
+INDEPENDENCE=""
+INDEPENDENCE_REASON=""
+INDEPENDENCE_DETAIL=""
+resolve_reviewer_model() {
+    PEER_MODEL=""; PEER_MODEL_STATUS="unverified"
+    if [[ -f "$CCT_REVIEW_MODEL_FILE" ]]; then
+        local m
+        m=$(jq -r '.model // empty' "$CCT_REVIEW_MODEL_FILE" 2>/dev/null | tr -d '\r\n' || true)
+        m=$(printf '%s' "$m" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        if [[ -n "$m" ]]; then
+            PEER_MODEL="$m"; PEER_MODEL_STATUS="reported"; return 0
+        fi
+    fi
+    if [[ -n "${PROVIDER_MODEL:-}" ]]; then
+        PEER_MODEL="$PROVIDER_MODEL"; PEER_MODEL_STATUS="configured"
+    fi
+}
+# check_independence pre|post: before invocation a configured model may
+# refuse an obvious same-model reviewer early; after the review only a model
+# the provider/adapter actually reported counts as established (#667).
+check_independence() {
+    local mode="${1:-post}"
+    local sm="${SUBJECT_MODEL:-}" ss="${SUBJECT_MODEL_STATUS:-unverified}"
+    local pm="${PEER_MODEL:-}" ps="${PEER_MODEL_STATUS:-unverified}"
+    INDEPENDENCE=""; INDEPENDENCE_REASON=""; INDEPENDENCE_DETAIL=""
+    local b_ok=false r_ok=false
+    [[ -n "$sm" && "$ss" == "reported" ]] && b_ok=true
+    if [[ "$mode" == "pre" ]]; then
+        [[ -n "$pm" && ( "$ps" == "reported" || "$ps" == "configured" ) ]] && r_ok=true
+    else
+        [[ -n "$pm" && "$ps" == "reported" ]] && r_ok=true
+    fi
+    if [[ "$b_ok" == "true" && "$r_ok" == "true" ]]; then
+        if rv_models_may_be_same "$sm" "$pm"; then
+            INDEPENDENCE_REASON="same_model"
+            INDEPENDENCE_DETAIL="reviewer model '$pm' is the same model as the builder model '$sm' — same-model review is refused"
+        else
+            [[ "$mode" == "post" ]] && INDEPENDENCE="independent"
+            return 0
+        fi
+    elif [[ "$mode" == "pre" && "$b_ok" == "true" ]]; then
+        return 0
+    else
+        INDEPENDENCE_REASON="unverified_model"
+        if [[ "$mode" == "post" && "$ps" == "configured" ]]; then
+            INDEPENDENCE_DETAIL="reviewer independence cannot be established: builder model '${sm:-unverified}' ($ss), reviewer model '$pm' (configured, not reported — counts as unverified)"
+        else
+            INDEPENDENCE_DETAIL="reviewer independence cannot be established: builder model '${sm:-unverified}' ($ss), reviewer model '${pm:-unverified}' ($ps)"
+        fi
+    fi
+    if [[ -n "$SAME_MODEL_EXCEPTION_REASON" ]]; then
+        if [[ "${PHASE_R3:-false}" == "true" ]]; then
+            INDEPENDENCE_DETAIL="$INDEPENDENCE_DETAIL; an independence exception is never allowed for an R3 phase"
+            return 1
+        fi
+        if [[ "${PHASE_R3_STATE:-unknown}" != "safe" ]]; then
+            INDEPENDENCE_DETAIL="$INDEPENDENCE_DETAIL; an independence exception is not allowed because the phase's task group cannot be mapped for the R3 check"
+            return 1
+        fi
+        INDEPENDENCE="exception"
+        return 0
+    fi
+    return 1
+}
+
+# CLI providers that emit Claude Code's JSON result report their actual
+# model; unwrap .result for parsing and record the model (#667).
+unwrap_provider_output() {
+    local unwrapped dm
+    unwrapped=$(rv_unwrap_cli_json "${REVIEW_OUTPUT:-}") || return 0
+    [[ -n "$unwrapped" ]] || return 0
+    REVIEW_OUTPUT=$(jq -r '.text' <<< "$unwrapped")
+    dm=$(jq -r '.models | join(",")' <<< "$unwrapped" 2>/dev/null || true)
+    if [[ -n "$dm" && -n "${CCT_REVIEW_MODEL_FILE:-}" ]]; then
+        jq -n --arg m "$dm" --arg req "${PROVIDER_MODEL:-}" \
+            '{model: $m, requested_model: $req}' > "$CCT_REVIEW_MODEL_FILE" 2>/dev/null || true
+    fi
+}
+
+CCT_REVIEW_MODEL_FILE=$(mktemp)
+export CCT_REVIEW_MODEL_FILE
 REVIEW_REQUEST=$(mktemp)
-trap 'rm -f "$REVIEW_REQUEST"; rm -f "$MARKER_PATH"' EXIT
+trap 'rm -f "$REVIEW_REQUEST"; rm -f "$MARKER_PATH"; rm -f "$CCT_REVIEW_MODEL_FILE"' EXIT
 
 cat > "$REVIEW_REQUEST" << REVIEW_EOF
 # Peer Review Request
@@ -332,7 +443,8 @@ build_provider_cmd() {
             local cmd="$COMMAND_TEMPLATE"
             cmd="${cmd//\{review_request\}/$REVIEW_REQUEST}"
             cmd="${cmd//\{model\}/${PROVIDER_MODEL:-}}"
-            echo "$cmd"
+            rv_cli_claude_json_cmd "$cmd"
+            echo
             ;;
         openai-compatible)
             local cmd="'$ADAPTER_DIR/openai-compatible.sh'"
@@ -363,6 +475,15 @@ RESOLVED_CMD=$(build_provider_cmd) || {
     exit 1
 }
 
+# Independence on the resolved models before any reviewer runs (issue #667).
+rm -f "$CCT_REVIEW_MODEL_FILE"
+resolve_reviewer_model
+if ! check_independence pre; then
+    echo "Error: $INDEPENDENCE_DETAIL" >&2
+    rm -f "$MARKER_PATH"
+    exit 1
+fi
+
 # Detect timeout command
 TIMEOUT_CMD=""
 if command -v timeout &>/dev/null; then
@@ -388,6 +509,16 @@ fi
 # Check for timeout
 if [[ $REVIEW_EXIT -eq 124 || $REVIEW_EXIT -eq 143 ]]; then
     echo "Error: Provider '$PEER_PROVIDER' timed out after ${TIMEOUT_SEC}s." >&2
+    exit 1
+fi
+
+# Unwrap Claude CLI JSON output (reported model + review text), then
+# re-check independence on the model actually reported only (#667).
+unwrap_provider_output
+resolve_reviewer_model
+if ! check_independence post; then
+    echo "Error: $INDEPENDENCE_DETAIL" >&2
+    rm -f "$MARKER_PATH"
     exit 1
 fi
 
@@ -442,6 +573,13 @@ mode: $MODE
 subject_provider: $SUBJECT_PROVIDER
 peer_provider: $PEER_PROVIDER
 peer_profile: $PEER_PROVIDER
+subject_model: ${SUBJECT_MODEL:-}
+subject_model_status: ${SUBJECT_MODEL_STATUS:-unverified}
+peer_model: ${PEER_MODEL:-}
+peer_model_status: ${PEER_MODEL_STATUS:-unverified}
+independence: ${INDEPENDENCE:-independent}
+independence_reason: ${INDEPENDENCE_REASON:-}
+same_model_exception_reason: ${SAME_MODEL_EXCEPTION_REASON:-}
 runner_fingerprint: $RUNNER_FINGERPRINT
 verdict: $VERDICT
 blocking_findings_open: $BLOCKING_COUNT
@@ -451,6 +589,9 @@ target_ref: $TARGET_REF
 # Peer Review: $FEATURE_ID — $(echo "$PHASE" | awk '{print toupper(substr($0,1,1)) substr($0,2)}') Phase
 
 **Reviewer**: $PEER_PROVIDER
+**Builder model**: ${SUBJECT_MODEL:-not recorded} (${SUBJECT_MODEL_STATUS:-unverified})
+**Reviewer model**: ${PEER_MODEL:-not recorded} (${PEER_MODEL_STATUS:-unverified})
+**Independence**: ${INDEPENDENCE:-independent}${INDEPENDENCE_REASON:+ (${INDEPENDENCE_REASON})}$(if [[ "${INDEPENDENCE:-}" == "exception" ]]; then printf '\n**Independence exception**: %s (declared by the owner in automation.json)' "${SAME_MODEL_EXCEPTION_REASON}"; fi)
 **Scope**: $REVIEW_SCOPE
 
 $REVIEW_OUTPUT

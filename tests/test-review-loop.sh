@@ -81,7 +81,7 @@ write_state() {
     local now
     now=$(date +%s)
     cat > "$dir/.cct/review/state.json" << JSON
-{"current_round": $round, "attempt": 1, "loop_start": $now, "feature_id": "test-feat", "phase": "$phase", "subject_provider": "claude", "peer_provider": "mock", "review_scope": "both", "target_ref": "main", "last_verdict": null, "findings": {}}
+{"current_round": $round, "attempt": 1, "loop_start": $now, "feature_id": "test-feat", "phase": "$phase", "phase_num": 1, "session_id": "test-session", "subject_provider": "claude", "peer_provider": "mock", "review_scope": "both", "target_ref": "main", "last_verdict": null, "findings": {}}
 JSON
 }
 
@@ -92,7 +92,8 @@ cat > "$FAIL_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nIssues found.\n\n### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Missing error check|Add error handling\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nIssues found.\n\n### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Missing error check|Add error handling\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -104,12 +105,20 @@ cat > "$PASS_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
 
-trap 'rm -f "$FAIL_PROFILE" "$PASS_PROFILE"' EXIT
+# Fake Claude config dir for the interactive transcript-based builder model
+# (#667): review states name session_id; the runner reads the model from the
+# session transcript, never from the session's own state text.
+CLAUDE_CFG_DIR=$(mktemp -d)
+mkdir -p "$CLAUDE_CFG_DIR/projects/-test"
+printf '%s\n' '{"type":"assistant","message":{"model":"mock-claude-model"}}' > "$CLAUDE_CFG_DIR/projects/-test/test-session.jsonl"
+export CLAUDE_CONFIG_DIR="$CLAUDE_CFG_DIR"
+trap 'rm -rf "$FAIL_PROFILE" "$PASS_PROFILE" "$CLAUDE_CFG_DIR"' EXIT
 
 # ══════════════════════════════════════════════════════════════
 echo "=== Round trips ==="
@@ -215,7 +224,7 @@ P=$(setup_project)
 # Set loop_start far in the past to trigger timeout
 PAST=$(($(date +%s) - 10000))
 cat > "$P/.cct/review/state.json" << JSON
-{"current_round": 1, "attempt": 1, "loop_start": $PAST, "feature_id": "test-feat", "phase": "build", "subject_provider": "claude", "peer_provider": "mock", "review_scope": "both", "target_ref": "main", "last_verdict": "FAIL", "findings": {}}
+{"current_round": 1, "attempt": 1, "loop_start": $PAST, "feature_id": "test-feat", "phase": "build", "phase_num": 1, "session_id": "test-session", "subject_provider": "claude", "peer_provider": "mock", "review_scope": "both", "target_ref": "main", "last_verdict": "FAIL", "findings": {}}
 JSON
 RC=0; OUTPUT=$(CCT_REVIEW_TIMEOUT_SEC=100 CCT_PROVIDER_PROFILE="$FAIL_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
 assert_exit "timeout breaker fires" 2 "$RC"
@@ -232,7 +241,7 @@ echo "=== Circuit breaker: plan phase exempt ==="
 P=$(setup_project)
 NOW=$(date +%s)
 cat > "$P/.cct/review/state.json" << JSON
-{"current_round": 5, "attempt": 1, "loop_start": $NOW, "feature_id": "test-feat", "phase": "plan", "subject_provider": "claude", "peer_provider": "mock", "review_scope": "both", "target_ref": "main", "last_verdict": "FAIL", "findings": {}}
+{"current_round": 5, "attempt": 1, "loop_start": $NOW, "feature_id": "test-feat", "phase": "plan", "phase_num": 1, "session_id": "test-session", "subject_provider": "claude", "peer_provider": "mock", "review_scope": "both", "target_ref": "main", "last_verdict": "FAIL", "findings": {}}
 JSON
 RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$FAIL_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
 # Plan phase: should exit 0 (advisory), not 2 (breaker)
@@ -279,7 +288,8 @@ cat > "$MUTATE_PROFILE" << 'TOML'
 peer_for.claude = "mutator"
 [providers.mutator]
 type = "cli"
-command = "echo 'mutated' >> tracked.txt && printf '### Summary\nModified.\n\n### Verdict\nPASS\n'"
+model = "mock-reviewer-mutator"
+command = "jq -n --arg m 'mock-reviewer-mutator' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; echo 'mutated' >> tracked.txt && printf '### Summary\nModified.\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -439,7 +449,8 @@ cat > "$CAPTURE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "cp {review_request} $CAPTURE_FILE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; cp {review_request} $CAPTURE_FILE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -530,7 +541,8 @@ cat > "$ECHO_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf 'user\n### Findings\nFINDING|<severity>|<category>|<file>|<line_hint>|<description>|<suggested_fix>\n\n### Verdict\nState exactly one of: PASS, FAIL, or INCONCLUSIVE\n\ncodex\n### Summary\nMaintainability only.\n\n### Findings\nFINDING|warning|design|src/api.sh|retry helper|Unbounded retry can hang|Bound the attempts\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf 'user\n### Findings\nFINDING|<severity>|<category>|<file>|<line_hint>|<description>|<suggested_fix>\n\n### Verdict\nState exactly one of: PASS, FAIL, or INCONCLUSIVE\n\ncodex\n### Summary\nMaintainability only.\n\n### Findings\nFINDING|warning|design|src/api.sh|retry helper|Unbounded retry can hang|Bound the attempts\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -559,7 +571,8 @@ cat > "$DUP_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Missing error check|Add error handling\nFINDING|blocking|correctness|src/app.sh|near main|Missing error check|Add error handling\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Missing error check|Add error handling\nFINDING|blocking|correctness|src/app.sh|near main|Missing error check|Add error handling\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -583,7 +596,8 @@ cat > "$NOVERDICT_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nThe password handling looks fine to me.\n\n### Findings\n\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nThe password handling looks fine to me.\n\n### Findings\n\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -605,7 +619,8 @@ cat > "$TYPO_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|critical|security|src/app.sh|auth check|Auth bypass|Fix it\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|critical|security|src/app.sh|auth check|Auth bypass|Fix it\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -629,7 +644,8 @@ cat > "$TAILECHO_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '%s\n' '### Summary' 'Maintainability only.' '' '### Findings' 'FINDING|warning|design|src/api.sh|retry helper|Unbounded retry can hang|Bound the attempts' '' '### Verdict' 'FAIL' '' 'user' '### Verdict' 'State exactly one of: PASS, FAIL, or INCONCLUSIVE'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '%s\n' '### Summary' 'Maintainability only.' '' '### Findings' 'FINDING|warning|design|src/api.sh|retry helper|Unbounded retry can hang|Bound the attempts' '' '### Verdict' 'FAIL' '' 'user' '### Verdict' 'State exactly one of: PASS, FAIL, or INCONCLUSIVE'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -651,7 +667,8 @@ cat > "$CATREQ_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "cat {review_request}"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; cat {review_request}"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -673,7 +690,8 @@ cat > "$SAMELINE_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '%s\n' '### Verdict: PASS, FAIL, or INCONCLUSIVE' '' 'I could not build the project.'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '%s\n' '### Verdict: PASS, FAIL, or INCONCLUSIVE' '' 'I could not build the project.'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -700,7 +718,8 @@ cat > "$PROVERR_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '%s\n' 'Not inside a trusted directory and --skip-git-repo-check was not specified.' >&2; exit 1"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '%s\n' 'Not inside a trusted directory and --skip-git-repo-check was not specified.' >&2; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -728,7 +747,8 @@ cat > "$PROVTO_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "exit 124"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; exit 124"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -761,7 +781,8 @@ cat > "$QUIET_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "exit 1"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -819,7 +840,8 @@ cat > "$HUGE_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "bash $HUGE_REVIEWER"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; bash $HUGE_REVIEWER"
 timeout_sec = 30
 healthcheck = "true"
 TOML
@@ -886,7 +908,8 @@ cat > "$REWORD1" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Output dirs are never cleaned between runs|Clean them\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Output dirs are never cleaned between runs|Clean them\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -895,7 +918,8 @@ cat > "$REWORD2" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Persistent output directories accumulate across invocations|Purge them\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Persistent output directories accumulate across invocations|Purge them\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -955,7 +979,8 @@ cat > "$TWO_SAME" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|First defect|Fix it\nFINDING|blocking|correctness|src/app.sh|near main|Second defect in same location|Fix it too\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|First defect|Fix it\nFINDING|blocking|correctness|src/app.sh|near main|Second defect in same location|Fix it too\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -965,7 +990,8 @@ cat > "$TWO_SAME_R2" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|First reworded|Repair\nFINDING|blocking|correctness|src/app.sh|near main|Second reworded|Repair too\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|First reworded|Repair\nFINDING|blocking|correctness|src/app.sh|near main|Second reworded|Repair too\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -1000,7 +1026,8 @@ cat > "$DISTINCT" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near retry helper|Unbounded retry|Bound it\nFINDING|blocking|correctness|src/app.sh|in main loop|Dangling temp files|Clean them\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near retry helper|Unbounded retry|Bound it\nFINDING|blocking|correctness|src/app.sh|in main loop|Dangling temp files|Clean them\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -1030,7 +1057,8 @@ cat > "$MIXED" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Defect alpha|Fix alpha\nFINDING|blocking|correctness|src/app.sh|near main|Defect beta|Fix beta\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Defect alpha|Fix alpha\nFINDING|blocking|correctness|src/app.sh|near main|Defect beta|Fix beta\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -1040,7 +1068,8 @@ cat > "$MIXED_R2" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Alpha reworded|Repair\nFINDING|blocking|correctness|src/app.sh|near main|Beta reworded|Repair too\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Alpha reworded|Repair\nFINDING|blocking|correctness|src/app.sh|near main|Beta reworded|Repair too\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -1121,7 +1150,8 @@ cat > "$REQ_PROFILE" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "cp {review_request} $REQ_FILE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; cp {review_request} $REQ_FILE && printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -1243,7 +1273,8 @@ cat > "$SNAP_SPY_DIR/providers.toml" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "$SNAP_SPY_DIR/spy.sh"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; $SNAP_SPY_DIR/spy.sh"
 timeout_sec = 60
 healthcheck = "true"
 TOML
@@ -1409,7 +1440,8 @@ cat > "$STEP_DIR/providers.toml" << TOML
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "$STEP_DIR/spy.sh"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; $STEP_DIR/spy.sh"
 timeout_sec = 60
 healthcheck = "true"
 TOML
@@ -1779,32 +1811,38 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["down", "mock"]
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 [providers.fail]
 type = "cli"
-command = "printf '### Summary\nNo.\n\n### Findings\nFINDING|blocking|correctness|README.md|top|Wrong|Fix\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-fail"
+command = "jq -n --arg m 'mock-reviewer-fail' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nNo.\n\n### Findings\nFINDING|blocking|correctness|README.md|top|Wrong|Fix\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 [providers.echo]
 type = "cli"
-command = "cat {review_request}"
+model = "mock-reviewer-echo"
+command = "jq -n --arg m 'mock-reviewer-echo' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; cat {review_request}"
 timeout_sec = 10
 healthcheck = "true"
 [providers.prose]
 type = "cli"
-command = "printf 'I cannot review this right now.\n'"
+model = "mock-reviewer-prose"
+command = "jq -n --arg m 'mock-reviewer-prose' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf 'I cannot review this right now.\n'"
 timeout_sec = 10
 healthcheck = "true"
 [providers.down]
 type = "cli"
-command = "true"
+model = "mock-reviewer-down"
+command = "jq -n --arg m 'mock-reviewer-down' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; true"
 timeout_sec = 10
 healthcheck = "false"
 [providers.slow]
 type = "cli"
-command = "exit 124"
+model = "mock-reviewer-slow"
+command = "jq -n --arg m 'mock-reviewer-slow' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; exit 124"
 timeout_sec = 7
 healthcheck = "true"
 TOML
@@ -1814,7 +1852,8 @@ cat > "$NOCHAIN_PROFILE" << 'TOML'
 peer_for.claude = "down"
 [providers.down]
 type = "cli"
-command = "true"
+model = "mock-reviewer-down"
+command = "jq -n --arg m 'mock-reviewer-down' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; true"
 timeout_sec = 10
 healthcheck = "false"
 TOML
@@ -1892,12 +1931,14 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["mock", "spare"]
 [providers.mock]
 type = "cli"
-command = "printf 'Error: the model returned no content: hidden reasoning\n' >&2; exit 1"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; printf 'Error: the model returned no content: hidden reasoning\n' >&2; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 [providers.spare]
 type = "cli"
-command = "touch $D1_MARK && printf '### Summary\nSpare looked.\n\n### Findings\n\n### Verdict\nPASS\n'"
+model = "mock-reviewer-spare"
+command = "jq -n --arg m 'mock-reviewer-spare' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; touch $D1_MARK && printf '### Summary\nSpare looked.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -1927,12 +1968,14 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["spare"]
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Missing check|Add check\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; printf '### Summary\nIssues.\n\n### Findings\nFINDING|blocking|correctness|src/app.sh|near main|Missing check|Add check\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 [providers.spare]
 type = "cli"
-command = "touch $D1_MARK && printf '### Summary\nSpare.\n\n### Findings\n\n### Verdict\nPASS\n'"
+model = "mock-reviewer-spare"
+command = "jq -n --arg m 'mock-reviewer-spare' '{model:\$m}' > \$CCT_REVIEW_MODEL_FILE; touch $D1_MARK && printf '### Summary\nSpare.\n\n### Findings\n\n### Verdict\nPASS\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -1951,12 +1994,14 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["spare"]
 [providers.mock]
 type = "cli"
-command = "printf 'Error: primary is broken\n' >&2; exit 1"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf 'Error: primary is broken\n' >&2; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 [providers.spare]
 type = "cli"
-command = "exit 124"
+model = "mock-reviewer-spare"
+command = "jq -n --arg m 'mock-reviewer-spare' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; exit 124"
 timeout_sec = 7
 healthcheck = "true"
 TOML
@@ -1978,12 +2023,14 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["spare"]
 [providers.mock]
 type = "cli"
-command = "printf 'Error: primary is broken\n' >&2; exit 1"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf 'Error: primary is broken\n' >&2; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 [providers.spare]
 type = "cli"
-command = "printf 'Error: spare is broken too\n' >&2; exit 1"
+model = "mock-reviewer-spare"
+command = "jq -n --arg m 'mock-reviewer-spare' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf 'Error: spare is broken too\n' >&2; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -2019,12 +2066,14 @@ peer_for.claude = "mock"
 fallback_chain.claude = ["spare"]
 [providers.mock]
 type = "cli"
-command = "exit 1"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; exit 1"
 timeout_sec = 10
 healthcheck = "true"
 [providers.spare]
 type = "cli"
-command = "true"
+model = "mock-reviewer-spare"
+command = "jq -n --arg m 'mock-reviewer-spare' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; true"
 timeout_sec = 10
 healthcheck = "false"
 TOML
@@ -2049,7 +2098,8 @@ cat > "$CLAIM_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nA test fails.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.sh|whole file|tests/test_claim.sh fails on the new branch|Fix the regression\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nA test fails.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.sh|whole file|tests/test_claim.sh fails on the new branch|Fix the regression\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -2113,7 +2163,8 @@ cat > "$NOCLAIM_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nGap.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.sh|whole file|tests/test_claim.sh lacks a case for the empty input|Add one\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nGap.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.sh|whole file|tests/test_claim.sh lacks a case for the empty input|Add one\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -2133,7 +2184,8 @@ cat > "$SCRIPT_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nA script fails.\n\n### Findings\nFINDING|blocking|correctness|scripts/test-deploy.sh|whole file|scripts/test-deploy.sh fails on the new branch|Fix it\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nA script fails.\n\n### Findings\nFINDING|blocking|correctness|scripts/test-deploy.sh|whole file|scripts/test-deploy.sh fails on the new branch|Fix it\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -2154,7 +2206,8 @@ cat > "$NODE_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nA test fails.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.py|test_ok|tests/test_claim.py::test_ok fails on the new branch|Fix it\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nA test fails.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.py|test_ok|tests/test_claim.py::test_ok fails on the new branch|Fix it\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -2182,7 +2235,8 @@ cat > "$NOERR_PROFILE" << 'TOML'
 peer_for.claude = "mock"
 [providers.mock]
 type = "cli"
-command = "printf '### Summary\nGap.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.sh|whole file|tests/test_claim.sh has no error handling for a missing fixture|Add it\n\n### Verdict\nFAIL\n'"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nGap.\n\n### Findings\nFINDING|blocking|testing|tests/test_claim.sh|whole file|tests/test_claim.sh has no error handling for a missing fixture|Add it\n\n### Verdict\nFAIL\n'"
 timeout_sec = 10
 healthcheck = "true"
 TOML
@@ -2194,6 +2248,219 @@ assert_eq "#406: ...and nothing is run for it" "null" \
     "$(jq -r '.findings[0].test_claim' "$P/.cct/review/findings-round-1.json")"
 rm -rf "$P"; rm -f "$NOERR_PROFILE"
 rm -f "$CLAIM_PROFILE"
+
+# ── Issue #667: model-based reviewer independence ─────────────
+
+S667_SAME_PROFILE=$(mktemp)
+cat > "$S667_SAME_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "mock-claude-model"
+command = "jq -n --arg m 'mock-claude-model' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+
+# Same model under different provider labels: refused before the reviewer runs.
+P=$(setup_project); write_state "$P" 0
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_SAME_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 runner: the same model under different labels is refused (exit 6)" 6 "$RC"
+assert_contains "#667 runner: …naming the same model" "$OUTPUT" "the same model as the builder model"
+assert_eq "#667 runner: …no findings file was written" "0" "$(ls "$P/.cct/review/findings-round-"*.json 2>/dev/null | wc -l | tr -d ' ')"
+assert_eq "#667 runner: …the refusal artifact records the reason and models" "same_model mock-claude-model mock-claude-model" \
+    "$(jq -r '.reason + " " + .subject_model + " " + .reviewer_model' "$P/.cct/review/independence-refusal.json" 2>/dev/null)"
+rm -rf "$P"
+
+# Owner exception in automation.json allows it and is recorded in the artifact/state.
+P=$(setup_project); write_state "$P" 0
+printf '# Tasks\n\n## US1: Safe change\n\n| # | Task | File(s) |\n|---|---|---|\n| 1 | x | x |\n' > "$P/specs/test-feat/tasks.md"
+echo '{"review":{"allow_same_model":{"reason":"owner accepts one model"}}}' > "$P/specs/test-feat/automation.json"
+git -C "$P" add specs/test-feat/automation.json specs/test-feat/tasks.md && git -C "$P" commit -q -m "owner exception"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_SAME_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 runner: the owner exception allows the same model (exit 0)" 0 "$RC"
+assert_eq "#667 runner: …findings record the exception" "exception same_model owner accepts one model" \
+    "$(jq -r '.independence + " " + .independence_reason + " " + .same_model_exception_reason' "$P/.cct/review/findings-round-1.json" 2>/dev/null)"
+assert_eq "#667 runner: …state carries models and exception" "mock-claude-model reported mock-claude-model reported exception" \
+    "$(jq -r '.subject_model + " " + .subject_model_status + " " + .peer_model + " " + .peer_model_status + " " + .independence' "$P/.cct/review/state.json" 2>/dev/null)"
+assert_contains "#667 runner: …the review record shows the exception" "$(cat "$P/specs/test-feat/collaboration/build-review.md")" "same_model_exception_reason: owner accepts one model"
+assert_contains "#667 runner: …and its reason in the body" "$(cat "$P/specs/test-feat/collaboration/build-review.md")" 'Independence exception\*\*: owner accepts one model'
+rm -rf "$P"
+
+# Unknown builder model fails closed unless the owner declares the exception.
+P=$(setup_project); write_state "$P" 0
+jq '.session_id = "missing-session"' "$P/.cct/review/state.json" > "$P/s" && mv "$P/s" "$P/.cct/review/state.json"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$PASS_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 runner: an unverified builder model fails closed (exit 6)" 6 "$RC"
+assert_contains "#667 runner: …naming the unverified builder" "$OUTPUT" "builder model 'unverified' (unverified)"
+assert_eq "#667 runner: …no reviewer ran" "0" "$(ls "$P/.cct/review/findings-round-"*.json 2>/dev/null | wc -l | tr -d ' ')"
+rm -rf "$P"
+
+# R3 never allows the exception.
+P=$(setup_project); write_state "$P" 0
+printf '# Tasks\n\n## US1: Safety change (R3)\n\n| # | Task | File(s) |\n|---|---|---|\n| 1 | x | x |\n' > "$P/specs/test-feat/tasks.md"
+echo '{"review":{"allow_same_model":{"reason":"owner accepts one model"}}}' > "$P/specs/test-feat/automation.json"
+git -C "$P" add -A && git -C "$P" commit -q -m "R3 fixture"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_SAME_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 runner: an R3 phase refuses the exception (exit 6)" 6 "$RC"
+assert_contains "#667 runner: …saying R3 never allows it" "$OUTPUT" "never allowed for an R3 phase"
+rm -rf "$P" "$S667_SAME_PROFILE"
+
+# ── Issue #667 review: R3 mapping, reported-only, identity, transcript ──
+
+add_transcript() {
+    local sid="$1" model="$2"
+    mkdir -p "$CLAUDE_CFG_DIR/projects/-test"
+    printf '{"type":"assistant","message":{"model":"%s"}}\n' "$model" > "$CLAUDE_CFG_DIR/projects/-test/$sid.jsonl"
+}
+
+# R3: the driver numbers '## US<n>:' groups by position. A first group
+# titled '## US4: ... (R3)' is phase 1 and must refuse the exception.
+S667_R3_PROFILE=$(mktemp)
+cat > "$S667_R3_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "mock-claude-model"
+command = "jq -n --arg m 'mock-claude-model' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); write_state "$P" 0
+printf '# Tasks\n\n## US4: Account deletion (R3)\n\n| # | Task | File(s) |\n|---|---|---|\n| 1 | x | x |\n' > "$P/specs/test-feat/tasks.md"
+echo '{"review":{"allow_same_model":{"reason":"owner accepts one model"}}}' > "$P/specs/test-feat/automation.json"
+git -C "$P" add -A && git -C "$P" commit -q -m "R3 first group fixture"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_R3_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: phase 1 maps to the first task group by position (US4 R3)" 6 "$RC"
+assert_contains "#667 review: …an R3 group at a different heading number still forbids the exception" "$OUTPUT" "never allowed for an R3 phase"
+rm -rf "$P"
+
+# R3: phases from a config override cannot be mapped to tasks.md — refuse.
+P=$(setup_project); write_state "$P" 0
+printf '# Tasks\n\n## US1: Safe change\n' > "$P/specs/test-feat/tasks.md"
+echo '{"phases":{"phases":["Only phase"]},"review":{"allow_same_model":{"reason":"owner accepts one model"}}}' > "$P/specs/test-feat/automation.json"
+git -C "$P" add -A && git -C "$P" commit -q -m "override fixture"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_R3_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: a config phases override refuses the exception" 6 "$RC"
+assert_contains "#667 review: …saying the task group cannot be mapped" "$OUTPUT" "task group cannot be mapped for the R3 check"
+rm -rf "$P"
+
+# R3: a missing task group refuses the exception.
+P=$(setup_project); write_state "$P" 0
+printf '# Tasks\n' > "$P/specs/test-feat/tasks.md"
+echo '{"review":{"allow_same_model":{"reason":"owner accepts one model"}}}' > "$P/specs/test-feat/automation.json"
+git -C "$P" add -A && git -C "$P" commit -q -m "no group fixture"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_R3_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: a missing task group refuses the exception" 6 "$RC"
+assert_contains "#667 review: …saying the task group cannot be mapped" "$OUTPUT" "task group cannot be mapped for the R3 check"
+rm -rf "$P"
+
+# configured is not proof: a CLI that does not report its model counts as
+# unverified after the review, even when the profile names a model.
+S667_CONFIG_PROFILE=$(mktemp)
+cat > "$S667_CONFIG_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "mock-reviewer-other"
+command = "printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); write_state "$P" 0
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_CONFIG_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: an unreported configured CLI model is refused after the review (exit 6)" 6 "$RC"
+assert_contains "#667 review: …saying configured is not reported and counts as unverified" "$OUTPUT" "configured, not reported — counts as unverified"
+assert_eq "#667 review: …the round's findings record the refusal" "INDEPENDENCE_REFUSED refused configured" \
+    "$(jq -r '.verdict + " " + .independence + " " + .reviewer_model_status' "$P/.cct/review/findings-round-1.json" 2>/dev/null)"
+assert_eq "#667 review: …no loop summary PASS is written" "absent" \
+    "$([[ -f "$P/.cct/review/loop-summary.json" ]] && echo present || echo absent)"
+rm -rf "$P" "$S667_CONFIG_PROFILE"
+
+# Claude CLI JSON output reports the actual model and is unwrapped.
+S667_JSON_CLI=$(mktemp)
+cat > "$S667_JSON_CLI" << 'SH'
+#!/usr/bin/env bash
+printf '%s\n' '{"type":"result","subtype":"success","result":"### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n","modelUsage":{"claude-opus-5-5":{"canonicalModel":"claude-opus-5-5"}}}'
+SH
+chmod +x "$S667_JSON_CLI"
+S667_JSON_PROFILE=$(mktemp)
+cat > "$S667_JSON_PROFILE" << TOML
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "claude-opus-5-5-configured"
+command = "bash $S667_JSON_CLI"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); write_state "$P" 0
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_JSON_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: Claude CLI JSON output is unwrapped and reports its model (exit 0)" 0 "$RC"
+assert_eq "#667 review: …loop summary records the reported reviewer model" "PASS claude-opus-5-5 reported independent" \
+    "$(jq -r '.verdict + " " + .peer_model + " " + .peer_model_status + " " + .independence' "$P/.cct/review/loop-summary.json" 2>/dev/null)"
+assert_contains "#667 review: …the review record names the reported reviewer model" "$(cat "$P/specs/test-feat/collaboration/build-review.md" 2>/dev/null)" "Reviewer model\*\*: claude-opus-5-5 (reported)"
+rm -rf "$P" "$S667_JSON_CLI" "$S667_JSON_PROFILE"
+
+# Model identity, not spelling: [1m] suffix, provider prefix, date suffix.
+RV_LIB="$SCRIPT_DIR/../scripts/lib/review-verdict.sh"
+assert_eq "#667 review: a claude CLI provider command is given --output-format json" \
+    "claude --output-format json -p --permission-mode plan < /req" \
+    "$(bash -c 'source "$1"; rv_cli_claude_json_cmd "claude -p --permission-mode plan < /req"' _ "$RV_LIB")"
+assert_eq "#667 review: identity ignores a [1m] suffix" "claude-opus-4-5" "$(bash -c 'source "$1"; rv_normalize_model_list "claude-opus-4-5[1m]"' _ "$RV_LIB")"
+assert_eq "#667 review: identity ignores a provider prefix" "claude-opus-4-5" "$(bash -c 'source "$1"; rv_normalize_model_list "anthropic/claude-opus-4-5"' _ "$RV_LIB")"
+assert_eq "#667 review: identity ignores a date suffix" "claude-opus-4-5" "$(bash -c 'source "$1"; rv_normalize_model_list "claude-opus-4-5-20250929"' _ "$RV_LIB")"
+add_transcript "spell-session" "anthropic/claude-opus-4-5[1m]"
+S667_SPELL_PROFILE=$(mktemp)
+cat > "$S667_SPELL_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "claude-opus-4-5-20250929"
+command = "jq -n --arg m 'claude-opus-4-5-20250929' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); write_state "$P" 0
+jq '.session_id = "spell-session"' "$P/.cct/review/state.json" > "$P/s" && mv "$P/s" "$P/.cct/review/state.json"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$S667_SPELL_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: differently spelled names of the same model are refused (exit 6)" 6 "$RC"
+assert_contains "#667 review: …naming it the same model" "$OUTPUT" "the same model as the builder model"
+rm -rf "$P" "$S667_SPELL_PROFILE"
+
+# Self-reported builder model: state text is ignored; the transcript is read.
+add_transcript "lie-session" "transcript-model"
+P=$(setup_project); write_state "$P" 0
+jq '.session_id = "lie-session" | .subject_model = "claimed-model" | .subject_model_status = "reported"' \
+    "$P/.cct/review/state.json" > "$P/s" && mv "$P/s" "$P/.cct/review/state.json"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$PASS_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: a session's self-reported model is not trusted (exit 0 with transcript)" 0 "$RC"
+assert_eq "#667 review: …the builder model is the transcript's, not the state's claim" "transcript-model reported" \
+    "$(jq -r '.subject_model + " " + .subject_model_status' "$P/.cct/review/loop-summary.json" 2>/dev/null)"
+rm -rf "$P"
+
+P=$(setup_project); write_state "$P" 0
+jq '.session_id = "no-such-session" | .subject_model = "claimed-model" | .subject_model_status = "reported"' \
+    "$P/.cct/review/state.json" > "$P/s" && mv "$P/s" "$P/.cct/review/state.json"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$PASS_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#667 review: a self-reported model without a transcript is unverified (exit 6)" 6 "$RC"
+assert_contains "#667 review: …naming the unverified builder" "$OUTPUT" "builder model 'unverified' (unverified)"
+assert_eq "#667 review: …no reviewer ran on the self-report" "0" "$(ls "$P/.cct/review/findings-round-"*.json 2>/dev/null | wc -l | tr -d ' ')"
+rm -rf "$P"
+
+# The /review-submit template no longer tells a session to self-report its
+# model as reported; it names the transcript session and the unverified state.
+S667_SUBMIT_MD="$SCRIPT_DIR/../adapters/claude-code/.claude/commands/review-submit.md"
+assert_contains "#667 review: review-submit template records the session id for the transcript" "$(cat "$S667_SUBMIT_MD")" '"session_id":'
+assert_contains "#667 review: review-submit template defaults the builder model to unverified" "$(cat "$S667_SUBMIT_MD")" '"subject_model_status": "unverified"'
+assert_eq "#667 review: review-submit no longer asks for a self-reported model" "0" "$(grep -c 'the model this session is running as' "$S667_SUBMIT_MD" | tr -d ' ')"
+assert_eq "#667 review: review-submit documents exit code 6" "1" "$(grep -cF '**6** = INDEPENDENCE_REFUSED' "$S667_SUBMIT_MD" | tr -d ' ')"
+rm -f "$S667_R3_PROFILE"
 
 # Summary
 # ══════════════════════════════════════════════════════════════

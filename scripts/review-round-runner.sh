@@ -13,6 +13,8 @@ set -euo pipefail
 #        4 = RUNNER_ERROR (script crash — #229)
 #        5 = REFUSED (a precondition failed before any reviewer ran, e.g.
 #            uncommitted changes — not a review verdict)
+#        6 = INDEPENDENCE_REFUSED (builder and reviewer model are the same,
+#            or their difference cannot be established; no verdict accepted)
 #
 # Requires: jq, shasum or sha256sum
 # Env:      CCT_PROVIDER_PROFILE (optional, default ~/.cct/providers.toml)
@@ -77,6 +79,26 @@ source "$RV_LIB_DIR/lib/cct-home.sh"
 # touching the canonical .cct/review/ state the gating loop depends on. The
 # default is unchanged.
 REVIEW_DIR="${CCT_REVIEW_DIR:-$PROJECT_DIR/.cct/review}"
+
+# Out-of-band actual-model channel: provider adapters write the model the
+# endpoint reported here (never parsed from reviewer text, like the cost file).
+export CCT_REVIEW_MODEL_FILE="$REVIEW_DIR/invocation-model.json"
+
+# A CLI provider that answers with Claude Code's JSON result
+# (claude -p --output-format json) is unwrapped: the review text is its
+# .result and its .modelUsage/.model is the reported reviewer model (#667).
+# Plain-text CLI output is left alone (and has no reported model).
+unwrap_provider_output() {
+    local unwrapped dm
+    unwrapped=$(rv_unwrap_cli_json "${REVIEW_OUTPUT:-}") || return 0
+    [[ -n "$unwrapped" ]] || return 0
+    REVIEW_OUTPUT=$(jq -r '.text' <<< "$unwrapped")
+    dm=$(jq -r '.models | join(",")' <<< "$unwrapped" 2>/dev/null || true)
+    if [[ -n "$dm" && -n "${CCT_REVIEW_MODEL_FILE:-}" ]]; then
+        jq -n --arg m "$dm" --arg req "${PROVIDER_MODEL:-}" \
+            '{model: $m, requested_model: $req}' > "$CCT_REVIEW_MODEL_FILE" 2>/dev/null || true
+    fi
+}
 
 # The probe touches no review state, so it needs no state dir.
 if [[ ! -d "$REVIEW_DIR" && "$PROBE" != "true" ]]; then
@@ -228,7 +250,8 @@ build_provider_cmd() {
             local cmd="$COMMAND_TEMPLATE"
             cmd="${cmd//\{review_request\}/$REVIEW_REQUEST}"
             cmd="${cmd//\{model\}/${PROVIDER_MODEL:-}}"
-            echo "$cmd"
+            rv_cli_claude_json_cmd "$cmd"
+            echo
             ;;
         openai-compatible)
             local cmd="'$ADAPTER_DIR/openai-compatible.sh'"
@@ -382,6 +405,10 @@ PROBE_EOF
     sandbox=$(mktemp -d)
     cost_file="$sandbox/invocation-cost.json"
     export CCT_REVIEW_COST_FILE="$cost_file"
+    # The probe runs without a review state dir: keep its model channel
+    # beside its cost file in the sandbox (#667).
+    CCT_REVIEW_MODEL_FILE="$sandbox/invocation-model.json"
+    export CCT_REVIEW_MODEL_FILE
     started=$(date +%s)
     if [[ -n "$TIMEOUT_CMD" ]]; then
         output=$(cd "$sandbox" && $TIMEOUT_CMD "$PROVIDER_TIMEOUT" $SANDBOX_ENV bash -c "$cmd" 2>&1) || rc=$?
@@ -393,6 +420,9 @@ PROBE_EOF
     if [[ -f "$cost_file" ]]; then
         cost=$(read_invocation_cost "$cost_file")
     fi
+    REVIEW_OUTPUT="$output"
+    unwrap_provider_output
+    output="$REVIEW_OUTPUT"
     rm -rf "$sandbox"
     verdict=$(rv_extract_verdict "$output")
     if [[ $rc -eq 124 || $rc -eq 143 ]]; then
@@ -438,6 +468,28 @@ if [[ -f "$STATE_FILE" ]]; then
     REVIEW_SCOPE=$(jq -r '.review_scope // "both"' "$STATE_FILE")
     REVIEW_SPECIALIZATION=$(jq -r '.review_specialization // empty' "$STATE_FILE")
     TARGET_REF=$(jq -r '.target_ref // empty' "$STATE_FILE")
+    PHASE_NUM=$(jq -r '.phase_num // empty' "$STATE_FILE" 2>/dev/null || true)
+    STATE_HAS_RUN_ATTEMPT=$(jq -r 'if has("run_attempt") then "true" else "false" end' "$STATE_FILE" 2>/dev/null || echo false)
+    if [[ "$STATE_HAS_RUN_ATTEMPT" == "true" ]]; then
+        # Auto-build state: the driver recorded the builder model from the
+        # session's own result (never a self-report).
+        SUBJECT_MODEL=$(jq -r '.subject_model // empty' "$STATE_FILE" 2>/dev/null || true)
+        SUBJECT_MODEL_STATUS=$(jq -r '.subject_model_status // "unverified"' "$STATE_FILE" 2>/dev/null || echo unverified)
+    else
+        # Interactive state (/review-submit): a session's self-written model
+        # is not proof (#667). Read it from the session transcript via
+        # session_id; otherwise record it as unverified.
+        INTERACTIVE_SESSION_ID=$(jq -r '.session_id // empty' "$STATE_FILE" 2>/dev/null || true)
+        SUBJECT_MODEL=$(rv_session_transcript_model "$INTERACTIVE_SESSION_ID" 2>/dev/null || true)
+        if [[ -n "$SUBJECT_MODEL" ]]; then
+            SUBJECT_MODEL_STATUS="reported"
+        else
+            SUBJECT_MODEL=""
+            SUBJECT_MODEL_STATUS="unverified"
+        fi
+    fi
+    STATE_HAS_EXCEPTION=$(jq -r 'has("same_model_exception_reason")' "$STATE_FILE" 2>/dev/null || echo false)
+    SAME_MODEL_EXCEPTION_REASON=$(jq -r '.same_model_exception_reason // empty' "$STATE_FILE" 2>/dev/null || true)
 else
     echo "Error: state.json not found. Create it via /review-submit." >&2
     exit 1
@@ -448,6 +500,112 @@ SPEC_SUBDIR="specs/${FEATURE_ID:-}"
 if [[ -n "${FEATURE_ID:-}" && ! -d "$PROJECT_DIR/specs/$FEATURE_ID" && -d "$PROJECT_DIR/specs/pitches/$FEATURE_ID" ]]; then
     SPEC_SUBDIR="specs/pitches/$FEATURE_ID"
 fi
+
+# Interactive states do not always carry the frozen exception field: read
+# the owner's declaration from the feature's automation.json when the state
+# lacks the key. An auto-build state always has the key (empty when absent),
+# so a frozen run never picks up a live edit.
+if [[ "${STATE_HAS_EXCEPTION:-false}" != "true" ]]; then
+    AUTO_CFG="$PROJECT_DIR/$SPEC_SUBDIR/automation.json"
+    if [[ -f "$AUTO_CFG" ]]; then
+        SAME_MODEL_EXCEPTION_REASON=$(jq -r '.review.allow_same_model.reason // empty' "$AUTO_CFG" 2>/dev/null || true)
+    fi
+fi
+SAME_MODEL_EXCEPTION_REASON=$(printf '%s' "${SAME_MODEL_EXCEPTION_REASON:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+# Phase-to-group mapping follows the driver's enumerate_phases (positional
+# '## US<n>:' groups); a config override or a missing group is "unknown" and
+# the owner exception is refused there (#667 review).
+PHASE_R3_STATE=$(rv_phase_r3_state "$PROJECT_DIR" "$FEATURE_ID" "$PHASE_NUM")
+PHASE_R3=false
+[[ "$PHASE_R3_STATE" == "r3" ]] && PHASE_R3=true
+PEER_MODEL=""
+PEER_MODEL_STATUS="unverified"
+PEER_MODEL_CONFIGURED=""
+INDEPENDENCE=""
+INDEPENDENCE_REASON=""
+INDEPENDENCE_DETAIL=""
+INDEPENDENCE_REFUSAL=""
+resolve_reviewer_model() {
+    PEER_MODEL=""
+    PEER_MODEL_STATUS="unverified"
+    PEER_MODEL_CONFIGURED="${PROVIDER_MODEL:-}"
+    if [[ -f "$CCT_REVIEW_MODEL_FILE" ]]; then
+        local m
+        m=$(jq -r '.model // empty' "$CCT_REVIEW_MODEL_FILE" 2>/dev/null | tr -d '\r\n' || true)
+        m=$(printf '%s' "$m" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        if [[ -n "$m" ]]; then
+            PEER_MODEL="$m"; PEER_MODEL_STATUS="reported"; return 0
+        fi
+    fi
+    if [[ -n "${PROVIDER_MODEL:-}" ]]; then
+        PEER_MODEL="$PROVIDER_MODEL"; PEER_MODEL_STATUS="configured"
+    fi
+}
+# check_independence pre|post. Before invocation a configured model may be
+# used to refuse an obvious same-model reviewer early; after the review only
+# a model the provider/adapter actually reported counts as established — a
+# configured model or a CLI that reports none counts as unverified (#667).
+check_independence() {
+    local mode="${1:-post}"
+    local sm="${SUBJECT_MODEL:-}" ss="${SUBJECT_MODEL_STATUS:-unverified}"
+    local pm="${PEER_MODEL:-}" ps="${PEER_MODEL_STATUS:-unverified}"
+    INDEPENDENCE=""
+    INDEPENDENCE_REASON=""
+    INDEPENDENCE_DETAIL=""
+    local b_ok=false r_ok=false
+    [[ -n "$sm" && "$ss" == "reported" ]] && b_ok=true
+    if [[ "$mode" == "pre" ]]; then
+        [[ -n "$pm" && ( "$ps" == "reported" || "$ps" == "configured" ) ]] && r_ok=true
+    else
+        [[ -n "$pm" && "$ps" == "reported" ]] && r_ok=true
+    fi
+    if [[ "$b_ok" == "true" && "$r_ok" == "true" ]]; then
+        if rv_models_may_be_same "$sm" "$pm"; then
+            INDEPENDENCE_REASON="same_model"
+            INDEPENDENCE_DETAIL="reviewer model '$pm' is the same model as the builder model '$sm' — same-model review is refused"
+        else
+            [[ "$mode" == "post" ]] && INDEPENDENCE="independent"
+            return 0
+        fi
+    elif [[ "$mode" == "pre" && "$b_ok" == "true" ]]; then
+        # The reviewer's actual model is only known after it runs (adapter
+        # report / CLI JSON); the post-invocation check decides.
+        return 0
+    else
+        INDEPENDENCE_REASON="unverified_model"
+        if [[ "$mode" == "post" && "$ps" == "configured" ]]; then
+            INDEPENDENCE_DETAIL="reviewer independence cannot be established: builder model '${sm:-unverified}' ($ss), reviewer model '$pm' (configured, not reported — counts as unverified)"
+        else
+            INDEPENDENCE_DETAIL="reviewer independence cannot be established: builder model '${sm:-unverified}' ($ss), reviewer model '${pm:-unverified}' ($ps)"
+        fi
+    fi
+    if [[ -n "$SAME_MODEL_EXCEPTION_REASON" ]]; then
+        if [[ "${PHASE_R3:-false}" == "true" ]]; then
+            INDEPENDENCE_DETAIL="$INDEPENDENCE_DETAIL; an independence exception is never allowed for an R3 phase"
+            return 1
+        fi
+        if [[ "${PHASE_R3_STATE:-unknown}" != "safe" ]]; then
+            INDEPENDENCE_DETAIL="$INDEPENDENCE_DETAIL; an independence exception is not allowed because the phase's task group cannot be mapped for the R3 check"
+            return 1
+        fi
+        INDEPENDENCE="exception"
+        return 0
+    fi
+    return 1
+}
+write_independence_refusal() {
+    local r="${1:-0}" path="$REVIEW_DIR/independence-refusal.json"
+    mkdir -p "$REVIEW_DIR" 2>/dev/null || true
+    jq -n --argjson round "$r" --arg detail "$INDEPENDENCE_DETAIL" --arg reason "$INDEPENDENCE_REASON" \
+        --arg sp "${SUBJECT_PROVIDER:-}" --arg sm "${SUBJECT_MODEL:-}" --arg sst "${SUBJECT_MODEL_STATUS:-unverified}" \
+        --arg pp "${PEER_PROVIDER:-}" --arg pm "${PEER_MODEL:-}" --arg pst "${PEER_MODEL_STATUS:-unverified}" \
+        --arg r3 "${PHASE_R3:-false}" --arg ex "${SAME_MODEL_EXCEPTION_REASON:-}" \
+        '{round:$round, detail:$detail, reason:$reason,
+          subject_provider:$sp, subject_model:(if $sm=="" then null else $sm end), subject_model_status:$sst,
+          reviewer_provider:$pp, reviewer_model:(if $pm=="" then null else $pm end), reviewer_model_status:$pst,
+          r3_phase:($r3=="true"), same_model_exception_reason:(if $ex=="" then null else $ex end)}' \
+        > "$path" 2>/dev/null || true
+}
 
 NEXT_ROUND=$((CURRENT_ROUND + 1))
 
@@ -599,6 +757,17 @@ BREAKER_EOF
     fi
 fi
 
+# Independence is checked on the resolved models before any reviewer runs:
+# the builder model recorded by the driver/session and the reviewer model the
+# provider profile / adapter reports. A collision or an unverified model is
+# refused unless the owner declared review.allow_same_model.reason (never R3).
+resolve_reviewer_model
+if ! check_independence pre; then
+    write_independence_refusal "$NEXT_ROUND"
+    echo "Error: $INDEPENDENCE_DETAIL" >&2
+    exit 6
+fi
+
 # Compute fingerprint after provider resolution
 RUNNER_FINGERPRINT=$(provider_fingerprint)
 
@@ -619,7 +788,7 @@ if ! SNAPSHOT_DIR=$(mktemp -d 2>/dev/null) || [[ -z "$SNAPSHOT_DIR" || ! -d "$SN
     exit 4
 fi
 trap '_rr_rc=$?; chmod -R u+w "$SNAPSHOT_DIR" 2>/dev/null || true; rm -rf "$SNAPSHOT_DIR" 2>/dev/null || true
-if [[ $_rr_rc -gt 4 ]]; then
+if [[ $_rr_rc -gt 6 ]]; then
     echo "[review-runner] FATAL: unexpected exit $_rr_rc -- RUNNER_ERROR (code 4)" >&2
     exit 4
 fi
@@ -829,12 +998,13 @@ export CCT_REVIEW_COST_FILE="$REVIEW_DIR/invocation-cost.json"
 # invoke_reviewer — one invocation of the resolved provider over the
 # round's request: sets REVIEW_OUTPUT and REVIEW_EXIT.
 invoke_reviewer() {
-    rm -f "$CCT_REVIEW_COST_FILE"
+    rm -f "$CCT_REVIEW_COST_FILE" "$CCT_REVIEW_MODEL_FILE"
     if [[ -n "$TIMEOUT_CMD" ]]; then
         REVIEW_OUTPUT=$(cd "$SANDBOX_DIR" && $TIMEOUT_CMD "$PROVIDER_TIMEOUT" $SANDBOX_ENV bash -c "$RESOLVED_CMD" 2>&1) && REVIEW_EXIT=0 || REVIEW_EXIT=$?
     else
         REVIEW_OUTPUT=$(cd "$SANDBOX_DIR" && $SANDBOX_ENV bash -c "$RESOLVED_CMD" 2>&1) && REVIEW_EXIT=0 || REVIEW_EXIT=$?
     fi
+    unwrap_provider_output
 }
 
 # provider_failure_message — why a non-zero invocation produced no
@@ -886,6 +1056,30 @@ if [[ $REVIEW_EXIT -ne 0 && "$FALLBACK_ELIGIBLE" == "true" ]]; then
     [[ -f "$CCT_REVIEW_COST_FILE" ]] && _failed_cost=$(read_invocation_cost "$CCT_REVIEW_COST_FILE")
     echo "Provider '$_failed_provider' produced no review (exit $REVIEW_EXIT): $_failed_error — trying the fallback chain for one more attempt..." >&2
     if resolve_fallback_provider "$SUBJECT_PROVIDER" "$_failed_provider"; then
+        rm -f "$CCT_REVIEW_MODEL_FILE"
+        resolve_reviewer_model
+        if ! check_independence pre; then
+            write_independence_refusal "$NEXT_ROUND"
+            echo "Error: $INDEPENDENCE_DETAIL" >&2
+            # The failed invocation may have a measured cost; record it in the
+            # normal findings artifact shape so the driver debits it before the
+            # independence stop, then exit 6 without invoking the fallback.
+            _rf_cost="${_failed_cost:-}"
+            [[ -n "$_rf_cost" ]] || { [[ -f "$CCT_REVIEW_COST_FILE" ]] && _rf_cost=$(read_invocation_cost "$CCT_REVIEW_COST_FILE"); }
+            jq -n --argjson round "$NEXT_ROUND" --arg provider "$PEER_PROVIDER" \
+                --arg cost "$_rf_cost" --arg sm "${SUBJECT_MODEL:-}" --arg sst "${SUBJECT_MODEL_STATUS:-unverified}" \
+                --arg pm "${PEER_MODEL:-}" --arg pst "${PEER_MODEL_STATUS:-unverified}" \
+                --arg ind "refused" --arg ir "${INDEPENDENCE_REASON:-}" --arg ex "${SAME_MODEL_EXCEPTION_REASON:-}" \
+                '{round:$round, verdict:"INDEPENDENCE_REFUSED", reviewer_provider:$provider,
+                  subject_model:(if $sm=="" then null else $sm end), subject_model_status:$sst,
+                  reviewer_model:(if $pm=="" then null else $pm end), reviewer_model_status:$pst,
+                  independence:$ind, independence_reason:(if $ir=="" then null else $ir end),
+                  same_model_exception_reason:(if $ex=="" then null else $ex end),
+                  invocation_cost_usd:(if ($cost|length)>0 then ($cost|tonumber) else null end),
+                  findings:[], raw_output:""}' > "$REVIEW_DIR/findings-round-${NEXT_ROUND}.json" 2>/dev/null || true
+            rm -f "$CCT_REVIEW_COST_FILE" "$CCT_REVIEW_MODEL_FILE" "$REVIEW_REQUEST"
+            exit 6
+        fi
         FALLBACK_FROM="$_failed_provider"
         FALLBACK_ERROR="$_failed_error"
         FALLBACK_COST="$_failed_cost"
@@ -1069,6 +1263,16 @@ if [[ -n "$FALLBACK_FROM" ]]; then
            else .unmetered_invocations += 1 end')
 fi
 
+# Re-check independence on the model the adapter/provider reported for the
+# invocation. After the review only a reported model counts: a configured
+# profile model (or a CLI that reports none) is unverified (#667).
+resolve_reviewer_model
+if ! check_independence post; then
+    write_independence_refusal "$NEXT_ROUND"
+    INDEPENDENCE_REFUSAL=1
+    INDEPENDENCE="refused"
+fi
+
 # Parse FINDING| lines into JSON
 FINDINGS_JSON="[]"
 if [[ "$ROUND_VALID" == "true" ]]; then
@@ -1216,6 +1420,13 @@ if [[ "$VERDICT" == "FAIL" && "$BLOCKING_COUNT" -eq 0 && "$DISPUTED_COUNT" -gt 0
     VERDICT="PASS"
 fi
 
+if [[ -n "${INDEPENDENCE_REFUSAL:-}" ]]; then
+    VERDICT="INDEPENDENCE_REFUSED"
+    FINDINGS_JSON="[]"
+    BLOCKING_COUNT=0
+    DISPUTED_COUNT=0
+fi
+
 # ── Write findings-round-N.json ──────────────────────────────
 
 FINDINGS_FILE="$REVIEW_DIR/findings-round-${NEXT_ROUND}.json"
@@ -1246,8 +1457,16 @@ if ! jq -n \
     --argjson pexit "${REVIEW_EXIT:-0}" \
     --arg fb_from "${FALLBACK_FROM:-}" --arg fb_err "${FALLBACK_ERROR:-}" --arg fb_cost "${FALLBACK_COST:-}" \
     --arg vo "${VERDICT_OVERRIDE:-}" \
+    --arg sm "${SUBJECT_MODEL:-}" --arg sst "${SUBJECT_MODEL_STATUS:-unverified}" \
+    --arg pm "${PEER_MODEL:-}" --arg pst "${PEER_MODEL_STATUS:-unverified}" \
+    --arg ind "${INDEPENDENCE:-independent}" --arg ir "${INDEPENDENCE_REASON:-}" \
+    --arg ex "${SAME_MODEL_EXCEPTION_REASON:-}" \
     '{round: $round, verdict: $verdict, reviewer_provider: $provider,
       invocation_cost_usd: (if ($cost | length) > 0 then ($cost | tonumber) else null end),
+      subject_model: (if $sm=="" then null else $sm end), subject_model_status: $sst,
+      reviewer_model: (if $pm=="" then null else $pm end), reviewer_model_status: $pst,
+      independence: $ind, independence_reason: (if $ir=="" then null else $ir end),
+      same_model_exception_reason: (if $ex=="" then null else $ex end),
       findings: $findings, raw_output: $raw_output}
      + (if ($vo | length) > 0 then {verdict_override: $vo} else {} end)
      + (if ($perr | length) > 0
@@ -1274,6 +1493,10 @@ rm -f "$RAW_TMP"
 
 echo "Round $NEXT_ROUND findings written to $FINDINGS_FILE" >&2
 echo "Verdict: $VERDICT (blocking: $BLOCKING_COUNT)" >&2
+if [[ -n "${INDEPENDENCE_REFUSAL:-}" ]]; then
+    echo "Error: $INDEPENDENCE_DETAIL" >&2
+    exit 6
+fi
 
 # ── Update state.json ────────────────────────────────────────
 
@@ -1401,13 +1624,28 @@ for REPEAT_KEY in $(echo "$THIS_ROUND_KEY_MAP" | jq -r 'keys[]'); do
                   consecutive_fixed: $cf }')
 done
 
+# Per-round provenance: keep earlier rounds and add this one.
+PREV_ROUND_MODELS=$(jq -c '.round_models // {}' "$STATE_FILE" 2>/dev/null || echo '{}')
+ROUND_MODELS=$(jq -c --arg r "$NEXT_ROUND" --arg pp "${PEER_PROVIDER:-}" \
+    --arg pm "${PEER_MODEL:-}" --arg ps "${PEER_MODEL_STATUS:-unverified}" \
+    --arg ind "${INDEPENDENCE:-}" --arg ir "${INDEPENDENCE_REASON:-}" --arg ex "${SAME_MODEL_EXCEPTION_REASON:-}" \
+    '. + {($r): {reviewer_provider:$pp,
+                  reviewer_model:(if $pm=="" then null else $pm end),
+                  reviewer_model_status:$ps,
+                  independence:$ind,
+                  independence_reason:(if $ir=="" then null else $ir end),
+                  same_model_exception_reason:(if $ex=="" then null else $ex end)}}' \
+    <<< "${PREV_ROUND_MODELS:-{\}}" 2>/dev/null || echo '{}')
+
 # #229: generate and validate the replacement before publishing it. A jq
 # failure must leave the previous state intact and exit through RUNNER_ERROR.
 _state_tmp="${STATE_FILE}.tmp.$$"
 # The driver binds the state to its run (run_attempt, phase_num,
 # phase_base — #190 run 2): those keys ride through every rewrite, or
 # the driver's own parked review would read as another run's leftover.
-_state_identity=$(jq -c '{run_attempt, phase_num, phase_base} | with_entries(select(.value != null))' \
+# session_id rides through too: interactive rounds keep reading the
+# builder model from the session transcript (#667).
+_state_identity=$(jq -c '{run_attempt, phase_num, phase_base, session_id} | with_entries(select(.value != null))' \
     "$STATE_FILE" 2>/dev/null || echo '{}')
 if ! jq -n \
     --argjson identity "${_state_identity:-{\}}" \
@@ -1426,10 +1664,19 @@ if ! jq -n \
     --argjson cost "$COST_STATE" \
     --argjson attempt_start_round "$ATTEMPT_START_ROUND" \
     --argjson repeats "$REPEATS" \
+    --arg sm "${SUBJECT_MODEL:-}" --arg sst "${SUBJECT_MODEL_STATUS:-unverified}" \
+    --arg pm "${PEER_MODEL:-}" --arg pst "${PEER_MODEL_STATUS:-unverified}" \
+    --arg ind "${INDEPENDENCE:-independent}" --arg ir "${INDEPENDENCE_REASON:-}" \
+    --arg ex "${SAME_MODEL_EXCEPTION_REASON:-}" --argjson round_models "${ROUND_MODELS:-{\}}" \
     '{current_round: $round, attempt: $attempt, loop_start: $loop_start,
       attempt_start_round: $attempt_start_round, last_attempt: $attempt,
       feature_id: $feature_id, phase: $phase,
       subject_provider: $subject_provider, peer_provider: $peer_provider,
+      subject_model: (if $sm=="" then null else $sm end), subject_model_status: $sst,
+      peer_model: (if $pm=="" then null else $pm end), peer_model_status: $pst,
+      independence: $ind, independence_reason: (if $ir=="" then null else $ir end),
+      same_model_exception_reason: (if $ex=="" then null else $ex end),
+      round_models: $round_models,
       review_scope: $review_scope, review_specialization: $review_specialization,
       target_ref: $target_ref,
       last_verdict: $last_verdict, findings: $findings, repeats: $repeats,
@@ -1462,11 +1709,20 @@ if [[ "$VERDICT" == "PASS" ]]; then
         --arg runner_fingerprint "$RUNNER_FINGERPRINT" \
         --argjson bypass false \
         --arg target_ref "$TARGET_REF" \
+        --arg sm "${SUBJECT_MODEL:-}" --arg sst "${SUBJECT_MODEL_STATUS:-unverified}" \
+        --arg pm "${PEER_MODEL:-}" --arg pst "${PEER_MODEL_STATUS:-unverified}" \
+        --arg ind "${INDEPENDENCE:-independent}" --arg ir "${INDEPENDENCE_REASON:-}" \
+        --arg ex "${SAME_MODEL_EXCEPTION_REASON:-}" --argjson round_models "${ROUND_MODELS:-{\}}" \
         --argjson findings "$ACCUMULATED" \
         --argjson cost "$COST_STATE" \
         '{feature_id: $feature_id, date: $date, phase: $phase, verdict: $verdict,
           rounds_completed: $rounds_completed, attempt_count: $attempt,
           subject_provider: $subject_provider, peer_provider: $peer_provider,
+          subject_model: (if $sm=="" then null else $sm end), subject_model_status: $sst,
+          peer_model: (if $pm=="" then null else $pm end), peer_model_status: $pst,
+          independence: $ind, independence_reason: (if $ir=="" then null else $ir end),
+          same_model_exception_reason: (if $ex=="" then null else $ex end),
+          round_models: $round_models,
           runner_fingerprint: $runner_fingerprint, bypass: $bypass,
           target_ref: $target_ref, findings: $findings, cost: $cost}' \
         > "$REVIEW_DIR/loop-summary.json"
@@ -1492,6 +1748,13 @@ mode: $MODE
 subject_provider: $SUBJECT_PROVIDER
 peer_provider: $PEER_PROVIDER
 peer_profile: $PEER_PROVIDER
+subject_model: ${SUBJECT_MODEL:-}
+subject_model_status: ${SUBJECT_MODEL_STATUS:-unverified}
+peer_model: ${PEER_MODEL:-}
+peer_model_status: ${PEER_MODEL_STATUS:-unverified}
+independence: ${INDEPENDENCE:-independent}
+independence_reason: ${INDEPENDENCE_REASON:-}
+same_model_exception_reason: ${SAME_MODEL_EXCEPTION_REASON:-}
 runner_fingerprint: $RUNNER_FINGERPRINT
 verdict: $VERDICT
 blocking_findings_open: $BLOCKING_COUNT
@@ -1504,6 +1767,9 @@ bypass: false
 # Peer Review: $FEATURE_ID — $(echo "$PHASE" | awk '{print toupper(substr($0,1,1)) substr($0,2)}') Phase
 
 **Reviewer**: $PEER_PROVIDER
+**Builder model**: ${SUBJECT_MODEL:-not recorded} (${SUBJECT_MODEL_STATUS:-unverified})
+**Reviewer model**: ${PEER_MODEL:-not recorded} (${PEER_MODEL_STATUS:-unverified})
+**Independence**: ${INDEPENDENCE:-independent}${INDEPENDENCE_REASON:+ (${INDEPENDENCE_REASON})}$(if [[ "${INDEPENDENCE:-}" == "exception" ]]; then printf '\n**Independence exception**: %s (declared by the owner in automation.json)' "${SAME_MODEL_EXCEPTION_REASON}"; fi)
 **Scope**: $REVIEW_SCOPE
 **Rounds**: $NEXT_ROUND
 **Verdict**: $VERDICT
@@ -1537,11 +1803,20 @@ if [[ "$PHASE" == "plan" ]]; then
         --arg runner_fingerprint "$RUNNER_FINGERPRINT" \
         --argjson bypass false \
         --arg target_ref "$TARGET_REF" \
+        --arg sm "${SUBJECT_MODEL:-}" --arg sst "${SUBJECT_MODEL_STATUS:-unverified}" \
+        --arg pm "${PEER_MODEL:-}" --arg pst "${PEER_MODEL_STATUS:-unverified}" \
+        --arg ind "${INDEPENDENCE:-independent}" --arg ir "${INDEPENDENCE_REASON:-}" \
+        --arg ex "${SAME_MODEL_EXCEPTION_REASON:-}" --argjson round_models "${ROUND_MODELS:-{\}}" \
         --argjson findings "$ACCUMULATED" \
         --argjson cost "$COST_STATE" \
         '{feature_id: $feature_id, date: $date, phase: $phase, verdict: $verdict,
           rounds_completed: $rounds_completed, attempt_count: $attempt,
           subject_provider: $subject_provider, peer_provider: $peer_provider,
+          subject_model: (if $sm=="" then null else $sm end), subject_model_status: $sst,
+          peer_model: (if $pm=="" then null else $pm end), peer_model_status: $pst,
+          independence: $ind, independence_reason: (if $ir=="" then null else $ir end),
+          same_model_exception_reason: (if $ex=="" then null else $ex end),
+          round_models: $round_models,
           runner_fingerprint: $runner_fingerprint, bypass: $bypass,
           target_ref: $target_ref, findings: $findings, cost: $cost}' \
         > "$REVIEW_DIR/loop-summary.json"
@@ -1558,6 +1833,13 @@ mode: consult
 subject_provider: $SUBJECT_PROVIDER
 peer_provider: $PEER_PROVIDER
 peer_profile: $PEER_PROVIDER
+subject_model: ${SUBJECT_MODEL:-}
+subject_model_status: ${SUBJECT_MODEL_STATUS:-unverified}
+peer_model: ${PEER_MODEL:-}
+peer_model_status: ${PEER_MODEL_STATUS:-unverified}
+independence: ${INDEPENDENCE:-independent}
+independence_reason: ${INDEPENDENCE_REASON:-}
+same_model_exception_reason: ${SAME_MODEL_EXCEPTION_REASON:-}
 runner_fingerprint: $RUNNER_FINGERPRINT
 verdict: $VERDICT
 blocking_findings_open: $BLOCKING_COUNT
@@ -1570,6 +1852,9 @@ bypass: false
 # Peer Review: $FEATURE_ID — Plan Phase (Advisory)
 
 **Reviewer**: $PEER_PROVIDER
+**Builder model**: ${SUBJECT_MODEL:-not recorded} (${SUBJECT_MODEL_STATUS:-unverified})
+**Reviewer model**: ${PEER_MODEL:-not recorded} (${PEER_MODEL_STATUS:-unverified})
+**Independence**: ${INDEPENDENCE:-independent}${INDEPENDENCE_REASON:+ (${INDEPENDENCE_REASON})}$(if [[ "${INDEPENDENCE:-}" == "exception" ]]; then printf '\n**Independence exception**: %s (declared by the owner in automation.json)' "${SAME_MODEL_EXCEPTION_REASON}"; fi)
 **Scope**: $REVIEW_SCOPE
 **Verdict**: $VERDICT (advisory — does not gate Build)
 

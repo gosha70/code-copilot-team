@@ -138,6 +138,41 @@ test("writeDecision: approve writes bypass summary; reject/retry do not", () => 
   assert.ok(fs.existsSync(reviewFile(root2, "decision.json")));
 });
 
+test("writeDecision #667: approve keeps model provenance and an owner exception", () => {
+  const root = tmpProject();
+  initReviewState(root, { ...SUBMIT });
+  const stPath = reviewFile(root, "state.json");
+  const st = JSON.parse(fs.readFileSync(stPath, "utf8"));
+  Object.assign(st, {
+    subject_model: "builder-x",
+    subject_model_status: "reported",
+    peer_model: "reviewer-y",
+    peer_model_status: "configured",
+    independence: "exception",
+    same_model_exception_reason: "owner accepts one model",
+    round_models: {
+      "1": {
+        reviewer_provider: "mock",
+        reviewer_model: "reviewer-y",
+        reviewer_model_status: "configured",
+        independence: "exception",
+        same_model_exception_reason: "owner accepts one model",
+      },
+    },
+  });
+  fs.writeFileSync(stPath, JSON.stringify(st) + "\n");
+  fs.writeFileSync(reviewFile(root, "breaker-tripped.json"), '{"breaker":"max_rounds"}\n');
+  writeDecision(root, "approve", "risk accepted", "2026-07-25T00:00:00Z");
+  const s = loadLoopSummary(root);
+  assert.equal(s.subject_model, "builder-x");
+  assert.equal(s.subject_model_status, "reported");
+  assert.equal(s.peer_model, "reviewer-y");
+  assert.equal(s.peer_model_status, "configured");
+  assert.equal(s.independence, "exception");
+  assert.equal(s.same_model_exception_reason, "owner accepts one model");
+  assert.equal(s.round_models["1"].reviewer_model, "reviewer-y");
+});
+
 test("writeDecision #233: a typeless breaker artifact reconstructs, never 'unknown'", () => {
   // Parseable {} (and malformed JSON, via readJson->null) is UNAVAILABLE:
   // the decision must come from feature-bound reconstruction with

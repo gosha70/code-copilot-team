@@ -246,6 +246,18 @@ if [[ "$(q 'has("review")')" == "true" ]]; then
            && ! jq -e '.review.diff_max_lines | type == "number" and . == (. | floor) and . > 0' "$CONFIG" >/dev/null 2>&1; then
             violation "review.diff_max_lines must be a positive integer (got '$(q '.review.diff_max_lines')')"
         fi
+        if [[ "$(q '.review | has("allow_same_model")')" == "true" ]]; then
+            if ! is_type '.review.allow_same_model' object; then
+                violation "review.allow_same_model must be an object with a non-empty reason (got '$(q '.review.allow_same_model | type')')"
+            else
+                if ! jq -e '.review.allow_same_model.reason | type == "string" and test("[^[:space:]]")' "$CONFIG" >/dev/null 2>&1; then
+                    violation "review.allow_same_model.reason is required and must be a non-empty string"
+                fi
+                for k in $(jq -r '.review.allow_same_model | keys[] | select(. != "reason")' "$CONFIG" 2>/dev/null || true); do
+                    violation "unknown key 'review.allow_same_model.$k' (the block is closed: reason only)"
+                done
+            fi
+        fi
     fi
 fi
 

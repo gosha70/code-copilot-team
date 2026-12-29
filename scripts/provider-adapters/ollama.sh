@@ -101,6 +101,15 @@ else
         exit 1
     }
 
+    # Report the model the endpoint says answered (out-of-band, like cost).
+    if [[ -n "${CCT_REVIEW_MODEL_FILE:-}" ]]; then
+        REPORTED_MODEL=$(echo "$RESPONSE" | jq -r '.model // empty' 2>/dev/null | tr -d '\r\n' || true)
+        if [[ -n "$REPORTED_MODEL" ]]; then
+            jq -n --arg m "$REPORTED_MODEL" --arg req "$MODEL" \
+                '{model: $m, requested_model: $req}' > "$CCT_REVIEW_MODEL_FILE" 2>/dev/null || true
+        fi
+    fi
+
     # Extract response text from Ollama API response
     RESPONSE_TEXT=$(echo "$RESPONSE" | jq -r '.response // empty' 2>/dev/null)
 

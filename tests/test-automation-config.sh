@@ -733,6 +733,18 @@ assert "schema: the guidance bounds match the gate" \
 assert "the shipped template does not opt an unattended run in (no guidance block)" \
     jq -e 'has("guidance") | not' "$REPO_DIR/shared/templates/sdd/automation-template.json"
 
+# ── review.allow_same_model (#667): owner-declared exception shape ──
+SCHEMA="$REPO_DIR/shared/schemas/automation.schema.json"
+parity "#667 same-model exception with a reason is valid" '{"schema_version":1,"profile":"advisory","review":{"allow_same_model":{"reason":"owner accepts one model"}}}' ok
+parity "#667 same-model exception requires a reason" '{"review":{"allow_same_model":{}}}' reject "review.allow_same_model.reason is required and must be a non-empty string"
+parity "#667 same-model exception rejects a blank reason" '{"review":{"allow_same_model":{"reason":"   "}}}' reject "review.allow_same_model.reason is required and must be a non-empty string"
+parity "#667 same-model exception must be an object" '{"review":{"allow_same_model":true}}' reject "review.allow_same_model must be an object"
+parity "#667 same-model exception block is closed" '{"review":{"allow_same_model":{"reason":"r","model":"x"}}}' reject "unknown key 'review.allow_same_model.model'"
+assert "#667 schema declares allow_same_model as a closed object with required reason" \
+    jq -e '.properties.review.properties.allow_same_model | .type == "object" and .additionalProperties == false and (.required == ["reason"]) and .properties.reason.type == "string" and .properties.reason.minLength == 1' "$SCHEMA"
+assert "#667 schema describes the R3 prohibition" \
+    jq -e '.properties.review.properties.allow_same_model.description | test("R3")' "$SCHEMA"
+
 echo ""
 echo "========================================="
 echo "  automation-config tests: $PASS passed, $FAIL failed"

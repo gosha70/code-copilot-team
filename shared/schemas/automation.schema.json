@@ -131,6 +131,15 @@
           "type": "integer",
           "minimum": 1,
           "description": "Lines of the diff a reviewer may be shown, gating and advisory (default 500). Before invoking a reviewer the driver measures the diff the runner would count; over this limit it stops as review_oversized with the count, limit and source and does not send a truncated diff (#669). The review runner still cuts a diff over the limit and tells the reviewer so. Read when the run starts and frozen with its config, so it holds across --resume; CCT_REVIEW_DIFF_MAX_LINES still overrides. A review_inconclusive stop gives the diff's line count against this limit and where the limit came from (#504)."
+        },
+        "allow_same_model": {
+          "type": "object",
+          "properties": {
+            "reason": { "type": "string", "minLength": 1, "description": "The owner's reason for accepting a reviewer that is the same model as the builder, or whose model could not be established different (#667). Required and non-empty; shown in every review record. Never allowed for an R3 phase." }
+          },
+          "required": ["reason"],
+          "additionalProperties": false,
+          "description": "Owner-declared exception to the model-independence check (#667). Without it the driver and review runner refuse a same-model reviewer and any reviewer whose model cannot be established different from the builder's. The exception is never allowed for a phase marked R3 in tasks.md."
         }
       }
     },

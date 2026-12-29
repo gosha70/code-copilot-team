@@ -72,6 +72,74 @@ diff that could pass; a resume refuses until the diff can be measured.
 `review_inconclusive` below still applies to a reviewer that could not
 judge a diff within the limit, or to a round already in flight.
 
+**Truthful model provenance and reviewer independence (#667).** The review
+records the model that ran, not only its provider label. The driver reads the
+builder model from each session's result (`modelUsage` canonical models, or a
+backend-supplied `model` field) into the phase ledger and the review state; a
+backend that reports no model (codex, Pi, or any result without a model) is
+recorded `unverified`, never given the requested model in its place. An
+interactive `/review-submit` session never self-reports its model: its
+`session_id` names a Claude transcript and the runner reads the latest
+assistant model from it (`reported`), otherwise the builder is `unverified`.
+
+The review runner counts a reviewer model as established only when the
+provider/adapter actually reports it (`reported`): openai-compatible and ollama
+report the response's model, and a CLI provider that answers with Claude
+Code's JSON result (`claude -p --output-format json`, as in the shipped
+profile template; a bare `claude`/`claude-code` CLI command without
+`--output-format` is given `--output-format json` so its reported model can be
+read) reports its `.modelUsage`. A provider profile's `model`
+field is shown as `configured` but is not proof: after the review a configured
+model or a CLI that reports none counts as `unverified`. Model identity is
+compared, not spelling: case, `[1m]`-style suffixes, provider prefixes
+(`vendor/...`, `vendor....`), separators and date suffixes are normalised, and
+two names one of which is a prefix of the other at a `-` boundary are treated
+as possibly the same model and refused. Every round records both models,
+their status, and the independence result in `findings-round-N.json`,
+`state.json` (`round_models`), `loop-summary.json`, the collaboration artifact,
+and the run report's Provenance section.
+
+Before invoking a reviewer the runner refuses an already-known same-model
+reviewer or an unverified builder; after the review it accepts only a
+`reported` reviewer model and refuses a reviewer whose model equals the
+builder's, or whose independence cannot be established. It exits 6 without
+accepting a verdict; the driver stops as `review_independence` (a park under
+attended profiles, a termination under `unattended`). A refusal before
+invocation writes no findings file and debits nothing; a refusal after
+invocation writes the round's findings with verdict `INDEPENDENCE_REFUSED` so
+the measured cost is debited, then stops.
+
+The owner may declare `review.allow_same_model: {"reason": "..."}` in
+`automation.json`; the reason must be non-empty and the block accepts no other
+key. Like `spec.md` and `plan.md`, `automation.json` is an owner file: an
+uncommitted edit a build/test-fix/review-fix session leaves in it is discarded
+(and its diff kept) when the session returns or the run stops, so a builder
+cannot grant itself the exception. When the exception is used,
+`independence: exception`, the reason (`independence_reason`: `same_model` or
+`unverified_model`), and `same_model_exception_reason` appear in every review
+record, including the run report. A record composed after a person accepted a
+review through `/review-decide approve` copies these fields from the review
+state. The exception is never allowed for an R3 phase, or when the phase's
+task group cannot be mapped: the runner uses the driver's positional
+phase-to-group mapping (the Nth `## US<n>:` group, whatever number is written
+in the heading) and refuses the exception when a config `phases` override is
+in force, the phase number is missing, or the group is not found. A phase
+whose task group carries an `R3` risk marker in `tasks.md`
+(e.g. `## US2: Account deletion (R3)`) never allows the exception; a different,
+reported reviewer model is still independent on R3. On `--resume` from
+`review_independence`, only `review.allow_same_model` is refreshed from the live
+`automation.json` (providers.toml is read fresh by the runner); the rest of the
+frozen review contract stays frozen.
+
+Runs already parked before provenance was recorded, such as A1b, keep their
+ledger and earlier records untouched. On resume the driver backfills the
+builder model from the build/fix result files the run kept where it can, and
+uses the current providers.toml model (or the adapter report) for the reviewer.
+If either is unverified or the same, the review stops as `review_independence`
+before any reviewer runs; the owner can add the `review.allow_same_model` reason
+to `automation.json` (when the phase is not R3), give the reviewer a provider
+that reports its model, or restart the run.
+
 **An inconclusive review stops the round (run 6).** A reviewer that answers
 INCONCLUSIVE with no blocking finding could not judge — it was shown a
 truncated diff, or could not read it — and that is not review feedback.

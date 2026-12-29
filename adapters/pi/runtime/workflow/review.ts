@@ -503,6 +503,17 @@ export function writeDecision(
     attempt_count: st.attempt ?? 1,
     subject_provider: st.subject_provider ?? null,
     peer_provider: st.peer_provider ?? null,
+    // #667: the bypass record keeps the model provenance recorded in the
+    // review state, so a person's acceptance never hides the models or an
+    // owner independence exception.
+    ...(typeof st.subject_model === "string" ? { subject_model: st.subject_model } : {}),
+    ...(typeof st.subject_model_status === "string" ? { subject_model_status: st.subject_model_status } : {}),
+    ...(typeof st.peer_model === "string" ? { peer_model: st.peer_model } : {}),
+    ...(typeof st.peer_model_status === "string" ? { peer_model_status: st.peer_model_status } : {}),
+    ...(typeof st.independence === "string" ? { independence: st.independence } : {}),
+    ...(typeof st.independence_reason === "string" ? { independence_reason: st.independence_reason } : {}),
+    ...(typeof st.same_model_exception_reason === "string" ? { same_model_exception_reason: st.same_model_exception_reason } : {}),
+    ...(st.round_models && typeof st.round_models === "object" ? { round_models: st.round_models } : {}),
     bypass: true,
     target_ref: st.target_ref ?? null,
     findings: st.findings ?? {},
