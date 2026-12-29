@@ -2203,10 +2203,10 @@ for r in origin_gate provider_unavailable review_breaker cap_exceeded \
          build_session_error build_session_timeout test_failure git_anomaly \
          pr_error pr_config pr_precheck merge_blocked \
          coverage_gate conformance_gate cost_accounting_failed review_inconclusive \
-         review_oversized hill_chart_error; do
+         review_oversized review_unmeasurable hill_chart_error; do
     grep -q "dispose \"$r\"" "$DRIVER" || { DISPATCH_OK=0; echo "  (missing dispose for $r)"; }
 done
-assert_eq "all 18 breaker reasons dispatch via dispose()" "1" "$DISPATCH_OK"
+assert_eq "all 19 breaker reasons dispatch via dispose()" "1" "$DISPATCH_OK"
 assert_eq "no breaker call site bypasses dispose()" "0" \
     "$(grep -cE '(^|[^a-zA-Z_"])park "[a-z]' "$DRIVER")"
 assert_eq "termination artifacts add no force-push (prechecks not weakened)" "0" \
@@ -3289,6 +3289,25 @@ assert_exit "#669: an oversized panel phase stops before any reviewer (exit 4)" 
 assert_eq "#669: …neither gating nor advisory reviewer was called" "0 0" \
     "$(wc -c < "$GATING_REQ_CAPTURE" | tr -d ' ') $(wc -c < "$ADV_REQ_CAPTURE" | tr -d ' ')"
 rm -rf "$P"
+# #676: if the diff cannot be measured, stop before the review instead of
+# letting the runner see an empty or "(no diff available)" diff and pass.
+P=$(setup_project); single_phase "$P"
+D676_BIN=$(mktemp -d)
+D676_REAL_GIT=$(command -v git)
+printf '#!/usr/bin/env bash\nif [[ $# -eq 4 && "$1" == "-C" && "$3" == "diff" ]]; then exit 1; fi\nexec "%s" "$@"\n' "$D676_REAL_GIT" > "$D676_BIN/git"
+chmod +x "$D676_BIN/git"
+: > "$GATING_REQ_CAPTURE"
+PATH="$D676_BIN:$PATH" REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P"
+S676_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_exit "#676: an unmeasurable diff stops before the review (exit 4)" 4 "$RC"
+assert_eq "#676: …as review_unmeasurable" "review_unmeasurable" "$(jq -r '.reason' "$S676_ESC" 2>/dev/null)"
+assert_contains "#676: …naming the unmeasurable diff" "$(jq -r '.detail' "$S676_ESC" 2>/dev/null)" "could not be measured"
+assert_contains "#676: …saying the runner could see an empty diff" "$(jq -r '.detail' "$S676_ESC" 2>/dev/null)" "empty diff or \"(no diff available)\" and could pass"
+assert_eq "#676: …no reviewer was invoked" "0" "$(wc -c < "$GATING_REQ_CAPTURE" | tr -d ' ')"
+run_driver "$P" --resume
+assert_exit "#676: with the repository measurable again --resume lands (exit 0)" 0 "$RC"
+rm -rf "$P" "$D676_BIN"
+
 # Unattended: the same stop is a policy termination, recorded resumable.
 P=$(setup_project); single_phase "$P"; unattended_cfg "$P"
 cfg_set "$P" '.pr={closes:[99],title:""} | .review.diff_max_lines=3'

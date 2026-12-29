@@ -714,11 +714,11 @@ triage_report() {
         echo "defined safety, quality, or budget boundary. Work is preserved."
         echo "Review the reason and this ledger, then resolve the boundary."
         case "$reason" in
-            provider_unavailable|review_breaker|review_inconclusive|review_oversized)
+            provider_unavailable|review_breaker|review_inconclusive|review_oversized|review_unmeasurable)
                 echo "This reason MAY be resumable at the review step (#190 D2), if the"
                 echo "phase's build commit is still the branch head and the frozen base"
-                echo "its ancestor: fix the provider, the breaker's cause or the diff"
-                echo "limit outside the frozen contract and rerun with --resume; preflight"
+                echo "its ancestor: fix the provider, the breaker's cause, the diff limit"
+                echo "or the diff measurement outside the frozen contract and rerun with --resume; preflight"
                 echo "(the reviewer probe included) runs again first, and --resume says"
                 echo "why if it refuses."
                 ;;
@@ -6818,12 +6818,17 @@ run_review_loop() {
     fi
     local fix_count=0
     while true; do
-        # #669: measure before a reviewer is invoked. A diff over the limit
-        # would be silently truncated for the reviewer; stop and say what to
-        # do instead of sending a partial diff through a normal verdict.
-        local _ov_lines=""
-        _ov_lines=$(review_diff_line_count "$base_ref") || _ov_lines=""
-        if [[ -n "$_ov_lines" ]] && (( _ov_lines > REVIEW_DIFF_MAX_LINES )); then
+        # #669/#676: measure before a reviewer is invoked. An unmeasurable
+        # diff would reach the runner as "(no diff available)" or an empty
+        # diff and could pass; a diff over the limit would be silently
+        # truncated. Stop before the review in both cases.
+        local _ov_lines
+        if ! _ov_lines=$(review_diff_line_count "$base_ref"); then
+            dispose "review_unmeasurable" \
+                "phase $n diff against ${base_ref:-unknown} could not be measured, so the review was not started — the runner would see an empty diff or \"(no diff available)\" and could pass. Check the phase base ref and the repository state, then --resume" \
+                "$(jq -n --arg b "$base_ref" '{base_ref: $b}')"
+        fi
+        if (( _ov_lines > REVIEW_DIFF_MAX_LINES )); then
             dispose "review_oversized" \
                 "phase $n diff against $base_ref has $_ov_lines lines, over the review limit of $REVIEW_DIFF_MAX_LINES lines ($REVIEW_DIFF_MAX_LINES_SOURCE). The review was not started, so the reviewer is not shown a truncated diff. To go on: split the task group into smaller phases (see $SPEC_REL/tasks.md) and start a new run, or raise the limit for this run with CCT_REVIEW_DIFF_MAX_LINES=<lines> on --resume (review.diff_max_lines in automation.json applies to a new run; this run keeps the limit it started with), then --resume" \
                 "$(jq -n --arg b "$base_ref" --argjson l "$_ov_lines" --argjson lim "$REVIEW_DIFF_MAX_LINES" --arg src "$REVIEW_DIFF_MAX_LINES_SOURCE" '{base_ref: $b, diff_lines: $l, diff_limit: $lim, diff_limit_source: $src}')"
@@ -7632,7 +7637,7 @@ terminated_resumable() {
     local reason history phase last_commit head base
     reason=$(state_get '.disposition_reason // empty')
     case "$reason" in
-        provider_unavailable|review_breaker|review_inconclusive|review_oversized) ;;
+        provider_unavailable|review_breaker|review_inconclusive|review_oversized|review_unmeasurable) ;;
         *)
             echo "termination reason '${reason:-unknown}' has no resume arm (a cap, an accounting, a runner or an origin termination needs a fresh run: scripts/auto-build-loop.sh $FEATURE_ID)"
             return 1 ;;
@@ -7975,6 +7980,18 @@ resume_parked() {
                     || refuse_resume "gating reviewer chain still unhealthy — fix providers.toml or the provider service, then --resume"
                 resolve_escalation "$esc_file" "reviewer chain healthy again"
             fi
+            ;;
+        review_unmeasurable)
+            # The phase diff could not be measured, so no reviewer ran
+            # (#676). Resume only once the diff can be measured; the review
+            # loop re-measures and continues (or stops as review_oversized).
+            local ru_base ru_lines
+            ru_base=$(jq -r '.history.base_ref // empty' "$esc_file" 2>/dev/null)
+            [[ -n "$ru_base" ]] || ru_base=$(state_get ".phases[\"$phase\"].review_base_ref // .phases[\"$phase\"].phase_base_ref // empty")
+            if ! ru_lines=$(review_diff_line_count "$ru_base"); then
+                refuse_resume "the phase $phase diff against '${ru_base:-unknown}' still could not be measured — check the phase base ref and the repository state, then --resume"
+            fi
+            resolve_escalation "$esc_file" "review diff measurable: $ru_lines lines"
             ;;
         review_oversized)
             # The phase diff was over the review limit, so no reviewer ran

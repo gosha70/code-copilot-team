@@ -60,6 +60,10 @@ and start a new run, or raise the limit for this run with
 diff is still over the limit in force; once the diff fits, the review runs
 over the whole diff. The check runs before every round, so a fix session
 that grows the diff past the limit is caught before the next reviewer call.
+If the diff cannot be measured at all (the base ref or repository state
+cannot produce it), the driver stops as `review_unmeasurable` before the
+review rather than let the runner receive an empty or "(no diff available)"
+diff that could pass; a resume refuses until the diff can be measured.
 `review_inconclusive` below still applies to a reviewer that could not
 judge a diff within the limit, or to a round already in flight.
 
@@ -83,7 +87,7 @@ the fix session.
 **Resuming a terminated run at the review step (#190 D2).** Under the
 unattended profile a `terminated_policy` run can be resumed when the fix
 was outside the frozen contract: the reason is `provider_unavailable`,
-`review_breaker`, `review_inconclusive` or `review_oversized`, the phase's build commit is still the branch head, and
+`review_breaker`, `review_inconclusive`, `review_oversized` or `review_unmeasurable`, the phase's build commit is still the branch head, and
 the frozen base is its ancestor. `--resume` then re-enters preflight (the
 frozen admission record is reused, the reviewer probe runs again), keeps
 `termination.json` and the triage report

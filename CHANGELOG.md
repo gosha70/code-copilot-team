@@ -334,7 +334,9 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   silently truncated.** The driver measures the phase diff against
   `review.diff_max_lines` before invoking a reviewer and stops as
   `review_oversized`, naming the line count, limit, source and what to do;
-  resume only once the diff fits the limit in force (issue #669).
+  resume only once the diff fits the limit in force; an unmeasurable diff
+  stops before review as `review_unmeasurable` instead of reaching the
+  runner as an empty diff (issue #669).
 - **A slow link no longer fails the document check.** A link that still times
   out after the retries is a warning, which `scripts/check-doc-accuracy.sh`
   repeats on its last line; a dead link fails as before, and so do more than
