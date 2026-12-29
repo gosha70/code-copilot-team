@@ -250,8 +250,20 @@ write_state "$P" 0
 echo "dirty" > "$P/untracked-file.txt"
 git -C "$P" add "$P/untracked-file.txt"
 RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$FAIL_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
-assert_exit "dirty worktree rejected" 1 "$RC"
+assert_exit "dirty worktree rejected (REFUSED, not a verdict)" 5 "$RC"
 assert_contains "dirty worktree error" "$OUTPUT" "uncommitted_changes"
+rm -rf "$P"
+
+# #666: the driver's .cct/ ledger is never session dirt, whatever its git
+# status (an unignored untracked ledger here).
+P=$(setup_project)
+write_state "$P" 0
+printf '' > "$P/.gitignore"
+git -C "$P" commit -qam "fixture: .cct/ not ignored"
+mkdir -p "$P/.cct/auto-build/demo-feat"
+echo ledger > "$P/.cct/auto-build/demo-feat/state.json"
+RC=0; OUTPUT=$(CCT_PROVIDER_PROFILE="$PASS_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+assert_exit "#666: a .cct/ ledger in the worktree is not uncommitted session dirt" 0 "$RC"
 rm -rf "$P"
 
 echo ""

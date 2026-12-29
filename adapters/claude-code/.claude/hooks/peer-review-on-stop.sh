@@ -10,6 +10,10 @@ set -euo pipefail
 #   - Build phase: blocks stop if loop-summary.json is missing or verdict
 #     is not PASS/bypass. Exit 2 = blocked.
 #   - Plan phase: exempt — plan review is advisory, never blocks stop.
+#   - Auto-build run state: ignored — a .cct/review/state.json written by
+#     the auto-build driver (run_attempt set, and its ledger parked or
+#     active) belongs to that run, not to this session; the hook exits 0 and
+#     never advises /review-submit, which would change the parked run's state.
 #   - Peer review disabled: no-op (exit 0).
 #
 # Guards:
@@ -48,9 +52,10 @@ if [[ "${CCT_PEER_BYPASS:-false}" == "true" ]]; then
 fi
 
 # --- Determine phase ---
+STATE_FILE="$REVIEW_DIR/state.json"
 PHASE=""
-if [[ -f "$REVIEW_DIR/state.json" ]]; then
-    PHASE=$(jq -r '.phase // empty' "$REVIEW_DIR/state.json" 2>/dev/null) || true
+if [[ -f "$STATE_FILE" ]]; then
+    PHASE=$(jq -r '.phase // empty' "$STATE_FILE" 2>/dev/null) || true
 fi
 
 # --- Plan phase: exempt (advisory review never blocks stop) ---
@@ -58,11 +63,40 @@ if [[ "$PHASE" == "plan" ]]; then
     exit 0
 fi
 
+# --- Auto-build run state is not this session's review ---
+# The auto-build driver writes .cct/review/state.json with run_attempt and its
+# own ledger under .cct/auto-build/<feature_id>/state.json. While that ledger
+# is parked or active, the review state belongs to that run: an interactive
+# session in the same checkout must not be blocked on it, and must not be told
+# to run /review-submit (which would change the parked run's state). Leave the
+# state untouched and exit 0.
+if [[ -f "$STATE_FILE" ]]; then
+    AR_FID=$(jq -r '.feature_id // empty' "$STATE_FILE" 2>/dev/null) || AR_FID=""
+    AR_ATTEMPT=$(jq -r '.run_attempt // empty' "$STATE_FILE" 2>/dev/null) || AR_ATTEMPT=""
+    if [[ -n "$AR_ATTEMPT" && -n "$AR_FID" && "$AR_FID" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        AR_LEDGER="$PROJECT_DIR/.cct/auto-build/$AR_FID/state.json"
+        if [[ -f "$AR_LEDGER" ]]; then
+            AR_STATUS=$(jq -r '.status // empty' "$AR_LEDGER" 2>/dev/null) || AR_STATUS=""
+            AR_LEDGER_ATTEMPT=$(jq -r '.attempt_id // empty' "$AR_LEDGER" 2>/dev/null) || AR_LEDGER_ATTEMPT=""
+            AR_STATE_OWNED=false
+            case "$AR_STATUS" in
+                parked|milestone-paused|building|testing|committing|in-review|addressing-findings|phase-gate|finalizing|pushing|resumed|preflight)
+                    AR_STATE_OWNED=true ;;
+            esac
+            if [[ "$AR_STATE_OWNED" == "true" ]] \
+               && { [[ -z "$AR_LEDGER_ATTEMPT" ]] || [[ "$AR_LEDGER_ATTEMPT" == "$AR_ATTEMPT" ]]; }; then
+                echo "Note: .cct/review/state.json belongs to auto-build run '$AR_FID' (status: $AR_STATUS); leaving it untouched." >&2
+                exit 0
+            fi
+        fi
+    fi
+fi
+
 # --- No review state: review was never started ---
 # The stop hook validates review completion, but cannot enforce review initiation.
 # Enforcement of "must run /review-submit" comes from the agent manifests and
 # /phase-complete (which checks loop-summary.json before proceeding).
-if [[ ! -d "$REVIEW_DIR" || ! -f "$REVIEW_DIR/state.json" ]]; then
+if [[ ! -d "$REVIEW_DIR" || ! -f "$STATE_FILE" ]]; then
     echo "Warning: Peer review is enabled but no review state found. Review was never started." >&2
     echo "If this is a Build session, run /review-submit before /phase-complete." >&2
     exit 0

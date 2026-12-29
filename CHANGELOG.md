@@ -332,6 +332,18 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   into `~/.claude/CLAUDE.md` where that file did not exist. It is never
   overwritten, so if yours was written by an earlier setup, remove its
   `## Identity` section yourself.
+- **The auto-build driver never commits its own `.cct/` ledger.** Preflight
+  refuses a checkout where `.cct/` is tracked or not ignored, naming the fix,
+  and every driver commit leaves `.cct/` out of the index; the review runner
+  ignores `.cct/` in its dirty check and a refusal before review is reported
+  as `git_anomaly`, not as a missing findings file (issue #666). A
+  `cap_exceeded` stop between a passed review and the phase gate now commits
+  its pending review record on resume (issue #629, item 2).
+- **The peer-review stop hook ignores an auto-build run's review state.**
+  When `.cct/review/state.json` carries `run_attempt` and the auto-build
+  ledger shows that run parked or active, the hook exits 0 and leaves the
+  state untouched instead of blocking an interactive session with unsafe
+  `/review-submit` advice (issue #672).
 - **A slow link no longer fails the document check.** A link that still times
   out after the retries is a warning, which `scripts/check-doc-accuracy.sh`
   repeats on its last line; a dead link fails as before, and so do more than

@@ -6174,6 +6174,28 @@ assert_eq "driver_commit(paths): the unrelated working-tree edit is untouched" "
     "$(git -C "$DC_P" diff --name-only | tr '\n' ' ' | sed 's/ $//')"
 DC_OUT=$( ( PROJECT_DIR="$DC_P"; SPEC_DIR="$DC_P/specs/dummy"; dispose() { echo "dispose $*"; }; driver_commit "artifact again" "$SPEC_DIR"; echo "rc=$?" ) 2>&1 )
 assert_contains "driver_commit(paths): nothing new under the paths is rc 1, even with other changes staged" "$DC_OUT" "rc=1"
+# #666: a build/fix commit never stages .cct/ even when .cct is not ignored
+# (preflight refuses that too; this is the defense in depth), and a scoped
+# commit silently ignores a .cct path passed to it.
+DC_P=$(mktemp -d); git -C "$DC_P" init -q
+git -C "$DC_P" config user.email t@t && git -C "$DC_P" config user.name t
+echo base > "$DC_P/f" && git -C "$DC_P" add -A && git -C "$DC_P" commit -q -m init
+git -C "$DC_P" checkout -q -b feature/x
+mkdir -p "$DC_P/.cct/auto-build/demo-feat"
+echo ledger > "$DC_P/.cct/auto-build/demo-feat/state.json"
+echo work > "$DC_P/work.txt"
+DC_RC=0
+DC_OUT=$( ( PROJECT_DIR="$DC_P"; dispose() { echo "dispose $*"; }; driver_commit "phase work"; echo "rc=$?" ) 2>&1 ) || DC_RC=$?
+assert_contains "#666: a build commit succeeds with an unignored .cct/ present" "$DC_OUT" "rc=0"
+assert_eq "#666: ...the commit holds only the phase work" "work.txt" \
+    "$(git -C "$DC_P" show --name-only --format= HEAD | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "#666: ...and the ledger stays untracked" "?? .cct/" \
+    "$(git -C "$DC_P" status --porcelain | grep '\.cct/' | tr '\n' ' ' | sed 's/ $//')"
+DC_HEAD=$(git -C "$DC_P" rev-parse HEAD)
+DC_RC=0
+DC_OUT=$( ( PROJECT_DIR="$DC_P"; dispose() { echo "dispose $*"; }; driver_commit "only ledger" "$DC_P/.cct" "$DC_P/.cct/auto-build/demo-feat/state.json"; echo "rc=$?" ) 2>&1 ) || DC_RC=$?
+assert_contains "#666: a scoped commit with only .cct paths is rc 1" "$DC_OUT" "rc=1"
+assert_eq "#666: ...and makes no commit" "$DC_HEAD" "$(git -C "$DC_P" rev-parse HEAD)"
 rm -rf "$DC_P"
 rm -rf "$PG_P" "$PG_STUB"
 rm -f "$DRIVER_FUNCS"
@@ -11083,11 +11105,9 @@ assert_contains "#609: backticked root files in prose are kept on bash's regex" 
 assert_contains "#609: a backticked root file beside a parenthetical prose token is kept" "$TC_OUT" "prosefile:CLAUDE.md"
 assert_contains "#609: a root README after a full path stays a sibling" "$TC_OUT" "withroot:src/a.py,src/README.md	README.md"
 rm -f "$TC_SCRIPT"
-# The fallback stays out of driver phase commits even when .cct is not
-# ignored as a whole.
+# The fallback stays out of driver phase commits. The whole .cct/ must be
+# ignored (issue #666); a narrower ignore is refused at preflight.
 P=$(setup_project); cut_fixture "$P"
-printf '.cct/auto-build/demo-feat/\n.cct/review/\n' > "$P/.gitignore"
-git -C "$P" add .gitignore && git -C "$P" commit -q -m "ignore only the ledger and review directories"
 mkdir -p "$P/.git/auto-build-session-commits"   # primary fails -> fallback written
 BARE=$(add_remote "$P"); GH_LOG=$(mktemp); GH_PR_STATE=$(mktemp -u); export GH_LOG GH_PR_STATE
 MOCK_CLAUDE_SCRIPT="$SESSION_COMMIT_SCRIPT" run_driver "$P"
@@ -13966,6 +13986,83 @@ assert_eq "landing review not set aside (unattended): ...no reviewer ran, and th
     "0 review loop-summary.json earlier" "$(pc_untouched)"
 rm -r "$P" "$PC_BARE" "$PC_BIN"
 # end of packet-check-hidden-changes
+
+# ══════════════════════════════════════════════════════════════
+echo "=== issue #666: .cct/ ledger never staged; preflight checks ==="
+# ══════════════════════════════════════════════════════════════
+
+P=$(setup_project); single_phase "$P"
+printf '# no .cct ignore\n' > "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "fixture: .cct not ignored"
+run_driver "$P"
+assert_exit "#666: .cct/ not ignored is refused at preflight (exit 1)" 1 "$RC"
+assert_contains "#666: ...says .cct/ is not ignored" "$OUTPUT" ".cct/ is not ignored"
+assert_contains "#666: ...names the fix" "$OUTPUT" "add '.cct/' to .gitignore or .git/info/exclude"
+assert_eq "#666: ...no session ran" "0" "$([[ -f "$P/demo.sh" ]] && echo 1 || echo 0)"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/.cct/review"; echo '{"phase":"build"}' > "$P/.cct/review/state.json"
+git -C "$P" add -f .cct/review/state.json && git -C "$P" commit -q -m "fixture: tracked ledger"
+run_driver "$P"
+assert_exit "#666: a tracked .cct/ path is refused at preflight (exit 1)" 1 "$RC"
+assert_contains "#666: ...names the tracked file" "$OUTPUT" ".cct/ is tracked in git (.cct/review/state.json)"
+assert_contains "#666: ...says to untrack it" "$OUTPUT" "git rm -r --cached .cct"
+assert_eq "#666: ...no session ran" "0" "$([[ -f "$P/demo.sh" ]] && echo 1 || echo 0)"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+printf '.cct/auto-build/demo-feat/\n.cct/review/\n' > "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "fixture: narrow .cct ignore"
+run_driver "$P"
+assert_exit "#666: a narrow .cct/ ignore is refused at preflight (exit 1)" 1 "$RC"
+assert_contains "#666: ...same actionable message" "$OUTPUT" ".cct/ is not ignored"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+run_driver "$P"
+assert_exit "#666: a clean checkout ignoring .cct/ in .gitignore runs and lands (exit 0)" 0 "$RC"
+S666_BC=$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")
+assert_eq "#666: ...the phase commit contains no .cct/ path" "0" \
+    "$(git -C "$P" show --name-only --format= "$S666_BC" | grep -c '^\.cct/' | tr -d ' ')"
+assert_eq "#666: ...and no ledger file is tracked" "" "$(git -C "$P" ls-files -- .cct)"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/.git/hooks"
+printf '#!/usr/bin/env bash\necho dirty > dirty.txt\n' > "$P/.git/hooks/post-commit"
+chmod +x "$P/.git/hooks/post-commit"
+run_driver "$P"
+S666_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_exit "#666: a dirty worktree before review parks as git_anomaly (exit 4)" 4 "$RC"
+assert_eq "#666: ...not as a missing-findings review breaker" "git_anomaly" "$(jq -r '.reason' "$S666_ESC" 2>/dev/null)"
+assert_contains "#666: ...naming the runner refusal" "$(jq -r '.detail' "$S666_ESC" 2>/dev/null)" "review runner refused before reviewing phase 1"
+assert_eq "#666: ...with no findings file and no fix session" "0 0" \
+    "$(ls "$P"/.cct/review/findings-round-*.json 2>/dev/null | wc -l | tr -d ' ') $(ls "$P"/.cct/auto-build/demo-feat/phase-1/fix-prompt-*.md 2>/dev/null | wc -l | tr -d ' ')"
+rm -f "$P/.git/hooks/post-commit" "$P/dirty.txt"
+run_driver "$P" --resume
+assert_exit "#666: after the tree is clean, --resume lands the phase (exit 0)" 0 "$RC"
+rm -rf "$P"
+
+# #629 item 2: a cap_exceeded stop between a passed review and the phase
+# gate leaves the review record uncommitted; resume commits it and goes on.
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.schema_version = 2 | .caps.cost_usd = 2 | .unattended.budget = {meter_all_invocations: true, estimate_unmetered: true, estimate_usd_per_invocation: 2.0}'
+git -C "$P" checkout -q -b feature/demo-feat
+run_driver "$P"
+S666_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_exit "#629 item2: budget exhausted by a passing review stops at the cap (exit 4)" 4 "$RC"
+assert_eq "#629 item2: ...as cap_exceeded after a PASS" "cap_exceeded PASS" \
+    "$(jq -r '.reason' "$S666_ESC" 2>/dev/null) $(jq -r '.verdict' "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json" 2>/dev/null)"
+assert_eq "#629 item2: ...leaving the review record untracked" "?? specs/demo-feat/collaboration/" "$(git -C "$P" status --porcelain | head -1)"
+jq '.caps.cost_usd = 50' "$P/specs/demo-feat/automation.json" > "$P/cfg.tmp" && mv "$P/cfg.tmp" "$P/specs/demo-feat/automation.json"
+git -C "$P" add specs/demo-feat/automation.json && git -C "$P" commit -q -m "owner: raise the cap"
+run_driver "$P" --resume
+assert_exit "#629 item2: --resume with the raised cap commits the parked review record and lands (exit 0)" 0 "$RC"
+assert_contains "#629 item2: ...journaled review_record_committed" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "review_record_committed"
+assert_eq "#629 item2: ...the record is in the review-record commit" "docs(demo-feat): phase 1 review record [auto-build]" \
+    "$(git -C "$P" log -1 --format=%s -- specs/demo-feat/collaboration/build-review-phase-1.md)"
+rm -rf "$P"
 
 echo "========================================="
 echo "  Results: $PASS passed, $FAIL failed$( [[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")"

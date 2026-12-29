@@ -70,7 +70,7 @@ code-copilot-team/
 │   ├── lib/wiki_env.sh                  One resolver for the wiki venv, interpreter range and state (#384)
 │   └── setup.sh                         Unified install entry point
 ├── tests/
-│   ├── test-hooks.sh                    198 hook tests
+│   ├── test-hooks.sh                    205 hook tests
 │   ├── test-generate.sh                 341 generation + adapter tests
 │   ├── test-shared-structure.sh         943 structure + content tests
 │   ├── test-sync.sh                     164 sync + init metadata tests
@@ -80,9 +80,9 @@ code-copilot-team/
 │   ├── test-automation-config.sh      221 automation-config tests
 │   ├── test-verification-preset.sh      43 preset resolution tests
 │   ├── test-peer-review.sh             99 peer-review runner tests
-│   ├── test-review-loop.sh           270 review loop integration tests
+│   ├── test-review-loop.sh           271 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
-│   ├── test-auto-build-loop.sh        2616 auto-build driver tests
+│   ├── test-auto-build-loop.sh        2645 auto-build driver tests
 │   ├── test-ui-harness.sh              460 visual-harness contract tests
 │   ├── test-routing-config.sh         379 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
 │   ├── test-routing-failover.sh       302 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)

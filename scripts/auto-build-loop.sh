@@ -1426,6 +1426,21 @@ preflight() {
         ADVISORY_REVIEWERS=$(printf '%s' "$_kept" | sed '/^[[:space:]]*$/d')
     fi
 
+    # The driver's own ledger under .cct/ must never be staged or committed.
+    # Refuse before any session or commit if .cct/ is tracked or not ignored
+    # (issue #666): an unignored ledger would ride into `git add -A` and the
+    # review would then refuse the dirty tree.
+    local _cct_tracked
+    _cct_tracked=$(git -C "$PROJECT_DIR" ls-files -- .cct 2>/dev/null | head -1 || true)
+    if [[ -n "$_cct_tracked" ]]; then
+        echo "Error: .cct/ is tracked in git ($_cct_tracked). The driver's ledger must stay out of commits: run 'git rm -r --cached .cct', add '.cct/' to .gitignore or .git/info/exclude, commit, then rerun." >&2
+        exit 1
+    fi
+    if ! git -C "$PROJECT_DIR" check-ignore -q -- .cct/ 2>/dev/null; then
+        echo "Error: .cct/ is not ignored. The driver's ledger lives there and must never be committed: add '.cct/' to .gitignore or .git/info/exclude, then rerun." >&2
+        exit 1
+    fi
+
     # Clean worktree — runs after provider health so a termination (exit 6)
     # never touches dirty files. For normal operation this gates the run
     # before the driver commits anything.
@@ -6446,8 +6461,14 @@ driver_commit() {
         # index, so anything a session had already staged outside the
         # paths would ride along (review of PR #341); `git commit -- paths`
         # commits only those paths and leaves other staged changes staged.
-        local _p _existing=()
-        for _p in "$@"; do [[ -e "$_p" ]] && _existing+=("$_p"); done
+        local _p _rel _existing=()
+        for _p in "$@"; do
+            _rel="${_p#"$PROJECT_DIR"/}"; _rel="${_rel#./}"
+            case "$_rel" in
+                .cct|.cct/*) continue ;;
+            esac
+            [[ -e "$_p" ]] && _existing+=("$_p")
+        done
         [[ ${#_existing[@]} -gt 0 ]] || return 1
         if ! git -C "$PROJECT_DIR" add -- "${_existing[@]}"; then
             echo "[auto-build] ERROR: git add failed — tree left as-is" >&2
@@ -6467,10 +6488,12 @@ driver_commit() {
         echo "[auto-build] ERROR: git add failed — tree left as-is" >&2
         return 2
     fi
-    # The project-local fallback session-commits log is never part of a
-    # build commit (it can sit outside what .gitignore covers).
-    if ! git -C "$PROJECT_DIR" reset -q -- .cct/auto-build-session-commits; then
-        echo "[auto-build] ERROR: could not unstage the session-commits log — tree left staged" >&2
+    # The driver's own ledger under .cct/ is never part of a build or fix
+    # commit (issue #666), ignored or not; the project-local fallback
+    # session-commits log sits there too (it can sit outside what .gitignore
+    # covers).
+    if ! git -C "$PROJECT_DIR" reset -q -- .cct/; then
+        echo "[auto-build] ERROR: could not unstage .cct/ — tree left staged" >&2
         return 2
     fi
     if git -C "$PROJECT_DIR" diff --cached --quiet; then
@@ -7064,6 +7087,16 @@ run_review_loop() {
                         --argjson findings "$(ls "$PROJECT_DIR"/.cct/review/findings-round-*.json 2>/dev/null | jq -Rs 'split("\n") | map(select(. != ""))')" \
                         --arg fixes "$fix_count" --argjson rr "$_rr" \
                         '{breaker_file: $b, findings_files: $findings, fix_sessions: ($fixes | tonumber), review_rounds: $rr}')"
+                ;;
+            5)
+                # The runner refused before invoking any reviewer (e.g. the
+                # working tree has uncommitted changes): that is not a review
+                # verdict and has no findings file. Park with the reviewed
+                # HEAD so a resume after a clean tree — or a commit, reviewed
+                # as a delta — can continue (issue #666).
+                dispose "git_anomaly" \
+                    "review runner refused before reviewing phase $n: the working tree is not clean (see the runner output above). Commit or stash changes outside .cct/, then --resume" \
+                    "$(jq -n --arg h "$(git -C "$PROJECT_DIR" rev-parse HEAD 2>/dev/null || echo "")" '{parked_head: $h}')"
                 ;;
             *)
                 # #233 (review round 2): an exit this arm catches (126/127
@@ -8183,6 +8216,11 @@ resume_parked() {
             if awk -v s="$spent" -v c="$CAP_COST" 'BEGIN { exit !(s >= c) }'; then
                 refuse_resume "cost cap still exceeded (spent \$$spent, cap \$$CAP_COST) — raise caps.cost_usd in $CONFIG_PATH, then --resume"
             fi
+            # A cap_exceeded stop between a passed phase review and the
+            # phase gate leaves that review's record uncommitted; commit it
+            # here so the clean-worktree preflight does not refuse the
+            # resume (issue #629, with #666).
+            commit_parked_review_record "$phase"
             resolve_escalation "$esc_file" "caps refreshed from config (cost \$$CAP_COST, wall ${CAP_WALL_CLOCK}s, phases $MAX_PHASES)"
             ;;
         pr_config)
@@ -8740,7 +8778,7 @@ if [[ "$RESUME" == "true" ]]; then
             DIRTY_FILES=$(git -C "$PROJECT_DIR" status --porcelain | grep -v '^?? \.cct/' | awk '{print $2}')
             if [[ "$DIRTY_FILES" == "$SUMMARY_REL" ]]; then
                 git -C "$PROJECT_DIR" add "$SUMMARY_REL"
-                git -C "$PROJECT_DIR" commit -q -m "docs($FEATURE_ID): milestone sign-off [auto-build]"
+                git -C "$PROJECT_DIR" commit -q -m "docs($FEATURE_ID): milestone sign-off [auto-build]" -- "$SUMMARY_REL"
             fi
             journal "resumed" "after milestone sign-off"
             ;;
