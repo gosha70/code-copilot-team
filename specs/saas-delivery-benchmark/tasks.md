@@ -83,7 +83,23 @@ for `cct`, both trees saved, and the report printed from them. If the
 driver cannot run unattended on the starting repository without a change
 to it, the phase stops and reports that.
 
-## US4: The pilot (P4, paid: the owner's "go")
+## US4: The small run (P4, paid: the owner's "go")
+
+It takes the place of the pilot and the full run below. Gate before it: US1 to
+US3 merged; a clean trial; the checks sealed and their readable copies removed;
+the manifest frozen and merged to the default branch (FR-19). Spec: "The small run".
+At most 50 US dollars for all benchmark runs together.
+
+| # | Task | File(s) |
+|---|---|---|
+| 1 | Freeze the manifest: ten tasks in the drawn order; three arms; one repetition; 13 dollars for an attempt, stop at 32, pause at 40% | `benchmarks/evidence/saas-delivery/small-run/manifest.json` |
+| 2 | Run it; show the owner costs and times at the pause; go on or end | `benchmarks/evidence/saas-delivery/small-run/` |
+| 3 | Unseal and grade; commit the records of every attempt | `benchmarks/evidence/saas-delivery/small-run/` |
+| 4 | The report, and the documents of US6 at the size of this run | `docs/` |
+
+Done when: the owner has a report in which every attempt is listed.
+
+## Not run now: the pilot of the larger experiment
 
 Gate before it: US1 to US3 merged; D1 to D7 decided; the key and its spend
 limit in place; the pilot's manifest frozen, committed and pushed, with the
@@ -100,7 +116,7 @@ matrix and the budget", SC-3. Ceiling 300 US dollars.
 
 Done when: the owner has the note and decides on the full run.
 
-## US5: The full run (P5, paid: the owner's "go")
+## Not run now: US5, the full run of the larger experiment
 
 Gate before it: the pilot note; the owner's decision on D3 and D4 with the
 pilot's figures; the full manifest frozen and pushed; the overlap check

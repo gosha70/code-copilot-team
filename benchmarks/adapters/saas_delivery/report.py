@@ -487,12 +487,15 @@ def comparison(rows: list[Row], manifest: dict, arm: str, against: str) -> list[
                  "Attempts with an unknown"], body)
     if absent:
         out += [f"Not in the comparison, no complete block: {', '.join(absent)}.", ""]
-    out += [_conclusion("Main result, requirements met", compare(deltas["coverage"])),
-            _conclusion("Second result, delivered", compare(deltas["delivered"])), ""]
+    out += [_conclusion("Main result, requirements met", compare(deltas["coverage"]), manifest["repetitions"]),
+            _conclusion("Second result, delivered", compare(deltas["delivered"]), manifest["repetitions"]), ""]
     return out
 
 
-def _conclusion(name: str, result: dict) -> str:
+def _conclusion(name: str, result: dict, repetitions: int) -> str:
+    if repetitions < 2:
+        mean = f" Mean difference {points(result['mean'])} points over {result['tasks']} tasks." if result["tasks"] else ""
+        return f"- {name}: **not judged**. One attempt per task and arm cannot be told from chance.{mean}"
     text = f"- {name}: **{result['wording']}**. "
     if result["tasks"] < 2:
         return text + f"{result['tasks']} tasks give no interval."
@@ -556,6 +559,10 @@ def _render(stages: Sequence[Path]) -> str:
         out += [f"The {len(manifests[0]['blocks'])} blocks of stage {manifests[0]['stage']} count as first "
                 f"repetitions.", ""]
     ceilings = manifest["ceilings"]
+    if manifest["repetitions"] < 2 and not (manifest["dry"] or manifest.get("trial")):
+        out += ["**One attempt per task and arm.** This shows what each arm delivered on these tasks, what it used, and "
+                "what CCT's gates caught. It cannot show whether CCT is better or worse than a plain agent: with so "
+                "few attempts, chance alone can make any difference.", ""]
     out += [f"{len(manifest['blocks'])} blocks of {len(arms)} arms. Ceilings per attempt: {ceilings['cost_usd']} US "
             f"dollars, {ceilings['wall_clock_minutes']} minutes. No person approves the plan in any arm, so the "
             f"effect of that approval is not measured.", ""]
@@ -576,9 +583,13 @@ def _render(stages: Sequence[Path]) -> str:
                         f"{kept.count(None)} of the {len(kept)} attempts kept here could not be searched.", "",
                         *comparison(clean, manifest, arm, against)]
 
+    whole = complete_blocks(attempted, manifest)
+    left = len(attempted) - len(whole)
     out += ["## Measures, all tasks", "",
+            *([f"Over the {len(whole)} attempts of complete blocks. {left} more ran in blocks that not every arm "
+               f"attempted; they are listed above and under their task.", ""] if left else []),
             "In `cct` the first declared completion already contains the effect of the gates on earlier phases, "
-            "so the step to the end understates what the gates did.", "", *measures(attempted, arms, actions)]
+            "so the step to the end understates what the gates did.", "", *measures(whole, arms, actions)]
     for task in manifest["tasks"]:
         out += [f"## Measures, {task['id']}", "",
                 *measures([row for row in attempted if row.attempt.task == task["id"]], arms, actions)]

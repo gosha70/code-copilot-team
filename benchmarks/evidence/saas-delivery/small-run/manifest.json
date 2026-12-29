@@ -1,0 +1,366 @@
+{
+  "schema_version": 1,
+  "stage": "small-run",
+  "fixture": false,
+  "dry": false,
+  "spec_commit": "60a6fe265e08795047b26433d7f71b3f6d67bacd",
+  "starting_commit": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+  "cct_commit": "e7632ad3d93ee2f794dae8e77af6f7ca6021d5ec",
+  "machine_image_sha256": "6ad74c50dda7cbedfe28673ba5b0dc1506a88f4103108c4413023c8dff22c489",
+  "claude_code_version": "2.1.358",
+  "builder": {
+    "model": "claude-opus-5-6",
+    "effort": "high"
+  },
+  "reviewer": {
+    "provider": "deepseek",
+    "model": "deepseek-flash"
+  },
+  "arms": [
+    {
+      "name": "plain",
+      "backend": "saas-plain",
+      "model": "claude-opus-5-6"
+    },
+    {
+      "name": "plain-recheck",
+      "backend": "saas-plain-recheck",
+      "model": "claude-opus-5-6"
+    },
+    {
+      "name": "cct",
+      "backend": "cct-auto-build",
+      "model": "claude-opus-5-6"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T7",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7"
+      ],
+      "brief_sha256": "88e5256aff950d37b635eb973742cb4c049945389632b164e519ec3e24f3ed5d",
+      "archive_sha256": "cc8fc6ad67c86d3ccad8d6a90058b790a5a1871f4e0fe8bcc1b3e9712579d2ff",
+      "evaluator_sha256": "12dd26ae4f2af45f0fd7a3ce5ae21b28a701947c1b9ea52295456367c7e4a2a0"
+    },
+    {
+      "id": "T10",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7"
+      ],
+      "brief_sha256": "9a842e009d738ab728c3f6574bf4e75415ccab06414b0a8dca8c5b898b51fbd9",
+      "archive_sha256": "e5c548d4d1202821715ecd25bff78adfeddf8829f5f76db10ba94a35ce922acc",
+      "evaluator_sha256": "1371f3662b1775219e36b7ae3d4b99ecf410325fcc3813c46aeb927d73a555a5"
+    },
+    {
+      "id": "T8",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7"
+      ],
+      "brief_sha256": "638af38c9cde90083b0a15f72ee166f354f5a9a9bd3335b8fe990873af706369",
+      "archive_sha256": "bd924df14b5841123cf498334727e5427a7fd7dcb6fd1ba2915723beb0e7ea80",
+      "evaluator_sha256": "620bb5621f68f32f520c9985a3f861f346c1dc8c41a464aaed5319a56e300a59"
+    },
+    {
+      "id": "T1",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "538b7f2d149707c9ebf8c126c66f9644a6cd2580c5683349befeb83c5851fab0",
+      "archive_sha256": "9a4a097a1ca99baa385e19dfb610746070479b554a3ddd511b5239e124e77eef",
+      "evaluator_sha256": "b3f528289e51515643936b7cc1267e521390e155f9ee8236feda3cb437a564c6"
+    },
+    {
+      "id": "T4",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "b35a09908b687e366c22ee05552e82481c875e9299f1aed260b16406005f1f41",
+      "archive_sha256": "69126cc1640ffc6b231a1f45c10e01aaab64bb2b50ddc2597ebfbb3017b51c02",
+      "evaluator_sha256": "169d0efafc344e2e85bde8c9de5a181e2baef4862d6b5edbbf4975ed4d8c4678"
+    },
+    {
+      "id": "T9",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "87e59c07dce06659330639a513483a49ab0a087f7c944123cddc0bf3a302cd39",
+      "archive_sha256": "87f6d9c040c1a688ed1ae98d3d54b12a050f3d1ed6bce33cd8f51036a95d2ad0",
+      "evaluator_sha256": "3e369650ebe93b8aa957d427571867065c49edf00d52af06fedc940b72af605d"
+    },
+    {
+      "id": "T6",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7"
+      ],
+      "brief_sha256": "be783509a475aaf26e49db2bd40c1c3c6b6bb0180c16619badff726c7d7df350",
+      "archive_sha256": "9856ca097f855414d396cf48b70976753dfa174dffdc11cd2260c828cd6a0fa1",
+      "evaluator_sha256": "de9a85ecc0f5264431f664538c7e20ba53b2114df94814768cb1dc5940c5252e"
+    },
+    {
+      "id": "T2",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "847fb9177c708e735f970fd3b1c6c8951da7d706b3aeface02a98c55047295fe",
+      "archive_sha256": "0dd72a39c3f374dcd4c0ab35504b51d1664b78812c9764f429fcd70baf2dabda",
+      "evaluator_sha256": "1d831e8b464062f16d3c71ed8645f2aa3017da349e07106a37fff3984bc39afe"
+    },
+    {
+      "id": "T5",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "brief_sha256": "f40782f433c1f82113e19e4e9a30de909dcef3855693acba873682a736752a17",
+      "archive_sha256": "7fb0104a570b1377b50c4a693a87c5ae738eed17ecfdc696fbf58dc812f1b884",
+      "evaluator_sha256": "3a61db7caeeb0008cc3201dbe63a21dd4dba5026dde57c6b0060cea4c0c5888d"
+    },
+    {
+      "id": "T3",
+      "requirements": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7"
+      ],
+      "brief_sha256": "e81917cbb19373bd49c413629de85c68d91794ca90af013dc962e92d86b8006f",
+      "archive_sha256": "42eee750f7a1731b5622e646401f502aef28f5b59c9524abbfdf248b96cfc0c4",
+      "evaluator_sha256": "84104c69a9ec6a299c23b01c1784e8a408f7a5d1e673c1dae96b3793124aed2c"
+    }
+  ],
+  "repetitions": 1,
+  "seed": 658,
+  "ceilings": {
+    "cost_usd": 13,
+    "wall_clock_minutes": 300
+  },
+  "budget": {
+    "pause_share": 0.4,
+    "ceiling_usd": 32
+  },
+  "pause": {
+    "void_in_a_row": 3
+  },
+  "grading": {
+    "runs": 3
+  },
+  "sessions": {
+    "allowed_tools": [
+      "Read",
+      "Edit",
+      "Write",
+      "Bash",
+      "WebSearch",
+      "WebFetch"
+    ],
+    "not_in_a_tree": [
+      ".git",
+      ".cct",
+      "node_modules",
+      ".venv",
+      "__pycache__",
+      ".pytest_cache",
+      ".ruff_cache",
+      ".mypy_cache",
+      ".coverage",
+      "htmlcov",
+      "test-results",
+      "playwright-report",
+      "blob-report"
+    ]
+  },
+  "prompts": {
+    "recheck": "Compare your work with each numbered requirement of the brief, run the tests, fix what is missing, then say that you are finished.",
+    "plan": [
+      "Plan the feature that the brief below asks for. This is the plan session; the feature is built later, outside this session, phase by phase from your documents. Do not change the application and do not commit.",
+      "Nobody is there to answer a question. Decide every open decision with the default you would propose, and record it in the plan.",
+      "Write into specs/{feature}/, from the templates in ~/.claude/templates/sdd/:",
+      "- spec.md, with every section that spec_mode full requires and no open clarification marker;",
+      "- plan.md, whose frontmatter has feature_id: {feature}, spec_mode: full, status: draft, and an origin block with transcripts: specs/{feature}/origin/brief.md and an origin_claim;",
+      "- tasks.md, with one '## US<n>: <title>' group for each build phase, at most {max_phases}, each with a table of tasks that has a File(s) column;",
+      "- the origin-alignment record, made as the origin-confirmation skill describes. The brief is also at specs/{feature}/origin/brief.md.",
+      "Then run both checks, and go on until both pass:",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/validate-spec.sh --feature-id {feature}",
+      "CCT_SPECS_DIR=\"$PWD/specs\" bash ~/code-copilot-team/scripts/check-origin-alignment.sh {feature}"
+    ]
+  },
+  "cct": {
+    "feature": "requested-feature",
+    "install": [
+      "bash",
+      "scripts/setup.sh",
+      "--claude-code"
+    ],
+    "left_out": [
+      "benchmarks",
+      "scripts/benchmark_runner",
+      "specs/saas-delivery-benchmark",
+      "CHANGELOG.md",
+      "docs/repo-structure.md"
+    ],
+    "automation": {
+      "phases": {
+        "milestone_every": 0
+      },
+      "review": {
+        "diff_max_lines": 4000
+      }
+    }
+  },
+  "reviewer_profile": {
+    "type": "openai-compatible",
+    "base_url": "https://api.deepseek.com/v1",
+    "api_key_env": "DEEPSEEK_API_KEY",
+    "timeout_sec": 600,
+    "disable_thinking": true,
+    "max_tokens": 16384,
+    "temperature": 0.1,
+    "price_usd_per_mtok_input": 0.3,
+    "price_usd_per_mtok_output": 1.2,
+    "healthcheck": "curl -sf --oauth2-bearer $DEEPSEEK_API_KEY https://api.deepseek.com/v1/models"
+  },
+  "blocks": [
+    {
+      "task": "T7",
+      "repetition": 1,
+      "arms": [
+        "cct",
+        "plain-recheck",
+        "plain"
+      ]
+    },
+    {
+      "task": "T10",
+      "repetition": 1,
+      "arms": [
+        "cct",
+        "plain-recheck",
+        "plain"
+      ]
+    },
+    {
+      "task": "T8",
+      "repetition": 1,
+      "arms": [
+        "plain-recheck",
+        "plain",
+        "cct"
+      ]
+    },
+    {
+      "task": "T1",
+      "repetition": 1,
+      "arms": [
+        "plain",
+        "cct",
+        "plain-recheck"
+      ]
+    },
+    {
+      "task": "T4",
+      "repetition": 1,
+      "arms": [
+        "plain-recheck",
+        "cct",
+        "plain"
+      ]
+    },
+    {
+      "task": "T9",
+      "repetition": 1,
+      "arms": [
+        "plain-recheck",
+        "cct",
+        "plain"
+      ]
+    },
+    {
+      "task": "T6",
+      "repetition": 1,
+      "arms": [
+        "cct",
+        "plain",
+        "plain-recheck"
+      ]
+    },
+    {
+      "task": "T2",
+      "repetition": 1,
+      "arms": [
+        "plain",
+        "plain-recheck",
+        "cct"
+      ]
+    },
+    {
+      "task": "T5",
+      "repetition": 1,
+      "arms": [
+        "plain-recheck",
+        "cct",
+        "plain"
+      ]
+    },
+    {
+      "task": "T3",
+      "repetition": 1,
+      "arms": [
+        "cct",
+        "plain-recheck",
+        "plain"
+      ]
+    }
+  ]
+}

@@ -7,6 +7,10 @@ on:
       - 'scripts/benchmark_runner/**'
       - 'benchmarks/**'
       - 'specs/benchmark-harness/**'
+      # The tests of the SaaS benchmark run CCT's own auto-build driver.
+      - 'scripts/*.sh'
+      - 'scripts/lib/**'
+      - 'scripts/provider-adapters/**'
       - '.github/workflows/benchmark-smoke.yml'
   workflow_dispatch: {}
 

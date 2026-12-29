@@ -60,9 +60,17 @@ class TestComparison(unittest.TestCase):
                 found = compare(differences)
                 self.assertEqual((found["interval"], found["detectable"], found["p"], found["wording"]),
                                  (None, None, p, wording))
-        text = report._conclusion("Main result", compare([0.1] * 10))
+        text = report._conclusion("Main result", compare([0.1] * 10), 2)
         self.assertIn("Every one of the 10 tasks had the same difference, +10.0 points", text)
         self.assertNotIn("good chance", text)
+
+    def test_one_attempt_for_each_is_not_judged_whatever_the_numbers_say(self) -> None:
+        differences = [0.3, 0.4, 0.45]
+        self.assertEqual(compare(differences)["wording"], DIFFERENCE)
+        text = report._conclusion("Main result", compare(differences), 1)
+        self.assertEqual(text, "- Main result: **not judged**. One attempt per task and arm cannot be told from chance. "
+                               "Mean difference +38.3 points over 3 tasks.")
+        self.assertNotIn("Mean", report._conclusion("Main result", compare([]), 1))
 
     def test_an_interval_that_includes_zero(self) -> None:
         self.assertEqual(compare([0.5, -0.4, 0.3, 0.0])["wording"], NOT_DISTINGUISHED)
@@ -179,7 +187,7 @@ class TestWhatEntersTheComparison(unittest.TestCase):
     ARMS = (R.ARM_PLAIN, R.ARM_CCT)
 
     def compared(self, rows: list) -> str:
-        manifest = {"tasks": [{"id": "t1"}, {"id": "t2"}, {"id": "t3"}],
+        manifest = {"tasks": [{"id": "t1"}, {"id": "t2"}, {"id": "t3"}], "repetitions": 2,
                     "blocks": [{"task": t, "repetition": n, "arms": list(self.ARMS)}
                                for n in (1, 2) for t in ("t1", "t2", "t3")]}
         return "\n".join(report.comparison(rows, manifest, R.ARM_CCT, R.ARM_PLAIN))
