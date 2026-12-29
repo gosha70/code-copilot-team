@@ -12,6 +12,9 @@ import uuid
 from pathlib import Path
 
 VERSION = "0.0.0-stand-in"
+# The Claude Code whose messages these are: the first whose resumed session
+# reports its whole total. CCT's driver reads it to count a resume once.
+ANSWERS_AS = "2.1.277"
 SESSIONS = Path.home() / ".claude" / "projects" / "stand-in"
 WORK = Path("stand-in")
 SESSION_USD = 0.25
@@ -131,7 +134,8 @@ def main(argv):
     files = [] if stops else work(prompt)
     call = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": ", ".join(map(str, files))}}
     messages = [
-        {"type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": []},
+        {"type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": [],
+         "claude_code_version": ANSWERS_AS},
         {"type": "assistant", "session_id": session, "message": {"model": model, "content": [call]}},
         {"type": "user", "session_id": session,
          "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},

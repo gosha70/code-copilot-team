@@ -701,13 +701,12 @@ class TestDriverEnds(unittest.TestCase):
         self.assertEqual(cct._driver_end(Path("/nowhere")), (R.END_TERMINATED, ""))
 
     def test_what_the_driver_counts_for_resumed_sessions_is_measured_by_running_it(self) -> None:
-        # Whether this checkout's driver counts them twice is not asserted: that
-        # is CCT's to change. That it can be asked, and what was spent, are.
+        # The driver of the last commit, not of the working tree.
         manifest = {**json.loads(stage.DEFAULTS_FILE.read_text()), "cct_commit": HEAD}
         manifest["cct"]["left_out"] += NOT_NEEDED
         counted, spent = cct.cost_of_resumed_sessions(manifest)
         self.assertEqual(spent, 2 * 0.5)  # two phases, each stopped at 0.25 and resumed to 0.50
-        self.assertIn(counted, (2 * 0.5, 2 * 0.75))
+        self.assertEqual(counted, spent)
         with mock.patch.object(cct, "DRIVER", "scripts/none.sh"), self.assertRaisesRegex(arm.NotReady, "none.sh"):
             cct.cost_of_resumed_sessions(manifest)
 

@@ -4577,6 +4577,41 @@ session_result_obj() {
         "$1" 2>/dev/null || echo '{}'
 }
 
+# From this version a resumed `claude -p` reports the session's whole total,
+# the spend before the resume included; an earlier one reports the resumed
+# part alone (code.claude.com/docs/en/agent-sdk/cost-tracking).
+CLAUDE_RESUMED_TOTAL_SINCE="2.1.277"
+
+# debit_claude_session <result-file> <result-object> [resumed-session-id]
+# Debits what the session's total adds to what was already debited for it.
+# The version in the init message decides, because the amounts cannot: a
+# resumed part alone can cost more than all before it. Nothing is subtracted
+# when the version is older or absent, when the session began under such a
+# version (it saved no total to include), or when the total is below what was
+# debited, so spend can only be overstated. SESSION_EARLIER_USD is the part
+# that was already debited; publish_routed_usage subtracts it too.
+debit_claude_session() {
+    local result_file="$1" result_obj="$2" resume_id="${3:-}" cost whole
+    SESSION_EARLIER_USD=0
+    cost=$(printf '%s' "$result_obj" | jq -r '.total_cost_usd // empty' 2>/dev/null || true)
+    [[ -n "$cost" ]] || return 0
+    whole=$(jq -r -s --arg since "$CLAUDE_RESUMED_TOTAL_SINCE" '
+        def version: split(".") | map(tonumber);
+        map(if type == "array" then .[] else . end)
+        | [.[] | objects | select(.type == "system" and .subtype == "init")
+               | .claude_code_version | strings] | last // ""
+        | test("^[0-9]+\\.[0-9]+\\.[0-9]+$") and version >= ($since | version)' \
+        "$result_file" 2>/dev/null || echo false)
+    if [[ "$whole" == "true" && -n "$resume_id" ]]; then
+        SESSION_EARLIER_USD=$(jq -r --arg id "$resume_id" --arg c "$cost" \
+            '(.session_costs[$id] // 0) | if . <= ($c | tonumber) then . else 0 end' "$STATE" 2>/dev/null || echo 0)
+    fi
+    # One write, so a restarted driver never finds one without the other.
+    state_set '.totals.cost_usd += (($c | tonumber) - ($e | tonumber))
+               | if $whole == "true" and $id != "" then .session_costs[$id] = ($c | tonumber) else . end' \
+        --arg c "$cost" --arg e "$SESSION_EARLIER_USD" --arg whole "$whole" --arg id "$SESSION_ID"
+}
+
 # Sets SESSION_SUBTYPE and SESSION_ID globals (NOT command substitution:
 # park() must be able to exit the whole driver, not a $(...) subshell).
 run_claude_session() {
@@ -4600,12 +4635,11 @@ run_claude_session() {
         dispose "build_session_error" "claude exited $rc with no result JSON (see $result_file.stderr)" \
             "$(jq -n --arg f "$result_file.stderr" '{stderr: $f}')"
     fi
-    local cost result_obj
+    local result_obj
     result_obj=$(session_result_obj "$result_file")
-    cost=$(printf '%s' "$result_obj" | jq -r '.total_cost_usd // 0' 2>/dev/null || echo 0)
-    state_set '.totals.cost_usd = (.totals.cost_usd + ($c | tonumber))' --arg c "${cost:-0}"
     SESSION_SUBTYPE=$(printf '%s' "$result_obj" | jq -r '.subtype // "unknown"' 2>/dev/null || echo "unknown")
     SESSION_ID=$(printf '%s' "$result_obj" | jq -r '.session_id // empty' 2>/dev/null || true)
+    debit_claude_session "$result_file" "$result_obj" "$resume_id"
 }
 
 run_pi_session() {
@@ -4777,6 +4811,10 @@ publish_routed_usage() {
     if [[ -n "$ev" ]]; then
         toks=$(ru_extract_tokens "$result_file" "$BACKEND")
         local c; c=$(ru_reported_cost "$result_file" "$BACKEND")
+        # The supervisor adds the records up: a resumed session's record
+        # carries only what the resume added.
+        [[ -n "$c" && "${SESSION_EARLIER_USD:-0}" != 0 ]] \
+            && c=$(jq -n --arg c "$c" --arg e "$SESSION_EARLIER_USD" '($c | tonumber) - ($e | tonumber)')
         [[ -n "$c" ]] && cost=$(jq -nc --arg c "$c" '{total_cost_usd:($c|tonumber)}')
     fi
     # ONE canonical record per invocation, ALWAYS — including explicit

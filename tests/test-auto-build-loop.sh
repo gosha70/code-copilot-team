@@ -94,6 +94,7 @@ assert_eq() {
 #   MOCK_CLAUDE_SCRIPT  — scriptlet sourced in the project dir (writes files)
 #   MOCK_CLAUDE_SUBTYPE — result subtype (default success)
 #   MOCK_CLAUDE_COST    — total_cost_usd per session (default 0.01)
+#   MOCK_CLAUDE_VERSION — claude_code_version in the init message (default none)
 #   MOCK_CLAUDE_IS_ERROR — the result's is_error (default false)
 #   MOCK_CLAUDE_RESULT  — the result text (default done; no double quotes)
 #   MOCK_CLAUDE_RESULT_FIELDS — raw JSON members appended to the result,
@@ -139,7 +140,8 @@ RESULT_OBJ=$(printf '{"type":"result","subtype":"%s","session_id":"mock-session-
 if [[ "${MOCK_CLAUDE_LEGACY:-0}" == "1" || " $* " != *" --verbose "* ]]; then
     printf '%s\n' "$RESULT_OBJ"
 else
-    printf '[{"type":"system","subtype":"init","session_id":"mock-session-%s"}' "$COUNT"
+    printf '[{"type":"system","subtype":"init","session_id":"mock-session-%s"%s}' "$COUNT" \
+        "${MOCK_CLAUDE_VERSION:+,\"claude_code_version\":\"$MOCK_CLAUDE_VERSION\"}"
     N="${MOCK_CLAUDE_ARRAY_N:-2}"
     for ((i = 0; i < N; i++)); do
         printf ',{"type":"assistant","message":{"content":[{"type":"text","text":"step %s"}]}}' "$i"
@@ -3985,6 +3987,85 @@ assert_exit "max-turns continuation run completes (exit 0)" 0 "$RC"
 assert_contains "continuation resumed the CLI session id from the array" \
     "$(cat "$ARGV_LOG")" "resume mock-session-1"
 rm -f "$MAXTURNS_SCRIPT" "$ARGV_LOG"; rm -rf "$P"
+
+# ══════════════════════════════════════════════════════════════
+echo "=== a resumed session's cost is debited once ==="
+# ══════════════════════════════════════════════════════════════
+# From Claude Code 2.1.277 a resumed session reports its whole total, the
+# spend before the resume included; before that, only the resumed part.
+RESUME_COST_SCRIPT=$(mktemp)
+cat > "$RESUME_COST_SCRIPT" << 'SCRIPTLET'
+case "$MOCK_SESSION_N" in
+    1) export MOCK_CLAUDE_SUBTYPE=error_max_turns MOCK_CLAUDE_COST="$FIRST_USD" ;;
+    2) export MOCK_CLAUDE_SUBTYPE="${RESUMED_SUBTYPE:-success}" MOCK_CLAUDE_COST="$WHOLE_USD" ;;
+esac
+[[ -f demo.sh ]] || printf '#!/usr/bin/env bash\necho ok\n' > demo.sh
+SCRIPTLET
+P=$(setup_project); single_phase "$P"
+FIRST_USD=2.50 WHOLE_USD=4.00 MOCK_CLAUDE_SCRIPT="$RESUME_COST_SCRIPT" MOCK_CLAUDE_VERSION=2.1.277 run_driver "$P"
+assert_exit "a session of 2.50 resumed to a total of 4.00 stays under a cap of 5 (exit 0)" 0 "$RC"
+assert_eq "...and is debited 4.00, not 6.50" "4" \
+    "$(jq -r '.totals.cost_usd' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -r "$P"
+
+# The driver stops after the resumed session and is started again: the phase's
+# build session starts anew, so its whole total is new spend, and its resume is
+# counted once like the first.
+P=$(setup_project); single_phase "$P"
+FIRST_USD=0.50 WHOLE_USD=0.75 RESUMED_SUBTYPE=error_during_execution MOCK_CLAUDE_SCRIPT="$RESUME_COST_SCRIPT" MOCK_CLAUDE_VERSION=2.1.277 run_driver "$P"
+assert_eq "a resumed session that fails is debited once too" "0.75" \
+    "$(jq -r '.totals.cost_usd' "$P/.cct/auto-build/demo-feat/state.json")"
+git -C "$P" checkout -q -- . && git -C "$P" clean -fdq
+FIRST_USD=0.50 WHOLE_USD=0.75 MOCK_CLAUDE_SCRIPT="$RESUME_COST_SCRIPT" MOCK_CLAUDE_VERSION=2.1.277 run_driver "$P" --resume
+assert_eq "...and the sessions after a driver restart add their own 0.75" "1.5" \
+    "$(jq -r '.totals.cost_usd' "$P/.cct/auto-build/demo-feat/state.json")"
+rm -f "$RESUME_COST_SCRIPT"; rm -r "$P"
+
+# session_costs <version:resumed-id:total>... — runs the driver's own session
+# function once per argument, each in a new process over one ledger, and prints
+# the ledger's total and the costs published for the routed run.
+session_costs() {
+    local dir spec version resumed total
+    dir=$(mktemp -d)
+    echo '{"totals": {"cost_usd": 0}}' > "$dir/state.json"
+    echo go > "$dir/prompt"
+    printf '#!/usr/bin/env bash\ncat > /dev/null; cat "%s/answer"\n' "$dir" > "$dir/claude"
+    chmod +x "$dir/claude"
+    for spec in "$@"; do
+        IFS=: read -r version resumed total <<< "$spec"
+        jq -nc --arg v "$version" --arg t "$total" '[
+            {type: "system", subtype: "init"} + (if $v == "" then {} else {claude_code_version: $v} end),
+            {type: "result", subtype: "success", session_id: "s1"}
+              + (if $t == "" then {} else {total_cost_usd: ($t | tonumber)} end)]' > "$dir/answer"
+        ( set +e
+          STATE="$dir/state.json" PROJECT_DIR="$dir" CLAUDE_BIN="$dir/claude" BUILD_MAX_TURNS=1 DRY_RUN=false
+          BACKEND=claude ROUTED_USAGE_OUT="$dir/usage" SCRIPT_DIR="$(cd "$(dirname "$DRIVER")" && pwd)"
+          check_caps() { :; }
+          eval "$(sed -n -e '/^CLAUDE_RESUMED_TOTAL_SINCE=/p' -e '/^state_[sg]et()/,/^}/p' -e '/^session_result_obj()/,/^}/p' \
+              -e '/^debit_claude_session()/,/^}/p' -e '/^run_claude_session()/,/^}/p' \
+              -e '/^publish_routed_usage()/,/^}/p' "$DRIVER")"
+          run_claude_session "$dir/prompt" "$dir/result" "$resumed"
+          publish_routed_usage "$dir/result" ) > /dev/null
+    done
+    echo "$(jq -r '.totals.cost_usd' "$dir/state.json") [$(jq -r '.total_cost_usd // "none"' "$dir/usage" | paste -sd' ' -)]"
+    rm -r "$dir"
+}
+assert_eq "resumed cost: the difference is debited and published, read back from the ledger" "9.5 [6 3.5]" \
+    "$(session_costs 2.1.277::6 2.1.277:s1:9.5)"
+assert_eq "resumed cost: a second resume debits only what it added" "11 [6 3.5 1.5]" \
+    "$(session_costs 2.1.358::6 2.1.358:s1:9.5 2.1.358:s1:11)"
+assert_eq "resumed cost: before 2.1.277 the total is the resumed part alone, and is debited whole" "15.5 [6 9.5]" \
+    "$(session_costs 2.1.276::6 2.1.276:s1:9.5)"
+assert_eq "resumed cost: a program that does not say its version is debited whole" "15.5 [6 9.5]" \
+    "$(session_costs ::6 :s1:9.5)"
+assert_eq "resumed cost: a session begun before 2.1.277 saved no total to include" "15.5 [6 9.5]" \
+    "$(session_costs 2.1.99::6 2.1.300:s1:9.5)"
+assert_eq "resumed cost: a total below what was debited does not include it" "8 [6 2]" \
+    "$(session_costs 2.1.277::6 2.1.277:s1:2)"
+assert_eq "resumed cost: no cost debits nothing, and the next resume makes up for it" "9.5 [6 none 3.5]" \
+    "$(session_costs 2.1.277::6 2.1.277:s1: 2.1.277:s1:9.5)"
+assert_eq "resumed cost: a session that is not a resume is debited whole" "15.5 [6 9.5]" \
+    "$(session_costs 2.1.277::6 2.1.277::9.5)"
 
 # ══════════════════════════════════════════════════════════════
 echo "=== T4: preflight-result channel (#222) ==="

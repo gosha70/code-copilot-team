@@ -318,6 +318,20 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **A build session that is resumed is counted once against the cost cap.** When
+  a session stops at its limit of turns, the auto-build driver resumes it, and
+  Claude Code from 2.1.277 then reports the session's whole total, not only the
+  resumed part. The driver added that to what it had already counted: 6.00
+  resumed to 9.50 became 15.50, and the run could stop at `caps.cost_usd` too
+  early. It now debits the difference, in the run's ledger and in the usage
+  record of a routed run. An older Claude Code reports only the resumed part,
+  which is still debited whole; the version in the session's own messages
+  decides (issue 658).
+- **A first install no longer names the maintainer as the developer.**
+  `adapters/claude-code/setup.sh` wrote the maintainer's name and email address
+  into `~/.claude/CLAUDE.md` where that file did not exist. It is never
+  overwritten, so if yours was written by an earlier setup, remove its
+  `## Identity` section yourself.
 - **The auto-build driver never commits its own `.cct/` ledger.** Preflight
   refuses a checkout where `.cct/` is tracked or not ignored, naming the fix,
   and every driver commit leaves `.cct/` out of the index; the review runner
