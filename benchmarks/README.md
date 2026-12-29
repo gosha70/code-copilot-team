@@ -725,8 +725,10 @@ action taken by hand while a stage runs is logged with the `note` command.
 
 **The arms.** `plain` is one `claude -p` session with an empty configuration
 directory; `plain-recheck` adds one fixed second turn in the same session; `cct`
-installs CCT as [docs/install.md](../docs/install.md) says, runs a plan session,
-marks the plan approved and hands over to `scripts/auto-build-loop.sh`. Each
+installs CCT as [docs/install.md](../docs/install.md) says, gives its sessions
+the permissions of the other arms, runs a plan session, marks the plan approved and
+hands over to `scripts/auto-build-loop.sh`. The report counts the tool calls that
+each arm's sessions were refused and names the tools that not every session had. Each
 attempt runs in a virtual machine of its own; keys reach it only in the
 environment of the command that needs them, and one that an agent writes into a
 file or a transcript is replaced by a marker when the files come back. What the

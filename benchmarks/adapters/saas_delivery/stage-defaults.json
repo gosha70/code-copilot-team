@@ -4,7 +4,7 @@
   "pause": {"void_in_a_row": 3},
   "grading": {"runs": 3},
   "sessions": {
-    "allowed_tools": ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebSearch", "WebFetch"],
+    "allowed_tools": ["Read", "Edit", "Write", "Bash", "WebSearch", "WebFetch"],
     "not_in_a_tree": [
       ".git", ".cct", "node_modules", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache",
       ".coverage", "htmlcov", "test-results", "playwright-report", "blob-report"

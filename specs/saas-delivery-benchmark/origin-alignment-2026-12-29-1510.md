@@ -1,10 +1,11 @@
 # Origin alignment check — saas-delivery-benchmark
 
-Checked 2026-12-28 02:38 UTC by the orchestrating session (not by the owner),
-while P1 was built. Changed since the approved plan: what a tree that does not
+Checked 2026-12-29 15:10 UTC by the orchestrating session (not by the owner),
+after the trial. Changed since the approved plan: what a tree that does not
 start counts as (FR-10), an unrecorded cost or time, equal differences on
 every task (FR-26), what is on the grading machine (FR-11), where the time to hand-off comes from, and a wrapper
-for the `plain` arm in P3. No decision of the owner, no measure and no ceiling
+for the `plain` arm in P3; and, new, how the `cct` arm gets the tools that
+FR-2 gives every arm. No decision of the owner, no measure and no ceiling
 changed.
 
 Origin: issue 658, copied to
@@ -61,6 +62,13 @@ Mismatches:
     workflow has a person approve it (FR-4). The issue asks for "the
     documented CCT ... workflow enabled"; an unattended benchmark cannot
     include a person, and the report must say the human gate is unmeasured.
+  - The CCT arm's sessions are allowed the tools of the other arms, the shell
+    included. CCT's installer leaves that to its user and its auto-build
+    driver names no tools, so without it an unattended session cannot run the
+    project's tests (the trial of 2026-12-29). FR-2 asks for the same tools
+    in every arm, and the report says that the benchmark gave them.
+    No session is given `Glob` and `Grep`, which the driver's cannot be given;
+    a sub-agent that CCT ships may name them, as part of the treatment.
   - "Requirement coverage at first declared completion" is defined for the
     CCT arm as the tree at the last phase's first hand-off, which already
     contains the gates' effect on earlier phases (FR-14). The issue did not

@@ -119,6 +119,24 @@ def work(prompt):
     return [write(notes, (notes.read_text() if notes.exists() else "") + "One turn.\n")]
 
 
+def allowed_by_option(argv):
+    return argv[argv.index("--allowedTools") + 1].split(",") if "--allowedTools" in argv else []
+
+
+def tools(argv):
+    """As on Linux: the option brings the search tools back, a settings file does not."""
+    search = ["Glob", "Grep"]
+    return ["Bash", "Edit", "Read", "WebFetch", "WebSearch", "Write",
+            *(search if set(search) & set(allowed_by_option(argv)) else [])]
+
+
+def may_run_commands(argv):
+    """Whether a command runs without a question, which nobody would answer."""
+    settings = Path.home() / ".claude" / "settings.json"
+    allowed = json.loads(settings.read_text()).get("permissions", {}).get("allow", []) if settings.exists() else []
+    return "Bash" in allowed + allowed_by_option(argv)
+
+
 def main(argv):
     if argv == ["--version"]:
         print(f"{VERSION} (stand-in)")
@@ -135,6 +153,7 @@ def main(argv):
     call = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": ", ".join(map(str, files))}}
     messages = [
         {"type": "system", "subtype": "init", "session_id": session, "model": model, "mcp_servers": [],
+         "tools": tools(argv),
          "claude_code_version": ANSWERS_AS},
         {"type": "assistant", "session_id": session, "message": {"model": model, "content": [call]}},
         {"type": "user", "session_id": session,
@@ -142,6 +161,8 @@ def main(argv):
         # As the real program does, a resumed session reports its whole total.
         {"type": "result", "subtype": "error_max_turns" if stops else "success", "is_error": stops, "session_id": session, "duration_ms": 1000,
          "stop_reason": "end_turn", "result": "Finished.", "total_cost_usd": SESSION_USD * turns,
+         "permission_denials": [] if may_run_commands(argv) else [
+             {"tool_name": "Bash", "tool_use_id": f"{session}-{turns}", "tool_input": {"command": "true"}}],
          "modelUsage": {model: {**{kind: count * turns for kind, count in SESSION_TOKENS.items()},
                                 "costUSD": SESSION_USD * turns}}},
     ]

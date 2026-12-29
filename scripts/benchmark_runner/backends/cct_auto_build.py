@@ -79,6 +79,14 @@ if tasks.exists():
 ' "specs/$1" && git add -A && git commit -q -m "docs($1): the approved plan"
 """
 
+# CCT's installer leaves it to its user what a session may do without asking,
+# and the driver names no tools. A session with nobody there is then refused
+# every command that needs an answer, the project's tests among them.
+_ALLOW_TOOLS = r"""
+new=$(jq --argjson tools "$2" '.permissions.allow = ((.permissions.allow // []) + $tools | unique)' "$1") &&
+    printf '%s\n' "$new" > "$1"
+"""
+
 _REVIEW_COST = re.compile(r"^gating review .*: \$([0-9.eE+-]+) \((?:measured|estimated)")
 _REVIEWER_QUOTA = re.compile(r"HTTP (402|429)")
 
@@ -95,6 +103,9 @@ class CctBackend(Arm):
             export_cct(manifest, copy)
             guest.machine.put(copy, CCT)
         guest.bash('"$@"', *manifest["cct"]["install"], cwd=CCT, timeout=SET_UP_SECONDS)
+        # The same permissions for every arm (FR-2). The other arms get them as an
+        # option, which can also add a tool; a settings file cannot.
+        guest.bash(_ALLOW_TOOLS, f"{CONFIG_DIR}/settings.json", json.dumps(manifest["sessions"]["allowed_tools"]))
         guest.write(f"{SESSION}/reviewer.toml", reviewer_toml(manifest))
         guest.bash(f"cat {SESSION}/reviewer.toml >> .cct/providers.toml")
         # The driver commits everything the project does not ignore, its own
