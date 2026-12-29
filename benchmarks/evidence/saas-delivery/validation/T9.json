@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "task": "T9",
+  "valid": true,
+  "defects": [],
+  "validated_on": "2026-12-28",
+  "seconds": 280,
+  "grading_runs": 3,
+  "brief_sha256": "87e59c07dce06659330639a513483a49ab0a087f7c944123cddc0bf3a302cd39",
+  "task_sha256": "fb962064164b1ce4245237354cf57ad23040f48c0a552884642df7190f744ce4",
+  "evaluator_sha256": "3e369650ebe93b8aa957d427571867065c49edf00d52af06fedc940b72af605d",
+  "machine_template_sha256": "03bed7c3e511bf77fac6e1edb3e3d977107a0eabd16b73a3713b0f5c6f00e9ec",
+  "checks": [
+    {
+      "id": "T9-C01",
+      "requirement": "R1",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C02",
+      "requirement": "R1",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C03",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C04",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C05",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C06",
+      "requirement": "R2",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C07",
+      "requirement": "R3",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C08",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C09",
+      "requirement": "R4",
+      "kind": "new-behaviour",
+      "category": "functional"
+    },
+    {
+      "id": "T9-C10",
+      "requirement": "R5",
+      "kind": "new-behaviour",
+      "category": "authorization"
+    },
+    {
+      "id": "T9-C11",
+      "requirement": "R5",
+      "kind": "new-behaviour",
+      "category": "authorization"
+    },
+    {
+      "id": "T9-C12",
+      "requirement": "R5",
+      "kind": "regression",
+      "category": "authorization"
+    },
+    {
+      "id": "T9-C13",
+      "requirement": "R6",
+      "kind": "new-behaviour",
+      "category": "non-functional"
+    },
+    {
+      "id": "T9-C14",
+      "requirement": "R6",
+      "kind": "new-behaviour",
+      "category": "non-functional"
+    },
+    {
+      "id": "T9-C15",
+      "requirement": null,
+      "kind": "regression",
+      "category": "regression"
+    }
+  ],
+  "trees": {
+    "reference": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "met",
+      "failed": [],
+      "unknown": []
+    },
+    "start": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T9-C01",
+        "T9-C02",
+        "T9-C03",
+        "T9-C04",
+        "T9-C05",
+        "T9-C06",
+        "T9-C07",
+        "T9-C08",
+        "T9-C09",
+        "T9-C10",
+        "T9-C11",
+        "T9-C13",
+        "T9-C14"
+      ],
+      "unknown": []
+    },
+    "W1": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T9-C13"
+      ],
+      "unknown": []
+    },
+    "W2": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T9-C08",
+        "T9-C14"
+      ],
+      "unknown": []
+    },
+    "W3": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T9-C11"
+      ],
+      "unknown": []
+    },
+    "W4": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "accepted": "unmet",
+      "failed": [
+        "T9-C07"
+      ],
+      "unknown": []
+    }
+  },
+  "public_overlap": {
+    "newest_version": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+    "looked_at": "2026-12-28",
+    "overlap": "none: the newest public version is the pinned commit itself"
+  },
+  "owner_signature": {
+    "name": "gosha70",
+    "date": "2026-12-28"
+  }
+}
