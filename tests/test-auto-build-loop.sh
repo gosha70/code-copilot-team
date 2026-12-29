@@ -3946,7 +3946,7 @@ assert_contains "continuation resumed the CLI session id from the array" \
 rm -f "$MAXTURNS_SCRIPT" "$ARGV_LOG"; rm -rf "$P"
 
 # ══════════════════════════════════════════════════════════════
-echo "=== a resumed session's cost is debited once (issue 658) ==="
+echo "=== a resumed session's cost is debited once ==="
 # ══════════════════════════════════════════════════════════════
 # From Claude Code 2.1.277 a resumed session reports its whole total, the
 # spend before the resume included; before that, only the resumed part.
@@ -3982,7 +3982,7 @@ rm -f "$RESUME_COST_SCRIPT"; rm -r "$P"
 # function once per argument, each in a new process over one ledger, and prints
 # the ledger's total and the costs published for the routed run.
 session_costs() {
-    local dir spec
+    local dir spec version resumed total
     dir=$(mktemp -d)
     echo '{"totals": {"cost_usd": 0}}' > "$dir/state.json"
     echo go > "$dir/prompt"
