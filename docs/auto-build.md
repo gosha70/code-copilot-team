@@ -26,6 +26,11 @@ inheriting it.
 [auto-build] phase 1 complete — $4.24 spent of $25.00 cap ($20.76 left)
 ```
 
+A build session that is resumed at its limit of turns is counted once, although
+Claude Code from 2.1.277 reports its whole total again. If the session's
+messages do not name the version, the whole total is debited, so the count can
+only be too high.
+
 Unmetered reviewer invocations are debited as flagged conservative estimates,
 and the line says so when any estimate is included. The
 [run report](#the-run-report) repeats the metered/estimated split.

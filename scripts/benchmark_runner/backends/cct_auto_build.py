@@ -284,8 +284,8 @@ def _git(*args: str) -> str:
 
 
 def _add_usage(ledger: Path, reviewer: str, work: Work) -> None:
-    """The driver's sessions and reviews. Its own total is not used: it adds a
-    resumed session's whole total to the part it had already counted."""
+    """The driver's sessions and reviews. Its own total is not used: it names
+    no tokens and no models."""
     for role, messages in _driver_sessions(ledger):
         work.add_session(role, messages)
     earlier: Optional[dict] = None

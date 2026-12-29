@@ -888,6 +888,9 @@ FRESH_RC=0
 printf '2\n' | HOME="$FRESH_HOME" bash "$REPO_DIR/adapters/claude-code/setup.sh" \
   > "$TEST_TMPDIR/perm-fresh-install.log" 2>&1 || FRESH_RC=$?
 assert_eq "a fresh install (no --sync) exits 0" "0" "$FRESH_RC"
+# The CLAUDE.md it writes goes to every user: it names no developer.
+assert_eq "a fresh install writes a CLAUDE.md that names nobody" "0" \
+  "$(grep -ciE '@|developer:|## identity' "$FRESH_HOME/.claude/CLAUDE.md")"
 assert_file_exists "a fresh install installs the balanced profile" \
   "$FRESH_HOME/.claude/permissions/balanced.json"
 assert_file_exists "...the relaxed profile" "$FRESH_HOME/.claude/permissions/relaxed.json"

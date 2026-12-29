@@ -73,7 +73,7 @@ code-copilot-team/
 │   ├── test-hooks.sh                    198 hook tests
 │   ├── test-generate.sh                 341 generation + adapter tests
 │   ├── test-shared-structure.sh         943 structure + content tests
-│   ├── test-sync.sh                     163 sync + init metadata tests
+│   ├── test-sync.sh                     164 sync + init metadata tests
 │   ├── test-litellm-proxy-deps.sh       13 benchmark proxy pin tests (+11 with --online)
 │   ├── test-coverage-parse.sh           46 coverage parser + safety tests
 │   ├── test-verification-spec.sh      151 verification-spec tests
@@ -82,7 +82,7 @@ code-copilot-team/
 │   ├── test-peer-review.sh             99 peer-review runner tests
 │   ├── test-review-loop.sh           270 review loop integration tests
 │   ├── test-setup-reviewer.sh           43 copilot reviewer installer tests
-│   ├── test-auto-build-loop.sh        2604 auto-build driver tests
+│   ├── test-auto-build-loop.sh        2616 auto-build driver tests
 │   ├── test-ui-harness.sh              460 visual-harness contract tests
 │   ├── test-routing-config.sh         379 execution-profile registry + result + cli tests, profiles that name an LLM catalog target (#400)
 │   ├── test-routing-failover.sh       302 circuit + action + selection + supervisor + identity tests (#251 B), profiles that name an LLM catalog target (#400)

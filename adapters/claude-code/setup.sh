@@ -723,9 +723,6 @@ else
 cat > "$CLAUDE_DIR/CLAUDE.md" << 'GLOBALEOF'
 # Global Claude Configuration
 
-## Identity
-- Developer: Gosha (i.am.goga@gmail.com)
-
 ## General Principles
 - Write clean, well-documented, production-quality code
 - Follow SOLID principles; prefer composition over inheritance
