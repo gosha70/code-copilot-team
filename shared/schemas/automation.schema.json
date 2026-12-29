@@ -130,7 +130,7 @@
         "diff_max_lines": {
           "type": "integer",
           "minimum": 1,
-          "description": "Lines of the phase diff the review runner shows each reviewer, gating and advisory (default 500); a longer diff is cut there and the reviewer is told so. Read when the run starts and frozen with its config, so it holds across --resume; CCT_REVIEW_DIFF_MAX_LINES still overrides. A review_inconclusive stop gives the diff's line count against this limit and where the limit came from (#504)."
+          "description": "Lines of the diff a reviewer may be shown, gating and advisory (default 500). Before invoking a reviewer the driver measures the diff the runner would count; over this limit it stops as review_oversized with the count, limit and source and does not send a truncated diff (#669). The review runner still cuts a diff over the limit and tells the reviewer so. Read when the run starts and frozen with its config, so it holds across --resume; CCT_REVIEW_DIFF_MAX_LINES still overrides. A review_inconclusive stop gives the diff's line count against this limit and where the limit came from (#504)."
         }
       }
     },

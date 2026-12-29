@@ -45,6 +45,28 @@ failed and who answered,
 and the driver journals `reviewer_fallback` as a policy decision the Runs
 tab lists. If the fallback fails too, the round ends as before.
 
+**An oversized phase stops before the review (#669).** Before invoking a
+reviewer, the driver measures the diff the runner would count
+(`git diff <base> | wc -l`) against `review.diff_max_lines` (or
+`CCT_REVIEW_DIFF_MAX_LINES`, else the default of 500). When it is over the
+limit, the review is not started and no truncated diff is sent: the driver
+stops as `review_oversized` (a park under attended profiles, a termination
+under `unattended`), naming the diff's line count, the limit and where the
+limit came from, and the ways on: split the task group into smaller phases
+and start a new run, or raise the limit for this run with
+`CCT_REVIEW_DIFF_MAX_LINES=<lines>` on `--resume` (the frozen
+`review.diff_max_lines` stays in force for the run; editing
+`automation.json` alone applies to a new run). `--resume` refuses while the
+diff is still over the limit in force; once the diff fits, the review runs
+over the whole diff. The check runs before every round, so a fix session
+that grows the diff past the limit is caught before the next reviewer call.
+If the diff cannot be measured at all (the base ref or repository state
+cannot produce it), the driver stops as `review_unmeasurable` before the
+review rather than let the runner receive an empty or "(no diff available)"
+diff that could pass; a resume refuses until the diff can be measured.
+`review_inconclusive` below still applies to a reviewer that could not
+judge a diff within the limit, or to a round already in flight.
+
 **An inconclusive review stops the round (run 6).** A reviewer that answers
 INCONCLUSIVE with no blocking finding could not judge — it was shown a
 truncated diff, or could not read it — and that is not review feedback.
@@ -65,7 +87,7 @@ the fix session.
 **Resuming a terminated run at the review step (#190 D2).** Under the
 unattended profile a `terminated_policy` run can be resumed when the fix
 was outside the frozen contract: the reason is `provider_unavailable`,
-`review_breaker` or `review_inconclusive`, the phase's build commit is still the branch head, and
+`review_breaker`, `review_inconclusive`, `review_oversized` or `review_unmeasurable`, the phase's build commit is still the branch head, and
 the frozen base is its ancestor. `--resume` then re-enters preflight (the
 frozen admission record is reused, the reviewer probe runs again), keeps
 `termination.json` and the triage report

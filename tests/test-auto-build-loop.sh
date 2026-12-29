@@ -2203,10 +2203,10 @@ for r in origin_gate provider_unavailable review_breaker cap_exceeded \
          build_session_error build_session_timeout test_failure git_anomaly \
          pr_error pr_config pr_precheck merge_blocked \
          coverage_gate conformance_gate cost_accounting_failed review_inconclusive \
-         hill_chart_error; do
+         review_oversized review_unmeasurable hill_chart_error; do
     grep -q "dispose \"$r\"" "$DRIVER" || { DISPATCH_OK=0; echo "  (missing dispose for $r)"; }
 done
-assert_eq "all 17 breaker reasons dispatch via dispose()" "1" "$DISPATCH_OK"
+assert_eq "all 19 breaker reasons dispatch via dispose()" "1" "$DISPATCH_OK"
 assert_eq "no breaker call site bypasses dispose()" "0" \
     "$(grep -cE '(^|[^a-zA-Z_"])park "[a-z]' "$DRIVER")"
 assert_eq "termination artifacts add no force-push (prechecks not weakened)" "0" \
@@ -3196,26 +3196,17 @@ assert_exit "run 6: attended --resume re-runs the review and completes (exit 0)"
 assert_contains "run 6: …the inconclusive round's state was set aside" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" "review state of the inconclusive round set aside"
 rm -rf "$P" "$INCONCLUSIVE_PROFILE" "$INCONCLUSIVE_BLOCKING_PROFILE"
 
-echo "=== #504: review.diff_max_lines is run config, frozen for --resume ==="
+echo "=== #669: oversized phase stops before review; #504 config and resume ==="
 # ══════════════════════════════════════════════════════════════
-# The limit on the diff a reviewer is shown was set only by
-# CCT_REVIEW_DIFF_MAX_LINES (default 500), which has to be set again on every
-# resume, and a data-heavy phase parked review_inconclusive (the
-# wiki-studio-patterns-54 run, a 4,041-line diff). review.diff_max_lines sets
-# it in automation.json, frozen with the run's config; the variable still
-# wins; the stop gives the diff's line count against the limit and where the
-# limit came from. The mock reviewers keep the request they were sent, so
-# each case reads where the runner cut the diff.
-DIFF_LIMIT_PROFILE=$(mktemp)
-cat > "$DIFF_LIMIT_PROFILE" << TOML
-[defaults]
-peer_for.claude = "mock"
-[providers.mock]
-type = "cli"
-command = "cp {review_request} $GATING_REQ_CAPTURE && printf '### Summary\nThe diff is truncated; I cannot judge.\n\n### Findings\nFINDING|note|documentation|demo.sh|top|Diff truncated|Show the full diff\n\n### Verdict\nINCONCLUSIVE\n'"
-timeout_sec = 10
-healthcheck = "true"
-TOML
+# A caller's CCT_REVIEW_DIFF_MAX_LINES would override the config in every
+# case below (the suite already unsets it before the run-6 cases).
+unset CCT_REVIEW_DIFF_MAX_LINES
+# The limit on the diff a reviewer is shown is review.diff_max_lines in
+# automation.json (frozen for --resume; CCT_REVIEW_DIFF_MAX_LINES wins).
+# Before a reviewer is invoked the driver measures the diff the runner would
+# count; over the limit it stops as review_oversized, naming the count, the
+# limit and its source and what to do, and no reviewer is sent a truncated
+# diff (#669). A stop resumes only once the diff fits the limit in force.
 DIFF_LIMIT_PASS_PROFILE=$(mktemp)
 cat > "$DIFF_LIMIT_PASS_PROFILE" << TOML
 [defaults]
@@ -3229,53 +3220,105 @@ TOML
 phase1_diff_lines() {  # the phase-1 diff, counted the way the runner counts it
     git -C "$1" diff "$(jq -r '.phases["1"].phase_base_ref' "$1/.cct/auto-build/demo-feat/state.json")" | wc -l | tr -d ' '
 }
-# The config value applies, an invalid variable is ignored, and a resume
-# keeps the value the run started with even after the live config changes.
+# Oversized: config value applies, invalid variable is ignored, no reviewer
+# runs, and the stop names the count, limit, source and remedies.
 P=$(setup_project); single_phase "$P"
 cfg_set "$P" '.review.diff_max_lines=3'
 : > "$GATING_REQ_CAPTURE"
-CCT_REVIEW_DIFF_MAX_LINES=abc REVIEW_PROFILE="$DIFF_LIMIT_PROFILE" run_driver "$P"
-assert_exit "#504: an inconclusive review under review.diff_max_lines parks (exit 4)" 4 "$RC"
+CCT_REVIEW_DIFF_MAX_LINES=abc REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P"
+S669_LINES=$(phase1_diff_lines "$P")
+assert_exit "#669: a phase over review.diff_max_lines stops before review (exit 4)" 4 "$RC"
 ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
-assert_contains "#504: …the stop names the limit and its source" "$(jq -r '.detail' "$ESC")" \
-    "against a limit of 3 (from review.diff_max_lines in automation.json), so the reviewer saw only the first 3"
-assert_contains "#504: …and the diff's line count" "$(jq -r '.detail' "$ESC")" "The diff had $(phase1_diff_lines "$P") lines"
-assert_contains "#504: …the runner cut the request at the configured limit" "$(cat "$GATING_REQ_CAPTURE")" "Diff truncated at 3 lines"
-assert_contains "#504: …an invalid CCT_REVIEW_DIFF_MAX_LINES is ignored, with a warning" "$OUTPUT" \
+assert_eq "#669: …as review_oversized" "review_oversized" "$(jq -r '.reason' "$ESC")"
+assert_contains "#669: …with the diff's line count, limit and source" "$(jq -r '.detail' "$ESC")" \
+    "has $S669_LINES lines, over the review limit of 3 lines (from review.diff_max_lines in automation.json)"
+assert_contains "#669: …saying the review did not start" "$(jq -r '.detail' "$ESC")" "The review was not started"
+assert_contains "#669: …offering the per-run variable" "$(jq -r '.detail' "$ESC")" "CCT_REVIEW_DIFF_MAX_LINES=<lines> on --resume"
+assert_contains "#669: …and splitting the task group" "$(jq -r '.detail' "$ESC")" "split the task group into smaller phases"
+assert_eq "#669: …no reviewer was invoked" "0" "$(wc -c < "$GATING_REQ_CAPTURE" | tr -d ' ')"
+assert_contains "#669: …an invalid CCT_REVIEW_DIFF_MAX_LINES is ignored, with a warning" "$OUTPUT" \
     "CCT_REVIEW_DIFF_MAX_LINES 'abc' is not a positive integer"
+# Raising automation.json alone does not change the frozen limit on resume;
+# the resume refuses while the diff is still over it and invokes no reviewer.
 cfg_set "$P" '.review.diff_max_lines=4'
+S669_LINES2=$(phase1_diff_lines "$P")
 : > "$GATING_REQ_CAPTURE"
 REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P" --resume
-assert_exit "#504: --resume reruns the review and completes (exit 0)" 0 "$RC"
-assert_contains "#504: …with the limit frozen at launch, not the live edit" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" \
-    "diff limit: 3 lines, from review.diff_max_lines in automation.json"
-assert_contains "#504: …and the rerun review was cut at 3" "$(cat "$GATING_REQ_CAPTURE")" "Diff truncated at 3 lines"
+assert_exit "#669: --resume still over the frozen limit refuses (exit 1)" 1 "$RC"
+assert_contains "#669: …saying it is still over the limit and its source" "$OUTPUT" \
+    "still $S669_LINES2 lines against the review limit of 3 lines (from review.diff_max_lines in automation.json)"
+assert_eq "#669: …and invokes no reviewer" "0" "$(wc -c < "$GATING_REQ_CAPTURE" | tr -d ' ')"
+assert_eq "#669: …leaving the stop unresolved" "false" "$(jq -c '.resolved' "$ESC" 2>/dev/null)"
+# Raising the variable on --resume fits the diff and lands; the whole diff is shown.
+: > "$GATING_REQ_CAPTURE"
+CCT_REVIEW_DIFF_MAX_LINES=50 REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P" --resume
+assert_exit "#669: --resume with the limit raised lands (exit 0)" 0 "$RC"
+assert_eq "#669: …the review request is not truncated" "0" "$(grep -c 'Diff truncated' "$GATING_REQ_CAPTURE" | tr -d ' ')"
 rm -rf "$P"
-# The variable wins over the config value, at launch and on resume.
+# The variable wins over the config value and names itself as the source.
 P=$(setup_project); single_phase "$P"
 cfg_set "$P" '.review.diff_max_lines=3'
 : > "$GATING_REQ_CAPTURE"
-CCT_REVIEW_DIFF_MAX_LINES=2 REVIEW_PROFILE="$DIFF_LIMIT_PROFILE" run_driver "$P"
-assert_exit "#504: under CCT_REVIEW_DIFF_MAX_LINES and a config value, the inconclusive review parks (exit 4)" 4 "$RC"
+CCT_REVIEW_DIFF_MAX_LINES=2 REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P"
+assert_exit "#669: over-limit under CCT_REVIEW_DIFF_MAX_LINES stops before review (exit 4)" 4 "$RC"
 ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
-assert_contains "#504: …the stop names the variable as the source" "$(jq -r '.detail' "$ESC")" \
-    "against a limit of 2 (from CCT_REVIEW_DIFF_MAX_LINES), so the reviewer saw only the first 2"
-assert_contains "#504: …the runner cut the request at the variable's limit" "$(cat "$GATING_REQ_CAPTURE")" "Diff truncated at 2 lines"
+assert_contains "#669: …the stop names the variable as the source" "$(jq -r '.detail' "$ESC")" \
+    "over the review limit of 2 lines (from CCT_REVIEW_DIFF_MAX_LINES)"
+assert_eq "#669: …no reviewer ran under the variable's limit" "0" "$(wc -c < "$GATING_REQ_CAPTURE" | tr -d ' ')"
 : > "$GATING_REQ_CAPTURE"
-CCT_REVIEW_DIFF_MAX_LINES=5 REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P" --resume
-assert_exit "#504: --resume with the variable raised completes (exit 0)" 0 "$RC"
-assert_contains "#504: …the resume names the raised limit and its source" "$(cat "$P/.cct/auto-build/demo-feat/events.jsonl")" \
-    "diff limit: 5 lines, from CCT_REVIEW_DIFF_MAX_LINES"
-assert_contains "#504: …and the rerun review was cut at 5" "$(cat "$GATING_REQ_CAPTURE")" "Diff truncated at 5 lines"
+CCT_REVIEW_DIFF_MAX_LINES=50 REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P" --resume
+assert_exit "#669: --resume with the variable raised completes (exit 0)" 0 "$RC"
+assert_eq "#669: …and the review request is not truncated" "0" "$(grep -c 'Diff truncated' "$GATING_REQ_CAPTURE" | tr -d ' ')"
 rm -rf "$P"
-# The advisory pass reviews the same diff under the same limit.
+# A diff equal to the limit is reviewed in full.
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.review.diff_max_lines=8'
+: > "$GATING_REQ_CAPTURE"
+REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P"
+assert_exit "#669: a diff equal to the limit proceeds (exit 0)" 0 "$RC"
+assert_eq "#669: …(the fixture's review diff is 8 lines)" "8" \
+    "$(git -C "$P" diff "$(jq -r '.phases["1"].phase_base_ref' "$P/.cct/auto-build/demo-feat/state.json")" "$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.json")" | wc -l | tr -d ' ')"
+assert_eq "#669: …and the review request is not truncated" "0" "$(grep -c 'Diff truncated' "$GATING_REQ_CAPTURE" | tr -d ' ')"
+rm -rf "$P"
+# The panel is not called either when the phase is oversized.
 P=$(setup_project); single_phase "$P"
 cfg_set "$P" '.review.reviewers += [{"provider":"mock-adv","specialization":"security","scope":"both","gating":false}] | .review.diff_max_lines = 2'
 : > "$GATING_REQ_CAPTURE"; : > "$ADV_REQ_CAPTURE"
 REVIEW_PROFILE="$PANEL_CAPTURE_PROFILE" run_driver "$P"
-assert_exit "#504: a panel run under review.diff_max_lines completes" 0 "$RC"
-assert_contains "#504: …the advisory request was cut at the same limit" "$(cat "$ADV_REQ_CAPTURE")" "Diff truncated at 2 lines"
-rm -rf "$P" "$DIFF_LIMIT_PROFILE" "$DIFF_LIMIT_PASS_PROFILE"
+assert_exit "#669: an oversized panel phase stops before any reviewer (exit 4)" 4 "$RC"
+assert_eq "#669: …neither gating nor advisory reviewer was called" "0 0" \
+    "$(wc -c < "$GATING_REQ_CAPTURE" | tr -d ' ') $(wc -c < "$ADV_REQ_CAPTURE" | tr -d ' ')"
+rm -rf "$P"
+# #676: if the diff cannot be measured, stop before the review instead of
+# letting the runner see an empty or "(no diff available)" diff and pass.
+P=$(setup_project); single_phase "$P"
+D676_BIN=$(mktemp -d)
+D676_REAL_GIT=$(command -v git)
+printf '#!/usr/bin/env bash\nif [[ $# -eq 4 && "$1" == "-C" && "$3" == "diff" ]]; then exit 1; fi\nexec "%s" "$@"\n' "$D676_REAL_GIT" > "$D676_BIN/git"
+chmod +x "$D676_BIN/git"
+: > "$GATING_REQ_CAPTURE"
+PATH="$D676_BIN:$PATH" REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P"
+S676_ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_exit "#676: an unmeasurable diff stops before the review (exit 4)" 4 "$RC"
+assert_eq "#676: …as review_unmeasurable" "review_unmeasurable" "$(jq -r '.reason' "$S676_ESC" 2>/dev/null)"
+assert_contains "#676: …naming the unmeasurable diff" "$(jq -r '.detail' "$S676_ESC" 2>/dev/null)" "could not be measured"
+assert_contains "#676: …saying the runner could see an empty diff" "$(jq -r '.detail' "$S676_ESC" 2>/dev/null)" "empty diff or \"(no diff available)\" and could pass"
+assert_eq "#676: …no reviewer was invoked" "0" "$(wc -c < "$GATING_REQ_CAPTURE" | tr -d ' ')"
+run_driver "$P" --resume
+assert_exit "#676: with the repository measurable again --resume lands (exit 0)" 0 "$RC"
+rm -rf "$P" "$D676_BIN"
+
+# Unattended: the same stop is a policy termination, recorded resumable.
+P=$(setup_project); single_phase "$P"; unattended_cfg "$P"
+cfg_set "$P" '.pr={closes:[99],title:""} | .review.diff_max_lines=3'
+admit_project "$P"; BARE=$(add_remote "$P")
+GH_PR_STATE=$(mktemp -u); export GH_PR_STATE
+REVIEW_PROFILE="$DIFF_LIMIT_PASS_PROFILE" run_driver "$P"
+assert_exit "#669: unattended oversized phase terminates by policy (exit 6)" 6 "$RC"
+assert_eq "#669: …as review_oversized" "review_oversized" "$(jq -r '.reason' "$P/.cct/auto-build/demo-feat/termination.json")"
+assert_eq "#669: …recorded resumable" "true" "$(jq -r '.resumable' "$P/.cct/auto-build/demo-feat/termination.json")"
+unset GH_PR_STATE
+rm -rf "$P" "$BARE" "$DIFF_LIMIT_PASS_PROFILE"
 
 # ══════════════════════════════════════════════════════════════
 echo "=== #190 D2: a terminated run resumes at the review step ==="
