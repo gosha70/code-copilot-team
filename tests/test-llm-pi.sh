@@ -290,6 +290,12 @@ mv "$H/.cct/llms.toml" "$TMP/llms.saved"
 refused "no catalog" "there is no LLM catalog at" -- --llm pm@pa -p hi
 mv "$TMP/llms.saved" "$H/.cct/llms.toml"
 
+BC=$(home bad-config "$GW_PORT"); printf 'not valid toml\n' > "$BC/.cct/config.toml"
+before=$(runs)
+run launcher "$BC" -- --llm pm@pa --allow-unverified -p "x"
+assert_eq "refusals: a config file that cannot be read stops --llm before a stamp is written (#618)" "78|0|" \
+    "$RC|$(($(runs) - before))|$(stamps "$BC")"
+
 # ── pi-code --llm: the extension, the clear-list and the stamp ──
 echo "=== pi-code --llm, launch and stamp ==="
 # The stamp is written before pi runs: a pi that fails at once leaves it.

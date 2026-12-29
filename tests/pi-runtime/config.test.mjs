@@ -34,6 +34,7 @@ import {
   trustDrift,
 } from "../../adapters/pi/runtime/config/trust.ts";
 import { hasErrors, lintConfig } from "../../adapters/pi/runtime/config/lint.ts";
+import { runCli } from "../../adapters/pi/runtime/cli.ts";
 import {
   ALWAYS_CONTEXT_SOFT_LIMIT_BYTES,
   loadAlwaysContext,
@@ -545,4 +546,53 @@ test("context: falls back to a later dir when the first has no bundle", () => {
   const withBundle = tempTree({ "resources/context/always-context.md": "policy" });
   const r = loadAlwaysContext(["/nonexistent-first", withBundle]);
   assert.equal(r.text, "policy");
+});
+
+const SECURITY_TOML = "[security]\ndeny_network = true\nsandbox_required = true\n";
+
+function configCheck(files) {
+  const dir = tempTree(files);
+  return runCli({
+    argv: ["config-check"],
+    cwd: path.join(dir, "proj"),
+    globalDir: path.join(dir, "global"),
+    runtimeEntry: null,
+  });
+}
+
+test("config-check: readable files pass with no output", () => {
+  const r = configCheck({ "global/config.toml": SECURITY_TOML, "proj/.keep": "" });
+  assert.equal(r.code, 0);
+  assert.equal(r.out, "");
+});
+
+test("config-check: a global file with one bad line fails and names the file and line", () => {
+  const r = configCheck({
+    "global/config.toml": SECURITY_TOML + "this line is not valid toml\n",
+    "proj/.keep": "",
+  });
+  assert.equal(r.code, 78);
+  assert.match(r.out, /config\.toml/);
+  assert.match(r.out, /line 4/);
+});
+
+test("config-check: reads a project file even though trust is unknown outside a session", () => {
+  const r = configCheck({
+    "global/config.toml": SECURITY_TOML,
+    "proj/.cct.toml": "[security]\nnot valid toml\n",
+  });
+  assert.equal(r.code, 78);
+  assert.match(r.out, /\.cct\.toml/);
+});
+
+test("config-check: the loader still drops the file, which is why the launch must refuse", () => {
+  const dir = tempTree({ "global/config.toml": SECURITY_TOML + "this line is not valid toml\n" });
+  const cfg = loadLayeredConfig({
+    globalDir: path.join(dir, "global"),
+    projectDir: path.join(dir, "proj"),
+    trusted: false,
+    profile: "disciplined",
+  });
+  assert.equal(cfg.resolved.get("security.deny_network")?.value, false);
+  assert.equal(cfg.errors.length, 1);
 });

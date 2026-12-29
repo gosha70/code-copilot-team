@@ -154,6 +154,17 @@ function doctor(opts: CliOptions, json: boolean): CliResult {
   return { out: lines.join("\n"), code };
 }
 
+function configCheck(opts: CliOptions): CliResult {
+  const cfg = loadLayeredConfig({
+    globalDir: opts.globalDir,
+    projectDir: opts.cwd,
+    trusted: true,
+    profile: "disciplined",
+    noProjectConfig: process.env.CCT_NO_PROJECT_CONFIG === "1",
+  });
+  return { out: cfg.errors.join("\n"), code: cfg.errors.length === 0 ? 0 : 78 };
+}
+
 function config(opts: CliOptions, json: boolean): CliResult {
   const cfg = load(opts);
   const redacted = redactedConfig(cfg);
@@ -676,6 +687,8 @@ export function runCli(opts: CliOptions): CliResult {
       return positional[1] === "explain"
         ? explain(opts, positional[2], json)
         : config(opts, json);
+    case "config-check":
+      return configCheck(opts);
     case "features":
       return features(json);
     case "export":
@@ -694,7 +707,7 @@ export function runCli(opts: CliOptions): CliResult {
       return envCmd(opts, positional, json);
     default:
       return {
-        out: `unknown command '${command}' (expected: doctor | config | config explain <key> | features | export | resources | provenance | continuity | worktree | team | env scrub-list)`,
+        out: `unknown command '${command}' (expected: doctor | config | config explain <key> | config-check | features | export | resources | provenance | continuity | worktree | team | env scrub-list)`,
         code: 64,
       };
   }

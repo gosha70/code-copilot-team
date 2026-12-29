@@ -895,6 +895,57 @@ mkdir -p "$TMP/proj2"
 RC=0; CCT_PI_CODE_ACTIVE=1 PATH="$BASE_PATH" "$LAUNCHER" init "$TMP/proj2" --dry-run >/dev/null 2>&1 || RC=$?
 assert "init allowed under the recursion guard" "[[ '$RC' == '0' ]]"
 
+echo "--- unreadable configuration (#618) ---"
+CFG_HOME="$TMP/cfg-home"
+CFG_PROJ="$TMP/cfg-proj"
+mkdir -p "$CFG_HOME/.cct" "$CFG_PROJ"
+printf '[security]\ndeny_network = true\nsandbox_required = true\n' > "$CFG_HOME/.cct/config.toml"
+cfg_launch() {
+  local pp="$1"; shift
+  ( cd "$CFG_PROJ" && HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$pp" "$LAUNCHER" "$@" )
+}
+
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$DIAG_PATH" > "$TMP/cfg-ok.txt" 2>&1 || RC=$?
+assert "a readable config starts the session" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]]"
+
+printf 'this line is not valid toml\n' >> "$CFG_HOME/.cct/config.toml"
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$DIAG_PATH" > "$TMP/cfg-bad.txt" 2>&1 || RC=$?
+assert "an unreadable global config refuses the launch with exit 78" "[[ '$RC' == '78' ]]"
+assert "pi is not started when the config is unreadable" "[[ ! -f '$TMP/capture.txt' ]]"
+assert "the refusal names the file and the parse error" "grep -q 'config.toml' '$TMP/cfg-bad.txt' && grep -q 'TOML parse error' '$TMP/cfg-bad.txt'"
+assert "the refusal says it may have held security settings" "grep -qi 'security' '$TMP/cfg-bad.txt'"
+assert "the refusal names the ways out" "grep -q -- '--no-cct' '$TMP/cfg-bad.txt'"
+
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$DIAG_PATH" --no-cct > "$TMP/cfg-nocct.txt" 2>&1 || RC=$?
+assert "--no-cct still starts, as plain pi" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]]"
+
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$DIAG_PATH" --version > "$TMP/cfg-version.txt" 2>&1 || RC=$?
+assert "a lone --version is not refused for an unreadable config" "[[ '$RC' == '0' ]] && ! grep -q 'refused' '$TMP/cfg-version.txt'"
+
+mkdir -p "$TMP/node-broken"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/node-broken/node"; chmod +x "$TMP/node-broken/node"
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$TMP/node-broken:$TMP/bin-new:$BASE_PATH" > "$TMP/cfg-broken.txt" 2>&1 || RC=$?
+assert "a check that fails itself is a warning, not a refusal" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]] && grep -q 'the check itself failed' '$TMP/cfg-broken.txt'"
+
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$TMP/bin-new:$BASE_PATH" > "$TMP/cfg-nonode.txt" 2>&1 || RC=$?
+assert "without node the launch goes on and says the config was not checked" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]] && grep -qi 'not checked' '$TMP/cfg-nonode.txt'"
+
+printf '[security]\ndeny_network = true\nsandbox_required = true\n' > "$CFG_HOME/.cct/config.toml"
+printf '[security]\nthis is not valid toml\n' > "$CFG_PROJ/.cct.toml"
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$DIAG_PATH" > "$TMP/cfg-proj.txt" 2>&1 || RC=$?
+assert "an unreadable project config refuses the launch" "[[ '$RC' == '78' && ! -f '$TMP/capture.txt' ]] && grep -q '.cct.toml' '$TMP/cfg-proj.txt'"
+rm -f "$TMP/capture.txt"
+RC=0; cfg_launch "$DIAG_PATH" --no-project-config > "$TMP/cfg-proj2.txt" 2>&1 || RC=$?
+assert "--no-project-config skips the project file and starts" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]]"
+rm -f "$CFG_PROJ/.cct.toml"
+
 # ── Summary ─────────────────────────────────────────────────
 echo ""
 echo "========================================="

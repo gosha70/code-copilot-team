@@ -1241,11 +1241,42 @@ if [[ -n "$PROJECT_PATH" ]]; then
   cd "$PROJECT_PATH" || { err "cannot cd to project: $PROJECT_PATH"; exit 66; }
 fi
 
+config_readable() {
+  local cli out line rc=0
+  [[ -n "$RUNTIME_ENTRY" ]] || return 0
+  if ! command -v node >/dev/null 2>&1; then
+    warn "configuration not checked: node is not on PATH, so an unreadable config file would go unnoticed"
+    return 0
+  fi
+  cli="$(dirname "$RUNTIME_ENTRY")/cli.ts"
+  if [[ ! -f "$cli" ]]; then
+    warn "configuration not checked: $cli not found"
+    return 0
+  fi
+  if $NO_PROJECT_CONFIG; then
+    out="$(CCT_NO_PROJECT_CONFIG=1 node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
+  else
+    out="$(node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
+  fi
+  [[ "$rc" -ne 0 ]] || return 0
+  if [[ "$rc" -ne 78 ]]; then
+    warn "configuration not checked: the check itself failed (exit $rc)"
+    return 0
+  fi
+  err "refused: a configuration file could not be read, so every setting in it, security settings included, would fall back to its default."
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && err "  $line"
+  done <<< "$out"
+  err "Fix the file and start again. --no-project-config skips the project files; --no-cct starts plain pi with no enforcement."
+  return 1
+}
+
 # Not for --no-cct, where a plain pi reads none of these, or for a lone
 # --version, which starts no session.
 if ! $NO_CCT && [[ "${PI_ARGS[*]:-}" != "--version" ]]; then
   home_migrated || exit 78
   if ! $NO_PROJECT_CONFIG; then project_migrated "$PWD" || exit 78; fi
+  config_readable || exit 78
 fi
 
 # --llm, or a resume that restores a stamped session's target (#400 S7).

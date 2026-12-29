@@ -27,6 +27,15 @@ defaults < profile chain < global < trusted project < trusted project-local < en
 - **Trust contract (FR-004a, fail-closed):** project + project-local layers are
   read **only** when the project is positively trusted. Unknown/deferred trust is
   untrusted → project config is ignored (with a reason in `doctor`).
+- **An unreadable file refuses the launch (#618).** A config file that cannot
+  be parsed is dropped by the loader, and the keys it set fall back to the
+  defaults, `security.deny_network` and `security.sandbox_required` included.
+  An enforced `pi-code` launch therefore checks every config file first and
+  refuses (exit 78) when one cannot be read, naming the file and the parse
+  error. Project files are checked even though trust is unknown outside a
+  session. Fix or remove the file; `--no-project-config` skips the project
+  files and `--no-cct` starts plain pi with no enforcement. When `node` is not
+  on `PATH` the check cannot run: the launch goes on and prints a warning.
 - **Security floor (FR-009a / P7 monotonicity):** trusted project layers may only
   *strengthen* the security floor; a relaxation is rejected and recorded. See
   [`security-model.md`](security-model.md).
