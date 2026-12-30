@@ -79,7 +79,10 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   the tasks, or the checks, were too easy to separate the arms. The report, a
   one-page summary, a guide for teams that want to try it, and the records of
   every attempt are published; the hidden checks stay encrypted
-  (`docs/saas-delivery-benchmark.md`, part of issue 658).
+  (`docs/saas-delivery-benchmark.md`, part of issue 658). In a blind defect
+  hunt after the run, AI testers found 6 counted defects in the plain agent's
+  code, 7 in that of the one asked to check its work and 5 in CCT's, which is
+  no ranking (`benchmarks/evidence/saas-delivery/defect-hunt/result.md`).
 - **The pipeline of the SaaS delivery benchmark, on toy tasks and without any
   spending.** `python3 -m benchmarks.adapters.saas_delivery fixture --out DIR`
   runs two arms on two toy tasks with stand-ins for the agents, grades the

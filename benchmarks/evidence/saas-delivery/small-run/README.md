@@ -22,6 +22,9 @@ PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery report benchma
 | `.../cct/` | `cct` only: the driver's ledger, with the reviews and the answers to them |
 | `false-start/` | An earlier start with an invalid key: three attempts, no answer from the builder's model |
 
+The [blind defect hunt](../defect-hunt/result.md) attacked the versions in these
+`diff.patch` files after the run.
+
 ## What was left out, and what was changed
 
 - **Transcripts** of the sessions, and the saved trees. The trees are the

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import statistics
 import sys
@@ -21,6 +22,7 @@ REPORT = DOCS / "saas-delivery-benchmark.md"
 SUMMARY = DOCS / "saas-delivery-benchmark-summary.md"
 GUIDE = DOCS / "saas-delivery-benchmark-partner-guide.md"
 STAGE = _REPO_ROOT / "benchmarks" / "evidence" / "saas-delivery" / "small-run"
+HUNT = STAGE.parent / "defect-hunt"
 ONLY_CCT = "T6"  # attempted by one arm, so in no comparison
 CONTAMINATED = "T10"  # the documents also compare without it
 
@@ -136,6 +138,31 @@ class TestFigures(unittest.TestCase):
         rejected = re.search(r"First review round rejected .*?(\d+ of \d+)", printed).group(1)
         self.assertTrue(self.row(REPORT, "Phases sent back")[2].startswith(rejected))
         self.assertIn(f"the first review sent back {rejected} phases", SUMMARY.read_text(encoding="utf-8"))
+
+    def test_the_figures_of_the_defect_hunt(self) -> None:
+        """Counted again from the testers' findings, the key and the ratings fixed before it was opened."""
+        key = json.loads((HUNT / "key.json").read_text(encoding="utf-8"))
+        fails = {f["id"]: [key[f"{path.stem}-{version}"] for version in f["fails"]]
+                 for path in (HUNT / "findings").glob("*.json") for f in json.loads(path.read_text(encoding="utf-8"))}
+        counted, _, inherited = (HUNT / "ratings.md").read_text(encoding="utf-8").partition("## Reported apart")
+        rows = re.compile(r"^\| \d+ \| (T\d+-\d+) \|.*\| \**(major|minor|trivial)\b[^|]*\|$", re.MULTILINE)
+        rating = dict(rows.findall(counted))
+        apart = dict(rows.findall(inherited))
+        self.assertEqual((len(fails), len(rating), len(apart)), (23, 12, 3))
+        for shared in set(fails) - set(rating) - set(apart):
+            self.assertEqual(sorted(fails[shared]), sorted(R.ARMS), shared)
+        result = HUNT / "result.md"
+        for column, arm in enumerate(R.ARMS):
+            mine = [i for i in rating if arm in fails[i]]
+            for name in ("major", "minor", "trivial"):
+                count = str(sum(rating[i] == name for i in mine))
+                self.assertEqual(self.row(REPORT, f"Hunt: {name}")[column], count)
+                if name == "major":
+                    self.assertEqual(self.row(result, "Major")[column], count)
+            self.assertEqual(self.row(REPORT, "Hunt: all |")[column], str(len(mine)))
+            self.assertEqual(self.row(result, "All |")[column], str(len(mine)))
+            self.assertEqual(self.row(REPORT, "Hunt: all, without T4")[column],
+                             str(sum(not i.startswith("T4-") for i in mine)))
 
 
 if __name__ == "__main__":

@@ -23,6 +23,8 @@ CCT is made for something else: teams that want a spec and a plan agreed first, 
 
 On these six tasks, with `claude-opus-5-6`, CCT's results met 39 of 39 requirements and the plain agent's 39 of 39. When they first said "finished", the plain agent already met 39 of 39, and CCT 33 of 33 in the five attempts that got there; on the sixth it stopped before. **The limit:** the tasks, or our checks, were too easy to separate the two. This does not show that they are equal on harder work, and it says nothing about how easy the code is to maintain.
 
+After the run, AI testers who did not know which version was whose attacked the final code of all three. Beyond the defects that all versions or the starting project have, they found 6 in the plain agent's code, 7 in that of the agent asked to check its work, and 5 in CCT's. Without the task that CCT left unfinished it is 3 each. **The limit:** with one attempt per task this is no ranking. More is in [the report](saas-delivery-benchmark.md#a-defect-hunt-after-the-run).
+
 ## Delivery
 
 CCT delivered 5 of 6 tasks and the plain agent 6 of 6. On the sixth, CCT stopped because a test it had written itself failed, and nobody was there to decide. Its code passed every hidden check all the same. Whether that test found a real problem is still [to be examined](saas-delivery-benchmark.md#open-question-t4-under-simultaneous-calls). **The limit:** the difference is one attempt, which chance alone can make.

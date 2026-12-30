@@ -164,6 +164,22 @@ The conclusion is the same: no difference in requirements met, and one task that
 
 Not done yet, and part of [issue 658](https://github.com/gosha70/code-copilot-team/issues/658), which stays open. The same load, 60 items created at the same moment, should be run against four versions: the starting project, and the final code of `plain`, `plain-recheck` and `cct`. For the last three the receiver of the messages stays silent. This would show whether CCT's test found a limit that was there before, a fault that a change brought in, or asked for more than the brief does. The versions can be built from the starting project and the published `diff.patch` files. The result will be reported apart and changes no figure of this run.
 
+### A defect hunt after the run
+
+The hidden checks could not separate the arms, so the versions were attacked afterwards. This was not planned before the run, and it changes no figure in the sections above. Testers, who were AI agents, got the final code of T1, T4, T7, T8, T9 and T10 under the letters A, B and C, without the documents and tests. They did not know what the versions were. They ran the same 136 probes on each version. The ratings were committed before the key to the letters was opened.
+
+They confirmed 23 defects. Eight are in all three versions and three are in the starting project too. The other twelve are counted here:
+
+| Counted defects | `plain` | `plain-recheck` | `cct` |
+|---|---|---|---|
+| Hunt: major | 1 | 0 | 1 |
+| Hunt: minor | 3 | 4 | 3 |
+| Hunt: trivial | 2 | 3 | 1 |
+| Hunt: all | 6 | 7 | 5 |
+| Hunt: all, without T4 | 3 | 3 | 3 |
+
+**No arm did clearly better.** Six of the twelve come from T4, where the code of `cct` is the unfinished one, and T1 and T10 have none. The major one is the same in `plain` and `cct`: T4's application does not start with a webhook address that is not http, although the webhook is off. The reviewer who had proposed that rating would now call it minor. One attempt per task shows which defects these versions have, not how often an arm makes them. No person has used the versions. [The result](../benchmarks/evidence/saas-delivery/defect-hunt/result.md) lists every defect, the [ratings](../benchmarks/evidence/saas-delivery/defect-hunt/ratings.md) and what was not blind.
+
 ### Claims that phases were complete
 
 CCT's own count, for `cct` only and over all seven attempts. It cannot be compared with any other figure here.

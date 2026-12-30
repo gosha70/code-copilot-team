@@ -694,7 +694,8 @@ measures and the limits of what it can show are in
 It was run once, on 2026-12-29: [the report](../docs/saas-delivery-benchmark.md),
 [one page](../docs/saas-delivery-benchmark-summary.md), and a
 [guide for teams](../docs/saas-delivery-benchmark-partner-guide.md) that want to try
-it on their own work. Two runs spend nothing. The first is the whole
+it on their own work. A [blind defect hunt](evidence/saas-delivery/defect-hunt/result.md)
+on its results came after it. Two runs spend nothing. The first is the whole
 path on two toy tasks, with stand-ins for the arms:
 
 ```bash
