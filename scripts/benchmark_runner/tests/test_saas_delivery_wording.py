@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+import statistics
 import sys
 import unittest
 from pathlib import Path
@@ -20,6 +21,7 @@ REPORT = DOCS / "saas-delivery-benchmark.md"
 SUMMARY = DOCS / "saas-delivery-benchmark-summary.md"
 GUIDE = DOCS / "saas-delivery-benchmark-partner-guide.md"
 STAGE = _REPO_ROOT / "benchmarks" / "evidence" / "saas-delivery" / "small-run"
+ONLY_CCT = "T6"  # attempted by one arm, so in no comparison
 
 # Claims that "The summary's sentences" of the spec does not allow.
 FORBIDDEN = (
@@ -32,6 +34,10 @@ FORBIDDEN = (
 )
 MONEY = re.compile(r"\$\s?\d|\bdollars?\b", re.IGNORECASE)
 COHORT = "first-pass review rejection in a historical cohort of 19 features, with no control arm"
+
+
+def requirements_of(attempt: R.Attempt) -> dict:
+    return attempt.acceptance["trees"][R.TREE_FINAL]["verdict"]["requirements"]
 
 
 class TestWording(unittest.TestCase):
@@ -59,37 +65,51 @@ class TestWording(unittest.TestCase):
 class TestFigures(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.printed = report.render(STAGE)
         cls.attempts = R.load_attempts(STAGE)
+        cls.compared = [a for a in cls.attempts if a.task != ONLY_CCT]
+
+    def row(self, path: Path, start: str) -> list[str]:
+        """The cells after the first of the table row that starts so."""
+        rows = [line for line in path.read_text(encoding="utf-8").splitlines() if line.startswith(f"| {start}")]
+        self.assertEqual(len(rows), 1, f"{path.name}: rows that start with {start!r}")
+        return [cell.strip() for cell in rows[0].strip("|").split("|")][1:]
 
     def test_the_records_print_the_committed_report(self) -> None:
-        self.assertEqual(self.printed, (STAGE / "report.md").read_text(encoding="utf-8"))
+        self.assertEqual(report.render(STAGE), (STAGE / "report.md").read_text(encoding="utf-8"),
+                         "the page promises the same text: after a change of the report's form, print report.md again")
 
-    def test_every_attempt_is_listed_with_its_time(self) -> None:
-        text = REPORT.read_text(encoding="utf-8")
+    def test_every_attempt_is_listed(self) -> None:
         self.assertEqual(len(self.attempts), 19)
         for attempt in self.attempts:
-            row = next(line for line in text.splitlines()
-                       if line.startswith(f"| {attempt.id.split('-')[0]} {attempt.task} `{attempt.arm}` |"))
-            self.assertTrue(row.endswith(f"| {attempt.outcome['seconds'] / 60:.1f} min |"), row)
+            _, requirements, time = self.row(REPORT, f"{attempt.id.split('-')[0]} {attempt.task} `{attempt.arm}` |")
+            self.assertEqual(time, f"{attempt.outcome['seconds'] / 60:.1f} min", attempt.id)
+            found = list(requirements_of(attempt).values())
+            self.assertEqual(requirements, "/".join(str(found.count(v)) for v in (R.MET, R.UNMET, R.UNKNOWN)), attempt.id)
 
-    def test_the_totals_follow_from_the_records(self) -> None:
-        every = [{a.arm for a in self.attempts if a.task == task} for task in ("T7", "T10", "T8", "T1", "T4", "T9")]
-        self.assertTrue(all(arms == set(R.ARMS) for arms in every))
-        sessions = {arm: [s for a in self.attempts if a.arm == arm and a.task != "T6" for s in a.sessions]
-                    for arm in R.ARMS}
-        for path in (REPORT, SUMMARY):
-            text = path.read_text(encoding="utf-8")
-            for arm in (R.ARM_PLAIN, R.ARM_CCT):
-                tokens = sum(s["output"] for s in sessions[arm] if s["role"] != R.ROLE_REVIEW)
-                minutes = sum(a.outcome["seconds"] for a in self.attempts if a.arm == arm and a.task != "T6") / 60
-                self.assertIn(f"{tokens:,}", text)
-                self.assertIn(f"{minutes:.1f}", text)
-            planning = sum(s["seconds"] for s in sessions[R.ARM_CCT] if s["role"] == R.ROLE_PLAN) / 60
-            self.assertIn(f"{planning:.1f}", text)
-        for figure in ("median 3.6 min", "median 5.5 min", "median 15.6 min", "4 of 14 (28.6%) phases",
-                       "0 of 33 (0.0%) requirements"):
-            self.assertIn(figure, self.printed)
+    def test_the_compared_figures(self) -> None:
+        for column, arm in enumerate(R.ARMS):
+            attempts = [a for a in self.compared if a.arm == arm]
+            self.assertEqual(len(attempts), 6)
+            verdicts = [v for a in attempts for v in requirements_of(a).values()]
+            delivered = [a for a in attempts if a.outcome["end"] == R.END_HANDED_OFF
+                         and a.acceptance["trees"][R.TREE_FINAL]["verdict"]["accepted"] == R.MET]
+            median = statistics.median(a.outcome["seconds"] for a in delivered) / 60
+            for path, met, handed, time in ((REPORT, "Requirements met at the end", "Delivered:", "Time to delivery"),
+                                            (SUMMARY, "Requirements met at the end", "Tasks delivered", "Median time")):
+                self.assertEqual(self.row(path, met)[column], f"{verdicts.count(R.MET)} of {len(verdicts)}")
+                self.assertEqual(self.row(path, handed)[column], f"{len(delivered)} of 6")
+                self.assertEqual(self.row(path, time)[column].split(",")[0], f"{median:.1f} min")
+            sessions = [s for a in attempts for s in a.sessions]
+            tokens = f"{sum(s['output'] for s in sessions if s['role'] != R.ROLE_REVIEW):,}"
+            self.assertEqual(self.row(REPORT, "Output tokens")[column], tokens)
+            if arm != R.ARM_RECHECK:
+                self.assertIn(tokens, SUMMARY.read_text(encoding="utf-8"))
+
+    def test_the_review_figures(self) -> None:
+        printed = (STAGE / "report.md").read_text(encoding="utf-8")
+        rejected = re.search(r"First review round rejected .*?(\d+ of \d+)", printed).group(1)
+        self.assertTrue(self.row(REPORT, "Phases sent back")[2].startswith(rejected))
+        self.assertIn(f"the first review sent back {rejected} phases", SUMMARY.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

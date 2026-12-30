@@ -20,7 +20,7 @@ PYTHONPATH=scripts:. python3 -m benchmarks.adapters.saas_delivery report benchma
 | `.../visible-tests.json` | The project's own tests on the saved trees |
 | `.../diff.patch` | Everything the attempt changed |
 | `.../cct/` | `cct` only: the driver's ledger, with the reviews and the answers to them |
-| `false-start/` | An earlier start with an invalid key: three attempts, no answer from a model |
+| `false-start/` | An earlier start with an invalid key: three attempts, no answer from the builder's model |
 
 ## What was left out, and what was changed
 

@@ -14,7 +14,7 @@ CCT is made for something else: teams that want a spec and a plan agreed first, 
 
 ## Quality
 
-On these six tasks, with `claude-opus-5-6`, CCT's results met 39 of 39 requirements and the plain agent's 39 of 39. When they first said "finished", the plain agent already met 39 of 39, and CCT 33 of 33 in the five attempts that got there. **The limit:** the tasks were too easy to separate the two. This does not show that they are equal on harder work, and it says nothing about how easy the code is to maintain.
+On these six tasks, with `claude-opus-5-6`, CCT's results met 39 of 39 requirements and the plain agent's 39 of 39. When they first said "finished", the plain agent already met 39 of 39, and CCT 33 of 33 in the five attempts that got there; on the sixth it stopped before. **The limit:** the tasks were too easy to separate the two. This does not show that they are equal on harder work, and it says nothing about how easy the code is to maintain.
 
 ## Delivery
 

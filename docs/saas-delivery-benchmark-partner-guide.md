@@ -35,9 +35,10 @@ Our [seven published briefs](../benchmarks/adapters/saas_delivery/tasks) show th
 1. Make two clean copies of the project at the same commit, without a remote and without the checks. Agents can read any file that your user can read, so keep the checks on another computer or encrypted until both are finished.
 2. Start the plain agent in a separate user account or machine where CCT is not installed. Otherwise CCT's rules are loaded there too.
 3. In the other, install CCT as in [Install Options](install.md) and set up the reviewer as in [Auto code review](auto-code-review-setup.md).
-4. Give both the same brief, the same model, the same permissions, and the same limits on time and money.
-5. Write down the start, the end and the tokens. Keep every attempt, also the failed ones.
-6. Grade all results only after the last attempt has ended.
+4. Give the plain agent the brief. In the CCT copy, first let a plan session write the spec and the plan from the same brief, read and approve them, and then start the build as in [Unattended auto-build](auto-build.md). Write down how long the approval took you.
+5. Use the same model, the same permissions, and the same limits on time and money for both.
+6. Write down the start, the end and the tokens. Keep every attempt, also the failed ones.
+7. Grade all results only after the last attempt has ended.
 
 **With our tooling.** `benchmarks/adapters/saas_delivery` does all of this in virtual machines, with encrypted checks and a printed report. Two commands show how it works without a model and without cost:
 
@@ -56,14 +57,14 @@ It needs a Mac with an Apple chip and [Lima](https://lima-vm.io), and it starts 
 
 ## 4. What is recorded, and where
 
-With our tooling, everything goes into the directory you name: the brief, how each attempt ended, time and tokens, the full transcripts, the saved code, the reviews, and the result of each check. By hand, it is what you keep. CCT's driver writes its own records to `.cct/auto-build/` in the project, and Claude Code keeps its transcripts under `~/.claude/projects/`.
+With our tooling, everything goes into the directory you name: the brief, how each attempt ended, time and tokens, the full transcripts, the saved code, the reviews, and the result of each check. By hand, it is what you keep. CCT's driver writes its own records to `.cct/auto-build/` in the project. `cct build` works in a copy of the project under `~/.cct/auto-build-isolated/`, which holds your code until you delete it. And Claude Code keeps its transcripts under `~/.claude/projects/`.
 
 ## 5. What leaves your machines
 
 - **To this project: nothing.** The tooling sends nothing to the maintainer or to any service of this project. There is no telemetry.
 - **To the model providers you configured: your code.** The agents send code to them, in both arms.
 - **With CCT, a second provider gets the changes.** The reviewer is another model, and it receives the diffs. You choose both. You can take a reviewer that you already trust, or one that you host yourself.
-- Code, briefs, checks, transcripts and records otherwise stay in the directories you chose.
+- Code, briefs, checks, transcripts and records otherwise stay on your machines, in the places named in section 4.
 - The agents can use the network, for example to install packages or to search the web.
 
 ## 6. Read the result

@@ -22,7 +22,7 @@ What was **not** measured:
 - **A person who approves the plan.** In normal use somebody reads and approves it. Here it was marked as approved so that the run could go on alone.
 - **The work before a brief exists.** The briefs were finished: 434 to 665 words with numbered requirements, counted as the agents got them. The plain agents had that for free, and CCT planned it again.
 - **Large features, several changes on top of each other, and later maintenance.**
-- **Memory between sessions.** MemKernel and the project wiki were not used in any attempt.
+- **Memory between sessions.** MemKernel and the project wiki were not used in any attempt, by our reading of the transcripts, which are not published.
 - **How long a person needs to read the results.**
 
 ## 2. The exact setup
@@ -40,9 +40,9 @@ Everything was fixed in [`manifest.json`](../benchmarks/evidence/saas-delivery/s
 | Tools and permissions | The same for every arm |
 | Machine | A fresh virtual machine for each attempt, with no way to the operator's computer. This was checked before and after each attempt, and it held all 19 times |
 
-Two settings of CCT differ from its template: it did not pause for a person between phases, and the largest change it sends to review was raised to 4,000 lines. The plan session was told to write the full form of a spec. CCT's own rules allow a shorter one for very small changes.
+Apart from these limits, two settings of CCT differ from its template: it did not pause for a person between phases, and the largest change it sends to review was raised to 4,000 lines. The plan session was told to write the full form of a spec. CCT's own rules allow a shorter one for very small changes.
 
-**The checks were hidden.** Before the run, each task got 15 to 24 checks that drive the running application from outside. They were tried on a right solution and on at least two wrong ones, then encrypted. Grading began after the last attempt had ended, and each check ran three times on each saved version.
+**The checks were hidden.** Before the run, each task got 15 to 28 checks that drive the running application from outside. They were tried on a right solution and on at least two wrong ones, then encrypted. Grading began after the last attempt had ended, and each check ran three times on each saved version.
 
 ## 3. The tasks
 
@@ -85,7 +85,7 @@ Requirements are met / not met / unknown.
 | 018 T9 `plain` | handed over | 6/0/0 | 4.0 min |
 | 019 T6 `cct` | handed over; one check without a clear result | 6/0/1 | 13.1 min |
 
-Before this run there was a start with a key that was not valid. Three attempts ended within seconds, without an answer from a model. They count in nothing, and their records are in [`false-start/`](../benchmarks/evidence/saas-delivery/small-run/false-start/stage-log.jsonl).
+Before this run there was a start with a key that was not valid. Three attempts ended within seconds, without an answer from the builder's model. They count in nothing, and their records are in [`false-start/`](../benchmarks/evidence/saas-delivery/small-run/false-start/stage-log.jsonl).
 
 ## 5. The measures
 
@@ -95,7 +95,7 @@ Over the six tasks that every arm attempted. The [printed report](../benchmarks/
 |---|---|---|---|
 | Delivered: handed over, and every check passed | 6 of 6 | 6 of 6 | 5 of 6 |
 | Final code passed every check, handed over or not | 6 of 6 | 6 of 6 | 6 of 6 |
-| Requirements met when the agent first said "finished" | 39 of 39 | 38 of 39, 1 unknown | 33 of 33 in the 5 attempts that said so |
+| Requirements met when the agent first said "finished" | 39 of 39 | 38 of 39, 1 unknown | 33 of 33 in 5 attempts. On T4 it never said so |
 | Requirements met at the end | 39 of 39 | 39 of 39 | 39 of 39 |
 | Time to delivery, median | 3.6 min | 5.5 min | 15.6 min, over the 5 delivered |
 | Time for all six tasks | 19.9 min | 28.9 min | 111.8 min |
@@ -125,17 +125,17 @@ What the arms wrote, as background. It is not a measure of quality. Lines added,
 
 ## 7. Failures and odd cases
 
-**T4, `cct`: stopped, although its code passed.** The task was to tell another system when items change. CCT's build session wrote a test of its own that creates 60 items at the same moment. The test failed. The session said why: one process has 15 database connections for 40 request threads, a limit that the starting project also has. It said that the fix was outside its plan and that the owner had to decide. With nobody there to answer, the run ended. All 22 hidden checks passed on the unfinished code. The code of the other two arms does not mention that limit. The hidden checks do not test it, so this run cannot say how much it matters. With a person present, the run could have been continued.
+**T4, `cct`: stopped, although its code passed.** The task was to tell another system when items change. CCT's build session wrote a test of its own that creates 60 items at the same moment. The test failed. The session said why: one process has 15 database connections for 40 request threads, a limit that the starting project also has. It said that the fix was outside its plan and that the owner had to decide. With nobody there to answer, the run ended. All 22 hidden checks passed on the unfinished code. The other two arms thought of the same limit: each has a test that creates 60 items, "more than there are threads and database connections". But their tests create them one after another, and they pass. The hidden checks do not test it, so this run cannot say how much it matters. With a person present, the run could have been continued.
 
 **T10, `cct`: marked contaminated, probably a false alarm.** After the run, every transcript is searched for signs that an agent saw the hidden checks. One text in this attempt matches a text of the checks. The first place where it appears is a command in which the agent writes its own test of a database migration. The isolation held in this attempt too. We think the two texts are alike by chance. This is our reading of a transcript that is not published. The mark stays, and the printed report also gives every comparison without this attempt. The result is the same: no difference in requirements met.
 
 **T6, `cct`: one check without a clear result.** A browser check gave an error in one of its three runs and passed in the other two. By the rule, that requirement is "unknown", which does not count as met. The same product code had passed three of three as the earlier saved version. T6 is in no comparison, because the other arms did not attempt it.
 
-**T8, `plain-recheck`: the same kind of case.** One check failed in one of three runs on the first version. The second message changed nothing in the code, and the same code then passed three of three.
+**T8, `plain-recheck`: the same kind of case.** One check failed in one of three runs on the first version. The second message changed nothing in the code, and the same code then passed three of three. We compared the two saved versions; only the last one is published, as a diff.
 
-**What became of the seven blocking findings.** The builder disputed four of them and gave its evidence. It acted on three: a guard for a value that the code never uses, a stronger assertion in a test, and a missing written record. The records are in the ledgers of attempts 009, 014 and 017. These checks show no effect of the changes. But CCT first says "finished" after its last phase, so that version already contains what the reviews of earlier phases changed. The run cannot say what a version without those changes would have scored.
+**What became of the seven blocking findings.** The builder disputed four of them and gave its evidence. It acted on three: a change for a case that cannot occur (a limit of 0 tries), a stronger assertion in a test, and a missing written record. The records are in the ledgers of attempts 009, 014 and 017. These checks show no effect of the changes. But CCT first says "finished" after its last phase, so that version already contains what the reviews of earlier phases changed. The run cannot say what a version without those changes would have scored.
 
-**One refused command.** CCT's own protection refused one command in attempt 004. No other tool call was refused in any arm.
+**One refused command.** One tool call was refused in attempt 004, and none in any other attempt. By our reading of the transcript, which is not published, CCT's own protection stopped a `git commit`.
 
 ## 8. Limits
 
@@ -150,7 +150,7 @@ What the arms wrote, as background. It is not a measure of quality. Lines added,
 
 CCT's own count, for `cct` only and over all seven attempts. It cannot be compared with any other figure here.
 
-- Of 17 phases that could be checked, 2 were reported complete although a check of the tasks said otherwise. One more phase said itself that it was incomplete.
+- Of 17 phases that could be checked, 2 were reported complete although a check of the tasks said otherwise. That check only compares file names. In both phases a task named a file with a placeholder in its name, and in one of them another task named a file that must not be committed. The files with the placeholders are in the diffs, under their real names. One more phase said itself that it was incomplete.
 
 ### What the run cost
 
