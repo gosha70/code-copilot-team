@@ -26,6 +26,36 @@ Built for **Claude Code** as the reference implementation, with the provider-neu
 ---
 
 
+## Is it for you?
+
+Code Copilot Team makes a coding agent work the way a careful engineering team
+does. An idea is [shaped](docs/shape-up-workflow.md) when it is still open, then
+written down as a [spec, a plan and a list of tasks](docs/spec-driven-development.md)
+that you approve. Each phase is built from those tasks, tested, and reviewed
+against them. The finished code can be traced back to what you asked for.
+
+**This takes longer and uses more of your model budget than asking an agent
+directly. That is on purpose.**
+
+**Use it when**
+
+- people will depend on the software: it goes to production and has to be
+  maintained;
+- you want to decide what is built before the code exists, and to see later
+  that it was built that way;
+- the work goes on over many sessions, or with more than one person or coding
+  agent.
+
+**It is not for you when**
+
+- you want a prototype, a script or a quick answer. Ask your coding agent
+  directly;
+- you do not want to work from specs and approve plans. The gates check the
+  code against them, so without them you pay the price and get little back.
+
+Inside a project that uses it, the process follows the risk: a small bug fix
+needs only a short plan, and a small feature a short spec as well.
+
 ## What you get
 
 - **Rules that hold.** Coding standards, safety constraints and conventions install once and load in every session, on every tool — enforced by hooks on Claude Code and Pi, read as rules everywhere else.
