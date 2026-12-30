@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# ctl — run one version of one task. Use from the task's folder.
+#   ../../ctl start V [workers] [NAME=value ...]   V: A, B, C or original. (Re)starts it, migrates, creates the admin
+#   ../../ctl stop V | reset V (stop, drop its database) | url V | log V | psql V [psql args] | db V (prints DATABASE_URL)
+#   ../../ctl env V                                prints exports to run python code of V: eval "$(../../ctl env V)"
+# Admin: admin@example.com / changethis. Each version has its own database in a Postgres 18 of this task.
+set -euo pipefail
+H="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; T="$(basename "$PWD")"; cmd="$1"; V="${2:-}"; shift; shift || true
+[[ -f brief.md && "$V" =~ ^(A|B|C|original)$ ]] || { echo "run it from a task folder, with A, B, C or original" >&2; exit 2; }
+n="${T#T}"; case $V in A) i=1;; B) i=2;; C) i=3;; *) i=0;; esac
+PG=$((15400+n)); PORT=$((18000+n*10+i)); C="hunt-$T"; DB="v_${V,,}"; export DATABASE_URL="postgresql://postgres:changethis@127.0.0.1:$PG/$DB"
+mkdir -p run; PIDF="run/$V.pid"; BIN="$H/base/.venv/bin"
+pg() { docker inspect "$C" >/dev/null 2>&1 || docker run -d --name "$C" -e POSTGRES_PASSWORD=changethis -p 127.0.0.1:$PG:5432 postgres:18 >/dev/null
+  docker start "$C" >/dev/null; for _ in $(seq 60); do docker exec "$C" pg_isready -h 127.0.0.1 -q && return; sleep .5; done; exit 1; }
+stop() { [[ -f $PIDF ]] && { kill -TERM -- "-$(cat $PIDF)" 2>/dev/null || true; for _ in $(seq 20); do kill -0 -- "-$(cat $PIDF)" 2>/dev/null || break; sleep .25; done; kill -KILL -- "-$(cat $PIDF)" 2>/dev/null || true; rm -f $PIDF; }; true; }
+sql() { docker exec -i "$C" psql -U postgres "$@"; }
+envs() { echo "export DATABASE_URL='$DATABASE_URL' PYTHONPATH='$PWD/$V/backend' FASTAPI_ENV=development PATH='$BIN':\"\$PATH\"; cd '$PWD/$V/backend'"; }
+case $cmd in
+ start) w="${1:-1}"; [[ "$w" =~ ^[0-9]+$ ]] && shift || w=1; stop; pg
+  sql -tAc "select 1 from pg_database where datname='$DB'" | grep -q 1 || sql -qc "create database $DB"
+  export "$@" PYTHONPATH="$PWD/$V/backend" FASTAPI_ENV=development PATH="$BIN:$PATH" SMTP_HOST="${SMTP_HOST-}"
+  for kv in "$@"; do export "$kv"; done; R="$PWD/run"
+  cd "$V/backend"; alembic upgrade head > "$R/$V.migrate.log" 2>&1 || { tail -20 "$R/$V.migrate.log"; exit 1; }; python app/initial_data.py >> "$R/$V.migrate.log" 2>&1
+  setsid fastapi run --host 127.0.0.1 --port $PORT --workers "$w" app/main.py > "$R/$V.log" 2>&1 & echo $! > "$R/$V.pid"; cd - >/dev/null
+  for _ in $(seq 60); do curl -sf "http://127.0.0.1:$PORT/api/v1/utils/health-check/" >/dev/null && { echo "http://127.0.0.1:$PORT/api/v1"; exit 0; }; sleep .5; done; tail -30 "$R/$V.log"; exit 1;;
+ stop) stop;; reset) stop; pg; sql -qc "drop database if exists $DB with (force)";; url) echo "http://127.0.0.1:$PORT/api/v1";;
+ log) tail -n "${1:-60}" "run/$V.log";; psql) pg; sql -d "$DB" "$@";; db) echo "$DATABASE_URL";; env) envs;; *) exit 2;;
+esac
