@@ -121,6 +121,12 @@ mkdir -p "$FAKE_REPO/scripts"
 DRIVER_LOG=$(mktemp)
 cat > "$FAKE_REPO/scripts/auto-build-loop.sh" << STUB
 #!/usr/bin/env bash
+exit 0
+STUB
+# #671: cct build launches the isolated entry point, which is the fresh
+# child process (the live stub driver above only satisfies repo resolution).
+cat > "$FAKE_REPO/scripts/auto-build-isolated.sh" << STUB
+#!/usr/bin/env bash
 printf 'DRIVER-ARGV:%s\n' "\$*" >> "$DRIVER_LOG"
 printf 'DRIVER-PROJECT:%s\n' "\${CCT_PROJECT_DIR:-}" >> "$DRIVER_LOG"
 exit 0

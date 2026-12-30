@@ -26,6 +26,7 @@
 #   - pr.closes: a list of issue numbers, or "none" (the PR closes no issue)
 #   - guidance (#575): a closed object; enabled boolean, max_notes_per_phase
 #     1..100, max_note_bytes 1..65536 (schema_version 1 and 2)
+#   - setup (#671 Part A): optional closed object; command a non-empty string
 
 set -euo pipefail
 
@@ -217,6 +218,23 @@ if [[ "$caps_is_object" == "true" ]]; then
             violation "caps.${capkey} must be a number > 0 (got '$(q ".caps.${capkey}")')"
         fi
     done
+fi
+
+# ── setup block (#671 Part A): owner-declared clone setup command ──
+# The isolated launcher runs setup.command in the clone before the first
+# session; the block is optional, closed, and its command must be non-empty.
+if [[ "$(q 'has("setup")')" == "true" ]]; then
+    if ! is_type '.setup' object; then
+        violation "setup must be an object with a non-empty string command (got $(q '.setup | type'))"
+    else
+        for k in $(jq -r '.setup | keys[] | select(. != "command")' "$CONFIG" 2>/dev/null || true); do
+            violation "unknown key 'setup.$k' (the schema is closed — see shared/schemas/automation.schema.json)"
+        done
+        if [[ "$(q '.setup | has("command")')" != "true" ]] \
+           || ! jq -e '.setup.command | type == "string" and length > 0 and test("[^[:space:]]")' "$CONFIG" >/dev/null 2>&1; then
+            violation "setup.command is required and must be a non-empty string"
+        fi
+    fi
 fi
 
 # ── review block ─────────────────────────────────────────────────

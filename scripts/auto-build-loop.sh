@@ -183,6 +183,124 @@ HILL_JSON=""
 HILL_MAP=""
 CONFIG_PATH="${CONFIG_PATH:-$SPEC_DIR/automation.json}"
 
+# ── Isolation preflight (#671 Part A) ────────────────────────────────
+# cct build runs this driver from scripts/auto-build-isolated.sh, which
+# creates an independent clone and a fixed harness snapshot and marks the
+# launch with CCT_AUTO_BUILD_ISOLATED=1. Never trust the marker alone: the
+# driver verifies the pieces before any ledger, session or admission, and
+# refuses to start (exit 1) when isolation is not in place. Direct driver
+# invocations (development, tests) do not set the marker and keep running
+# in place.
+_iso_fail() { echo "Error: isolation is not in place: $*" >&2; exit 1; }
+validate_isolation_prerequisites() {
+    [[ "${CCT_AUTO_BUILD_ISOLATED:-}" == "1" ]] || return 0
+    local snap owner snap_r proj_r script_r gd gcd gd_r gcd_r actual_sha dr
+    snap="${CCT_AUTO_BUILD_HARNESS_SNAPSHOT:-}"
+    owner="${CCT_AUTO_BUILD_OWNER_DIR:-}"
+    [[ -n "$snap" && -d "$snap/scripts" ]] \
+        || _iso_fail "the fixed harness snapshot is missing (CCT_AUTO_BUILD_HARNESS_SNAPSHOT='${snap}')"
+    snap_r=$(cd "$snap" && pwd -P) || _iso_fail "cannot resolve the harness snapshot path '$snap'"
+    script_r=$(cd "$SCRIPT_DIR" && pwd -P) || _iso_fail "cannot resolve the driver script directory"
+    [[ "$script_r" == "$snap_r/scripts" ]] \
+        || _iso_fail "the driver is not running from the fixed harness snapshot (script directory '$script_r', expected '$snap_r/scripts')"
+    [[ -n "${CCT_AUTO_BUILD_HARNESS_SHA:-}" ]] \
+        || _iso_fail "no harness snapshot hash was recorded for this launch"
+    if command -v shasum >/dev/null 2>&1; then
+        actual_sha=$(shasum -a 256 "$SCRIPT_DIR/auto-build-loop.sh" 2>/dev/null | cut -d' ' -f1)
+    else
+        actual_sha=$(sha256sum "$SCRIPT_DIR/auto-build-loop.sh" 2>/dev/null | cut -d' ' -f1)
+    fi
+    [[ -n "$actual_sha" && "$actual_sha" == "${CCT_AUTO_BUILD_HARNESS_SHA:-}" ]] \
+        || _iso_fail "the harness snapshot driver hash does not match the hash recorded at launch ($actual_sha != ${CCT_AUTO_BUILD_HARNESS_SHA:-})"
+    [[ -n "$owner" && -d "$owner" ]] \
+        || _iso_fail "the owner project directory was not recorded (CCT_AUTO_BUILD_OWNER_DIR='${owner}')"
+    proj_r=$(cd "$PROJECT_DIR" && pwd -P) || _iso_fail "cannot resolve the project directory '$PROJECT_DIR'"
+    local owner_r
+    owner_r=$(cd "$owner" && pwd -P) || _iso_fail "cannot resolve the owner directory '$owner'"
+    [[ "$proj_r" != "$owner_r" ]] \
+        || _iso_fail "the build is running in the owner checkout ($owner_r), not an isolated clone"
+    [[ -d "$PROJECT_DIR/.git" && ! -L "$PROJECT_DIR/.git" ]] \
+        || _iso_fail "the build directory has no independent .git directory (a linked worktree or submodule shares the owner's Git directory)"
+    gd=$(git -C "$PROJECT_DIR" rev-parse --absolute-git-dir 2>/dev/null) \
+        || _iso_fail "cannot resolve the clone's git directory"
+    gcd=$(git -C "$PROJECT_DIR" rev-parse --git-common-dir 2>/dev/null) \
+        || _iso_fail "cannot resolve the clone's common git directory"
+    gd_r=$(cd "$gd" 2>/dev/null && pwd -P) || _iso_fail "cannot resolve the clone's git directory path '$gd'"
+    [[ "$gd_r" == "$proj_r/.git" ]] \
+        || _iso_fail "the clone's git directory is not its own ($gd_r, expected $proj_r/.git)"
+    case "$gcd" in
+        /*) gcd_r=$(cd "$gcd" 2>/dev/null && pwd -P) ;;
+        *)  gcd_r=$(cd "$proj_r/$gcd" 2>/dev/null && pwd -P) ;;
+    esac
+    [[ -n "$gcd_r" && "$gcd_r" == "$gd_r" ]] \
+        || _iso_fail "the clone shares a git common directory ($gcd_r)"
+    [[ ! -e "$gd_r/objects/info/alternates" ]] \
+        || _iso_fail "the clone shares the owner's object store (objects/info/alternates)"
+    while IFS= read -r dr; do
+        [[ -n "$dr" ]] || continue
+        case "$dr" in
+            "$owner_r"|"$owner_r/.git"|"file://$owner_r"|"file://$owner_r.git")
+                _iso_fail "a git remote of the clone points at the owner checkout ($owner_r)" ;;
+        esac
+    done < <(git -C "$PROJECT_DIR" remote -v 2>/dev/null | awk '{print $2}' | sort -u)
+    return 0
+}
+validate_isolation_prerequisites
+
+# ── Isolation hints (#671 Part A) ────────────────────────────────────
+# In an isolated run the clone is the run's repository. Every stop names
+# the clone path and the exact command that resumes it from the owner
+# checkout: owner decisions made after a stop — caps, the independence
+# exception, milestone sign-off, /review-decide, tags — must reach the
+# clone, never the owner checkout (which this run never reads).
+_iso_active() { [[ "${CCT_AUTO_BUILD_ISOLATED:-}" == "1" && -n "${CCT_AUTO_BUILD_OWNER_DIR:-}" ]]; }
+_iso_resume_cmd() {
+    if [[ -n "${CCT_AUTO_BUILD_RESUME_CMD:-}" ]]; then
+        printf '%s' "$CCT_AUTO_BUILD_RESUME_CMD"
+    elif _iso_active && [[ -n "${CCT_AUTO_BUILD_LAUNCHER:-}" ]]; then
+        printf 'cd %q && bash %q %q --resume' "$CCT_AUTO_BUILD_OWNER_DIR" "$CCT_AUTO_BUILD_LAUNCHER" "$FEATURE_ID"
+    else
+        printf 'scripts/auto-build-loop.sh %s --resume' "$FEATURE_ID"
+    fi
+}
+_iso_fresh_cmd() {
+    if [[ -n "${CCT_AUTO_BUILD_FRESH_CMD:-}" ]]; then
+        printf '%s' "$CCT_AUTO_BUILD_FRESH_CMD"
+    elif _iso_active && [[ -n "${CCT_AUTO_BUILD_LAUNCHER:-}" ]]; then
+        printf 'cd %q && bash %q %q' "$CCT_AUTO_BUILD_OWNER_DIR" "$CCT_AUTO_BUILD_LAUNCHER" "$FEATURE_ID"
+    else
+        printf 'scripts/auto-build-loop.sh %s' "$FEATURE_ID"
+    fi
+}
+_iso_notify_note() {
+    _iso_active || return 0
+    printf ' — isolated run: clone %s (owner decisions belong there); resume: %s' "$PROJECT_DIR" "$(_iso_resume_cmd)"
+}
+_isolation_stop_hint() {
+    _iso_active || return 0
+    local clone="${PROJECT_DIR:-}" owner="${CCT_AUTO_BUILD_OWNER_DIR:-}"
+    [[ -n "$clone" && -n "$owner" ]] || return 0
+    local cfg="${CONFIG_PATH:-}"
+    [[ -n "$cfg" ]] || cfg="$clone/specs/$FEATURE_ID/automation.json"
+    case "$cfg" in
+        /*) ;;
+        *) cfg="$clone/$cfg" ;;
+    esac
+    local summary="${SUMMARY_MD:-$clone/specs/$FEATURE_ID/automation-summary.md}"
+    local rcmd
+    rcmd=$(_iso_resume_cmd)
+    {
+        echo ""
+        echo "[auto-build] isolated run — the run's repository is the clone: $clone"
+        echo "  The owner checkout ($owner) is not read by this run. Apply owner decisions in the clone:"
+        echo "    caps (caps.*) and the independence exception (review.allow_same_model.reason): edit and commit $cfg in the clone"
+        echo "    milestone sign-off: add 'approved-by: <name> <date>' to $summary in the clone"
+        echo "    review decision: cd $(printf '%q' "$clone") && /review-decide approve|reject|retry"
+        echo "    tags (for example a1b-vectors-approved): git -C $(printf '%q' "$clone") tag <name>"
+        echo "  Resume: $rcmd"
+    } >&2
+}
+
 # ── --detach: start an unattended run that survives the terminal ──────
 #
 # WHY THIS EXISTS. `nohup auto-build-loop.sh … &` does not work, and the
@@ -733,6 +851,12 @@ triage_report() {
             echo ""
             echo "Escalation records: $LEDGER_DIR/escalations/"
         fi
+        if _iso_active; then
+            echo ""
+            echo "Isolated run: the run's repository is the clone at $PROJECT_DIR."
+            echo "Owner decisions (caps, review.allow_same_model, milestone sign-off, /review-decide, tags) belong in the clone; the owner checkout ($CCT_AUTO_BUILD_OWNER_DIR) is not read by this run."
+            echo "Resume from the owner checkout: $(_iso_resume_cmd)"
+        fi
     } > "$report" 2>/dev/null || echo "[auto-build] WARN: triage report write failed" >&2
 }
 
@@ -847,7 +971,7 @@ terminate_policy() {
     journal "artifact_skipped" "draft PR not attempted (no TERMINATING-safe PR path in #190 increment A)"
     write_run_report
     [[ -n "$RUN_REPORT_NOTE" ]] && echo "[auto-build] TERMINATED$RUN_REPORT_NOTE" >&2
-    notify "$reason" "terminated_policy: $detail$RUN_REPORT_NOTE"
+    notify "$reason" "terminated_policy: $detail$RUN_REPORT_NOTE$(_iso_notify_note)"
     exit 6
 }
 
@@ -864,19 +988,19 @@ escalation_resumable() {
             echo "This run could not RECORD an invocation's cost, so its ledger understates real spend by an unknown amount"
             echo "--resume deliberately refuses here: resuming would silently forgive the unrecorded spend and enforce caps against a total that never moved"
             echo "Fix the underlying ledger/disk problem (permissions, free space, corrupted state.json)"
-            echo "Reconcile the spend from your provider's own billing if you need the real number, then start a FRESH run: scripts/auto-build-loop.sh $FEATURE_ID"
+            echo "Reconcile the spend from your provider's own billing if you need the real number, then start a FRESH run: $(_iso_fresh_cmd)"
             return 1 ;;
         runner_error)
             echo "The review runner exited without producing a decision, so review state may be inconsistent"
             echo "--resume refuses here: there is no safe boundary to continue from"
             echo "Inspect the findings/decision evidence above, resolve the runner error"
-            echo "Then start a FRESH run: scripts/auto-build-loop.sh $FEATURE_ID"
+            echo "Then start a FRESH run: $(_iso_fresh_cmd)"
             return 1 ;;
         build_session_timeout)
             echo "The build session exceeded its wall-clock bound and has no automatic recovery"
             echo "--resume refuses here: no resume arm exists for this reason"
             echo "Inspect the session transcript, address what made it hang (or raise build.max_turns / the session bound)"
-            echo "Then start a FRESH run: scripts/auto-build-loop.sh $FEATURE_ID"
+            echo "Then start a FRESH run: $(_iso_fresh_cmd)"
             return 1 ;;
         provider_unavailable)
             # Ask JSON, not a stringified copy: `jq -r` renders both a
@@ -888,7 +1012,7 @@ escalation_resumable() {
                 echo "This run's FROZEN contract requires runtime conformance but froze NO evaluator"
                 echo "--resume refuses here: a frozen contract cannot gain an evaluator, so configuring one now cannot change this run"
                 echo "Add verification.conformance (evaluator + timeout_sec) AND verification.app to automation.json"
-                echo "Then start a FRESH run: scripts/auto-build-loop.sh $FEATURE_ID"
+                echo "Then start a FRESH run: $(_iso_fresh_cmd)"
                 return 1
             fi
             ;;
@@ -950,9 +1074,16 @@ park() {
               "Inspect the bundle, confirm no other auto-build run is active, remove the lock if it is stale",
               "Then start a FRESH run once the canonical ledger is clear"]')
     elif [[ -z "${actions:-}" ]]; then
-        actions=$(jq -n --arg fid "$FEATURE_ID" \
-            '["Inspect the history refs above, resolve the blocker (e.g. /review-decide, origin A/B/C, manual fix + commit)",
-              ("Then rerun: scripts/auto-build-loop.sh " + $fid + " --resume")]')
+        if _iso_active; then
+            actions=$(jq -n --arg clone "$PROJECT_DIR" --arg owner "$CCT_AUTO_BUILD_OWNER_DIR" \
+                --arg cmd "$(_iso_resume_cmd)" \
+                '["Inspect the history refs above, resolve the blocker in the clone at " + $clone + " (owner decisions — caps, review.allow_same_model, milestone sign-off, /review-decide, tags — belong in the clone; the owner checkout " + $owner + " is not read by this run)",
+                  ("Then resume: " + $cmd)]')
+        else
+            actions=$(jq -n --arg fid "$FEATURE_ID" \
+                '["Inspect the history refs above, resolve the blocker (e.g. /review-decide, origin A/B/C, manual fix + commit)",
+                  ("Then rerun: scripts/auto-build-loop.sh " + $fid + " --resume")]')
+        fi
     fi
     jq -n \
         --arg id "esc-$n" --arg reason "$reason" --arg detail "$detail" \
@@ -971,7 +1102,7 @@ park() {
     fi
     write_run_report
     [[ -n "$RUN_REPORT_NOTE" ]] && echo "[auto-build] PARKED$RUN_REPORT_NOTE" >&2
-    notify "$reason" "parked: $detail$RUN_REPORT_NOTE"
+    notify "$reason" "parked: $detail$RUN_REPORT_NOTE$(_iso_notify_note)"
     if [[ "$NOTIFY_OK" == "true" ]]; then
         local tmp
         tmp=$(mktemp)
@@ -7296,8 +7427,13 @@ milestone_pause() {
         echo "- [ ] Manual testing of phases up to $n complete"
         echo "- [ ] Retro notes recorded"
         echo ""
-        echo "To resume: append a line 'approved-by: <name> <date>' below, then run:"
-        echo '`'"scripts/auto-build-loop.sh $FEATURE_ID --resume"'`'
+        if _iso_active; then
+            echo "To resume: append a line 'approved-by: <name> <date>' below (in the clone at $PROJECT_DIR), then run:"
+            echo '`'"$(_iso_resume_cmd)"'`'
+        else
+            echo "To resume: append a line 'approved-by: <name> <date>' below, then run:"
+            echo '`'"scripts/auto-build-loop.sh $FEATURE_ID --resume"'`'
+        fi
         echo ""
         echo "<!-- checkpoint-after-phase: $n -->"
     } >> "$SUMMARY_MD"
@@ -7305,8 +7441,13 @@ milestone_pause() {
     set_status "milestone-paused"
     journal "milestone" "paused after phase $n"
     write_run_report
-    notify "milestone" "paused after phase $n ($title) — sign off in specs/$FEATURE_ID/automation-summary.md, then --resume$RUN_REPORT_NOTE"
-    echo "[auto-build] Milestone reached after phase $n. Sign off in $SUMMARY_MD, then --resume.$RUN_REPORT_NOTE" >&2
+    if _iso_active; then
+        notify "milestone" "paused after phase $n ($title) — sign off in $SUMMARY_MD (the clone at $PROJECT_DIR), then resume: $(_iso_resume_cmd)$RUN_REPORT_NOTE"
+        echo "[auto-build] Milestone reached after phase $n. Sign off in $SUMMARY_MD (in the clone), then resume: $(_iso_resume_cmd).$RUN_REPORT_NOTE" >&2
+    else
+        notify "milestone" "paused after phase $n ($title) — sign off in specs/$FEATURE_ID/automation-summary.md, then --resume$RUN_REPORT_NOTE"
+        echo "[auto-build] Milestone reached after phase $n. Sign off in $SUMMARY_MD, then --resume.$RUN_REPORT_NOTE" >&2
+    fi
     exit 3
 }
 
@@ -7634,6 +7775,9 @@ exit_cleanup() {
     # "ledger already exists" refusal reaches here still holding it) would
     # otherwise wedge every later run behind a stale lock.
     ledger_lock_release
+    # Every isolated stop names the clone and the exact resume command
+    # (#671 Part A): owner decisions after a stop must reach the clone.
+    if [[ $rc -ne 0 ]]; then _isolation_stop_hint; fi
     return $rc
 }
 trap exit_cleanup EXIT
@@ -7821,7 +7965,7 @@ terminated_resumable() {
     case "$reason" in
         provider_unavailable|review_breaker|review_inconclusive|review_oversized|review_unmeasurable|review_independence) ;;
         *)
-            echo "termination reason '${reason:-unknown}' has no resume arm (a cap, an accounting, a runner or an origin termination needs a fresh run: scripts/auto-build-loop.sh $FEATURE_ID)"
+            echo "termination reason '${reason:-unknown}' has no resume arm (a cap, an accounting, a runner or an origin termination needs a fresh run: $(_iso_fresh_cmd))"
             return 1 ;;
     esac
     if [[ ! -f "$LEDGER_DIR/termination.json" ]]; then

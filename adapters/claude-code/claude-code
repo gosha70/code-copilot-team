@@ -2491,7 +2491,14 @@ case "${1:-}" in
             echo "from the checkout so the path is baked into the installed launcher."
             exit 1
         fi
-        exec env CCT_PROJECT_DIR="$PWD" bash "$CCT_REPO/scripts/auto-build-loop.sh" "$@"
+        # #671 Part A: cct build runs in its own clone from a fixed harness
+        # snapshot (scripts/auto-build-isolated.sh), and refuses to start when
+        # the isolation cannot be put in place.
+        if [[ ! -f "$CCT_REPO/scripts/auto-build-isolated.sh" ]]; then
+            echo "Error: $CCT_REPO/scripts/auto-build-isolated.sh is missing — cct build requires the isolated build entry point (#671). Update this checkout or set CCT_REPO_DIR to a current one."
+            exit 1
+        fi
+        exec env CCT_PROJECT_DIR="$PWD" bash "$CCT_REPO/scripts/auto-build-isolated.sh" "$@"
         ;;
     permissions)
         shift
