@@ -20,6 +20,9 @@
     "command": "REPLACE_WITH_TEST_COMMAND",
     "timeout_sec": 1200
   },
+  "setup": {
+    "command": "REPLACE_WITH_SETUP_COMMAND_FOR_THE_ISOLATED_CLONE"
+  },
   "review": {
     "reviewers": [
       {

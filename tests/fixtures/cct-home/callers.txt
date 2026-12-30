@@ -12,6 +12,7 @@ adapters/pi/runtime/config/home.ts	1	the resolver
 adapters/pi/runtime/index.ts	3	reads config.toml, pi/
 adapters/pi/runtime/policy/audit.ts	1	creates pi/audit.log
 adapters/pi/setup.sh	1	creates pi/
+scripts/auto-build-isolated.sh	1	creates auto-build-isolated/
 scripts/auto-build-loop.sh	3	reads providers.toml
 scripts/benchmark_runner/routing_eval/scenario_config.py	1	reads routing.toml
 scripts/benchmark_runner/routing_eval/refresh_runner.py	1	reads harness.json

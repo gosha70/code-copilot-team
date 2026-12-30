@@ -745,6 +745,20 @@ assert "#667 schema declares allow_same_model as a closed object with required r
 assert "#667 schema describes the R3 prohibition" \
     jq -e '.properties.review.properties.allow_same_model.description | test("R3")' "$SCHEMA"
 
+# ── setup.command (#671 Part A review): clone project setup ──
+parity "#671 setup command is valid" '{"schema_version":1,"profile":"advisory","test":{"command":"t"},"setup":{"command":"python -m venv .venv"}}' ok
+parity "#671 setup block requires a command" '{"setup":{}}' reject "setup.command is required and must be a non-empty string"
+parity "#671 setup command rejects a blank string" '{"setup":{"command":"   "}}' reject "setup.command is required and must be a non-empty string"
+parity "#671 setup command rejects a non-string" '{"setup":{"command":["npm","ci"]}}' reject "setup.command is required and must be a non-empty string"
+parity "#671 setup block must be an object" '{"setup":"npm ci"}' reject "setup must be an object"
+parity "#671 setup block is closed" '{"setup":{"command":"npm ci","timeout_sec":60}}' reject "unknown key 'setup.timeout_sec'"
+assert "#671 schema declares setup as a closed object with required command" \
+    jq -e '.properties.setup | .type == "object" and .additionalProperties == false and (.required == ["command"]) and .properties.command.type == "string" and .properties.command.minLength == 1' "$SCHEMA"
+assert "#671 the shipped template declares setup.command" \
+    jq -e '.properties.setup.properties.command.description | test("isolation")' "$SCHEMA"
+assert "#671 the shipped template includes a setup block" \
+    jq -e '.setup.command | type == "string" and length > 0' "$REPO_DIR/shared/templates/sdd/automation-template.json"
+
 echo ""
 echo "========================================="
 echo "  automation-config tests: $PASS passed, $FAIL failed"

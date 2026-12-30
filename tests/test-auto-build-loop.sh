@@ -14364,6 +14364,427 @@ S667_BC=$(jq -r '.phases["1"].build_commit' "$P/.cct/auto-build/demo-feat/state.
 assert_eq "#667: …the build commit carries no self-granted exception" "null" \
     "$(git -C "$P" show "$S667_BC:specs/demo-feat/automation.json" 2>/dev/null | jq -r '.review.allow_same_model // null' 2>/dev/null)"
 rm -rf "$P" "$S667_SELFEDIT" "$S667_SAME"
+echo "=== issue #671 Part A: isolated clone and fixed harness copy ==="
+# ══════════════════════════════════════════════════════════════
+
+ISOLATED="$SCRIPT_DIR/../scripts/auto-build-isolated.sh"
+run_isolated() {
+    local project="$1"; shift
+    local counter
+    counter=$(mktemp)
+    rm -f "$MOCK_REVIEWED_MARKER"
+    RC=0
+    OUTPUT=$(cd "$project" && \
+        CCT_PROJECT_DIR="$project" \
+        CCT_AUTO_BUILD_ISOLATION_ROOT="${ISO_ROOT:-$project.iso}" \
+        CCT_CLAUDE_BIN="$MOCK_BIN/claude" \
+        MOCK_CLAUDE_COUNTER="$counter" \
+        CCT_PROVIDER_PROFILE="${REVIEW_PROFILE:-$PASS_PROFILE}" \
+        CCT_GH_BIN="${CCT_GH_BIN:-$GH_STUB}" \
+        bash "$ISOLATED" demo-feat "$@" 2>&1) || RC=$?
+}
+
+# An isolated run: own clone, fixed harness snapshot, owner checkout untouched.
+P=$(setup_project); single_phase "$P"
+printf '.env\n' >> "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "ignore .env"
+printf 'SECRET=1\n' > "$P/.env"
+OWNER_HEAD=$(git -C "$P" rev-parse HEAD)
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671: an isolated build lands (exit 0)" 0 "$RC"
+assert_contains "#671: …prints the isolation boundary" "$OUTPUT" "isolation: clone "
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_eq "#671: …the build ran in a clone with its own .git directory" "yes" \
+    "$([[ -n "$CLONE" && -d "$CLONE/.git" && ! -L "$CLONE/.git" ]] && echo yes || echo no)"
+assert_eq "#671: …the clone's git common directory is its own" ".git" \
+    "$(git -C "$CLONE" rev-parse --git-common-dir 2>/dev/null)"
+assert_eq "#671: …the clone has no alternates to the owner's object store" "no" \
+    "$([[ -e "$CLONE/.git/objects/info/alternates" ]] && echo yes || echo no)"
+assert_eq "#671: …the clone carries the feature branch" "1" \
+    "$(git -C "$CLONE" show-ref --verify --quiet refs/heads/feature/demo-feat && echo 1 || echo 0)"
+assert_eq "#671: …the owner checkout is untouched (same HEAD, no feature branch, clean)" "$OWNER_HEAD|main-dev|" \
+    "$(git -C "$P" rev-parse HEAD)|$(git -C "$P" branch --format='%(refname:short)' | paste -sd, -)|$(git -C "$P" status --porcelain)"
+assert_eq "#671: …ignored owner files such as .env are not in the clone" "absent" \
+    "$([[ -e "$CLONE/.env" ]] && echo present || echo absent)"
+assert_eq "#671: …the ledger and report live in the owner's .cct/auto-build" "done present" \
+    "$(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null) $([[ -f "$P/.cct/auto-build/demo-feat/run-report.md" ]] && echo present || echo absent)"
+assert_contains "#671: …the reviewed patch is exported to the owner ledger" \
+    "$(cat "$P/.cct/auto-build/demo-feat/reviewed.patch" 2>/dev/null)" "demo.sh"
+ISO_MANIFEST=$(find "$ISO_ROOT" -name isolation.json 2>/dev/null | head -1)
+ISO_SNAP=$(jq -r '.harness_snapshot // empty' "$ISO_MANIFEST" 2>/dev/null)
+assert_eq "#671: …the run records the harness snapshot it launched from" "yes" \
+    "$([[ -n "$ISO_SNAP" && -f "$ISO_SNAP/scripts/auto-build-loop.sh" ]] && echo yes || echo no)"
+SHA_BIN=$(command -v shasum >/dev/null 2>&1 && echo "shasum -a 256" || echo "sha256sum")
+assert_eq "#671: …the recorded harness hash matches the snapshot driver" \
+    "$(jq -r '.harness_sha // empty' "$ISO_MANIFEST" 2>/dev/null)" \
+    "$($SHA_BIN "$ISO_SNAP/scripts/auto-build-loop.sh" 2>/dev/null | cut -d' ' -f1)"
+
+# Upstream remotes are copied from the owner, never left pointing at it.
+P=$(setup_project); single_phase "$P"
+BARE671=$(add_remote "$P")
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_exit "#671: a run with an upstream remote lands (exit 0)" 0 "$RC"
+assert_eq "#671: …the clone's origin is the owner's upstream remote, not the owner checkout" "$BARE671" \
+    "$(git -C "$CLONE" remote get-url origin 2>/dev/null)"
+assert_eq "#671: …the owner checkout still has no feature branch" "0" \
+    "$(git -C "$P" show-ref --verify --quiet refs/heads/feature/demo-feat && echo 1 || echo 0)"
+
+# Fixed harness copy: the driver runs from the snapshot, so an edit to the
+# live checkout after launch does not change the running driver.
+FAKE_H=$(mktemp -d); mkdir -p "$FAKE_H/scripts/lib" "$FAKE_H/shared/schemas"
+cp "$ISOLATED" "$FAKE_H/scripts/auto-build-isolated.sh"
+: > "$FAKE_H/scripts/lib/review-verdict.sh"
+: > "$FAKE_H/shared/schemas/automation.schema.json"
+FAKE_H_LOG=$(mktemp); FAKE_H_STARTED=$(mktemp -u)
+cat > "$FAKE_H/scripts/auto-build-loop.sh" << STUB
+#!/usr/bin/env bash
+printf 'started\n' > "$FAKE_H_STARTED"
+sleep 1
+printf 'RUNNING:%s\nBODY:original\n' "\$0" > "$FAKE_H_LOG"
+exit 0
+STUB
+chmod +x "$FAKE_H/scripts/auto-build-loop.sh"
+P=$(setup_project); single_phase "$P"
+ISO_ROOT=$(mktemp -d)/iso
+( cd "$P" && CCT_PROJECT_DIR="$P" CCT_AUTO_BUILD_ISOLATION_ROOT="$ISO_ROOT" \
+  bash "$FAKE_H/scripts/auto-build-isolated.sh" demo-feat >/dev/null 2>&1 ) &
+FAKE_H_PID=$!
+for _i in $(seq 1 100); do [[ -f "$FAKE_H_STARTED" ]] && break; sleep 0.1; done
+printf '#!/usr/bin/env bash\nprintf "BODY:edited\\n" > "%s"\nexit 0\n' "$FAKE_H_LOG" > "$FAKE_H/scripts/auto-build-loop.sh"
+wait "$FAKE_H_PID" 2>/dev/null || true
+assert_contains "#671: an edit to the live checkout after launch does not change the running driver" "$(cat "$FAKE_H_LOG" 2>/dev/null)" "BODY:original"
+assert_contains "#671: …the driver ran from the harness snapshot" "$(cat "$FAKE_H_LOG" 2>/dev/null)" "$ISO_ROOT/"
+assert_eq "#671: …not from the live checkout" "0" "$(grep -c "^RUNNING:$FAKE_H/" "$FAKE_H_LOG" 2>/dev/null | tr -d ' ')"
+rm -rf "$FAKE_H"
+
+# The launcher refuses when the isolation cannot be put in place.
+P=$(setup_project); single_phase "$P"
+printf 'dirty\n' > "$P/dirty.txt"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671: a dirty owner checkout is refused before cloning (exit 1)" 1 "$RC"
+assert_contains "#671: …saying to commit or stash" "$OUTPUT" "uncommitted changes"
+rm -f "$P/dirty.txt"
+
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/.cct/auto-build/demo-feat"
+echo '{}' > "$P/.cct/auto-build/demo-feat/state.json"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P" --resume
+assert_exit "#671: a resume with its isolated clone missing is refused (exit 1)" 1 "$RC"
+assert_contains "#671: …never falling back to the owner checkout" "$OUTPUT" "isolated clone is missing"
+
+P=$(mktemp -d)
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671: a non-git owner directory is refused (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the repository requirement" "$OUTPUT" "not a git repository"
+
+# The driver verifies the isolation itself and refuses to start when a piece
+# is missing, before any ledger or session.
+REPO_ROOT_671=$(cd "$SCRIPT_DIR/.." && pwd -P)
+SHA_671=$($SHA_BIN "$REPO_ROOT_671/scripts/auto-build-loop.sh" | cut -d' ' -f1)
+OWNER_FAKE_671=$(mktemp -d)
+
+P=$(setup_project); single_phase "$P"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$OWNER_FAKE_671/nope" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_FAKE_671" run_driver "$P"
+assert_exit "#671: the driver refuses a missing harness snapshot (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the missing snapshot" "$OUTPUT" "isolation is not in place: the fixed harness snapshot is missing"
+assert_eq "#671: …with no ledger and no session" "absent absent" \
+    "$([[ -f "$P/.cct/auto-build/demo-feat/state.json" ]] && echo present || echo absent) $([[ -f "$P/demo.sh" ]] && echo present || echo absent)"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="deadbeef" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_FAKE_671" run_driver "$P"
+assert_exit "#671: the driver refuses a harness snapshot hash mismatch (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the hash mismatch" "$OUTPUT" "hash does not match"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$P" run_driver "$P"
+assert_exit "#671: the driver refuses to run in the owner checkout (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the owner checkout" "$OUTPUT" "running in the owner checkout"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/.git/objects/info"; echo "$REPO_ROOT_671/.git/objects" > "$P/.git/objects/info/alternates"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_FAKE_671" run_driver "$P"
+assert_exit "#671: the driver refuses a clone sharing the owner's object store (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the alternates" "$OUTPUT" "shares the owner's object store"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+OWNER_REAL_671=$(cd "$OWNER_FAKE_671" && pwd -P)
+git -C "$P" remote add origin "$OWNER_REAL_671"
+CCT_AUTO_BUILD_ISOLATED=1 CCT_AUTO_BUILD_HARNESS_SNAPSHOT="$REPO_ROOT_671" \
+CCT_AUTO_BUILD_HARNESS_SHA="$SHA_671" CCT_AUTO_BUILD_OWNER_DIR="$OWNER_REAL_671" run_driver "$P"
+assert_exit "#671: the driver refuses a clone whose remote points at the owner checkout (exit 1)" 1 "$RC"
+assert_contains "#671: …naming the owner-pointing remote" "$OUTPUT" "points at the owner checkout"
+rm -rf "$P" "$OWNER_FAKE_671"
+
+# cct build goes through the isolated launcher.
+assert_contains "#671: cct build launches the isolated entry point" \
+    "$(grep 'auto-build-isolated.sh' "$SCRIPT_DIR/../adapters/claude-code/claude-code")" 'exec env CCT_PROJECT_DIR="$PWD" bash "$CCT_REPO/scripts/auto-build-isolated.sh"'
+
+# ── The #671 review fixes ─────────────────────────────────────
+
+# Run a command exactly as a stop message printed it (from the owner
+# checkout), with the test environment the other isolated runs use.
+iso_resume_cmd_from_output() {
+    printf '%s\n' "$OUTPUT" | sed -n 's/^  Resume: //p' | tail -1
+}
+run_isolated_cmd() {
+    local cmd="$1" counter
+    counter=$(mktemp)
+    rm -f "$MOCK_REVIEWED_MARKER"
+    RC=0
+    OUTPUT=$( \
+        CCT_CLAUDE_BIN="$MOCK_BIN/claude" \
+        MOCK_CLAUDE_COUNTER="$counter" \
+        CCT_PROVIDER_PROFILE="${REVIEW_PROFILE:-$PASS_PROFILE}" \
+        CCT_GH_BIN="${CCT_GH_BIN:-$GH_STUB}" \
+        CCT_AUTO_BUILD_ISOLATION_ROOT="${ISO_ROOT:-$PWD.iso}" \
+        bash -c "$cmd" 2>&1) || RC=$?
+}
+
+# setup.command: runs in the clone before the first session; the clone gets
+# its own dependencies, never the owner's .venv.
+P=$(setup_project); single_phase "$P"
+printf '.venv/\n' >> "$P/.git/info/exclude"
+cat > "$P/setup.sh" << 'SETUP_SH'
+#!/usr/bin/env bash
+set -e
+mkdir -p .venv/bin
+printf '#!/usr/bin/env bash\nexit 0\n' > .venv/bin/tool
+chmod +x .venv/bin/tool
+echo ready > .venv/ready
+SETUP_SH
+cat > "$P/project-test.sh" << 'TEST_SH'
+#!/usr/bin/env bash
+[ -x .venv/bin/tool ] || { echo "missing .venv/bin/tool"; exit 1; }
+TEST_SH
+chmod +x "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "fixture: setup command"
+cfg_set "$P" '.setup = {command: "bash ./setup.sh"}'
+mkdir -p "$P/.venv"; echo owner > "$P/.venv/OWNER_SENTINEL"
+ISO_ROOT=$(mktemp -d)/iso
+SETUP_ORDER_MARKER=$(mktemp -u)
+export SETUP_ORDER_MARKER
+SETUP_SESSION_SCRIPT=$(mktemp)
+cat > "$SETUP_SESSION_SCRIPT" << 'SCRIPTLET'
+if [[ -f .venv/ready ]]; then printf 'setup-before-session\n' > "$SETUP_ORDER_MARKER"; fi
+if [[ ! -f demo.sh ]]; then printf '#!/usr/bin/env bash\necho ok\n' > demo.sh; fi
+SCRIPTLET
+MOCK_CLAUDE_SCRIPT="$SETUP_SESSION_SCRIPT" run_isolated "$P"
+assert_exit "#671 setup: an isolated run with setup.command lands (exit 0)" 0 "$RC"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_eq "#671 setup: …the command ran before the first session" "setup-before-session" \
+    "$(cat "$SETUP_ORDER_MARKER" 2>/dev/null)"
+assert_eq "#671 setup: …the clone has the .venv its setup built" "ready" \
+    "$(cat "$CLONE/.venv/ready" 2>/dev/null)"
+assert_eq "#671 setup: …a real directory, not a link or copy of the owner's .venv" "dir absent present" \
+    "$([[ -d "$CLONE/.venv" && ! -L "$CLONE/.venv" ]] && echo dir || echo notdir) $([[ -e "$CLONE/.venv/OWNER_SENTINEL" ]] && echo present || echo absent) $([[ -f "$P/.venv/OWNER_SENTINEL" ]] && echo present || echo absent)"
+assert_eq "#671 setup: …the clone carries the owner's local exclude rule for .venv/" "0" \
+    "$(git -C "$CLONE" check-ignore -q -- .venv/ 2>/dev/null; echo $?)"
+assert_eq "#671 setup: …its output is kept in the isolation root" "present" \
+    "$([[ -f "$CLONE/../setup.log" ]] && echo present || echo absent)"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+cat > "$P/setup-fail.sh" << 'FAIL_SH'
+#!/usr/bin/env bash
+echo "boom: setup failed" >&2
+exit 7
+FAIL_SH
+chmod +x "$P/setup-fail.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "fixture: failing setup"
+cfg_set "$P" '.setup = {command: "bash ./setup-fail.sh"}'
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671 setup: a failing setup.command stops before any paid session (exit 1)" 1 "$RC"
+assert_contains "#671 setup: …naming the failure and its exit code" "$OUTPUT" "setup.command failed in the clone (exit 7)"
+assert_contains "#671 setup: …showing the setup output" "$OUTPUT" "boom: setup failed"
+assert_contains "#671 setup: …saying no session was started and where to fix it" "$OUTPUT" "no session was started"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_contains "#671 setup: …naming the clone path in the failure output" "$OUTPUT" "$CLONE"
+assert_eq "#671 setup: …no session ran and no ledger was created" "absent absent" \
+    "$([[ -e "$CLONE/demo.sh" ]] && echo present || echo absent) $([[ -e "$P/.cct/auto-build/demo-feat/state.json" ]] && echo present || echo absent)"
+assert_contains "#671 setup: …the full setup output was kept" "$(cat "$CLONE/../setup.log" 2>/dev/null)" "boom: setup failed"
+rm -rf "$P"
+
+# .cct/ ignored only in .git/info/exclude: the rule is carried into the clone.
+P=$(setup_project); single_phase "$P"
+printf '' > "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "fixture: .cct only in info/exclude"
+printf '.cct/\n' >> "$P/.git/info/exclude"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671 exclude: a .cct/ rule kept only in .git/info/exclude still lands (exit 0)" 0 "$RC"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_eq "#671 exclude: …the clone ignores .cct/ itself" "0" \
+    "$(git -C "$CLONE" check-ignore -q -- .cct/ 2>/dev/null; echo $?)"
+assert_eq "#671 exclude: …the owner's exclude rule is intact" "1" \
+    "$(grep -c '^\.cct/$' "$P/.git/info/exclude" 2>/dev/null | tr -d ' ')"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+printf '' > "$P/.gitignore"
+git -C "$P" add .gitignore && git -C "$P" commit -q -m "fixture: no .cct ignore"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671 exclude: an owner checkout that does not ignore .cct/ is refused (exit 1)" 1 "$RC"
+assert_contains "#671 exclude: …with the advice naming both ignore files" "$OUTPUT" ".cct/ is not ignored in the owner checkout"
+assert_contains "#671 exclude: …and the exact files to add it to" "$OUTPUT" ".gitignore or .git/info/exclude"
+rm -rf "$P"
+
+# A ledger from before isolated builds: refused with the exact set-aside
+# command; the command moves it aside (never deletes), then a fresh run lands.
+P=$(setup_project); single_phase "$P"
+mkdir -p "$P/.cct/auto-build/demo-feat"
+echo '{"status":"parked","old":true}' > "$P/.cct/auto-build/demo-feat/state.json"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+assert_exit "#671 legacy: a fresh start with a pre-isolation ledger is refused (exit 1)" 1 "$RC"
+assert_contains "#671 legacy: …naming the missing isolated clone" "$OUTPUT" "isolated clone is missing"
+assert_contains "#671 legacy: …and the exact set-aside command" "$OUTPUT" "demo-feat --set-aside-legacy-ledger"
+assert_contains "#671 legacy: …with the launcher path and owner directory" "$OUTPUT" "cd $(cd "$P" && pwd -P) && bash "
+run_isolated "$P" --resume
+assert_exit "#671 legacy: a resume with a pre-isolation ledger is refused the same way (exit 1)" 1 "$RC"
+assert_contains "#671 legacy: …also naming --set-aside-legacy-ledger" "$OUTPUT" "--set-aside-legacy-ledger"
+SET_ASIDE_CMD_LINE=$(printf '%s\n' "$OUTPUT" | sed -n 's/^  //p' | grep -F -- '--set-aside-legacy-ledger' | head -1)
+run_isolated_cmd "$SET_ASIDE_CMD_LINE"
+assert_exit "#671 legacy: the printed set-aside command sets the ledger aside (exit 0)" 0 "$RC"
+assert_contains "#671 legacy: …reporting where it moved" "$OUTPUT" "ledger set aside"
+assert_eq "#671 legacy: …old name gone, moved copy intact" "absent present true" \
+    "$([[ -e "$P/.cct/auto-build/demo-feat" ]] && echo present || echo absent) $(ls -d "$P"/.cct/auto-build/demo-feat.set-aside-* >/dev/null 2>&1 && echo present || echo absent) $(jq -r .old "$P"/.cct/auto-build/demo-feat.set-aside-*/state.json 2>/dev/null)"
+run_isolated "$P"
+assert_exit "#671 legacy: after setting it aside, a fresh isolated run lands (exit 0)" 0 "$RC"
+run_isolated "$P" --set-aside-legacy-ledger
+assert_exit "#671 legacy: set-aside refuses while an isolated clone exists (exit 1)" 1 "$RC"
+assert_contains "#671 legacy: …saying the ledger is in use" "$OUTPUT" "cannot be set aside"
+rm -rf "$P"
+
+P=$(setup_project); single_phase "$P"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P" --set-aside-legacy-ledger
+assert_exit "#671 legacy: set-aside with no ledger is refused (exit 1)" 1 "$RC"
+assert_contains "#671 legacy: …saying there is nothing to set aside" "$OUTPUT" "no pre-isolation ledger to set aside"
+rm -rf "$P"
+
+# Owner decisions after a stop reach the clone: every stop names the clone
+# and the exact resume command; sign-off, tags, caps, the exception and
+# /review-decide are applied in the clone and resume lands.
+P=$(setup_project)
+cfg_set "$P" '.phases.milestone_every = 1'
+cat > "$P/project-test.sh" << 'TEST_TAG_SH'
+#!/usr/bin/env bash
+if [ -f extra.sh ]; then
+    git tag --list | grep -qx 'a1b-vectors-approved' || { echo "tag a1b-vectors-approved missing"; exit 1; }
+fi
+TEST_TAG_SH
+chmod +x "$P/project-test.sh"
+git -C "$P" add -A && git -C "$P" commit -q -m "fixture: phase 2 requires the approval tag"
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+P_REAL=$(cd "$P" && pwd -P)
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+assert_exit "#671 stop: an isolated run pauses at the milestone (exit 3)" 3 "$RC"
+assert_contains "#671 stop: …the stop names the clone path" "$OUTPUT" "the run's repository is the clone: $CLONE"
+assert_contains "#671 stop: …the milestone message names the clone's summary" "$OUTPUT" "Sign off in $CLONE/specs/demo-feat/automation-summary.md"
+assert_contains "#671 stop: …the resume command runs from the owner checkout" "$OUTPUT" "cd $P_REAL && bash "
+assert_contains "#671 stop: …and ends in the exact resume command" "$OUTPUT" "auto-build-isolated.sh demo-feat --resume"
+assert_contains "#671 stop: …the clone path for /review-decide" "$OUTPUT" "cd $CLONE && /review-decide approve|reject|retry"
+assert_contains "#671 stop: …the clone path for tags" "$OUTPUT" "git -C $CLONE tag <name>"
+ISO_CMD=$(iso_resume_cmd_from_output)
+run_isolated_cmd "$ISO_CMD"
+assert_exit "#671 stop: resuming before the milestone sign-off is refused (exit 1)" 1 "$RC"
+assert_contains "#671 stop: …the refusal names the clone's summary" "$OUTPUT" "$CLONE/specs/demo-feat/automation-summary.md"
+assert_contains "#671 stop: …and the stop hint repeats the exact resume command" "$OUTPUT" "Resume: $ISO_CMD"
+printf 'approved-by: owner 2026-12-29\n' >> "$CLONE/specs/demo-feat/automation-summary.md"
+git -C "$CLONE" tag a1b-vectors-approved
+run_isolated_cmd "$ISO_CMD"
+assert_exit "#671 stop: resuming with the printed command after clone sign-off and the clone tag passes phase 2 (milestone_every=1 pauses again, exit 3)" 3 "$RC"
+assert_eq "#671 stop: …phase 2 passed its tag-requiring test and completed" "done" \
+    "$(jq -r '.phases["2"].status' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+assert_eq "#671 stop: …the tag lives in the clone" "a1b-vectors-approved" \
+    "$(git -C "$CLONE" tag --list 2>/dev/null | head -1)"
+assert_eq "#671 stop: …the owner checkout got neither the tag nor the feature branch" "absent 0" \
+    "$(git -C "$P" tag --list 2>/dev/null | grep -qx 'a1b-vectors-approved' && echo present || echo absent) $(git -C "$P" show-ref --verify --quiet refs/heads/feature/demo-feat && echo 1 || echo 0)"
+rm -rf "$P"
+
+# Cost cap: raise it in the clone, commit there, resume with the printed command.
+P=$(setup_project); single_phase "$P"
+cfg_set "$P" '.schema_version = 2 | .caps.cost_usd = 2 | .unattended.budget = {meter_all_invocations: true, estimate_unmetered: true, estimate_usd_per_invocation: 2.0}'
+ISO_ROOT=$(mktemp -d)/iso
+run_isolated "$P"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_exit "#671 stop: an isolated run stops at the cost cap (exit 4)" 4 "$RC"
+assert_eq "#671 stop: …as cap_exceeded" "cap_exceeded" "$(jq -r '.reason' "$ESC" 2>/dev/null)"
+assert_contains "#671 stop: …naming the clone's automation.json for caps" "$OUTPUT" "$CLONE/specs/demo-feat/automation.json"
+assert_contains "#671 stop: …the escalation's actions name the clone" "$(jq -r '.human_actions | join(" | ")' "$ESC" 2>/dev/null)" "$CLONE"
+ISO_CMD=$(iso_resume_cmd_from_output)
+assert_contains "#671 stop: …the printed command resumes the clone" "$ISO_CMD" "auto-build-isolated.sh demo-feat --resume"
+jq '.caps.cost_usd = 50' "$CLONE/specs/demo-feat/automation.json" > "$CLONE/cfg.tmp" && mv "$CLONE/cfg.tmp" "$CLONE/specs/demo-feat/automation.json"
+git -C "$CLONE" add specs/demo-feat/automation.json && git -C "$CLONE" commit -q -m "owner: raise the cap in the clone"
+run_isolated_cmd "$ISO_CMD"
+assert_exit "#671 stop: resuming after the cap raise committed in the clone lands (exit 0)" 0 "$RC"
+rm -rf "$P"
+
+# Independence exception: declare it in the clone, commit there, resume.
+ISO_SAME_PROFILE=$(mktemp)
+cat > "$ISO_SAME_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "shared-model"
+command = "jq -n --arg m 'shared-model' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nLooks good.\n\n### Findings\n\n### Verdict\nPASS\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+P=$(setup_project); single_phase "$P"
+ISO_ROOT=$(mktemp -d)/iso
+MOCK_CLAUDE_MODEL=shared-model REVIEW_PROFILE="$ISO_SAME_PROFILE" run_isolated "$P"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | head -1)
+assert_exit "#671 stop: an isolated same-model reviewer stops the run (exit 4)" 4 "$RC"
+assert_eq "#671 stop: …as review_independence" "review_independence" "$(jq -r '.reason' "$ESC" 2>/dev/null)"
+assert_contains "#671 stop: …naming the clone's automation.json for the exception" "$OUTPUT" "$CLONE/specs/demo-feat/automation.json"
+ISO_CMD=$(iso_resume_cmd_from_output)
+jq '.review.allow_same_model = {reason: "owner accepts one model"}' "$CLONE/specs/demo-feat/automation.json" > "$CLONE/cfg.tmp" && mv "$CLONE/cfg.tmp" "$CLONE/specs/demo-feat/automation.json"
+git -C "$CLONE" add specs/demo-feat/automation.json && git -C "$CLONE" commit -q -m "owner: independence exception in the clone"
+MOCK_CLAUDE_MODEL=shared-model REVIEW_PROFILE="$ISO_SAME_PROFILE" run_isolated_cmd "$ISO_CMD"
+assert_exit "#671 stop: resuming after the exception committed in the clone lands (exit 0)" 0 "$RC"
+assert_eq "#671 stop: …the review record shows the owner exception" "exception" \
+    "$(jq -r '.independence' "$P/.cct/auto-build/demo-feat/phase-1/review/loop-summary.json" 2>/dev/null)"
+rm -rf "$P"
+rm -f "$ISO_SAME_PROFILE"
+
+# review-decide: the decision is made against the clone's .cct/review state.
+P=$(setup_project); single_phase "$P"
+ISO_ROOT=$(mktemp -d)/iso
+REVIEW_PROFILE="$FAIL_ALWAYS_PROFILE" run_isolated "$P"
+CLONE=$(find "$ISO_ROOT" -maxdepth 4 -type d -path '*/demo-feat/clone' 2>/dev/null | head -1)
+ESC=$(ls "$P"/.cct/auto-build/demo-feat/escalations/esc-*.json 2>/dev/null | tail -1)
+assert_exit "#671 stop: an isolated review breaker parks (exit 4)" 4 "$RC"
+assert_eq "#671 stop: …as review_breaker" "review_breaker" "$(jq -r '.reason' "$ESC" 2>/dev/null)"
+assert_contains "#671 stop: …the /review-decide command names the clone" "$OUTPUT" "cd $CLONE && /review-decide approve|reject|retry"
+assert_contains "#671 stop: …the escalation's resume action gives the exact command" "$(jq -r '.human_actions[-1]' "$ESC" 2>/dev/null)" "auto-build-isolated.sh demo-feat --resume"
+ISO_CMD=$(iso_resume_cmd_from_output)
+fake_review_decide "$CLONE" approve
+run_isolated_cmd "$ISO_CMD"
+assert_exit "#671 stop: resuming after /review-decide approve in the clone lands (exit 0)" 0 "$RC"
+assert_eq "#671 stop: …the decision resolved the escalation and landed the run" "true done" \
+    "$(jq -r '.resolved' "$ESC" 2>/dev/null) $(jq -r '.status' "$P/.cct/auto-build/demo-feat/state.json" 2>/dev/null)"
+rm -rf "$P"
 
 # ══════════════════════════════════════════════════════════════
 echo "=== issue #670: advisory reviewers run on a gating PASS ==="
