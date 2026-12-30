@@ -29,10 +29,10 @@ Built for **Claude Code** as the reference implementation, with the provider-neu
 ## Is it for you?
 
 Code Copilot Team makes a coding agent work the way a careful engineering team
-does. An idea is [shaped](docs/shape-up-workflow.md), then written down as a
-[spec, a plan and a list of tasks](docs/spec-driven-development.md) that you
-approve. Each phase is built from those tasks, tested, and reviewed against
-them. The finished code can be traced back to what you asked for.
+does. An idea is [shaped](docs/shape-up-workflow.md) when it is still open, then
+written down as a [spec, a plan and a list of tasks](docs/spec-driven-development.md)
+that you approve. Each phase is built from those tasks, tested, and reviewed
+against them. The finished code can be traced back to what you asked for.
 
 **This takes longer and uses more of your model budget than asking an agent
 directly. That is on purpose.**
@@ -54,7 +54,7 @@ directly. That is on purpose.**
   code against them, so without them you pay the price and get little back.
 
 Inside a project that uses it, the process follows the risk: a small bug fix
-needs no spec, and a small feature needs a short one.
+needs only a short plan, and a small feature a short spec as well.
 
 ## What you get
 
