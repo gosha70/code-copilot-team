@@ -22,6 +22,7 @@ SUMMARY = DOCS / "saas-delivery-benchmark-summary.md"
 GUIDE = DOCS / "saas-delivery-benchmark-partner-guide.md"
 STAGE = _REPO_ROOT / "benchmarks" / "evidence" / "saas-delivery" / "small-run"
 ONLY_CCT = "T6"  # attempted by one arm, so in no comparison
+CONTAMINATED = "T10"  # the documents also compare without it
 
 # Claims that "The summary's sentences" of the spec does not allow.
 FORBIDDEN = (
@@ -106,6 +107,21 @@ class TestFigures(unittest.TestCase):
             self.assertEqual(self.row(REPORT, "Output tokens")[column], tokens)
             if arm != R.ARM_RECHECK:
                 self.assertIn(tokens, SUMMARY.read_text(encoding="utf-8"))
+
+    def test_the_figures_without_the_contaminated_attempt(self) -> None:
+        marked = {a.task for a in self.attempts if a.acceptance["transcript_search"]["hits"]}
+        self.assertEqual(marked, {CONTAMINATED})
+        for column, arm in enumerate(R.ARMS):
+            attempts = [a for a in self.compared if a.arm == arm and a.task != CONTAMINATED]
+            verdicts = [v for a in attempts for v in requirements_of(a).values()]
+            delivered = [a for a in attempts if a.outcome["end"] == R.END_HANDED_OFF]
+            median = statistics.median(a.outcome["seconds"] for a in delivered) / 60
+            for path in (REPORT, SUMMARY):
+                cell = {name: self.row(path, f"Without {CONTAMINATED}: {name}")[column]
+                        for name in ("requirements met", "tasks delivered", "median time to delivery")}
+                self.assertEqual(cell["requirements met"], f"{verdicts.count(R.MET)} of {len(verdicts)}")
+                self.assertEqual(cell["tasks delivered"], f"{len(delivered)} of {len(attempts)}")
+                self.assertEqual(cell["median time to delivery"].split(",")[0], f"{median:.1f} min")
 
     def test_the_printed_report_agrees_that_cct_never_finished_t4(self) -> None:
         self.assertIn("On T4 it never said so", self.row(REPORT, 'Requirements met when the agent first said')[2])

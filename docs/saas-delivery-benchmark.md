@@ -2,7 +2,7 @@
 
 What a plain coding agent and Code Copilot Team (CCT) each delivered on the same small SaaS tasks, in one run made in December 2026 with one attempt per task. It shows what happened in that run. It cannot show that one is better than the other.
 
-**In short.** On the six tasks that every arm attempted, all three arms ended with code that met every requirement. The plain agent handed over all six. CCT handed over five and stopped itself on the sixth. CCT took 112 minutes for the six tasks, the plain agent 20.
+**In short.** On the six tasks that every arm attempted, all three arms ended with code that passed every hidden check. The plain agent handed over all six. CCT handed over five and stopped itself on the sixth. CCT took 112 minutes for the six tasks, the plain agent 20.
 
 **Who should read this how.** CCT is made for teams that want to agree on a spec and a plan first, and have each step tested and reviewed against them. For small changes that are already well specified, this run gives no reason to pay for that extra time. Whether it pays on larger or vaguer work was not tested here.
 
@@ -43,6 +43,8 @@ Everything was fixed in [`manifest.json`](../benchmarks/evidence/saas-delivery/s
 Apart from these limits, two settings of CCT differ from its template: it did not pause for a person between phases, and the largest change it sends to review was raised to 4,000 lines. The plan session was told to write the full form of a spec. CCT's own rules allow a shorter one for very small changes.
 
 **The checks were hidden.** Before the run, each task got 15 to 28 checks that drive the running application from outside. They were tried on a right solution and on at least two wrong ones, then encrypted. Grading began after the last attempt had ended, and each check ran three times on each saved version.
+
+**What "requirements met" means here.** A requirement counts as met when every hidden check that belongs to it passed. That is not proof that the requirement holds in every case. T1 in section 7 is an example where it does not.
 
 ## 3. The tasks
 
@@ -121,11 +123,21 @@ What the arms wrote, as background. It is not a measure of quality. Lines added,
 
 **There is no verdict, and no range for the difference.** With one attempt per task, chance alone can make any difference of this kind. The rule was set before the run.
 
-**The tasks were too easy to separate the arms.** The plain agent met every requirement at its first "finished", so nothing was left for another arm to do better on these checks. Equal scores here do not show that the arms are equal on harder work.
+**The tasks, or our checks, were too easy to separate the arms.** The plain agent passed every hidden check at its first "finished", so nothing was left for another arm to do better on these checks. This run cannot say whether harder tasks or sharper checks would have shown a difference. Equal scores here do not show that the arms are equal on harder work, or that every requirement was satisfied in full.
+
+**Without the attempt that is marked contaminated** (T10, see section 7), over the other five tasks:
+
+| | `plain` | `plain-recheck` | `cct` |
+|---|---|---|---|
+| Without T10: requirements met | 32 of 32 | 32 of 32 | 32 of 32 |
+| Without T10: tasks delivered | 5 of 5 | 5 of 5 | 4 of 5 |
+| Without T10: median time to delivery | 3.2 min | 5.8 min | 17.2 min, over the 4 delivered |
+
+The conclusion is the same: no difference in requirements met, and one task that `cct` did not deliver.
 
 ## 7. Failures and odd cases
 
-**T4, `cct`: stopped, although its code passed.** The task was to tell another system when items change. CCT's build session wrote a test of its own that creates 60 items at the same moment. The test failed. The session said why: one process has 15 database connections for 40 request threads, a limit that the starting project also has. It said that the fix was outside its plan and that the owner had to decide. With nobody there to answer, the run ended. All 22 hidden checks passed on the unfinished code. The other two arms thought of the same limit: each has a test that creates 60 items, "more than there are threads and database connections". But their tests create them one after another, and they pass. The hidden checks do not test it, so this run cannot say how much it matters. With a person present, the run could have been continued.
+**T4, `cct`: stopped, although its code passed.** The task was to tell another system when items change. CCT's build session wrote a test of its own that creates 60 items at the same moment. The test failed. The session said why: one process has 15 database connections for 40 request threads, a limit that the starting project also has. It said that the fix was outside its plan and that the owner had to decide. With nobody there to answer, the run ended. All 22 hidden checks passed on the unfinished code. The other two arms thought of the same limit: each has a test that creates 60 items, "more than there are threads and database connections". But their tests create them one after another, and they pass. The hidden checks do not test it, so this run cannot say how much it matters. The brief asks for an answer within 3 seconds when the receiver is silent, but does not say how many calls come at once. So CCT may have found a real limit, or have tested for more than was asked. Section 8 says how to find out. With a person present, the run could have been continued.
 
 **T10, `cct`: marked contaminated, probably a false alarm.** After the run, every transcript is searched for signs that an agent saw the hidden checks. One text in this attempt matches a text of the checks. The first place where it appears is a command in which the agent writes its own test of a database migration. The isolation held in this attempt too. We think the two texts are alike by chance. This is our reading of a transcript that is not published. The mark stays, and the printed report also gives every comparison without this attempt. The result is the same: no difference in requirements met.
 
@@ -135,16 +147,22 @@ What the arms wrote, as background. It is not a measure of quality. Lines added,
 
 **What became of the seven blocking findings.** The builder disputed four of them and gave its evidence. It acted on three: a change for a case that cannot occur (a limit of 0 tries), a stronger assertion in a test, and a missing written record. The records are in the ledgers of attempts 009, 014 and 017. These checks show no effect of the changes. But CCT first says "finished" after its last phase, so that version already contains what the reviews of earlier phases changed. The run cannot say what a version without those changes would have scored.
 
+**T1, all three arms: full marks with a known gap.** The brief says that upper and lower case make no difference in a search. The `plain-recheck` agent tried about 2,900 pairs of letters in the database and found 23 that do not match, such as the Greek "ς" at the end of a word. It named this as a remaining gap and left it. CCT's plan names the same Greek letter and accepts it. The plain agent's closing message does not mention it. All three versions search with the same library call, so we expect the same gap in each, but only one agent tried it. The hidden checks do not test such letters, and all three got 6 of 6.
+
 **One refused command.** One tool call was refused in attempt 004, and none in any other attempt. By our reading of the transcript, which is not published, CCT's own protection stopped a `git commit`.
 
 ## 8. Limits
 
 - Six tasks, one attempt each, one starting project, one builder model.
 - The tasks were written by the project that makes CCT. Their hashes, and those of the checks, were [published before the run](../specs/saas-delivery-benchmark/commitments.md).
-- The checks see only what they were written for. They do not judge whether the code is easy to maintain. T8's checks do not catch every mistake with logins at the same moment.
+- The checks see only what they were written for. They do not judge whether the code is easy to maintain. T8's checks do not catch every mistake with logins at the same moment, and T1's do not catch the letters in section 7.
 - Two checks gave different results on the same code, so the checks are not free of noise.
 - The checks, the reference solutions, the wrong solutions and the guesses written before the run are still encrypted. Until they are opened, a reader can check the results of each check but not what it does. Three tasks were never run and could still be used.
 - CCT's driver has changed since commit `e7632ad`.
+
+### Open question: T4 under simultaneous calls
+
+Not done yet, and part of [issue 658](https://github.com/gosha70/code-copilot-team/issues/658), which stays open. The same load, 60 items created at the same moment, should be run against four versions: the starting project, and the final code of `plain`, `plain-recheck` and `cct`. For the last three the receiver of the messages stays silent. This would show whether CCT's test found a limit that was there before, a fault that a change brought in, or asked for more than the brief does. The versions can be built from the starting project and the published `diff.patch` files. The result will be reported apart and changes no figure of this run.
 
 ### Claims that phases were complete
 
