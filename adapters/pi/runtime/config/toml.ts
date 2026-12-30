@@ -54,7 +54,7 @@ export function parseToml(input: string): TomlTable {
     }
 
     const eq = findTopLevelEquals(line);
-    if (eq < 0) throw new TomlError(`expected key = value, got: ${line}`, lineNo);
+    if (eq < 0) throw new TomlError("expected key = value", lineNo);
     const keyPath = parseKeyPath(line.slice(0, eq).trim(), lineNo);
     const rawValue = line.slice(eq + 1).trim();
     if (rawValue === "") throw new TomlError("missing value", lineNo);
@@ -62,7 +62,7 @@ export function parseToml(input: string): TomlTable {
     const parent = descend(current, keyPath.slice(0, -1), lineNo);
     const leaf = keyPath[keyPath.length - 1];
     if (Object.prototype.hasOwnProperty.call(parent, leaf)) {
-      throw new TomlError(`duplicate key: ${keyPath.join(".")}`, lineNo);
+      throw new TomlError("duplicate key", lineNo);
     }
     parent[leaf] = parseValue(rawValue, lineNo);
   }
@@ -98,14 +98,14 @@ function parseKeyPath(raw: string, lineNo: number): string[] {
       while (j < raw.length && raw[j] !== "." ) j++;
       const part = raw.slice(i, j).trim();
       if (!/^[A-Za-z0-9_-]+$/.test(part)) {
-        throw new TomlError(`invalid bare key segment: '${part}'`, lineNo);
+        throw new TomlError("invalid bare key (use letters, digits, _ and -, or quote it)", lineNo);
       }
       parts.push(part);
       i = j;
     }
     while (raw[i] === " " || raw[i] === "\t") i++;
     if (i < raw.length) {
-      if (raw[i] !== ".") throw new TomlError(`unexpected character in key: '${raw[i]}'`, lineNo);
+      if (raw[i] !== ".") throw new TomlError("unexpected character in key", lineNo);
       i++;
     }
   }
@@ -124,7 +124,7 @@ function descend(table: TomlTable, path: string[], lineNo: number): TomlTable {
     } else if (typeof existing === "object" && !Array.isArray(existing)) {
       node = existing as TomlTable;
     } else {
-      throw new TomlError(`key '${part}' is not a table`, lineNo);
+      throw new TomlError("part of the key is already set to a value, not a table", lineNo);
     }
   }
   return node;
@@ -144,7 +144,7 @@ function findTopLevelEquals(line: string): number {
 
 export function parseValue(raw: string, lineNo: number): TomlValue {
   const [value, rest] = parseValuePrefix(raw, lineNo);
-  if (rest.trim() !== "") throw new TomlError(`trailing content after value: '${rest.trim()}'`, lineNo);
+  if (rest.trim() !== "") throw new TomlError("trailing content after value", lineNo);
   return value;
 }
 
@@ -159,7 +159,7 @@ function parseValuePrefix(raw: string, lineNo: number): [TomlValue, string] {
       if (ch === "\\") {
         const next = s[i + 1];
         const map: { [k: string]: string } = { '"': '"', "\\": "\\", n: "\n", t: "\t", r: "\r" };
-        if (map[next] === undefined) throw new TomlError(`unsupported escape: \\${next}`, lineNo);
+        if (map[next] === undefined) throw new TomlError("unsupported escape in string", lineNo);
         out += map[next];
         i += 2;
       } else if (ch === '"') {
@@ -224,5 +224,5 @@ function parseValuePrefix(raw: string, lineNo: number): [TomlValue, string] {
   if (/^[+-]?(\d+\.\d+([eE][+-]?\d+)?|\d+[eE][+-]?\d+)$/.test(word.replace(/_/g, ""))) {
     return [parseFloat(word.replace(/_/g, "")), rest];
   }
-  throw new TomlError(`unrecognized value: '${word}' (dates and multi-line strings are not supported)`, lineNo);
+  throw new TomlError("unrecognized value (a string needs quotes; dates and multi-line strings are not supported)", lineNo);
 }

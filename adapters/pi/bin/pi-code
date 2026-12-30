@@ -328,6 +328,57 @@ project_tree_migrated() {  # <ref>: the project files in the Git tree a worker w
   [[ "$rc" -eq 0 ]] || err "Or start without the project's settings: pi-code --no-project-config"
   return "$rc"
 }
+config_readable() {
+  local dir="$1" no_project="$2" label="${3:-}" cli out line rc=0
+  local envs=(CCT_CLI_CWD="$dir")
+  [[ -n "$RUNTIME_ENTRY" ]] || return 0
+  if ! command -v node >/dev/null 2>&1; then
+    warn "configuration not checked: node is not on PATH, so an unreadable config file would go unnoticed"
+    return 0
+  fi
+  cli="$(dirname "$RUNTIME_ENTRY")/cli.ts"
+  if [[ ! -f "$cli" ]]; then
+    warn "configuration not checked: $cli not found"
+    return 0
+  fi
+  if $no_project; then envs+=(CCT_NO_PROJECT_CONFIG=1); fi
+  out="$(env "${envs[@]}" node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
+  [[ "$rc" -ne 0 ]] || return 0
+  if [[ "$rc" -ne 78 ]]; then
+    warn "configuration not checked: the check itself failed (exit $rc)"
+    return 0
+  fi
+  err "refused: a configuration file could not be read, so every setting in it, security settings included, would fall back to its default."
+  while IFS= read -r line; do
+    if [[ -n "$label" && "$line" == "$dir/"* ]]; then line="$label${line#"$dir/"}"; fi
+    [[ -n "$line" ]] && err "  $line"
+  done <<< "$out"
+  return 1
+}
+worker_config_readable() {
+  local ref="${1:-HEAD}" no_project="$2" root dir kind name entry nl=$'\n' rc=0
+  if $no_project || ! root="$(worktree_primary_root)"; then
+    config_readable "$PWD" true || return 1
+    return 0
+  fi
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/cct-worker-config.XXXXXX")" && dir="$(cd "$dir" && pwd -P)" || {
+    err "worktree run: cannot create a temporary directory to check the worker's config — refusing before provisioning."
+    return 1
+  }
+  for kind in config local; do
+    name="$(project_new_name "$kind")"
+    entry="$(printf '%s:%s\n' "$ref" "$name" | git -C "$root" cat-file --batch-check --follow-symlinks 2>/dev/null)" || entry=""
+    case "$entry" in
+      "dangling "*|"loop "*|"notdir "*) ln -s "$dir/missing" "$dir/$name" ;;
+      "symlink "*"$nl/"*) ln -s "${entry#*"$nl"}" "$dir/$name" ;;
+      *" tree "*) mkdir "$dir/$name" ;;
+      *" blob "*) git -C "$root" cat-file --filters --path="$name" "${entry%% *}" > "$dir/$name" || rm -f "${dir:?}/${name:?}" ;;
+    esac
+  done
+  config_readable "$dir" false "${ref:0:12}:" || rc=1
+  rm -rf "${dir:?}"
+  return "$rc"
+}
 project_in_git() { git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
 project_ignored() { git -C "$1" check-ignore -q -- "$2" 2>/dev/null; }   # <project> <relpath>
 
@@ -686,6 +737,10 @@ cct_worktree_run() {
   fi
   home_migrated || return 78
   if ! $no_project; then project_tree_migrated "${base_sha:-$wbase}" || return 78; fi
+  if ! worker_config_readable "$base_sha" "$no_project"; then
+    err "Nothing was provisioned. Fix the file and run it again; --no-project-config after '--' skips the project files."
+    return 78
+  fi
   if [[ -n "$base_sha" ]]; then
     local pinned=() _i=0 _saw_base=false
     while [[ $_i -lt ${#prov[@]} ]]; do
@@ -1241,42 +1296,15 @@ if [[ -n "$PROJECT_PATH" ]]; then
   cd "$PROJECT_PATH" || { err "cannot cd to project: $PROJECT_PATH"; exit 66; }
 fi
 
-config_readable() {
-  local cli out line rc=0
-  [[ -n "$RUNTIME_ENTRY" ]] || return 0
-  if ! command -v node >/dev/null 2>&1; then
-    warn "configuration not checked: node is not on PATH, so an unreadable config file would go unnoticed"
-    return 0
-  fi
-  cli="$(dirname "$RUNTIME_ENTRY")/cli.ts"
-  if [[ ! -f "$cli" ]]; then
-    warn "configuration not checked: $cli not found"
-    return 0
-  fi
-  if $NO_PROJECT_CONFIG; then
-    out="$(CCT_NO_PROJECT_CONFIG=1 node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
-  else
-    out="$(node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
-  fi
-  [[ "$rc" -ne 0 ]] || return 0
-  if [[ "$rc" -ne 78 ]]; then
-    warn "configuration not checked: the check itself failed (exit $rc)"
-    return 0
-  fi
-  err "refused: a configuration file could not be read, so every setting in it, security settings included, would fall back to its default."
-  while IFS= read -r line; do
-    [[ -n "$line" ]] && err "  $line"
-  done <<< "$out"
-  err "Fix the file and start again. --no-project-config skips the project files; --no-cct starts plain pi with no enforcement."
-  return 1
-}
-
 # Not for --no-cct, where a plain pi reads none of these, or for a lone
 # --version, which starts no session.
 if ! $NO_CCT && [[ "${PI_ARGS[*]:-}" != "--version" ]]; then
   home_migrated || exit 78
   if ! $NO_PROJECT_CONFIG; then project_migrated "$PWD" || exit 78; fi
-  config_readable || exit 78
+  if ! config_readable "$PWD" "$NO_PROJECT_CONFIG"; then
+    err "Fix the file and start again. --no-project-config skips the project files; --no-cct starts plain pi with no enforcement."
+    exit 78
+  fi
 fi
 
 # --llm, or a resume that restores a stamped session's target (#400 S7).

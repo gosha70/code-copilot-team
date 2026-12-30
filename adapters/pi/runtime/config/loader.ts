@@ -157,6 +157,16 @@ interface Layer {
   table: TomlTable;
 }
 
+function entryExists(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code !== "ENOENT" && code !== "ENOTDIR";
+  }
+}
+
 export function loadLayeredConfig(opts: LoadOptions): LoadResult {
   const env = opts.env ?? process.env;
   const result: LoadResult = {
@@ -224,7 +234,7 @@ export function loadLayeredConfig(opts: LoadOptions): LoadResult {
 
   // File layers.
   const fileLayer = (name: string, file: string, gate?: () => string | null): void => {
-    if (!fs.existsSync(file)) return;
+    if (!entryExists(file)) return;
     if (gate) {
       const reason = gate();
       if (reason !== null) {
@@ -255,6 +265,7 @@ export function loadLayeredConfig(opts: LoadOptions): LoadResult {
       result.loadedFiles.push(file);
     } catch (e) {
       if (e instanceof TomlError) result.errors.push(`${file}: ${e.message}`);
+      else if ((e as NodeJS.ErrnoException).code === "ENOENT") result.errors.push(`${file}: a symlink whose target does not exist`);
       else result.errors.push(`${file}: ${(e as Error).message}`);
     }
   };

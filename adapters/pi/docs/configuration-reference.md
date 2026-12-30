@@ -31,8 +31,10 @@ defaults < profile chain < global < trusted project < trusted project-local < en
   be parsed is dropped by the loader, and the keys it set fall back to the
   defaults, `security.deny_network` and `security.sandbox_required` included.
   An enforced `pi-code` launch therefore checks every config file first and
-  refuses (exit 78) when one cannot be read, naming the file and the parse
-  error. Project files are checked even though trust is unknown outside a
+  refuses (exit 78) when one cannot be read, naming the file, the line and the
+  kind of error, never the file's text. A symlink whose target is missing
+  counts as unreadable. `worktree run` checks the files of the worker's base
+  commit before it creates anything. Project files are checked even though trust is unknown outside a
   session. Fix or remove the file; `--no-project-config` skips the project
   files and `--no-cct` starts plain pi with no enforcement. When `node` is not
   on `PATH` the check cannot run: the launch goes on and prints a warning.

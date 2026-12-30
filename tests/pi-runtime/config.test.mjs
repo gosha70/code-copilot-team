@@ -596,3 +596,64 @@ test("config-check: the loader still drops the file, which is why the launch mus
   assert.equal(cfg.resolved.get("security.deny_network")?.value, false);
   assert.equal(cfg.errors.length, 1);
 });
+
+test("toml: no parse error repeats text from the file", () => {
+  const secret = "sk-dummy-684";
+  const lines = [
+    `api_key = ${secret}`,
+    `${secret}`,
+    `api_key = "x" ${secret}`,
+    `${secret}/+ = 1`,
+    `"a" ${secret} = 1`,
+    `api_key = "\\${secret}"`,
+    `api_key = "${secret}`,
+    `api_key = '${secret}`,
+    `api_key = ["a" ${secret}]`,
+    `api_key = { a = 1 ${secret} }`,
+    `api_key = { ${secret} }`,
+    `[${secret}`,
+    `[[${secret}]]`,
+    `${secret} = 1\n${secret} = 2`,
+    `${secret} = 1\n${secret}.a = 2`,
+  ];
+  for (const text of lines) {
+    assert.throws(
+      () => parseToml(text),
+      (e) => e instanceof TomlError && /line \d+/.test(e.message) && !e.message.includes("dummy"),
+      text,
+    );
+  }
+  assert.throws(() => parseToml('a = "\\q"'), (e) => !e.message.includes("q"));
+});
+
+function linkedConfig(target) {
+  const dir = tempTree({ "global/.keep": "", "proj/.keep": "", "real.toml": SECURITY_TOML });
+  fs.symlinkSync(path.join(dir, target), path.join(dir, "global", "config.toml"));
+  return loadLayeredConfig({
+    globalDir: path.join(dir, "global"),
+    projectDir: path.join(dir, "proj"),
+    trusted: false,
+    profile: "disciplined",
+  });
+}
+
+test("loader: a config symlink whose target is missing is an error, not an absent file", () => {
+  const cfg = linkedConfig("nowhere.toml");
+  assert.equal(cfg.errors.length, 1);
+  assert.match(cfg.errors[0], /config\.toml: a symlink whose target does not exist/);
+});
+
+test("loader: a config symlink to a readable file is read", () => {
+  const cfg = linkedConfig("real.toml");
+  assert.deepEqual(cfg.errors, []);
+  assert.equal(cfg.resolved.get("security.deny_network")?.value, true);
+});
+
+test("loader: a broken project symlink is ignored, not an error, while the project is untrusted", () => {
+  const dir = tempTree({ "global/.keep": "", "proj/.keep": "" });
+  fs.symlinkSync(path.join(dir, "nowhere.toml"), path.join(dir, "proj", ".cct.toml"));
+  const load = (trusted) =>
+    loadLayeredConfig({ globalDir: path.join(dir, "global"), projectDir: path.join(dir, "proj"), trusted, profile: "disciplined" });
+  assert.deepEqual(load(false).errors, []);
+  assert.equal(load(true).errors.length, 1);
+});

@@ -946,6 +946,65 @@ RC=0; cfg_launch "$DIAG_PATH" --no-project-config > "$TMP/cfg-proj2.txt" 2>&1 ||
 assert "--no-project-config skips the project file and starts" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]]"
 rm -f "$CFG_PROJ/.cct.toml"
 
+printf 'api_key = sk-dummy-684\n' > "$CFG_HOME/.cct/config.toml"
+RC=0; cfg_launch "$DIAG_PATH" > "$TMP/cfg-secret.txt" 2>&1 || RC=$?
+assert "the refusal names the line but not its text, which can be a key" "[[ '$RC' == '78' ]] && grep -q 'line 1' '$TMP/cfg-secret.txt' && ! grep -q 'sk-dummy' '$TMP/cfg-secret.txt'"
+
+rm -f "${CFG_HOME:?}/.cct/config.toml" "${TMP:?}/capture.txt"; ln -s "$TMP/no-such-config" "$CFG_HOME/.cct/config.toml"
+RC=0; cfg_launch "$DIAG_PATH" > "$TMP/cfg-link.txt" 2>&1 || RC=$?
+assert "a global config whose symlink target is missing refuses the launch" "[[ '$RC' == '78' && ! -f '$TMP/capture.txt' ]] && grep -q 'symlink' '$TMP/cfg-link.txt'"
+rm -f "${CFG_HOME:?}/.cct/config.toml"
+
+CFG_OTHER="$TMP/cfg-other"; mkdir -p "$CFG_OTHER"; printf 'not valid toml\n' > "$CFG_OTHER/.cct.toml"
+rm -f "${TMP:?}/capture.txt"
+RC=0; ( export CCT_CLI_CWD="$CFG_OTHER"; cfg_launch "$DIAG_PATH" --project "$CFG_PROJ" ) > "$TMP/cfg-cwd.txt" 2>&1 || RC=$?
+assert "a stale CCT_CLI_CWD does not move the check to another directory" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]]"
+rm -f "${TMP:?}/capture.txt"
+RC=0; ( export CCT_CLI_CWD="$CFG_PROJ"; cfg_launch "$DIAG_PATH" --project "$CFG_OTHER" ) > "$TMP/cfg-cwd2.txt" 2>&1 || RC=$?
+assert "...nor hide a bad file in the project that is launched" "[[ '$RC' == '78' && ! -f '$TMP/capture.txt' ]]"
+
+CFG_WT="$TMP/cfg-wt"; mkdir -p "$CFG_WT"
+git -C "$CFG_WT" init -q -b master
+git -C "$CFG_WT" config user.email t@e.com; git -C "$CFG_WT" config user.name T
+echo seed > "$CFG_WT/README.md"; git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m seed
+git -C "$CFG_WT" checkout -q -b badconf
+printf 'api_key = sk-dummy-684\n' > "$CFG_WT/.cct.toml"; git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m bad
+git -C "$CFG_WT" checkout -q -b linkconf master
+ln -s nowhere.toml "$CFG_WT/.cct.toml"; git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m link
+git -C "$CFG_WT" checkout -q -b goodlink master
+printf '[security]\ndeny_network = true\n' > "$CFG_WT/real.toml"; ln -s real.toml "$CFG_WT/.cct.toml"
+git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m goodlink
+printf 'not valid toml\n' > "$TMP/cfg-abs.toml"
+git -C "$CFG_WT" checkout -q -b abslink master
+ln -s "$TMP/cfg-abs.toml" "$CFG_WT/.cct.toml"; git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m abslink
+git -C "$CFG_WT" checkout -q master
+cfg_worker() {
+  rm -f "${TMP:?}/capture.txt"; RC=0
+  OUT=$(cd "$CFG_WT" && HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$DIAG_PATH" "$LAUNCHER" worktree run "$@" 2>&1 </dev/null) || RC=$?
+}
+cfg_unprovisioned() {
+  [[ "$RC" == 78 && ! -f "$TMP/capture.txt" ]] && [[ "$(git -C "$CFG_WT" worktree list | wc -l | tr -d ' ')" == 1 ]] \
+    && ! git -C "$CFG_WT" rev-parse -q --verify "feat/$1" >/dev/null \
+    && [[ -z "$(find "$CFG_WT/.cct" -type f 2>/dev/null)" ]]
+}
+printf 'not valid toml\n' > "$CFG_HOME/.cct/config.toml"
+cfg_worker cw1 --branch feat/cw1 -- -p hi
+assert "worktree run with an unreadable global config provisions nothing" "cfg_unprovisioned cw1"
+rm -f "${CFG_HOME:?}/.cct/config.toml"
+cfg_worker cw2 --branch feat/cw2 --base badconf -- -p hi
+assert "worktree run with an unreadable project config in the base provisions nothing" "cfg_unprovisioned cw2"
+assert "...naming the commit's file and not its text" "echo \"\$OUT\" | grep -q '[0-9a-f]\{12\}:.cct.toml: TOML parse error (line 1)' && ! echo \"\$OUT\" | grep -q 'sk-dummy'"
+cfg_worker cw3 --branch feat/cw3 --base linkconf -- -p hi
+assert "worktree run with a broken config symlink in the base provisions nothing" "cfg_unprovisioned cw3"
+cfg_worker cw6 --branch feat/cw6 --base abslink -- -p hi
+assert "worktree run follows an absolute config symlink in the base, and provisions nothing when its target is unreadable" "cfg_unprovisioned cw6"
+cfg_worker cw1 --branch feat/cw1 -- -p hi
+assert "the same worker starts once the config is fixed" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw1' '$TMP/capture.txt'"
+cfg_worker cw4 --branch feat/cw4 --base goodlink -- -p hi
+assert "a config symlink that resolves in the base tree starts the worker" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw4' '$TMP/capture.txt'"
+cfg_worker cw5 --branch feat/cw5 --base badconf -- --no-project-config -p hi
+assert "--no-project-config after -- starts the worker past the project file" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw5' '$TMP/capture.txt'"
+
 # ── Summary ─────────────────────────────────────────────────
 echo ""
 echo "========================================="
