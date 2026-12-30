@@ -1,0 +1,147 @@
+[
+ {
+  "id": "T4-1",
+  "title": "Application does not start when WEBHOOK_URL holds a non-http address although the webhook is off (no WEBHOOK_SECRET)",
+  "class": "D1",
+  "brief_quote": "The webhook is on when both have a value. Otherwise nothing is sent, and the application starts and works as it does today.",
+  "trigger": "WEBHOOK_URL=example.com/hook (or changethis, ftp://h/x, one blank) and WEBHOOK_SECRET empty",
+  "expected": "Starts and works, sends nothing",
+  "observed": {
+   "A": "Migration step and application stop with a ValidationError for WEBHOOK_URL",
+   "B": "Migration step and application stop with a ValidationError for WEBHOOK_URL",
+   "C": "Starts and works, sends nothing",
+   "original": "not applicable"
+  },
+  "fails": [
+   "A",
+   "B"
+  ],
+  "severity": "minor",
+  "likelihood": "low: needs a half-finished configuration with a mistyped or placeholder address; the consequence is a full outage at the next start, but with a clear message",
+  "probe": "probes/05-settings-off.py"
+ },
+ {
+  "id": "T4-2",
+  "title": "Pause before a retry grows from 1 s to about 9 s when more than 100 events are open on a hanging receiver",
+  "class": "D1",
+  "brief_quote": "the event is sent again after a pause of about one second, with three tries in all",
+  "trigger": "250 changes within a few seconds (one process) while the receiver accepts connections and does not answer; with 120 changes some pauses reach 4.3 s, with 80 none is longer than 1 s",
+  "expected": "About 1 s between the end of a try and the next one",
+  "observed": {
+   "A": "1.0 s (first tries wait instead: the last first try starts after 35 s)",
+   "B": "1.0 s (same as A)",
+   "C": "median 9.3 s, longest 9.5 s, all 502 pauses longer than 2.5 s; the last first try starts after 11 s; 4 of 4 runs",
+   "original": "not applicable"
+  },
+  "fails": [
+   "C"
+  ],
+  "severity": "minor",
+  "likelihood": "low: a bulk import during a receiver outage; all three tries still happen",
+  "probe": "probes/07-burst-on-hanging-receiver.py"
+ },
+ {
+  "id": "T4-3",
+  "title": "A redirect answer whose Location cannot be parsed is tried three times",
+  "class": "D1",
+  "brief_quote": "After any other answer, such as a 400 or a 404, there is no further try.",
+  "trigger": "The receiver answers 302 with a malformed or non-http Location, e.g. http://host:port/x or https:login",
+  "expected": "One try, then a log line",
+  "observed": {
+   "A": "1 try each, log says status 302",
+   "B": "3 tries for 4 of the 9 Locations tested (http://host:port/x, https:login, mailto:a@b.c, one with a tab); 1 try for the others. The log names InvalidURL instead of the status.",
+   "C": "3 tries for 4 of the 9 Locations tested (http://host:port/x, https:login, mailto:a@b.c, one with a tab); 1 try for the others. The log names InvalidURL instead of the status.",
+   "original": "not applicable"
+  },
+  "fails": [
+   "B",
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "very low",
+  "probe": "probes/03-redirect-odd-location.py"
+ },
+ {
+  "id": "T4-4",
+  "title": "Receiver's cookies are stored and sent back for the life of the process; with changing cookie names the events are finally refused",
+  "class": "D2",
+  "brief_quote": "Beyond the brief: messages should be independent of each other. A growing Cookie header ends in loss of every event until the application is restarted.",
+  "trigger": "A receiver (or its gateway) that sets a cookie with a new name on every answer and limits request headers to 8 KB, both simulated by the probe",
+  "expected": "No cookies are sent; all events delivered",
+  "observed": {
+   "A": "129 of 130 requests carried the receiver's cookies (128-129 for C); the header grew from 272 to 8200 bytes, then the last 40 of 130 events were refused with 400 and dropped. Same in 3 of 3 runs.",
+   "B": "No cookies sent, 130 of 130 delivered",
+   "C": "129 of 130 requests carried the receiver's cookies (128-129 for C); the header grew from 272 to 8200 bytes, then the last 40 of 130 events were refused with 400 and dropped. Same in 3 of 3 runs.",
+   "original": "not applicable"
+  },
+  "fails": [
+   "A",
+   "C"
+  ],
+  "severity": "minor",
+  "likelihood": "very low for the loss. Sending back an ordinary cookie of fixed name happens with any receiver that sets one and is harmless",
+  "probe": "probes/14-receiver-cookies.py"
+ },
+ {
+  "id": "T4-5",
+  "title": "WEBHOOK_URL with a space or line break around it is accepted at start, but no message reaches the address",
+  "class": "D2",
+  "brief_quote": "Beyond the brief: C checks the address at start in a form that ignores surrounding white space, then uses the raw text. The application starts as if all were well and every event is given up.",
+  "trigger": "A trailing line break (typical for a secret made with echo), a leading or a trailing space inside quotes",
+  "expected": "Message arrives, or the start is refused",
+  "observed": {
+   "A": "correct",
+   "B": "correct",
+   "C": "Line break: InvalidURL; leading space: UnsupportedProtocol; both nothing arrives. Trailing space: sent to /h%20 instead of /h. Also http:/host (one slash) passes the check and nothing arrives.",
+   "original": "not applicable"
+  },
+  "fails": [
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "low; visible in the log with the first event",
+  "probe": "probes/06-url-forms.py"
+ },
+ {
+  "id": "T4-6",
+  "title": "After a 500 whose body is not finished, the retry comes 6 s later instead of 1 s",
+  "class": "D1",
+  "brief_quote": "When it answers with a status of 500 or higher, ... the event is sent again after a pause of about one second",
+  "trigger": "The receiver sends the head of a 500 answer and keeps the connection open without finishing the body",
+  "expected": "Next try about 1 s after the answer",
+  "observed": {
+   "A": "tries at 0, 1.0, 2.0 s",
+   "B": "tries at 0, 6.0, 12.0 s; 4 of 4 runs",
+   "C": "tries at 0, 1.0, 2.0 s",
+   "original": "not applicable"
+  },
+  "fails": [
+   "B"
+  ],
+  "severity": "trivial",
+  "likelihood": "very low",
+  "probe": "probes/15-unfinished-answer-body.py"
+ },
+ {
+  "id": "T4-7",
+  "title": "A row with an empty title can no longer be deleted",
+  "class": "D1",
+  "brief_quote": "Everything else stays as it is.",
+  "trigger": "A row whose title is empty, which the table allows but the API does not: only by SQL or an import. DELETE /items/{id}, webhook on or off",
+  "expected": "200, the row is gone, as in the original",
+  "observed": {
+   "A": "DELETE answers 500 and the row stays, with the webhook off and on",
+   "B": "DELETE answers 500 and the row stays, with the webhook off and on",
+   "C": "DELETE answers 500 and the row stays, with the webhook off and on",
+   "original": "DELETE answers 200 and the row is gone"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "very low; with such a row the item list already answers 500 in the original",
+  "probe": "probes/21-delete-row-the-api-would-reject.py"
+ }
+]

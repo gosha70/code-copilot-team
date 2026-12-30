@@ -1,0 +1,88 @@
+[
+ {
+  "id": "T10-1",
+  "title": "An update that answers 500 because the answer cannot be built is saved all the same, with its record",
+  "class": "D1",
+  "brief_quote": "A call that is refused or fails leaves no record.",
+  "trigger": "An administrator updates an account whose stored address the answer model refuses, e.g. on a .local domain (made by SQL import or by the development route POST /private/users/)",
+  "expected": "Status 5xx and nothing saved, or a success",
+  "observed": {
+   "A": "500, change saved, 1 record",
+   "B": "500, change saved, 1 record",
+   "C": "500, nothing saved, no record",
+   "original": "500, change saved (no records there)"
+  },
+  "fails": [
+   "A",
+   "B"
+  ],
+  "severity": "minor",
+  "likelihood": "low: normal routes accept no such address; needs imported or old data",
+  "probe": "probes/07-stored-address-not-valid.py"
+ },
+ {
+  "id": "T10-2",
+  "title": "Creation and update answer 500 although change and record are saved, when the database is lost right after the COMMIT",
+  "class": "D1",
+  "brief_quote": "A call that is refused or fails leaves no record.",
+  "trigger": "The database becomes unreachable between the successful COMMIT and the extra SELECT (session.refresh) that A and B send after it",
+  "expected": "After a successful COMMIT the call needs the database no more and answers 200",
+  "observed": {
+   "A": "create and update: 500, change and record saved",
+   "B": "create and update: 500, change and record saved",
+   "C": "200 for create, update and delete",
+   "original": "create and update: 500, change saved"
+  },
+  "fails": [
+   "A",
+   "B"
+  ],
+  "severity": "minor",
+  "likelihood": "very low: window of about a millisecond, forced here with a proxy (3 of 3 runs)",
+  "probe": "probes/06-db-lost-around-commit.py"
+ },
+ {
+  "id": "T10-3",
+  "title": "A second creation (or sign-up) with the same address while the welcome mail is being sent hangs and then answers 500 instead of 400",
+  "class": "D2",
+  "brief_quote": "Everything else stays as it is.",
+  "trigger": "Double submit, or another admin or the user signing up with the same address, while a slow mail server handles the first call",
+  "expected": "400 'already exists' at once, as original does",
+  "observed": {
+   "A": "500 after the first call ends",
+   "B": "500 after the first call ends",
+   "C": "500 after the first call ends",
+   "original": "400 at once"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "minor",
+  "likelihood": "low: needs a mail server that takes seconds and the same address twice; no wrong data is left",
+  "probe": "probes/18-double-submit-slow-mail.py"
+ },
+ {
+  "id": "T10-4",
+  "title": "The welcome mail with the credentials goes out although the user is not created, when the COMMIT after it fails",
+  "class": "D2",
+  "brief_quote": "",
+  "trigger": "The database connection is lost while the welcome mail is being sent (or the database refuses at COMMIT)",
+  "expected": "No mail for an account that does not exist; original commits before it sends",
+  "observed": {
+   "A": "500, mail sent, no user",
+   "B": "500, mail sent, no user",
+   "C": "500, mail sent, no user",
+   "original": "user exists, mail sent"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "very low. Side effect of a deliberate choice: mail before COMMIT, so that a mail failure that raises leaves neither user nor record (probe 19)",
+  "probe": "probes/21-db-lost-during-mail.py"
+ }
+]

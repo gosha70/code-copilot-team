@@ -1,0 +1,86 @@
+[
+ {
+  "id": "T7-1",
+  "title": "Two users who share items with each other are deleted at the same moment: one deletion fails with 500 (database deadlock)",
+  "class": "D1",
+  "brief_quote": "Deleting still works as it does today when items are shared: ... so can a user who has shared items or with whom items are shared, whether they delete themselves or an administrator does it.",
+  "trigger": "P shared an item with Q and Q one with P; both accounts are deleted in overlapping requests (each deletes own account, or an administrator deletes both). One item each way is enough.",
+  "expected": "Both deletions 200, as in original with the same requests.",
+  "observed": {
+   "A": "500 (DeadlockDetected) in 4 of 4 runs; 12 of 15 pairs in probe 22",
+   "B": "500 in 4 of 4 runs; 13 of 15 pairs in probe 22",
+   "C": "500 in 4 of 4 runs; 11 of 15 pairs in probe 22",
+   "original": "always 200"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "minor",
+  "likelihood": "rare for people deleting themselves; more likely when an administrator script removes a team in parallel. Nothing is lost, a second try works.",
+  "probe": "probes/11-mutual-delete.py, probes/22-mutual-delete-retry.py"
+ },
+ {
+  "id": "T7-2",
+  "title": "Sharing while the item or the target user is being deleted is answered with 500 instead of 404",
+  "class": "D1",
+  "brief_quote": "An address no user has is answered with 404 / For an item that does not exist the status is 404.",
+  "trigger": "POST /items/{id}/shares overlaps with DELETE of that item, or with the deletion of the user with that address.",
+  "expected": "404 (or 200 if sharing came first).",
+  "observed": {
+   "A": "500 in 4 of 4 runs (foreign key violation; in addition ObjectDeletedError when the user is deleted just after the share was committed)",
+   "B": "500 in 4 of 4 runs (foreign key violation)",
+   "C": "500 in 4 of 4 runs (foreign key violation)",
+   "original": "n/a (no sharing)"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "very rare: window of milliseconds; no wrong data is left, only the status is wrong",
+  "probe": "probes/12-share-race-delete.py"
+ },
+ {
+  "id": "T7-3",
+  "title": "GET /items/ fails with 500 when one page holds 65 535 or more items",
+  "class": "D2",
+  "brief_quote": "Everything else stays as it is, here and in the other endpoints.",
+  "trigger": "limit of 65 535 or more (no upper bound is enforced) and at least that many visible items, e.g. an administrator fetching everything with limit=100000.",
+  "expected": "200 with the items, as original answers. A regression: C sends every item id of the page back as one query parameter each, plus the user id, and at most 65 535 parameters are possible (65 534 items: 200, 65 535 items: 500).",
+  "observed": {
+   "A": "200, 70000 items",
+   "B": "200, 70000 items",
+   "C": "500 for administrator, owner and reader (60000 items: 200)",
+   "original": "200, 70000 items"
+  },
+  "fails": [
+   "C"
+  ],
+  "severity": "minor",
+  "likelihood": "rare: only with a very large limit on a very large table",
+  "probe": "probes/10-very-large-page.py"
+ },
+ {
+  "id": "T7-4",
+  "title": "List shows somebody else's item with shared_with_me=false while access is being taken away",
+  "class": "D1",
+  "brief_quote": "It is `true` when the item is shared with the user who asks, and `false` in every other case",
+  "trigger": "The reader fetches the list in the moment the owner ends the sharing. C finds the items and the mark with two separate queries.",
+  "expected": "Either the item with true, or no item.",
+  "observed": {
+   "A": "0 wrong in about 3700 lists over 4 runs",
+   "B": "0 wrong in about 3500 lists over 4 runs",
+   "C": "wrong in 4 of 4 runs (99 to 180 of 594 to 943 lists under constant share/unshare)",
+   "original": "n/a"
+  },
+  "fails": [
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "very rare outside a stress test: window of about a millisecond; the next request is right again",
+  "probe": "probes/13-list-while-unsharing.py"
+ }
+]
