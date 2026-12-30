@@ -104,6 +104,17 @@ rr_render() {
               else empty end)
          ] | join("\n")
        end) as $prov
+    | ([$ph[] | . as $p
+        | if (.r != null) and ((.r.advisory // null) != null) then
+            ([((.r.advisory.reviewers // [])[]
+                | if type == "object" then (.provider // "?") else tostring end)] | join(", ")) as $advs
+            | [.r.advisory.findings[]?] as $afs
+            | if ($afs | length) == 0 then
+                 "Phase \($p.n): advisory reviewer(s) \(if $advs == "" then "none" else $advs end): no findings."
+              else
+                 ($afs[] | "Phase \($p.n): [advisory] \(.description // "") (reviewer: \(.reviewer // "?"), specialization: \(.specialization // "general"), file: \(.file // ""))")
+              end
+          else empty end]) as $adv
     | ([$results[0][0].doc.frs // {} | to_entries[]] | map({key, value: .value}) | from_entries) as $res
     | ([$contract[0][0].doc | .. | objects | .fr? | strings] + ($res | keys) | unique) as $frs
     | [$frs[] | {fr: ., state: (if $res[.] == null then "not run" elif $res[.].green then "green" else "failed" end)}] as $ver
@@ -143,6 +154,7 @@ rr_render() {
           + " | \(.p.fix_sessions // 0) | \(if .cost == null then "not recorded" else .cost | usd end)"
           + " | \(if .time == null then "not recorded" else .time | span end) |"),
         "", "Elapsed time includes time spent stopped." end),
+      (if ($adv | length) > 0 then "", "### Advisory findings", "", ($adv | list) else empty end),
       "",
       "### Provenance",
       "",
