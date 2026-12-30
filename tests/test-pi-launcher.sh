@@ -68,6 +68,10 @@ SHIM
 
 make_shim "$TMP/bin-new" "0.80.2"
 make_shim "$TMP/bin-old" "0.50.0"
+make_shim "$TMP/bin-nonode" "0.80.2"
+ln -s /usr/bin/* /bin/* "$TMP/bin-nonode/" 2>/dev/null || true
+rm -f "${TMP:?}/bin-nonode/node"
+ln -s "$(command -v node 2>/dev/null || echo /usr/bin/node)" "$TMP/bin-new/node"
 BASE_PATH="/usr/bin:/bin"
 
 echo "=== pi-code launcher tests ==="
@@ -930,11 +934,14 @@ mkdir -p "$TMP/node-broken"
 printf '#!/bin/sh\nexit 1\n' > "$TMP/node-broken/node"; chmod +x "$TMP/node-broken/node"
 rm -f "$TMP/capture.txt"
 RC=0; cfg_launch "$TMP/node-broken:$TMP/bin-new:$BASE_PATH" > "$TMP/cfg-broken.txt" 2>&1 || RC=$?
-assert "a check that fails itself is a warning, not a refusal" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]] && grep -q 'the check itself failed' '$TMP/cfg-broken.txt'"
+assert "a check that fails itself refuses the launch" "[[ '$RC' == '78' && ! -f '$TMP/capture.txt' ]] && grep -q 'could not be checked (node exited 1)' '$TMP/cfg-broken.txt'"
 
 rm -f "$TMP/capture.txt"
-RC=0; cfg_launch "$TMP/bin-new:$BASE_PATH" > "$TMP/cfg-nonode.txt" 2>&1 || RC=$?
-assert "without node the launch goes on and says the config was not checked" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]] && grep -qi 'not checked' '$TMP/cfg-nonode.txt'"
+RC=0; cfg_launch "$TMP/bin-nonode" > "$TMP/cfg-nonode.txt" 2>&1 || RC=$?
+assert "without node the launch is refused, and says which node the check needs" "[[ '$RC' == '78' && ! -f '$TMP/capture.txt' ]] && grep -q 'node is not on PATH' '$TMP/cfg-nonode.txt' && grep -q '22.6' '$TMP/cfg-nonode.txt'"
+rm -f "${TMP:?}/capture.txt"
+RC=0; cfg_launch "$TMP/bin-nonode" --no-cct > "$TMP/cfg-nonode2.txt" 2>&1 || RC=$?
+assert "...while --no-cct still starts without node" "[[ '$RC' == '0' && -f '$TMP/capture.txt' ]]"
 
 printf '[security]\ndeny_network = true\nsandbox_required = true\n' > "$CFG_HOME/.cct/config.toml"
 printf '[security]\nthis is not valid toml\n' > "$CFG_PROJ/.cct.toml"
@@ -974,7 +981,10 @@ ln -s nowhere.toml "$CFG_WT/.cct.toml"; git -C "$CFG_WT" add -A; git -C "$CFG_WT
 git -C "$CFG_WT" checkout -q -b goodlink master
 printf '[security]\ndeny_network = true\n' > "$CFG_WT/real.toml"; ln -s real.toml "$CFG_WT/.cct.toml"
 git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m goodlink
-printf 'not valid toml\n' > "$TMP/cfg-abs.toml"
+printf '[security]\ndeny_network = true\n' > "$TMP/cfg-abs.toml"
+cp "$TMP/cfg-abs.toml" "$TMP/cfg-rel.toml"
+git -C "$CFG_WT" checkout -q -b rellink master
+ln -s ../cfg-rel.toml "$CFG_WT/.cct.toml"; git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m rellink
 git -C "$CFG_WT" checkout -q -b abslink master
 ln -s "$TMP/cfg-abs.toml" "$CFG_WT/.cct.toml"; git -C "$CFG_WT" add -A; git -C "$CFG_WT" commit -q -m abslink
 git -C "$CFG_WT" checkout -q master
@@ -997,7 +1007,19 @@ assert "...naming the commit's file and not its text" "echo \"\$OUT\" | grep -q 
 cfg_worker cw3 --branch feat/cw3 --base linkconf -- -p hi
 assert "worktree run with a broken config symlink in the base provisions nothing" "cfg_unprovisioned cw3"
 cfg_worker cw6 --branch feat/cw6 --base abslink -- -p hi
-assert "worktree run follows an absolute config symlink in the base, and provisions nothing when its target is unreadable" "cfg_unprovisioned cw6"
+assert "worktree run refuses an absolute config symlink out of the base tree before provisioning" "cfg_unprovisioned cw6 && echo \"\$OUT\" | grep -q 'outside the worker.s base tree'"
+cfg_worker cw7 --branch feat/cw7 --base rellink -- -p hi
+assert "...and a relative one" "cfg_unprovisioned cw7 && echo \"\$OUT\" | grep -q 'outside the worker.s base tree'"
+mkdir -p "$TMP/cat-file-bin"
+cat > "$TMP/cat-file-bin/git" <<GITWRAP
+#!/usr/bin/env bash
+if [[ " \$* " == *" --batch-check "* ]]; then exit 1; fi
+exec "$(command -v git)" "\$@"
+GITWRAP
+chmod +x "$TMP/cat-file-bin/git"
+rm -f "${TMP:?}/capture.txt"; RC=0
+OUT=$(cd "$CFG_WT" && HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$TMP/cat-file-bin:$DIAG_PATH" "$LAUNCHER" worktree run cw8 --branch feat/cw8 -- -p hi 2>&1 </dev/null) || RC=$?
+assert "worktree run refuses when git cannot read the base tree's config" "cfg_unprovisioned cw8 && echo \"\$OUT\" | grep -q 'not readable with git'"
 cfg_worker cw1 --branch feat/cw1 -- -p hi
 assert "the same worker starts once the config is fixed" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw1' '$TMP/capture.txt'"
 cfg_worker cw4 --branch feat/cw4 --base goodlink -- -p hi

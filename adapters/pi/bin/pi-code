@@ -329,24 +329,24 @@ project_tree_migrated() {  # <ref>: the project files in the Git tree a worker w
   return "$rc"
 }
 config_readable() {
-  local dir="$1" no_project="$2" label="${3:-}" cli out line rc=0
+  local dir="$1" no_project="$2" label="${3:-}" cli out="" line why="" rc=0
   local envs=(CCT_CLI_CWD="$dir")
   [[ -n "$RUNTIME_ENTRY" ]] || return 0
-  if ! command -v node >/dev/null 2>&1; then
-    warn "configuration not checked: node is not on PATH, so an unreadable config file would go unnoticed"
-    return 0
-  fi
   cli="$(dirname "$RUNTIME_ENTRY")/cli.ts"
-  if [[ ! -f "$cli" ]]; then
-    warn "configuration not checked: $cli not found"
-    return 0
-  fi
   if $no_project; then envs+=(CCT_NO_PROJECT_CONFIG=1); fi
-  out="$(env "${envs[@]}" node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
-  [[ "$rc" -ne 0 ]] || return 0
-  if [[ "$rc" -ne 78 ]]; then
-    warn "configuration not checked: the check itself failed (exit $rc)"
-    return 0
+  if ! command -v node >/dev/null 2>&1; then
+    why="node is not on PATH"
+  elif [[ ! -f "$cli" ]]; then
+    why="$cli not found; reinstall with ./adapters/pi/setup.sh --repair"
+  else
+    out="$(env "${envs[@]}" node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
+    [[ "$rc" -ne 0 ]] || return 0
+    [[ "$rc" -eq 78 ]] || why="node exited $rc"
+  fi
+  if [[ -n "$why" ]]; then
+    err "refused: the configuration files could not be checked ($why), so security settings in them could be lost without a word."
+    err "The check needs node 22.6 or later on PATH."
+    return 2
   fi
   err "refused: a configuration file could not be read, so every setting in it, security settings included, would fall back to its default."
   while IFS= read -r line; do
@@ -356,27 +356,31 @@ config_readable() {
   return 1
 }
 worker_config_readable() {
-  local ref="${1:-HEAD}" no_project="$2" root dir kind name entry nl=$'\n' rc=0
+  local ref="${1:-HEAD}" no_project="$2" root dir kind name entry why bad=false rc=0
   if $no_project || ! root="$(worktree_primary_root)"; then
-    config_readable "$PWD" true || return 1
+    config_readable "$PWD" true || return $?
     return 0
   fi
   dir="$(mktemp -d "${TMPDIR:-/tmp}/cct-worker-config.XXXXXX")" && dir="$(cd "$dir" && pwd -P)" || {
-    err "worktree run: cannot create a temporary directory to check the worker's config — refusing before provisioning."
-    return 1
+    err "refused: cannot create a temporary directory to check the worker's configuration in."
+    return 2
   }
   for kind in config local; do
-    name="$(project_new_name "$kind")"
+    name="$(project_new_name "$kind")"; why=""
     entry="$(printf '%s:%s\n' "$ref" "$name" | git -C "$root" cat-file --batch-check --follow-symlinks 2>/dev/null)" || entry=""
     case "$entry" in
-      "dangling "*|"loop "*|"notdir "*) ln -s "$dir/missing" "$dir/$name" ;;
-      "symlink "*"$nl/"*) ln -s "${entry#*"$nl"}" "$dir/$name" ;;
-      *" tree "*) mkdir "$dir/$name" ;;
-      *" blob "*) git -C "$root" cat-file --filters --path="$name" "${entry%% *}" > "$dir/$name" || rm -f "${dir:?}/${name:?}" ;;
+      "symlink "*) why="a symlink to a path outside the worker's base tree" ;;
+      "dangling "*|"loop "*|"notdir "*) why="a symlink whose target does not exist in the worker's base tree" ;;
+      *" missing") ;;
+      *" tree "*) why="not a regular file" ;;
+      *" blob "*) git -C "$root" cat-file --filters --path="$name" "${entry%% *}" > "$dir/$name" 2>/dev/null || why="not readable with git" ;;
+      *) why="not readable with git" ;;
     esac
+    if [[ -n "$why" ]]; then err "refused: ${ref:0:12}:$name is $why."; bad=true; fi
   done
-  config_readable "$dir" false "${ref:0:12}:" || rc=1
+  config_readable "$dir" false "${ref:0:12}:" || rc=$?
   rm -rf "${dir:?}"
+  if $bad; then return 1; fi
   return "$rc"
 }
 project_in_git() { git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
@@ -737,10 +741,6 @@ cct_worktree_run() {
   fi
   home_migrated || return 78
   if ! $no_project; then project_tree_migrated "${base_sha:-$wbase}" || return 78; fi
-  if ! worker_config_readable "$base_sha" "$no_project"; then
-    err "Nothing was provisioned. Fix the file and run it again; --no-project-config after '--' skips the project files."
-    return 78
-  fi
   if [[ -n "$base_sha" ]]; then
     local pinned=() _i=0 _saw_base=false
     while [[ $_i -lt ${#prov[@]} ]]; do
@@ -794,6 +794,13 @@ cct_worktree_run() {
     SCRUB_U+=(-u "$sn")
     scrub_names="${scrub_names:+$scrub_names,}$sn"
   done <<< "$scrub_out"
+  local cfg_rc=0
+  worker_config_readable "$base_sha" "$no_project" || cfg_rc=$?
+  if [[ "$cfg_rc" -ne 0 ]]; then
+    err "Nothing was provisioned."
+    [[ "$cfg_rc" -eq 2 ]] || err "Fix the file and run it again; --no-project-config after '--' skips the project files."
+    return 78
+  fi
   # Provision (prints ONLY the worktree path on success; error text on failure).
   local wt
   wt="$("$SELF_PATH" worktree create "${prov[@]}")" || { err "worktree run: provisioning failed: $wt"; return 1; }
@@ -1301,8 +1308,11 @@ fi
 if ! $NO_CCT && [[ "${PI_ARGS[*]:-}" != "--version" ]]; then
   home_migrated || exit 78
   if ! $NO_PROJECT_CONFIG; then project_migrated "$PWD" || exit 78; fi
-  if ! config_readable "$PWD" "$NO_PROJECT_CONFIG"; then
-    err "Fix the file and start again. --no-project-config skips the project files; --no-cct starts plain pi with no enforcement."
+  CONFIG_RC=0
+  config_readable "$PWD" "$NO_PROJECT_CONFIG" || CONFIG_RC=$?
+  if [[ "$CONFIG_RC" -ne 0 ]]; then
+    [[ "$CONFIG_RC" -eq 2 ]] || err "Fix the file and start again; --no-project-config skips the project files."
+    err "--no-cct starts plain pi with no enforcement."
     exit 78
   fi
 fi

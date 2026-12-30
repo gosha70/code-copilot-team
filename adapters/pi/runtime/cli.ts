@@ -17,6 +17,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import {
+  configFileErrors,
   explainKey,
   loadLayeredConfig,
   redactedConfig,
@@ -155,14 +156,12 @@ function doctor(opts: CliOptions, json: boolean): CliResult {
 }
 
 function configCheck(opts: CliOptions): CliResult {
-  const cfg = loadLayeredConfig({
+  const errors = configFileErrors({
     globalDir: opts.globalDir,
     projectDir: opts.cwd,
-    trusted: true,
-    profile: "disciplined",
     noProjectConfig: process.env.CCT_NO_PROJECT_CONFIG === "1",
   });
-  return { out: cfg.errors.join("\n"), code: cfg.errors.length === 0 ? 0 : 78 };
+  return { out: errors.join("\n"), code: errors.length === 0 ? 0 : 78 };
 }
 
 function config(opts: CliOptions, json: boolean): CliResult {

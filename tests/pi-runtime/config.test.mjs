@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 import { parseToml, TomlError } from "../../adapters/pi/runtime/config/toml.ts";
 import {
@@ -656,4 +657,35 @@ test("loader: a broken project symlink is ignored, not an error, while the proje
     loadLayeredConfig({ globalDir: path.join(dir, "global"), projectDir: path.join(dir, "proj"), trusted, profile: "disciplined" });
   assert.deepEqual(load(false).errors, []);
   assert.equal(load(true).errors.length, 1);
+});
+
+const POSIX_ONLY = { skip: process.platform === "win32" };
+
+test("config: a symlink to a device is an error for the check and the loader", POSIX_ONLY, () => {
+  for (const file of ["global/config.toml", "proj/.cct.toml"]) {
+    const dir = tempTree({ "global/.keep": "", "proj/.keep": "" });
+    fs.symlinkSync("/dev/null", path.join(dir, file));
+    const dirs = { globalDir: path.join(dir, "global"), projectDir: path.join(dir, "proj") };
+    const cfg = loadLayeredConfig({ ...dirs, trusted: true, profile: "disciplined" });
+    const r = runCli({ argv: ["config-check"], cwd: dirs.projectDir, globalDir: dirs.globalDir, runtimeEntry: null });
+    assert.equal(r.code, 78, file);
+    assert.match(r.out, /not a regular file/);
+    assert.deepEqual(cfg.errors, r.out.split("\n"));
+  }
+});
+
+test("config-check: a project symlink to a FIFO is refused without waiting on it", POSIX_ONLY, () => {
+  const dir = tempTree({ "global/.keep": "", "proj/.keep": "" });
+  const fifo = path.join(dir, "pipe");
+  assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+  fs.symlinkSync(fifo, path.join(dir, "proj", ".cct.toml"));
+  const cli = path.resolve(import.meta.dirname, "../../adapters/pi/runtime/cli.ts");
+  const r = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", cli, "config-check"], {
+    env: { ...process.env, CCT_HOME: path.join(dir, "global"), CCT_CLI_CWD: path.join(dir, "proj") },
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  assert.equal(r.error, undefined);
+  assert.equal(r.status, 78);
+  assert.match(r.stdout, /not a regular file/);
 });

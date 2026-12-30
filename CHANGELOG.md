@@ -324,10 +324,13 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `security.deny_network` and `security.sandbox_required` silently became
   `false` and nothing was printed. An enforced launch now checks the files
   first and exits 78 with the file, the line and the kind of error; a symlink
-  whose target is missing counts as unreadable. `worktree run` checks before
-  it creates the worktree. `--no-cct` and `--no-project-config` still start;
-  without `node` on `PATH` the check is skipped with a warning. TOML parse
-  errors no longer repeat the file's text, which could be a key (#618).
+  whose target is missing, or a file that is not a regular file, counts as
+  unreadable. `worktree run` checks before it creates the worktree, and
+  refuses a config symlink that leaves the worker's base tree. The launch is
+  also refused when the check cannot run, so an enforced launch now needs
+  `node` 22.6 or later on `PATH`. `--no-cct` still starts, and
+  `--no-project-config` skips the project files. TOML parse errors no longer
+  repeat the file's text, which could be a key (#618).
 - **A build session that is resumed is counted once against the cost cap.** When
   a session stops at its limit of turns, the auto-build driver resumes it, and
   Claude Code from 2.1.277 then reports the session's whole total, not only the

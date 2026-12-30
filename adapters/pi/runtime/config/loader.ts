@@ -16,7 +16,7 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parseToml, TomlError } from "./toml.ts";
+import { parseToml } from "./toml.ts";
 import type { TomlTable, TomlValue } from "./toml.ts";
 import { BUILTIN_PROFILES, resolveProfileChain } from "./profiles.ts";
 import type { Profile } from "./profiles.ts";
@@ -167,6 +167,44 @@ function entryExists(file: string): boolean {
   }
 }
 
+function readConfigFile(file: string): TomlTable {
+  if (!fs.statSync(file).isFile()) throw new Error("not a regular file");
+  return parseToml(fs.readFileSync(file, "utf8"));
+}
+
+function readFailure(file: string, e: unknown): string {
+  if ((e as NodeJS.ErrnoException).code === "ENOENT") return `${file}: a symlink whose target does not exist`;
+  return `${file}: ${(e as Error).message}`;
+}
+
+function oldPlaceNote(file: string): string {
+  return `${file} is in the old place, which is no longer read. Move it with: pi-code migrate`;
+}
+
+export function configFileErrors(opts: { globalDir: string; projectDir: string; noProjectConfig?: boolean }): string[] {
+  const errors: string[] = [];
+  const globalFile = path.join(opts.globalDir, "config.toml");
+  const files = [globalFile];
+  const globalNote = unmigratedNote(globalFile);
+  if (globalNote !== null) errors.push(globalNote);
+  if (!opts.noProjectConfig) {
+    for (const state of projectFileStates(opts.projectDir)) {
+      if (state.source === "legacy") errors.push(oldPlaceNote(state.path));
+      else files.push(newProjectPath(opts.projectDir, state.kind));
+    }
+  }
+  for (const file of files) {
+    if (!entryExists(file)) continue;
+    try {
+      const migrated = migrateTable(readConfigFile(file));
+      if (migrated.error !== null) errors.push(`${file}: ${migrated.error}`);
+    } catch (e) {
+      errors.push(readFailure(file, e));
+    }
+  }
+  return errors;
+}
+
 export function loadLayeredConfig(opts: LoadOptions): LoadResult {
   const env = opts.env ?? process.env;
   const result: LoadResult = {
@@ -243,7 +281,7 @@ export function loadLayeredConfig(opts: LoadOptions): LoadResult {
       }
     }
     try {
-      const parsed = parseToml(fs.readFileSync(file, "utf8"));
+      const parsed = readConfigFile(file);
       // Version and migrate before merging: an unreadable version must keep
       // the file out of the merge entirely rather than half-apply it (C-3).
       const migrated = migrateTable(parsed);
@@ -264,9 +302,7 @@ export function loadLayeredConfig(opts: LoadOptions): LoadResult {
       layers.push({ name, source: file, table });
       result.loadedFiles.push(file);
     } catch (e) {
-      if (e instanceof TomlError) result.errors.push(`${file}: ${e.message}`);
-      else if ((e as NodeJS.ErrnoException).code === "ENOENT") result.errors.push(`${file}: a symlink whose target does not exist`);
-      else result.errors.push(`${file}: ${(e as Error).message}`);
+      result.errors.push(readFailure(file, e));
     }
   };
 
@@ -292,7 +328,7 @@ export function loadLayeredConfig(opts: LoadOptions): LoadResult {
     }
     const reason = projectGate();
     if (reason !== null) result.ignoredFiles.push({ file: state.path, reason });
-    else result.errors.push(`${state.path} is in the old place, which is no longer read. Move it with: pi-code migrate`);
+    else result.errors.push(oldPlaceNote(state.path));
   };
   projectLayer("project", "config");
   projectLayer("project-local", "local");
