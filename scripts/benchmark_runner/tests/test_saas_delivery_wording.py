@@ -99,11 +99,21 @@ class TestFigures(unittest.TestCase):
                 self.assertEqual(self.row(path, met)[column], f"{verdicts.count(R.MET)} of {len(verdicts)}")
                 self.assertEqual(self.row(path, handed)[column], f"{len(delivered)} of 6")
                 self.assertEqual(self.row(path, time)[column].split(",")[0], f"{median:.1f} min")
+            whole = sum(a.outcome["seconds"] for a in attempts) / 60
+            self.assertEqual(self.row(REPORT, "Time for all six tasks")[column], f"{whole:.1f} min")
             sessions = [s for a in attempts for s in a.sessions]
             tokens = f"{sum(s['output'] for s in sessions if s['role'] != R.ROLE_REVIEW):,}"
             self.assertEqual(self.row(REPORT, "Output tokens")[column], tokens)
             if arm != R.ARM_RECHECK:
                 self.assertIn(tokens, SUMMARY.read_text(encoding="utf-8"))
+
+    def test_the_printed_report_agrees_that_cct_never_finished_t4(self) -> None:
+        self.assertIn("On T4 it never said so", self.row(REPORT, 'Requirements met when the agent first said')[2])
+        printed = STAGE / "report.md"
+        self.assertEqual(self.row(printed, "014-T4-r1-cct-s1")[3], report.NOT_APPLICABLE)
+        first = next(line for line in printed.read_text(encoding="utf-8").splitlines()
+                     if line.startswith("| 2. Requirements met at first declared completion"))
+        self.assertIn("100.0% over 5 attempts, 0 requirements unknown, 1 attempts not applicable", first)
 
     def test_the_review_figures(self) -> None:
         printed = (STAGE / "report.md").read_text(encoding="utf-8")

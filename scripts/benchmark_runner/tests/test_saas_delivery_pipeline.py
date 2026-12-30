@@ -136,6 +136,34 @@ class TestFixtureRun(unittest.TestCase):
         self.assertTrue(cells(self.text, "7. Unmet at first declared completion")[1].startswith("1 of 6"))
         self.assertTrue(cells(self.text, "7. Unmet at hand-off")[1].startswith("0 of 6 (0.0%) requirements, 1 unknown"))
 
+    def test_a_last_phase_that_said_it_was_incomplete_declared_no_completion(self) -> None:
+        def stopped(name: str, history: dict) -> str:
+            """The report when a finished `cct` attempt is one that stopped with this record."""
+            copy = self.root / name
+            shutil.copytree(self.stage, copy)
+            attempt = next(copy.glob("attempts/*-tag-filter-r2-cct-s1/run/*/*/*"))
+            run = _load_json(attempt / R.RUN_RECORD_FILE)
+            run["backend"]["metadata"][R.OUTCOME_KEY]["end"] = R.END_TERMINATED
+            R.write_json(attempt / R.RUN_RECORD_FILE, run)
+            ledger = next(attempt.glob("cct/auto-build/*"))
+            (ledger / "escalations").mkdir()
+            R.write_json(ledger / "escalations" / "esc-1.json",
+                         {"id": "esc-1", "phase": 1, "reason": "incomplete_phase", "history": history})
+            R.write_json(ledger / "state.json", {**_load_json(ledger / "state.json"), "escalations": ["esc-1"]})
+            return report.render(copy)
+
+        measure = "2. Requirements met at first declared completion"
+        attempt = next(line.split(" | ")[0].strip("| ") for line in self.text.splitlines()
+                       if "-tag-filter-r2-cct-s1 |" in line)
+        said = stopped("said-incomplete", {"session_note": "AUTO-BUILD-INCOMPLETE: task 2"})
+        self.assertEqual(cells(said, attempt)[3:5], ["not applicable", "2/0/0"])
+        # The attempt stopped by its budget has no first tree either.
+        self.assertIn("over 2 attempts, 1 requirements unknown, 2 attempts not applicable", cells(said, measure)[1])
+        # One that stopped for another reason had declared its completion.
+        other = stopped("stopped-later", {})
+        self.assertEqual(cells(other, attempt)[3:5], ["2/0/0", "2/0/0"])
+        self.assertIn("over 3 attempts, 1 requirements unknown, 1 attempts not applicable", cells(other, measure)[1])
+
     def test_records_follow_their_schemas(self) -> None:
         schema = _load_json(PACKAGE / "schema" / "manifest.schema.json")
         self.assertEqual(validate(_load_json(self.stage / R.MANIFEST_FILE), schema), [])

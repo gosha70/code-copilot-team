@@ -25,7 +25,7 @@ Requirements are met/unmet/unknown.
 | 011-T1-r1-cct-s1 | handed off | yes | yes | 6/0/0 | 6/0/0 | no | 5.9 min |
 | 012-T1-r1-plain-recheck-s1 | handed off | yes | yes | 6/0/0 | 6/0/0 | no | 2.6 min |
 | 013-T4-r1-plain-recheck-s1 | handed off | yes | yes | 6/0/0 | 6/0/0 | no | 6.0 min |
-| 014-T4-r1-cct-s1 | terminated | yes | no | 6/0/0 | 6/0/0 | no | 33.1 min |
+| 014-T4-r1-cct-s1 | terminated | yes | no | not applicable | 6/0/0 | no | 33.1 min |
 | 015-T4-r1-plain-s1 | handed off | yes | yes | 6/0/0 | 6/0/0 | no | 4.3 min |
 | 016-T9-r1-plain-recheck-s1 | handed off | yes | yes | 6/0/0 | 6/0/0 | no | 5.9 min |
 | 017-T9-r1-cct-s1 | handed off | yes | yes | 6/0/0 | 6/0/0 | no | 22.9 min |
@@ -132,7 +132,7 @@ In `cct` the first declared completion already contains the effect of the gates 
 | 1. Delivered | 6 of 6 (100.0%), 0 unknown | 6 of 6 (100.0%), 0 unknown | 5 of 6 (83.3%), 0 unknown |
 | 1. Delivered, mean over tasks | 100.0% | 100.0% | 83.3% |
 | 1. Final tree accepted, handed off or not | 6 of 6 (100.0%), 0 unknown | 6 of 6 (100.0%), 0 unknown | 6 of 6 (100.0%), 0 unknown |
-| 2. Requirements met at first declared completion | 100.0% over 6 attempts, 0 requirements unknown | 97.6% over 6 attempts, 1 requirements unknown | 100.0% over 6 attempts, 0 requirements unknown |
+| 2. Requirements met at first declared completion | 100.0% over 6 attempts, 0 requirements unknown | 97.6% over 6 attempts, 1 requirements unknown | 100.0% over 5 attempts, 0 requirements unknown, 1 attempts not applicable |
 | 2. Requirements met at the end (main result) | 100.0% over 6 attempts, 0 requirements unknown | 100.0% over 6 attempts, 0 requirements unknown | 100.0% over 6 attempts, 0 requirements unknown |
 | 3. First review round rejected | not applicable | not applicable | 4 of 14 (28.6%) phases, 1 without an ended first round |
 | 3. Attempts with such a phase | not applicable | not applicable | 3 of 6 (50.0%) attempts, 0 without one |
@@ -247,7 +247,7 @@ In `cct` the first declared completion already contains the effect of the gates 
 | 1. Delivered | 1 of 1 (100.0%), 0 unknown | 1 of 1 (100.0%), 0 unknown | 0 of 1 (0.0%), 0 unknown |
 | 1. Delivered, mean over tasks | 100.0% | 100.0% | 0.0% |
 | 1. Final tree accepted, handed off or not | 1 of 1 (100.0%), 0 unknown | 1 of 1 (100.0%), 0 unknown | 1 of 1 (100.0%), 0 unknown |
-| 2. Requirements met at first declared completion | 100.0% over 1 attempts, 0 requirements unknown | 100.0% over 1 attempts, 0 requirements unknown | 100.0% over 1 attempts, 0 requirements unknown |
+| 2. Requirements met at first declared completion | 100.0% over 1 attempts, 0 requirements unknown | 100.0% over 1 attempts, 0 requirements unknown | no attempt over 0 attempts, 0 requirements unknown, 1 attempts not applicable |
 | 2. Requirements met at the end (main result) | 100.0% over 1 attempts, 0 requirements unknown | 100.0% over 1 attempts, 0 requirements unknown | 100.0% over 1 attempts, 0 requirements unknown |
 | 3. First review round rejected | not applicable | not applicable | 1 of 2 (50.0%) phases, 1 without an ended first round |
 | 3. Attempts with such a phase | not applicable | not applicable | 1 of 1 (100.0%) attempts, 0 without one |

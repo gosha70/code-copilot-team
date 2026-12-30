@@ -98,7 +98,7 @@ Over the six tasks that every arm attempted. The [printed report](../benchmarks/
 | Requirements met when the agent first said "finished" | 39 of 39 | 38 of 39, 1 unknown | 33 of 33 in 5 attempts. On T4 it never said so |
 | Requirements met at the end | 39 of 39 | 39 of 39 | 39 of 39 |
 | Time to delivery, median | 3.6 min | 5.5 min | 15.6 min, over the 5 delivered |
-| Time for all six tasks | 19.9 min | 28.9 min | 111.8 min |
+| Time for all six tasks | 19.9 min | 29.0 min | 111.8 min |
 | of it planning | none | none | 43.1 min |
 | Output tokens of the builder | 96,404 | 122,397 | 403,934 |
 | Tokens of the reviewer | not applicable | not applicable | unknown |
