@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T7",
+  "backend_id": "cct-auto-build",
+  "run_id": "run-001",
+  "attempt": 1,
+  "scores": {
+    "tests_passed": true,
+    "lint_passed": null,
+    "typecheck_passed": null,
+    "required_files_present": true,
+    "timeout": false,
+    "human_interventions": 0
+  },
+  "derived": {
+    "elapsed_seconds": 951.7158,
+    "files_changed": 19,
+    "lines_added": 3260,
+    "lines_removed": 0,
+    "failed_commands": 0
+  },
+  "result": "pass"
+}

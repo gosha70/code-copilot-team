@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "elapsed_seconds": 288.467,
+  "tokens_input": 14,
+  "tokens_output": 21899,
+  "cache_read_tokens": 331037,
+  "cache_write_tokens": 66139,
+  "tool_calls": {},
+  "temperature": 0.0,
+  "seed": null,
+  "cost_reporting": {
+    "enabled": false,
+    "reason": "billing-correlation pending"
+  }
+}

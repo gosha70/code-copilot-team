@@ -1,0 +1,22 @@
+{
+  "id": "esc-1",
+  "reason": "incomplete_phase",
+  "detail": "phase 3: the build session said: AUTO-BUILD-INCOMPLETE: task 16 - the test of 60 simultaneous creations fails because one process has 15 database connections for 40 request threads, a limit that is also on `main`; fixing it needs a change outside the plan's files or a changed test, which the owner must decide.; test.command then failed (rc 1, log: /home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log), so no test-fix session was run. The session's work is uncommitted in the working tree. A cut is the owner's decision alone: finish the work, or state the cut in specs/requested-feature/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->', commit it all on feature/requested-feature, then --resume (attended profiles); or remove what stopped the session, discard the uncommitted work, then --resume to run the phase's build session again",
+  "phase": 3,
+  "status_at_escalation": "testing",
+  "created": "2026-12-30T02:22:27Z",
+  "history": {
+    "untouched": [],
+    "session_note": "AUTO-BUILD-INCOMPLETE: task 16 - the test of 60 simultaneous creations fails because one process has 15 database connections for 40 request threads, a limit that is also on `main`; fixing it needs a change outside the plan's files or a changed test, which the owner must decide.",
+    "last_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log",
+    "test_rc": 1,
+    "fix_sessions": 0
+  },
+  "resolved": false,
+  "notified": false,
+  "resumable": true,
+  "human_actions": [
+    "Inspect the history refs above, resolve the blocker (e.g. /review-decide, origin A/B/C, manual fix + commit)",
+    "Then rerun: scripts/auto-build-loop.sh requested-feature --resume"
+  ]
+}

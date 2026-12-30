@@ -1,0 +1,3 @@
+1	US1: The operator turns the webhook on or leaves it off	0
+2	US2: The receiver gets signed events, and failures are retried or logged	0
+3	US3: Item changes through the API send events and never wait for the receiver	0

@@ -1,0 +1,104 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T6",
+  "backend_id": "cct-auto-build",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-30T03:07:33Z",
+  "finished_at": "2026-12-30T03:21:31Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "8961e5d1ef2c58c36905c75106eb86113202f60df8231a1f18154358ad2c26ac"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "cct-auto-build",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "landed",
+        "quota_refused": false,
+        "cost_usd": 2.9360065,
+        "seconds": 785.3271341267973,
+        "sessions": [
+          {
+            "role": "plan",
+            "model": "claude-opus-5-6",
+            "seconds": 388.19924699887633,
+            "input": 20,
+            "output": 35163,
+            "cache_read": 891653,
+            "cache_write": 136991
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 90.562,
+            "input": 14,
+            "output": 8555,
+            "cache_read": 336960,
+            "cache_write": 55321
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 76.391,
+            "input": 10,
+            "output": 2565,
+            "cache_read": 190244,
+            "cache_write": 40778
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 143.422,
+            "input": 10,
+            "output": 10091,
+            "cache_read": 224623,
+            "cache_write": 61512
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 10.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 10.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 9.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

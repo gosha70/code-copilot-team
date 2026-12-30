@@ -1,0 +1,31 @@
+{"ts":"2026-12-30T01:56:53Z","event":"init","detail":"profile=advisory branch=feature/requested-feature base=3c3cdb7bc8e7abc365567834b7be29b531e7de2d"}
+{"ts":"2026-12-30T01:56:53Z","event":"status","detail":"building"}
+{"ts":"2026-12-30T01:59:23Z","event":"status","detail":"testing"}
+{"ts":"2026-12-30T01:59:36Z","event":"phase_tests","detail":"phase 1 attempt 1 rc=0 (log: /home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log)"}
+{"ts":"2026-12-30T01:59:36Z","event":"status","detail":"committing"}
+{"ts":"2026-12-30T01:59:37Z","event":"phase_commit","detail":"phase 1: 84a79e6953bd4a64c3fed09d733aed87420b6e1c"}
+{"ts":"2026-12-30T01:59:37Z","event":"task_check_passed","detail":"phase 1: every file its task rows name was changed"}
+{"ts":"2026-12-30T01:59:37Z","event":"status","detail":"in-review"}
+{"ts":"2026-12-30T01:59:44Z","event":"cost_review","detail":"gating review phase 1 round 1: $0.0014471999999999998 (measured)"}
+{"ts":"2026-12-30T01:59:44Z","event":"review_pass","detail":"phase 1 after 1 round(s)"}
+{"ts":"2026-12-30T01:59:44Z","event":"status","detail":"phase-gate"}
+{"ts":"2026-12-30T01:59:44Z","event":"phase_done","detail":"phase 1"}
+{"ts":"2026-12-30T01:59:44Z","event":"status","detail":"building"}
+{"ts":"2026-12-30T02:06:36Z","event":"status","detail":"testing"}
+{"ts":"2026-12-30T02:06:51Z","event":"phase_tests","detail":"phase 2 attempt 1 rc=0 (log: /home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log)"}
+{"ts":"2026-12-30T02:06:51Z","event":"status","detail":"committing"}
+{"ts":"2026-12-30T02:06:51Z","event":"phase_commit","detail":"phase 2: 1de5416ce2a30c79fa72da76c561d89d08f8f9da"}
+{"ts":"2026-12-30T02:06:51Z","event":"task_check_passed","detail":"phase 2: every file its task rows name was changed"}
+{"ts":"2026-12-30T02:06:51Z","event":"status","detail":"in-review"}
+{"ts":"2026-12-30T02:07:02Z","event":"cost_review","detail":"gating review phase 2 round 1: $0.004318799999999999 (measured)"}
+{"ts":"2026-12-30T02:07:02Z","event":"status","detail":"addressing-findings"}
+{"ts":"2026-12-30T02:08:19Z","event":"review_fix_tests","detail":"phase 2 round 1 attempt 1 rc=0 (log: /home/bench/project/.cct/auto-build/requested-feature/phase-2/test-fix-1.log)"}
+{"ts":"2026-12-30T02:08:19Z","event":"status","detail":"in-review"}
+{"ts":"2026-12-30T02:08:30Z","event":"cost_review","detail":"gating review phase 2 round 2: $0.004248599999999999 (measured)"}
+{"ts":"2026-12-30T02:08:30Z","event":"review_pass","detail":"phase 2 after 2 round(s)"}
+{"ts":"2026-12-30T02:08:30Z","event":"status","detail":"phase-gate"}
+{"ts":"2026-12-30T02:08:30Z","event":"phase_done","detail":"phase 2"}
+{"ts":"2026-12-30T02:08:31Z","event":"status","detail":"building"}
+{"ts":"2026-12-30T02:21:32Z","event":"status","detail":"testing"}
+{"ts":"2026-12-30T02:22:27Z","event":"phase_tests","detail":"phase 3 attempt 1 rc=1 (log: /home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log)"}
+{"ts":"2026-12-30T02:22:27Z","event":"parked","detail":"incomplete_phase: phase 3: the build session said: AUTO-BUILD-INCOMPLETE: task 16 - the test of 60 simultaneous creations fails because one process has 15 database connections for 40 request threads, a limit that is also on `main`; fixing it needs a change outside the plan's files or a changed test, which the owner must decide.; test.command then failed (rc 1, log: /home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log), so no test-fix session was run. The session's work is uncommitted in the working tree. A cut is the owner's decision alone: finish the work, or state the cut in specs/requested-feature/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->', commit it all on feature/requested-feature, then --resume (attended profiles); or remove what stopped the session, discard the uncommitted work, then --resume to run the phase's build session again"}

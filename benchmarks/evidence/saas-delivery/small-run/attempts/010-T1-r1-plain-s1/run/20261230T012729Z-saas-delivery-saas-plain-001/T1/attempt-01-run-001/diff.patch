@@ -1,0 +1,1543 @@
+diff -urN -x .venv a/backend/app/api/routes/items.py b/backend/app/api/routes/items.py
+--- a/backend/app/api/routes/items.py	2026-12-29 20:27:29
++++ b/backend/app/api/routes/items.py	2026-12-29 20:28:27
+@@ -1,45 +1,73 @@
+ import uuid
+-from typing import Any
++from typing import Annotated, Any, Literal
+ 
+-from fastapi import APIRouter, HTTPException
+-from sqlmodel import col, func, select
++from fastapi import APIRouter, HTTPException, Query
++from sqlalchemy import ColumnElement
++from sqlmodel import col, false, func, or_, select
+ 
+ from app.api.deps import CurrentUser, SessionDep
+ from app.models import Item, ItemCreate, ItemPublic, ItemsPublic, ItemUpdate, Message
+ 
+ router = APIRouter(prefix="/items", tags=["items"])
+ 
++# PostgreSQL's OFFSET is a signed 64-bit integer
++MAX_OFFSET = 2**63 - 1
+ 
++
+ @router.get("/", response_model=ItemsPublic)
+ def read_items(
+-    session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
++    session: SessionDep,
++    current_user: CurrentUser,
++    search: Annotated[
++        str | None,
++        Query(
++            max_length=100,
++            description="Only return items whose title or description contains this "
++            "text, ignoring case.",
++        ),
++    ] = None,
++    sort_by: Literal["created_at", "title"] = "created_at",
++    sort_order: Literal["asc", "desc"] = "desc",
++    skip: Annotated[int, Query(ge=0)] = 0,
++    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+ ) -> Any:
+     """
+-    Retrieve items.
++    Retrieve items, optionally searched and sorted.
+     """
++    conditions: list[ColumnElement[bool]] = []
++    if not current_user.is_superuser:
++        conditions.append(col(Item.owner_id) == current_user.id)
++    if search:
++        if "\x00" in search:
++            # PostgreSQL text can't contain NUL, and rejects it as a parameter
++            conditions.append(false())
++        else:
++            conditions.append(
++                or_(
++                    col(Item.title).icontains(search, autoescape=True),
++                    col(Item.description).icontains(search, autoescape=True),
++                )
++            )
+ 
+-    if current_user.is_superuser:
+-        count_statement = select(func.count()).select_from(Item)
+-        count = session.exec(count_statement).one()
+-        statement = (
+-            select(Item).order_by(col(Item.created_at).desc()).offset(skip).limit(limit)
+-        )
+-        items = session.exec(statement).all()
+-    else:
+-        count_statement = (
+-            select(func.count())
+-            .select_from(Item)
+-            .where(Item.owner_id == current_user.id)
+-        )
+-        count = session.exec(count_statement).one()
+-        statement = (
+-            select(Item)
+-            .where(Item.owner_id == current_user.id)
+-            .order_by(col(Item.created_at).desc())
+-            .offset(skip)
+-            .limit(limit)
+-        )
+-        items = session.exec(statement).all()
++    sort_column = (
++        func.lower(col(Item.title)) if sort_by == "title" else col(Item.created_at)
++    )
++    order_by = [sort_column.asc() if sort_order == "asc" else sort_column.desc()]
++    if sort_by == "title":
++        order_by.append(col(Item.created_at).desc())
++    # Unique last key, so that ties can't move items between pages
++    order_by.append(col(Item.id).asc())
++
++    count = session.exec(
++        select(func.count()).select_from(Item).where(*conditions)
++    ).one()
++    items = session.exec(
++        select(Item)
++        .where(*conditions)
++        .order_by(*order_by)
++        .offset(min(skip, MAX_OFFSET))
++        .limit(limit)
++    ).all()
+ 
+     items_public = [ItemPublic.model_validate(item) for item in items]
+     return ItemsPublic(data=items_public, count=count)
+diff -urN -x .venv a/backend/tests/api/routes/test_items.py b/backend/tests/api/routes/test_items.py
+--- a/backend/tests/api/routes/test_items.py	2026-12-29 20:27:29
++++ b/backend/tests/api/routes/test_items.py	2026-12-29 20:28:31
+@@ -1,10 +1,15 @@
+ import uuid
++from datetime import UTC, datetime, timedelta
+ 
++import pytest
+ from fastapi.testclient import TestClient
+ from sqlmodel import Session
+ 
+ from app.core.config import settings
++from app.models import Item
+ from tests.utils.item import create_random_item
++from tests.utils.user import authentication_token_from_email, create_random_user
++from tests.utils.utils import random_lower_string
+ 
+ 
+ def test_create_item(
+@@ -162,3 +167,185 @@
+     assert response.status_code == 403
+     content = response.json()
+     assert content["detail"] == "Not enough permissions"
++
++
++def _user_with_items(
++    client: TestClient, db: Session, items: list[tuple[str, str | None]]
++) -> dict[str, str]:
++    """Create a user owning the items, given oldest first. Return its headers."""
++    user = create_random_user(db)
++    start = datetime(2026, 1, 1, tzinfo=UTC)
++    for i, (title, description) in enumerate(items):
++        db.add(
++            Item(
++                title=title,
++                description=description,
++                owner_id=user.id,
++                created_at=start + timedelta(minutes=i),
++            )
++        )
++    db.commit()
++    return authentication_token_from_email(client=client, email=user.email, db=db)
++
++
++def _list_items(
++    client: TestClient, headers: dict[str, str], **params: str | int
++) -> tuple[list[str], int]:
++    response = client.get(
++        f"{settings.API_V1_STR}/items/", headers=headers, params=params
++    )
++    assert response.status_code == 200, response.text
++    content = response.json()
++    return [item["title"] for item in content["data"]], content["count"]
++
++
++@pytest.mark.parametrize(
++    ("search", "expected"),
++    [
++        ("REPORT", ["described", "Annual Report"]),
++        ("éCLAIR", ["Éclair"]),
++        ("100%", ["100% wool"]),
++        ("a_b", ["a_b"]),
++        ("c/d", ["c/d"]),
++        ("e\\f", ["e\\f"]),
++        ("%", ["100% wool"]),
++        (" ", ["100% wool", "described", "Annual Report"]),
++        ("nothing like this", []),
++        ("a\x00b", []),
++    ],
++)
++def test_read_items_search(
++    client: TestClient, db: Session, search: str, expected: list[str]
++) -> None:
++    headers = _user_with_items(
++        client,
++        db,
++        [
++            ("Annual Report", None),
++            ("described", "the report of May"),
++            ("Éclair", None),
++            ("100% wool", ""),
++            ("1000", None),
++            ("a_b", None),
++            ("axb", None),
++            ("c/d", None),
++            ("e\\f", None),
++        ],
++    )
++    assert _list_items(client, headers, search=search) == (expected, len(expected))
++
++
++def test_read_items_empty_search_and_default_order(
++    client: TestClient, db: Session
++) -> None:
++    headers = _user_with_items(client, db, [("b", None), ("c", None), ("a", None)])
++    assert _list_items(client, headers) == (["a", "c", "b"], 3)
++    assert _list_items(client, headers, search="") == (["a", "c", "b"], 3)
++
++
++@pytest.mark.parametrize(
++    ("params", "expected"),
++    [
++        ({"sort_order": "asc"}, ["pear", "Fig", "apple", "PEAR", "Banana"]),
++        ({"sort_by": "created_at"}, ["Banana", "PEAR", "apple", "Fig", "pear"]),
++        ({"sort_by": "title"}, ["PEAR", "pear", "Fig", "Banana", "apple"]),
++        (
++            {"sort_by": "title", "sort_order": "asc"},
++            ["apple", "Banana", "Fig", "PEAR", "pear"],
++        ),
++    ],
++)
++def test_read_items_sort(
++    client: TestClient, db: Session, params: dict[str, str], expected: list[str]
++) -> None:
++    headers = _user_with_items(
++        client,
++        db,
++        [(t, None) for t in ("pear", "Fig", "apple", "PEAR", "Banana")],
++    )
++    assert _list_items(client, headers, **params) == (expected, 5)
++
++
++def test_read_items_paging_after_search_and_sort(
++    client: TestClient, db: Session
++) -> None:
++    headers = _user_with_items(
++        client, db, [(t, None) for t in ("x3", "other", "X1", "x4", "x2")]
++    )
++    params = {"search": "x", "sort_by": "title", "sort_order": "asc"}
++    assert _list_items(client, headers, **params, limit=2) == (["X1", "x2"], 4)
++    assert _list_items(client, headers, **params, skip=2, limit=2) == (["x3", "x4"], 4)
++    assert _list_items(client, headers, **params, skip=4) == ([], 4)
++    assert _list_items(client, headers, **params, skip=10**30) == ([], 4)
++
++
++def test_read_items_pages_do_not_overlap_on_ties(
++    client: TestClient, db: Session
++) -> None:
++    user = create_random_user(db)
++    created_at = datetime(2026, 1, 1, tzinfo=UTC)
++    items = [
++        Item(title="same", owner_id=user.id, created_at=created_at) for _ in range(20)
++    ]
++    expected = {str(item.id) for item in items}
++    db.add_all(items)
++    db.commit()
++    headers = authentication_token_from_email(client=client, email=user.email, db=db)
++    for sort_by in ("created_at", "title"):
++        seen: list[str] = []
++        for skip in range(0, 20, 3):
++            response = client.get(
++                f"{settings.API_V1_STR}/items/",
++                headers=headers,
++                params={"sort_by": sort_by, "skip": skip, "limit": 3},
++            )
++            seen += [item["id"] for item in response.json()["data"]]
++        assert len(seen) == 20
++        assert set(seen) == expected
++
++
++@pytest.mark.parametrize(
++    "params",
++    [
++        {"limit": 0},
++        {"limit": 101},
++        {"skip": -1},
++        {"search": "x" * 101},
++        {"sort_by": "description"},
++        {"sort_by": ""},
++        {"sort_order": "DESC"},
++    ],
++)
++def test_read_items_invalid_params(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    params: dict[str, str | int],
++) -> None:
++    response = client.get(
++        f"{settings.API_V1_STR}/items/",
++        headers=normal_user_token_headers,
++        params=params,
++    )
++    assert response.status_code == 422
++
++
++def test_read_items_limits_are_inclusive(client: TestClient, db: Session) -> None:
++    headers = _user_with_items(client, db, [("x" * 100, None), ("y", None)])
++    assert _list_items(client, headers, limit=1) == (["y"], 2)
++    assert _list_items(client, headers, limit=100, skip=0, search="x" * 100) == (
++        ["x" * 100],
++        1,
++    )
++
++
++def test_read_items_search_access(
++    client: TestClient, superuser_token_headers: dict[str, str], db: Session
++) -> None:
++    word = random_lower_string()
++    first = _user_with_items(client, db, [(f"{word} 1", None), ("own", word)])
++    second = _user_with_items(client, db, [(f"{word} 2", None)])
++    assert _list_items(client, first, search=word) == (["own", f"{word} 1"], 2)
++    assert _list_items(client, second, search=word) == ([f"{word} 2"], 1)
++    titles, count = _list_items(client, superuser_token_headers, search=word)
++    assert sorted(titles) == sorted([f"{word} 1", "own", f"{word} 2"])
++    assert count == 3
+diff -urN -x .venv a/frontend/openapi.json b/frontend/openapi.json
+--- a/frontend/openapi.json	1969-12-31 19:00:00
++++ b/frontend/openapi.json	2026-12-29 20:28:55
+@@ -0,0 +1,1194 @@
++{
++  "openapi": "3.1.0",
++  "info": { "title": "Full Stack FastAPI Project", "version": "0.1.0" },
++  "paths": {
++    "/api/v1/login/access-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Login Access Token",
++        "description": "OAuth2 compatible token login, get an access token for future requests",
++        "operationId": "login-login_access_token",
++        "requestBody": {
++          "content": {
++            "application/x-www-form-urlencoded": {
++              "schema": {
++                "$ref": "#/components/schemas/Body_login-login_access_token"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Token" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/login/test-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Test Token",
++        "description": "Test access token",
++        "operationId": "login-test_token",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/password-recovery/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password",
++        "description": "Password Recovery",
++        "operationId": "login-recover_password",
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/reset-password/": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Reset Password",
++        "description": "Reset password",
++        "operationId": "login-reset_password",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/NewPassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/password-recovery-html-content/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password Html Content",
++        "description": "HTML Content for Password Recovery",
++        "operationId": "login-recover_password_html_content",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": { "text/html": { "schema": { "type": "string" } } }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read Users",
++        "description": "Retrieve users.",
++        "operationId": "users-read_users",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 0, "title": "Skip" }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 100, "title": "Limit" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UsersPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["users"],
++        "summary": "Create User",
++        "description": "Create new user.",
++        "operationId": "users-create_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/me": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User Me",
++        "description": "Get current user.",
++        "operationId": "users-read_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User Me",
++        "description": "Delete own user.",
++        "operationId": "users-delete_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User Me",
++        "description": "Update own user.",
++        "operationId": "users-update_user_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdateMe" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/me/password": {
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update Password Me",
++        "description": "Update own password.",
++        "operationId": "users-update_password_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UpdatePassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/signup": {
++      "post": {
++        "tags": ["users"],
++        "summary": "Register User",
++        "description": "Create new user without the need to be logged in.",
++        "operationId": "users-register_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserRegister" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/{user_id}": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User By Id",
++        "description": "Get a specific user by id.",
++        "operationId": "users-read_user_by_id",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User",
++        "description": "Update a user.",
++        "operationId": "users-update_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User",
++        "description": "Delete a user.",
++        "operationId": "users-delete_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/test-email/": {
++      "post": {
++        "tags": ["utils"],
++        "summary": "Test Email",
++        "description": "Test emails.",
++        "operationId": "utils-test_email",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email_to",
++            "in": "query",
++            "required": true,
++            "schema": {
++              "type": "string",
++              "format": "email",
++              "title": "Email To"
++            }
++          }
++        ],
++        "responses": {
++          "201": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/health-check/": {
++      "get": {
++        "tags": ["utils"],
++        "summary": "Health Check",
++        "operationId": "utils-health_check",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "boolean",
++                  "title": "Response Utils-Health Check"
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Items",
++        "description": "Retrieve items, optionally searched and sorted.",
++        "operationId": "items-read_items",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "search",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                { "type": "string", "maxLength": 100 },
++                { "type": "null" }
++              ],
++              "description": "Only return items whose title or description contains this text, ignoring case.",
++              "title": "Search"
++            },
++            "description": "Only return items whose title or description contains this text, ignoring case."
++          },
++          {
++            "name": "sort_by",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "enum": ["created_at", "title"],
++              "type": "string",
++              "default": "created_at",
++              "title": "Sort By"
++            }
++          },
++          {
++            "name": "sort_order",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "enum": ["asc", "desc"],
++              "type": "string",
++              "default": "desc",
++              "title": "Sort Order"
++            }
++          },
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "type": "integer",
++              "minimum": 0,
++              "default": 0,
++              "title": "Skip"
++            }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "type": "integer",
++              "maximum": 100,
++              "minimum": 1,
++              "default": 100,
++              "title": "Limit"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemsPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["items"],
++        "summary": "Create Item",
++        "description": "Create new item.",
++        "operationId": "items-create_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/{id}": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Item",
++        "description": "Get item by ID.",
++        "operationId": "items-read_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "put": {
++        "tags": ["items"],
++        "summary": "Update Item",
++        "description": "Update an item.",
++        "operationId": "items-update_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["items"],
++        "summary": "Delete Item",
++        "description": "Delete an item.",
++        "operationId": "items-delete_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/private/users/": {
++      "post": {
++        "tags": ["private"],
++        "summary": "Create User",
++        "description": "Create a new user.",
++        "operationId": "private-create_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/PrivateUserCreate" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    }
++  },
++  "components": {
++    "schemas": {
++      "Body_login-login_access_token": {
++        "properties": {
++          "grant_type": {
++            "anyOf": [
++              { "type": "string", "pattern": "^password$" },
++              { "type": "null" }
++            ],
++            "title": "Grant Type"
++          },
++          "username": { "type": "string", "title": "Username" },
++          "password": {
++            "type": "string",
++            "format": "password",
++            "title": "Password"
++          },
++          "scope": { "type": "string", "title": "Scope", "default": "" },
++          "client_id": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "title": "Client Id"
++          },
++          "client_secret": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "format": "password",
++            "title": "Client Secret"
++          }
++        },
++        "type": "object",
++        "required": ["username", "password"],
++        "title": "Body_login-login_access_token"
++      },
++      "HTTPValidationError": {
++        "properties": {
++          "detail": {
++            "items": { "$ref": "#/components/schemas/ValidationError" },
++            "type": "array",
++            "title": "Detail"
++          }
++        },
++        "type": "object",
++        "title": "HTTPValidationError"
++      },
++      "ItemCreate": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          }
++        },
++        "type": "object",
++        "required": ["title"],
++        "title": "ItemCreate"
++      },
++      "ItemPublic": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "owner_id": {
++            "type": "string",
++            "format": "uuid",
++            "title": "Owner Id"
++          },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["title", "id", "owner_id"],
++        "title": "ItemPublic"
++      },
++      "ItemUpdate": {
++        "properties": {
++          "title": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "minLength": 1 },
++              { "type": "null" }
++            ],
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          }
++        },
++        "type": "object",
++        "title": "ItemUpdate"
++      },
++      "ItemsPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/ItemPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "ItemsPublic"
++      },
++      "Message": {
++        "properties": { "message": { "type": "string", "title": "Message" } },
++        "type": "object",
++        "required": ["message"],
++        "title": "Message"
++      },
++      "NewPassword": {
++        "properties": {
++          "token": { "type": "string", "title": "Token" },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["token", "new_password"],
++        "title": "NewPassword"
++      },
++      "PrivateUserCreate": {
++        "properties": {
++          "email": { "type": "string", "title": "Email" },
++          "password": { "type": "string", "title": "Password" },
++          "full_name": { "type": "string", "title": "Full Name" },
++          "is_verified": {
++            "type": "boolean",
++            "title": "Is Verified",
++            "default": false
++          }
++        },
++        "type": "object",
++        "required": ["email", "password", "full_name"],
++        "title": "PrivateUserCreate"
++      },
++      "Token": {
++        "properties": {
++          "access_token": { "type": "string", "title": "Access Token" },
++          "token_type": {
++            "type": "string",
++            "title": "Token Type",
++            "default": "bearer"
++          }
++        },
++        "type": "object",
++        "required": ["access_token"],
++        "title": "Token"
++      },
++      "UpdatePassword": {
++        "properties": {
++          "current_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Current Password"
++          },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["current_password", "new_password"],
++        "title": "UpdatePassword"
++      },
++      "UserCreate": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserCreate"
++      },
++      "UserPublic": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["email", "id"],
++        "title": "UserPublic"
++      },
++      "UserRegister": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserRegister"
++      },
++      "UserUpdate": {
++        "properties": {
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          },
++          "is_active": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Active"
++          },
++          "is_superuser": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Superuser"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "anyOf": [
++              { "type": "string", "maxLength": 128, "minLength": 8 },
++              { "type": "null" }
++            ],
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdate"
++      },
++      "UserUpdateMe": {
++        "properties": {
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdateMe"
++      },
++      "UsersPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/UserPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "UsersPublic"
++      },
++      "ValidationError": {
++        "properties": {
++          "loc": {
++            "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] },
++            "type": "array",
++            "title": "Location"
++          },
++          "msg": { "type": "string", "title": "Message" },
++          "type": { "type": "string", "title": "Error Type" },
++          "input": { "title": "Input" },
++          "ctx": { "type": "object", "title": "Context" }
++        },
++        "type": "object",
++        "required": ["loc", "msg", "type"],
++        "title": "ValidationError"
++      }
++    },
++    "securitySchemes": {
++      "OAuth2PasswordBearer": {
++        "type": "oauth2",
++        "flows": {
++          "password": { "scopes": {}, "tokenUrl": "/api/v1/login/access-token" }
++        }
++      }
++    }
++  }
++}
+diff -urN -x .venv a/frontend/src/client/sdk.gen.ts b/frontend/src/client/sdk.gen.ts
+--- a/frontend/src/client/sdk.gen.ts	2026-12-29 20:27:29
++++ b/frontend/src/client/sdk.gen.ts	2026-12-29 20:28:55
+@@ -288,7 +288,7 @@
+     /**
+      * Read Items
+      *
+-     * Retrieve items.
++     * Retrieve items, optionally searched and sorted.
+      */
+     public static readItems<ThrowOnError extends boolean = true>(options?: Options<itemsReadItemsData, ThrowOnError>) {
+         return (options?.client ?? client).get<itemsReadItemsResponses, itemsReadItemsErrors, ThrowOnError>({
+diff -urN -x .venv a/frontend/src/client/types.gen.ts b/frontend/src/client/types.gen.ts
+--- a/frontend/src/client/types.gen.ts	2026-12-29 20:27:29
++++ b/frontend/src/client/types.gen.ts	2026-12-29 20:28:55
+@@ -777,6 +777,20 @@
+     path?: never;
+     query?: {
+         /**
++         * Search
++         *
++         * Only return items whose title or description contains this text, ignoring case.
++         */
++        search?: string | null;
++        /**
++         * Sort By
++         */
++        sort_by?: 'created_at' | 'title';
++        /**
++         * Sort Order
++         */
++        sort_order?: 'asc' | 'desc';
++        /**
+          * Skip
+          */
+         skip?: number;

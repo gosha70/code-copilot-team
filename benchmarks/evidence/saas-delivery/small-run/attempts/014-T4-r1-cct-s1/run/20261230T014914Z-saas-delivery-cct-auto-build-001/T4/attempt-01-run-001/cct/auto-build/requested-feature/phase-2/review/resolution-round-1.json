@@ -1,0 +1,47 @@
+{
+  "round": 1,
+  "resolutions": [
+    {
+      "finding_id": "f-e66167fe",
+      "disposition": "fixed",
+      "detail": "_deliver now initializes `tries = 0` and `failure = None` before the loop, counts tries explicitly and logs `tries`. Checked with MAX_TRIES = 0: it logs 'given up after 0 tries: None' and raises nothing. No separate guard for MAX_TRIES < 1: it is a constant, test_limits pins it to 3, and the loop now handles 0 cleanly.",
+      "commit_ref": "be6de224014f1ca66d1f37aa972bd578f6ad1fe9"
+    },
+    {
+      "finding_id": "f-ad6ca6f7",
+      "disposition": "disputed",
+      "detail": "Checked in the installed httpx: the only HTTPError subclasses outside TransportError are DecodingError (raised only by the body decoders; _try_once never reads the body), TooManyRedirects (raised only when the redirect history exceeds the maximum; redirects are not followed) and HTTPStatusError (raised only by raise_for_status, which is not called). None can come out of _try_once, so there is no gap to test. The approved plan names exactly TimeoutError and TransportError as the errors that are tried again.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-c9888a95",
+      "disposition": "fixed",
+      "detail": "Took the first suggested option: a comment in _get_client says that only _deliver calls it, always in the sender's one loop, so it needs no lock.",
+      "commit_ref": "be6de224014f1ca66d1f37aa972bd578f6ad1fe9"
+    },
+    {
+      "finding_id": "f-0b4f9a3a",
+      "disposition": "disputed",
+      "detail": "The finding itself concludes that the assertion is sound. The list order cannot vary under load: the receiver records each request under a lock before it answers it, and with one place in the semaphore the second event starts only after the answer to the first event's third try. The existing comment in the test states this ordering.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-fe1a1f29",
+      "disposition": "not-applicable",
+      "detail": "The finding asks for no action. The proposed comment would be wrong: the signature covers only the body, not the URL.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-0f705c65",
+      "disposition": "not-applicable",
+      "detail": "Intended by plan decision D8. The comment directly above the line already gives the reason: httpx logs the full URL at INFO, and the URL can carry a token.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-f6ad82c8",
+      "disposition": "disputed",
+      "detail": "The sender always sends a bytes body, so Content-Length is always set. A default of 0 would record a chunked request with an empty body and hide the change; with the KeyError the request is missing and the test fails, which is the better result in a test receiver.",
+      "commit_ref": ""
+    }
+  ]
+}

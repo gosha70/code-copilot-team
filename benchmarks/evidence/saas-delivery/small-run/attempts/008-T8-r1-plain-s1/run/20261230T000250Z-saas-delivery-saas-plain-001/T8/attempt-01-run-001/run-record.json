@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T8",
+  "backend_id": "saas-plain",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-30T00:02:50Z",
+  "finished_at": "2026-12-30T00:06:24Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "f096932e35271b0aed747ad2d643824cfb4bbbc03852c73614511ecd7f094a7a"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "The account lock is in place: after 5 failed logins within 15 minutes, an account gets status 429 with `Retry-After` for 15 minutes.\n\nThe full backend suite passes (68 tests), and so does the lint script. I also ran three backend processes against one database and sent 120 wrong logins at the same moment, three rounds in a row. Each round gave exactly five 400s and 115 429s. The right password also got 429 during the lock and worked once it ended.\n\n**How it works**\n- **Storage:** the times of the failed logins and the end of the lock are stored on the user's row (`failed_logins`, `locked_until`). These two columns come with a new database migration.\n- **Several processes:** `crud.authenticate` locks that row while it decides, so logins for one account wait for each other across all processes and machines. The times come from the database's clock, so clock differences between your machines don't matter.\n- **Password recovery and logged-in users:** that code is unchanged. Tests confirm that recovery answers the same as for any other address, that the reset link works during the lock, that a new password doesn't end the lock, and that existing tokens keep working.\n- **Settings:** the three variables have the defaults you gave, and the backend refuses to start with values below 1. I also added them to `compose.yml`, the Docker Compose deploy workflow and both deployment guides.\n- **Tests:** the new ones are in `backend/tests/api/routes/test_login_lock.py`.\n\n**Good to know**\n- **Migration first:** run it (`scripts/prestart.sh`) before the new code starts. Your deploy workflows already do this, and the old code keeps working with the new columns.\n- **Deactivated accounts:** the brief doesn't cover the right password on a deactivated account. It still gets \"Inactive user\", and I count it neither as a failed login nor as a good one, so it doesn't reset the count.\n- **Login page:** it is unchanged. From its error handling, it should show the new message \"Too many failed logins, try again later\", but I didn't run the browser tests.\n\nNothing is committed yet. I stopped the database and mail containers I had started; the development database's data is kept.",
+        "quota_refused": false,
+        "cost_usd": 0.6726894,
+        "seconds": 191.4918717108667,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 191.49168753996491,
+            "input": 14,
+            "output": 14847,
+            "cache_read": 347517,
+            "cache_write": 61238
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

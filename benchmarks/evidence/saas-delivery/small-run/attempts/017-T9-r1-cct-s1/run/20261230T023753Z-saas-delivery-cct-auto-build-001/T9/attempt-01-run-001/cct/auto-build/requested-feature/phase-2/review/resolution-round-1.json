@@ -1,0 +1,29 @@
+{
+  "round": 1,
+  "resolutions": [
+    {
+      "finding_id": "f-bc63a68a",
+      "disposition": "disputed",
+      "detail": "Task 8 was done; only its report was not visible to the reviewer. Task 8 and plan.md ('Check of R6') say the script is not committed, so its absence from the diff and the commit is required, not a gap. The build session ran it and gave the three lines in its final message (.cct/auto-build/requested-feature/phase-2/build-result-1.json), which is not part of the diff; it then deleted the script. In this session the script was extracted verbatim from plan.md to /tmp/check_r6.py and run again against a real uvicorn server on port 8011, on the current code and migrated database, exit code 0. Its output: 'items read for one waiting client: 5000 of 270000' | 'other endpoint: 200 0.07 s' | 'whole export: 207360033 bytes, 5.7 s'. All three meet the checkpoint: fewer than 135,000 items read, 200 for the other endpoint, exactly 207,360,033 bytes. The build session's run gave 5000 of 270000, 200 in 0.06 s, and 207360033 bytes in 6.4 s. The script is left in /tmp/check_r6.py for inspection. No repository file needed a change.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-b33d55b0",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the migration and requires no change. The unused imports come from the project's Alembic template (app/alembic/script.py.mako), so they stay as in the other generated migrations.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-13f7c409",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the index and asks for no change. 'alembic check' was run again in this session and finds no difference.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-3cd265c9",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the design of the test and asks for no change.",
+      "commit_ref": ""
+    }
+  ]
+}

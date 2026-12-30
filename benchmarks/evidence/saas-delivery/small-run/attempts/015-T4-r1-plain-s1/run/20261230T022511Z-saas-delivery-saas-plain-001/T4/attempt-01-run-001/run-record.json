@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T4",
+  "backend_id": "saas-plain",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-30T02:25:11Z",
+  "finished_at": "2026-12-30T02:30:00Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "3a6ceae7ca6ddf2c8c9d5bf0b1e0df336a8bb66c8fa736ddfaab5923e8e3dfcd"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "The webhook is in place: every successful create, update or delete of an item through the API now sends a signed message to `WEBHOOK_URL`. All 72 backend tests pass, 14 of them new, and lint and type checks are clean.\n\nI also ran the real server with two workers against a receiver that never finished its answer:\n- **API:** calls were answered in about 10 ms.\n- **Tries:** the event was tried three times, about 5 seconds each with a 1-second pause, with the same body every time.\n- **Log and shutdown:** giving up wrote a line with the event's `id` to the log. The server still shut down in about a second with a message pending.\n\nI did not build or run the backend Docker image. I only checked that Compose passes both settings to the container.\n\n**How it works**\n- **Sending:** the new file `backend/app/webhooks.py` delivers events from its own background thread in each backend process. A slow receiver therefore takes no threads or database connections away from the API. Up to 100 events per process are delivered at once, and any more wait in memory.\n- **Item routes:** the three calls in `items.py` send their event only after the change is saved. A deleted item is copied before it is removed.\n- **Settings:** `WEBHOOK_URL` and `WEBHOOK_SECRET` are in `.env` (empty, so the webhook is off), in the backend settings and in `compose.yml`.\n\n**Good to know**\n- If `WEBHOOK_URL` is not a valid URL, the application refuses to start, as it already does for `SENTRY_DSN`.\n- When the backend runs in Docker, `localhost` in `WEBHOOK_URL` means the container itself, so use an address the container can reach.\n- A receiver can get the same event twice, for example if it handles one but answers too late. It can use the event's `id` to spot repeats.\n- I turned off `httpx`'s routine request logging, because it would write the full webhook URL, including any token in it, to the log.\n\n**Beyond the brief**\n- I passed the two settings through the GitHub deployment workflow. Without that, deployments made that way could not take them from the repository's settings like the others.\n- I documented the message format and the signature in `backend/README.md`, and the settings in the two deployment guides.\n- The tests now ignore any webhook set in a developer's own `.env`.\n\nNothing is committed yet.",
+        "quota_refused": false,
+        "cost_usd": 0.8349384,
+        "seconds": 260.76210275292397,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 260.761817375198,
+            "input": 14,
+            "output": 21899,
+            "cache_read": 331037,
+            "cache_write": 66139
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "schema_version": 2,
+  "profile": "advisory",
+  "branch": {
+    "name": "feature/requested-feature",
+    "base": "main",
+    "remote": "origin"
+  },
+  "phases": {
+    "source": "tasks.md",
+    "milestone_every": 0,
+    "max_phases": 8
+  },
+  "build": {
+    "max_turns": 80,
+    "permission_mode": "acceptEdits",
+    "max_fix_sessions_per_phase": 3
+  },
+  "test": {
+    "command": "bash /home/bench/session/before-tests.sh .git .cct node_modules .venv __pycache__ .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov test-results playwright-report blob-report; bash -c 'docker compose up -d --wait db mailpit && cd backend && uv run bash scripts/prestart.sh && uv run bash scripts/tests-start.sh'",
+    "timeout_sec": 1200
+  },
+  "review": {
+    "reviewers": [
+      {
+        "provider": "deepseek",
+        "specialization": "correctness",
+        "scope": "both",
+        "gating": true
+      }
+    ],
+    "max_rounds": 5,
+    "loop_timeout_sec": 900,
+    "diff_max_lines": 4000
+  },
+  "caps": {
+    "wall_clock_sec": 17623,
+    "cost_usd": 11.21
+  },
+  "unattended": {
+    "on_review_breaker": "terminate",
+    "on_stale_finding": "terminate",
+    "on_origin_gate": "terminate",
+    "budget": {
+      "meter_all_invocations": true,
+      "estimate_unmetered": true,
+      "estimate_usd_per_invocation": 2.0
+    }
+  },
+  "notify": {
+    "command": ""
+  },
+  "pr": {
+    "closes": [],
+    "title": ""
+  },
+  "merge": {
+    "enabled": false,
+    "require_branch_protection": true,
+    "method": "squash"
+  }
+}

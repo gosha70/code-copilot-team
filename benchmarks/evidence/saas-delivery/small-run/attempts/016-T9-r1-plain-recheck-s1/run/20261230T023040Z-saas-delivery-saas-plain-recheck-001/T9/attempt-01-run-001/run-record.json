@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T9",
+  "backend_id": "saas-plain-recheck",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-30T02:30:40Z",
+  "finished_at": "2026-12-30T02:37:14Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "de970850c6ec61dd3e24a2cafa8b050309241158f2274d62944bffac8d4023a8"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain-recheck",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "I'm finished. The work meets all six requirements, nothing was missing, and I made no code changes in this round. All 66 backend tests pass using the brief's commands, and so do the lint and type checks. I also checked the requirements over HTTP against a running server.\n\n| Requirement | Result |\n|---|---|\n| **R1** The file | Status 200, `text/csv; charset=utf-8`, download named `items.csv`. |\n| **R2** Columns | The header line and column order are right. Ids and dates match the JSON answers, with dates like `2026-12-30T02:35:18.396384+00:00`. A missing description is an empty field, and a user without items gets only the first line. |\n| **R3** Any text | Commas, quotes, all kinds of line breaks, emoji, several alphabets and a leading `=` all come back exactly as stored. There is no byte order mark. |\n| **R4** All items, newest first | Exports of 100,000 and 400,000 items were complete. The order matches the list. |\n| **R5** Whose items | An administrator who saw 3 items of another user in the list got none of them in the export. Without a login the answer is 401. |\n| **R6** Large exports | A stalled download of about 210 MB had read 3.0% of 100,000 large items, or 1.8% of 400,000 smaller ones; the limit is 50%. Reading stops there, and nothing more is read after a disconnect. |\n\n**Correction:** the \"under 2%\" I gave earlier for R6 came from PostgreSQL statistics that update late, so it wasn't reliable. The figures above come from counting the rows inside the server. With very large items the share is 3.0%, still far below the limit.\n\n**Before you deploy:** run the new migration, which `scripts/prestart.sh` does. It adds the index that keeps large exports fast.\n\nThe changes are not committed. I removed my test data and stopped the containers.",
+        "quota_refused": false,
+        "cost_usd": 0.9003264000000001,
+        "seconds": 351.15937629155815,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 235.95571912638843,
+            "input": 24,
+            "output": 16205,
+            "cache_read": 582635,
+            "cache_write": 52864
+          },
+          {
+            "role": "fix",
+            "model": "claude-opus-5-6",
+            "seconds": 114.97462887316942,
+            "input": 8,
+            "output": 4766,
+            "cache_read": 278307,
+            "cache_write": 8854
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

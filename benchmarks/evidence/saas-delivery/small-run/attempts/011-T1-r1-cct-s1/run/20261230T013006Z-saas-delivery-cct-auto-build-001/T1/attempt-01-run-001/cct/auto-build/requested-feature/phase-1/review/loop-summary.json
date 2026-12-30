@@ -1,0 +1,65 @@
+{
+  "feature_id": "requested-feature",
+  "date": "2026-12-29",
+  "phase": "build",
+  "verdict": "PASS",
+  "rounds_completed": 1,
+  "attempt_count": 1,
+  "subject_provider": "claude",
+  "peer_provider": "deepseek",
+  "runner_fingerprint": "ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba",
+  "bypass": false,
+  "target_ref": "feature/requested-feature",
+  "findings": {
+    "f-1a99225a": {
+      "description": "The tiebreaker `created_at.desc()` is used regardless of `sort_order`, and the test `test_read_items_default_order_and_its_reverse` asserts that `oldest_first[\"data\"] == newest_first[\"data\"][::-1]`. This only holds because the primary key is also `created_at` in the default case; when `sort_by=\"title\"` and two items share a title, reversing `sort_order` will not produce an exact reverse of the page order because the `created_at.desc()` tiebreaker stays fixed. This is a subtle inconsistency in the ordering contract that could surprise API consumers expecting `asc`/`desc` to be exact inverses.",
+      "repeat_key": "r-afbed035",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-0ba4ab5c": {
+      "description": "Clamping `skip` to `SQL_OFFSET_MAX` silently changes the semantics of an out-of-range `skip`: a caller passing `skip=2**63` gets results as if they passed `skip=2**63-1` rather than an error or empty page. The test `test_read_items_skip_past_the_end` passes only because the table has 2 rows, so both clamped and unclamped offsets return empty. For a large table this would return the last page instead of an empty result, which is incorrect.",
+      "repeat_key": "r-beca05dc",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-d20ead02": {
+      "description": "The NUL-character guard returns `false()` so the query matches nothing. This is correct for PostgreSQL, but the comment says \"PostgreSQL text cannot hold this character\" — if the project ever runs on SQLite (as tests may), the behavior differs. The test passes on the current DB, but the assumption is DB-specific.",
+      "repeat_key": "r-e63480fd",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-1deddd27": {
+      "description": "The test asserts `\"äpf\"` matches `\"Äpfel\"` but not `\"Apfel\"`. This relies on the database's collation/`lower()` behavior for non-ASCII, which can vary between PostgreSQL locales. The test is correct on the current setup but may be brittle across environments.",
+      "repeat_key": "r-3815ddfd",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-5f0c7aab": {
+      "description": "The sort fields and orders are hardcoded as `Literal` types. This is fine for the current scope, but adding a new sortable field requires editing the route signature and regenerating the client. Acceptable for now; noting for future extensibility.",
+      "repeat_key": "r-169209e1",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    }
+  },
+  "cost": {
+    "measured_usd": 0.0028299,
+    "invocations": 1,
+    "unmetered_invocations": 0
+  }
+}

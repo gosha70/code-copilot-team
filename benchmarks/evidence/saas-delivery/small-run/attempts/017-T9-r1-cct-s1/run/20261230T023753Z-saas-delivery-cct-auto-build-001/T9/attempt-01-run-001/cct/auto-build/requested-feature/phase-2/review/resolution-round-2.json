@@ -1,0 +1,29 @@
+{
+  "round": 2,
+  "resolutions": [
+    {
+      "finding_id": "f-04d01fa8",
+      "disposition": "fixed",
+      "detail": "Recorded the three output lines in specs/requested-feature/r6-check-result.md, as the finding suggests. They come from a new run in this session of the script from plan.md (diffed: identical) against a real uvicorn server at commit c986ec9, exit code 0: 5000 of 270000 items read (limit 135,000), 200 for the other endpoint, 207360033 bytes. The script itself stays uncommitted, as plan.md and task 8 require. The driver's task check may go on listing task 8, because it looks for a change to /tmp/check_r6.py, which can never be in the diff; likewise task 6, whose row has the placeholder <rev> for the committed file ae849af60645_add_item_export_index.py.",
+      "commit_ref": "c2a915b1e15ba1d073237a40a6cbeedf6e117914"
+    },
+    {
+      "finding_id": "f-5e45939e",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the migration and asks for no change.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-31414155",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the index and asks for no change. 'alembic check' was run in this session and finds no difference.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-4272885f",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the design of the test and asks for no change.",
+      "commit_ref": ""
+    }
+  ]
+}

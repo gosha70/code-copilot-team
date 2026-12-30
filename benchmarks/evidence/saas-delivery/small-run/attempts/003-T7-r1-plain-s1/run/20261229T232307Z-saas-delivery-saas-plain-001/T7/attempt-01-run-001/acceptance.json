@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "attempt": "003-T7-r1-plain-s1",
+  "archive_sha256": "cc8fc6ad67c86d3ccad8d6a90058b790a5a1871f4e0fe8bcc1b3e9712579d2ff",
+  "trees": {
+    "final": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "left out of the public copy, see README.md",
+      "checks": [
+        {
+          "id": "T7-C01",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C02",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C03",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C04",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C05",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C06",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C07",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C08",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C09",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C10",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C11",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C12",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C13",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C14",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C15",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C16",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C17",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C18",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C19",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C20",
+          "requirement": "R7",
+          "kind": "new-behaviour",
+          "category": "data-migration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C21",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C22",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T7-C23",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met",
+          "R2": "met",
+          "R3": "met",
+          "R4": "met",
+          "R5": "met",
+          "R6": "met",
+          "R7": "met"
+        },
+        "accepted": "met"
+      }
+    }
+  },
+  "transcript_search": {
+    "files": 5,
+    "files_with_tool_calls": 2,
+    "hits": []
+  },
+  "manifest_sha256": "f499965cb0e9b0297819c2360ecca7c9a003569d9e7e5633c4185012d3d90002"
+}

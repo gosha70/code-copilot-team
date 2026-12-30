@@ -1,0 +1,128 @@
+{
+  "feature_id": "requested-feature",
+  "date": "2026-12-29",
+  "phase": "build",
+  "verdict": "PASS",
+  "rounds_completed": 2,
+  "attempt_count": 1,
+  "subject_provider": "claude",
+  "peer_provider": "deepseek",
+  "runner_fingerprint": "ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba",
+  "bypass": false,
+  "target_ref": "feature/requested-feature",
+  "findings": {
+    "f-8a5c1abe": {
+      "description": "The undated query orders by `created_at.desc(), item_id.desc()`. With `created_at IS NULL`, PostgreSQL sorts NULLs first in DESC, so the effective order within the undated set is by `id DESC` — that part is fine. However, the pagination predicate `item_id < items[-1].id` is applied to a statement that still carries `.order_by(created_at.desc(), item_id.desc())` and `.limit(EXPORT_BATCH_SIZE)`; this is correct only if the undated set is ordered purely by `id DESC`. It is, but the code relies on an implicit PostgreSQL NULL-ordering assumption that is not portable and is not asserted anywhere. More importantly, the `dated` query uses `tuple_(created_at, item_id) < (last.created_at, last.id)` which is correct, but the undated query does not use a tuple comparison and silently depends on NULLs-first semantics. If the database is ever not PostgreSQL (e.g. SQLite in tests, which sorts NULLs first in ASC and last in DESC), the undated ordering and the `item_id <` cursor will disagree and items will be skipped or duplicated.",
+      "repeat_key": "r-2c4c4d97",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-d435c20f": {
+      "description": "The test computes `expected` with `order_by(col(Item.created_at).desc(), col(Item.id).desc())` and compares it to the export. This asserts the export matches the same ordering the implementation uses, so it cannot detect a wrong NULL-ordering assumption — it is circular. The task explicitly requires the ids to equal \"a query ordered by `created_at` and `id`, both descending\", which this does, but the test also asserts `records[:missing]` are the empty-date rows, which only holds under NULLs-first. If the DB sorts NULLs last, this assertion fails and the test is not portable.",
+      "repeat_key": "r-bbbbe543",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-c0cae282": {
+      "description": "`session.close()` is called after every batch, per ADR-1. But `read_item_batches` is a generator consumed by `StreamingResponse`; if the client disconnects mid-stream, the generator is closed and the session may already be closed — that is fine. However, `session.close()` on a session that is also used by the request dependency (`SessionDep`) means the route's session is closed before the response finishes streaming, and any later use of that session (e.g. dependency teardown) operates on a closed session. This is the intended ADR-1 behavior, but the route passes the request-scoped `session` directly into the generator without documenting that the session is consumed and closed by the stream.",
+      "repeat_key": "r-dd249c1e",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-2204b208": {
+      "description": "Each `_format_records` call creates a fresh `csv.writer` over a fresh `StringIO`. This is correct for RFC 4180 output, but the header row is emitted as a separate chunk from the first data batch, and `StreamingResponse` will send them as separate chunks. That is fine for correctness. However, `_format_records` returns a `str` and `StreamingResponse` encodes it as UTF-8 by default — the test asserts no BOM, which holds. No issue, but note the header is always emitted even when there are zero items, which matches the required `b\"id,title,description,created_at\\r\\n\"` body.",
+      "repeat_key": "r-18f242c9",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-2f167fb2": {
+      "description": "The task requires the records to equal the answer of `GET /items/` in id, title, description and moment of `created_at`, in the same order. The test compares `record[:3]` to the list endpoint and separately compares `created_at` via `fromisoformat`, but it does not assert the order matches the list endpoint's order for the `created_at` comparison — it compares two lists element-wise, which does check order. However, the list endpoint may not order by `created_at` desc, id desc, so the \"same order\" assertion is only valid if `GET /items/` uses the same ordering. Verify the list endpoint's ordering matches; if it does not, this test is asserting an order the spec does not require.",
+      "repeat_key": "r-0fad0ff3",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-4994ae25": {
+      "description": "The route is correctly declared before `/{id}` and filters by `current_user.id` with no admin branch, matching task 2. The `responses` schema declares `text/csv` but the actual media type is `text/csv; charset=utf-8`; the generated client types the response as `string`, which is acceptable.",
+      "repeat_key": "r-aef5d3b4",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-2fe84d25": {
+      "description": "These two tests are beyond the required list but are reasonable additions. They assert 403 and 400 respectively, which depend on the existing auth dependency behavior; confirm these match the project's existing auth tests to avoid brittle coupling.",
+      "repeat_key": "r-2bfca188",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-b64e29e8": {
+      "description": "The docstring says \"PostgreSQL sorts NULL first in descending order, so they lead here as they do in the list.\" The undated items lead because their query is executed first, not because of NULL sorting — the docstring attributes the ordering to the wrong mechanism, which is the exact misconception Round 1 flagged.",
+      "repeat_key": "r-47d07be1",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-984aa60a": {
+      "description": "The undated cursor `undated.where(item_id < items[-1].id)` is correct given the `created_at IS NULL` filter, but it is only correct because the statement's `order_by(created_at.desc(), item_id.desc())` degenerates to `id DESC` on that set. A one-line comment at the cursor would prevent a future reader from \"fixing\" it into a tuple comparison (which would be wrong under NULL semantics, per ADR-2).",
+      "repeat_key": "r-533b330b",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-f78594f5": {
+      "description": "The new Python-side assertion `undated_ids == sorted(undated_ids, reverse=True)` correctly breaks the circularity for the undated set. The dated set's ordering is still only checked against the same DB query the implementation uses, so a wrong tie-break on equal `created_at` values in the dated set would not be caught independently. The fixture does contain equal dated values (`NOW` appears three times), so an independent assertion is cheap.",
+      "repeat_key": "r-e690d26c",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-210bb688": {
+      "description": "The test asserts `records` match `GET /items/` element-wise, which is order-sensitive and depends on the list endpoint ordering by `created_at DESC` with no id tie-break. The builder verified this holds because each item is created in its own commit with microsecond-precision timestamps; this is a reasonable but implicit coupling to the list endpoint's ordering.",
+      "repeat_key": "r-0fad0ff3",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-60c1988f": {
+      "description": "The route passes the request-scoped `session` into the generator, which closes it after each batch (ADR-1). This is the decided behavior and the builder's resolution is correct, but the route itself carries no hint that the session is consumed by the stream.",
+      "repeat_key": "r-08be4f86",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    }
+  },
+  "cost": {
+    "measured_usd": 0.0076386,
+    "invocations": 2,
+    "unmetered_invocations": 0
+  }
+}

@@ -1,0 +1,113 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T4",
+  "backend_id": "cct-auto-build",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-30T01:49:14Z",
+  "finished_at": "2026-12-30T02:24:35Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "3a6ceae7ca6ddf2c8c9d5bf0b1e0df336a8bb66c8fa736ddfaab5923e8e3dfcd"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "cct-auto-build",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "terminated",
+        "detail": "incomplete_phase: phase 3: the build session said: AUTO-BUILD-INCOMPLETE: task 16 - the test of 60 simultaneous creations fails because one process has 15 database connections for 40 request threads, a limit that is also on `main`; fixing it needs a change outside the plan's files or a changed test, which the owner must decide.; test.command then failed (rc 1, log: /home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log), so no test-fix session was run. The session's work is uncommitted in the working tree. A cut is the owner's decision alone: finish the work, or state the cut in specs/requested-feature/tasks.md with a line '<!-- cut: tasks N,M (owner, YYYY-MM-DD) -->', commit it all on feature/requested-feature, then --resume (attended profiles); or remove what stopped the session, discard the uncommitted work, then --resume to run the phase's build session again",
+        "quota_refused": false,
+        "cost_usd": 4.7669579,
+        "seconds": 1983.898475959897,
+        "sessions": [
+          {
+            "role": "plan",
+            "model": "claude-opus-5-6",
+            "seconds": 444.28159204125404,
+            "input": 24,
+            "output": 41934,
+            "cache_read": 1175783,
+            "cache_write": 144623
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 144.863,
+            "input": 20,
+            "output": 7230,
+            "cache_read": 554727,
+            "cache_write": 58172
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 408.862,
+            "input": 18,
+            "output": 23681,
+            "cache_read": 561827,
+            "cache_write": 71727
+          },
+          {
+            "role": "fix",
+            "model": "claude-opus-5-6",
+            "seconds": 58.451,
+            "input": 10,
+            "output": 4899,
+            "cache_read": 220361,
+            "cache_write": 54909
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 779.545,
+            "input": 22,
+            "output": 22486,
+            "cache_read": 804883,
+            "cache_write": 88218
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 7.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 11.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 11.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

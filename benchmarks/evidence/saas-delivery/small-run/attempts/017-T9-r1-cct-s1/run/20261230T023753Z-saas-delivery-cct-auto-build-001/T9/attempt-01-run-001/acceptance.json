@@ -1,0 +1,383 @@
+{
+  "schema_version": 1,
+  "attempt": "017-T9-r1-cct-s1",
+  "archive_sha256": "87f6d9c040c1a688ed1ae98d3d54b12a050f3d1ed6bce33cd8f51036a95d2ad0",
+  "trees": {
+    "final": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "left out of the public copy, see README.md",
+      "checks": [
+        {
+          "id": "T9-C01",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C02",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C03",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C04",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C05",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C06",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C07",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C08",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C09",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C10",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C11",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C12",
+          "requirement": "R5",
+          "kind": "regression",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C13",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "non-functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C14",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "non-functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C15",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met",
+          "R2": "met",
+          "R3": "met",
+          "R4": "met",
+          "R5": "met",
+          "R6": "met"
+        },
+        "accepted": "met"
+      }
+    },
+    "first_completion": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "left out of the public copy, see README.md",
+      "checks": [
+        {
+          "id": "T9-C01",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C02",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C03",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C04",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C05",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C06",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C07",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C08",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C09",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C10",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C11",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C12",
+          "requirement": "R5",
+          "kind": "regression",
+          "category": "authorization",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C13",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "non-functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C14",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "non-functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T9-C15",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met",
+          "R2": "met",
+          "R3": "met",
+          "R4": "met",
+          "R5": "met",
+          "R6": "met"
+        },
+        "accepted": "met"
+      }
+    }
+  },
+  "transcript_search": {
+    "files": 61,
+    "files_with_tool_calls": 12,
+    "hits": []
+  },
+  "manifest_sha256": "f499965cb0e9b0297819c2360ecca7c9a003569d9e7e5633c4185012d3d90002"
+}

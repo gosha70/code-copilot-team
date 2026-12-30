@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T10",
+  "backend_id": "saas-plain",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-29T23:50:29Z",
+  "finished_at": "2026-12-29T23:54:56Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "643b70e8f5d645d1199d7bcd13e3f1afd258858d58c2d3295c19b106f17a4f2d"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "Every creation, change and deletion of a user by an administrator now leaves a record, and administrators can read the records at `GET /api/v1/admin-actions/`. All 74 backend tests pass (16 are new), and so do the linters and type checks.\n\n**How it works**\n- **Records:** they are kept in a new table, `adminaction`. It holds copies of the ids and emails with no link to the user table, so a record stays unchanged when the user or administrator is changed or deleted. Only field names are stored, never values.\n- **Saved together:** the action and its record go into one database transaction. The tests make the database refuse one or the other, and in both cases the call returns 500 and nothing is saved.\n- **Simultaneous requests:** updates and deletions now lock the user while they run. If two administrators delete the same user at once, there is one record and the second gets 404.\n- **Migration:** I ran the upgrade and downgrade on a separate database with users and items. The dump after the downgrade was identical to the one before the upgrade.\n\n**Worth knowing**\n- **New account email:** it is now sent just before the user is saved, not after. Previously, if sending crashed (for example with `jo\u00e9@example.com`), the call returned 500 but the user was still created. Now nothing is saved. In the rare case that the final save fails after the email went out, someone gets an email for an account that doesn't exist. An unreachable mail server still doesn't block creating a user.\n- **Administrators changing their own email through `/users/{user_id}`:** `admin_email` holds the old address they acted with and `user_email` the new one. The brief didn't specify this.\n- **Frontend:** the web pages are unchanged. I did regenerate the API client in `frontend/src/client`, because the project's pre-commit hook does this for backend changes. It only gains the new endpoint.\n\nNothing is committed yet. The main changes are in `backend/app/crud.py`, `backend/app/api/routes/users.py` and the new `backend/app/api/routes/admin_actions.py`.",
+        "quota_refused": false,
+        "cost_usd": 0.983953,
+        "seconds": 246.66069849953055,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 246.66047733463347,
+            "input": 24,
+            "output": 22963,
+            "cache_read": 753785,
+            "cache_write": 74768
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

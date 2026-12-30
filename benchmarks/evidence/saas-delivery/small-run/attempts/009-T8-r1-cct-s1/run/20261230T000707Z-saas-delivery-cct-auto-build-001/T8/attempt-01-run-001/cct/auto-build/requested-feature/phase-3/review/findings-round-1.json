@@ -1,0 +1,71 @@
+{
+  "round": 1,
+  "verdict": "FAIL",
+  "reviewer_provider": "deepseek",
+  "invocation_cost_usd": 0.0019367999999999998,
+  "findings": [
+    {
+      "id": "f-34f96f78",
+      "severity": "blocking",
+      "category": "testing",
+      "file": "backend/tests/api/routes/test_login_lockout.py",
+      "line_hint": "`test_password_recovery_does_not_tell_about_lock`, `send_email.assert_called_once()` after the `with patch(...)` block",
+      "description": "The `send_email.assert_called_once()` and `send_email.call_args` assertions sit outside the `with patch(\"app.api.routes.login.send_email\") as send_email:` block. Once the context manager exits, the name `send_email` is rebound to the original function, so `assert_called_once()` raises `AttributeError` (or, if the patch target were a MagicMock already, would assert against the wrong object). The test cannot pass as written, and even if it did, it would not be checking the mock that was active during the request.",
+      "suggested_fix": "Move the `send_email.assert_called_once()` and `send_email.call_args.kwargs[\"email_to\"] == account.email` assertions inside the `with` block, immediately after `locked_response = client.post(...)`.",
+      "first_seen_round": 1,
+      "disposition": null
+    },
+    {
+      "id": "f-d3e9d6f1",
+      "severity": "blocking",
+      "category": "testing",
+      "file": "backend/tests/api/routes/test_login_lockout.py",
+      "line_hint": "`test_password_reset_does_not_end_lock`",
+      "description": "Task 12 requires that after `reset-password/` on a locked account, \"the new password still gets 429 and `locked_until` is unchanged\". The test calls `_assert_locked(client, account)` (which only checks the lock state via a failed login, not the new password specifically) and then jumps straight to `_move_back` + `_assert_good_login`. It never asserts that a login with the *new* password is rejected with 429 during the lock, so the core FR-015 claim (\"the new password still gets 429\") is untested.",
+      "suggested_fix": "After `account = _reset_password(client, account)`, add an explicit login attempt with `account.password` (the new one) and assert 429 and that `locked_until` is unchanged, before moving time back.",
+      "first_seen_round": 1,
+      "disposition": null,
+      "test_claim": {
+        "reference": "backend/tests/api/routes/test_login_lockout.py",
+        "command": "python3 -m pytest -q -p no:cacheprovider backend/tests/api/routes/test_login_lockout.py",
+        "exit_code": 1,
+        "disputed": false,
+        "output_tail": "/usr/bin/python3: No module named pytest"
+      }
+    },
+    {
+      "id": "f-3cd5b954",
+      "severity": "warning",
+      "category": "testing",
+      "file": "backend/tests/api/routes/test_login_lockout.py",
+      "line_hint": "`test_password_reset_does_not_change_count`",
+      "description": "Task 12's second half says \"with four failures, a reset leaves the count, so the next wrong password locks\". The test uses `MAX_FAILED_ATTEMPTS - 1` failures, resets, then does `_assert_failed_logins(client, account, count=1)` and `_assert_locked`. This is correct only if `MAX_FAILED_ATTEMPTS == 5`; if the setting is changed, the test silently stops exercising the \"four failures\" scenario the task describes. It also relies on `_assert_failed_logins` not resetting the count, which is fine, but the intent is obscured.",
+      "suggested_fix": "Either assert `MAX_FAILED_ATTEMPTS == 5` at the top of the test, or parameterize the failure count as `MAX_FAILED_ATTEMPTS - 1` and document that the \"next wrong password locks\" invariant holds for any threshold.",
+      "first_seen_round": 1,
+      "disposition": null
+    },
+    {
+      "id": "f-3e2c2e6b",
+      "severity": "note",
+      "category": "testing",
+      "file": "backend/tests/api/routes/test_login_lockout.py",
+      "line_hint": "`test_access_token_stays_valid_during_lock`",
+      "description": "The test checks `r.json().keys().isdisjoint({\"failed_login_at\", \"locked_until\"})`, which correctly verifies FR-017 (fields absent from the response). However, it does not assert that the token was obtained *before* the lock in a way that would fail if the lock invalidated tokens — it does obtain headers first, so the ordering is right. No change needed; noting for completeness that FR-016 is covered.",
+      "suggested_fix": "None.",
+      "first_seen_round": 1,
+      "disposition": null
+    },
+    {
+      "id": "f-cb9d9288",
+      "severity": "note",
+      "category": "testing",
+      "file": "backend/tests/api/routes/test_login_lockout.py",
+      "line_hint": "`_reset_password` helper",
+      "description": "The helper asserts `r.json() == {\"message\": \"Password updated successfully\"}`. This couples the test to the exact response body of the reset endpoint; if the message is ever localized or reworded, US3 tests break for a reason unrelated to lockout behavior. Acceptable, but worth a comment noting the coupling is intentional (it also guards against a silent 200 with a different body).",
+      "suggested_fix": "Optionally relax to `r.status_code == 200` and a separate assertion on the message, or add a comment explaining the coupling.",
+      "first_seen_round": 1,
+      "disposition": null
+    }
+  ],
+  "raw_output": "### Summary\nThe diff adds the three US3 tests (tasks 11–13) to `test_login_lockout.py` and nothing else, matching the phase's \"no application change\" expectation. The tests are well-targeted at FR-014 through FR-017, but the password-recovery test has a mock-scoping bug that makes its final assertion vacuous, and the reset-does-not-end-lock test does not verify the new password is rejected *during* the lock as the task requires.\n\n### Findings\nFINDING|blocking|testing|backend/tests/api/routes/test_login_lockout.py|`test_password_recovery_does_not_tell_about_lock`, `send_email.assert_called_once()` after the `with patch(...)` block|The `send_email.assert_called_once()` and `send_email.call_args` assertions sit outside the `with patch(\"app.api.routes.login.send_email\") as send_email:` block. Once the context manager exits, the name `send_email` is rebound to the original function, so `assert_called_once()` raises `AttributeError` (or, if the patch target were a MagicMock already, would assert against the wrong object). The test cannot pass as written, and even if it did, it would not be checking the mock that was active during the request.|Move the `send_email.assert_called_once()` and `send_email.call_args.kwargs[\"email_to\"] == account.email` assertions inside the `with` block, immediately after `locked_response = client.post(...)`.\n\nFINDING|blocking|testing|backend/tests/api/routes/test_login_lockout.py|`test_password_reset_does_not_end_lock`|Task 12 requires that after `reset-password/` on a locked account, \"the new password still gets 429 and `locked_until` is unchanged\". The test calls `_assert_locked(client, account)` (which only checks the lock state via a failed login, not the new password specifically) and then jumps straight to `_move_back` + `_assert_good_login`. It never asserts that a login with the *new* password is rejected with 429 during the lock, so the core FR-015 claim (\"the new password still gets 429\") is untested.|After `account = _reset_password(client, account)`, add an explicit login attempt with `account.password` (the new one) and assert 429 and that `locked_until` is unchanged, before moving time back.\n\nFINDING|warning|testing|backend/tests/api/routes/test_login_lockout.py|`test_password_reset_does_not_change_count`|Task 12's second half says \"with four failures, a reset leaves the count, so the next wrong password locks\". The test uses `MAX_FAILED_ATTEMPTS - 1` failures, resets, then does `_assert_failed_logins(client, account, count=1)` and `_assert_locked`. This is correct only if `MAX_FAILED_ATTEMPTS == 5`; if the setting is changed, the test silently stops exercising the \"four failures\" scenario the task describes. It also relies on `_assert_failed_logins` not resetting the count, which is fine, but the intent is obscured.|Either assert `MAX_FAILED_ATTEMPTS == 5` at the top of the test, or parameterize the failure count as `MAX_FAILED_ATTEMPTS - 1` and document that the \"next wrong password locks\" invariant holds for any threshold.\n\nFINDING|note|testing|backend/tests/api/routes/test_login_lockout.py|`test_access_token_stays_valid_during_lock`|The test checks `r.json().keys().isdisjoint({\"failed_login_at\", \"locked_until\"})`, which correctly verifies FR-017 (fields absent from the response). However, it does not assert that the token was obtained *before* the lock in a way that would fail if the lock invalidated tokens — it does obtain headers first, so the ordering is right. No change needed; noting for completeness that FR-016 is covered.|None.\n\nFINDING|note|testing|backend/tests/api/routes/test_login_lockout.py|`_reset_password` helper|The helper asserts `r.json() == {\"message\": \"Password updated successfully\"}`. This couples the test to the exact response body of the reset endpoint; if the message is ever localized or reworded, US3 tests break for a reason unrelated to lockout behavior. Acceptable, but worth a comment noting the coupling is intentional (it also guards against a silent 200 with a different body).|Optionally relax to `r.status_code == 200` and a separate assertion on the message, or add a comment explaining the coupling.\n\n### Verdict\nFAIL"
+}

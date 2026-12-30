@@ -1,0 +1,53 @@
+{
+  "round": 1,
+  "verdict": "PASS",
+  "reviewer_provider": "deepseek",
+  "invocation_cost_usd": 0.0016715999999999999,
+  "findings": [
+    {
+      "id": "f-1326dc96",
+      "severity": "note",
+      "category": "testing",
+      "file": "backend/tests/test_config.py",
+      "line_hint": "test_login_lockout_defaults_when_unset",
+      "description": "The \"unset\" and \"empty\" tests only `delenv`/`setenv` the three `LOGIN_*` variables, so they rely on the ambient environment not already defining them; if a developer or CI shell exports one of these, the \"unset\" test would fail spuriously. The `delenv(..., raising=False)` handles the common case, but the test does not assert the variables are absent before constructing `Settings()`.",
+      "suggested_fix": "Optionally assert `name not in os.environ` after the `delenv` loop, or use `monkeypatch.setattr`/a clean env fixture, to make the precondition explicit.",
+      "first_seen_round": 1,
+      "disposition": null
+    },
+    {
+      "id": "f-3dedd6c6",
+      "severity": "note",
+      "category": "testing",
+      "file": "backend/tests/test_config.py",
+      "line_hint": "test_login_lockout_rejects_invalid_values",
+      "description": "The parametrized invalid-value test sets only the variable under test and leaves the other two at ambient values; if an ambient value were invalid, the `loc` assertion `== [(name,)]` could fail for an unrelated reason. This is acceptable given the other tests, but slightly fragile.",
+      "suggested_fix": "Consider clearing the other two `LOGIN_*` variables in the test (or asserting the error `loc` contains `name`) to isolate the failure to the variable under test.",
+      "first_seen_round": 1,
+      "disposition": null
+    },
+    {
+      "id": "f-52e4bf7f",
+      "severity": "note",
+      "category": "documentation",
+      "file": "deployment.md",
+      "line_hint": "\"otherwise the backend does not start\"",
+      "description": "The docs state the backend \"does not start\" on an invalid value. With `PositiveInt` validation in `Settings`, an invalid value raises `ValidationError` at settings construction, which in practice prevents startup — accurate, but the phrasing is slightly stronger than the code guarantees (e.g., if settings were lazily constructed). This is a wording nuance only.",
+      "suggested_fix": "Optionally soften to \"the backend fails to start\" or \"startup fails with a validation error\" for precision.",
+      "first_seen_round": 1,
+      "disposition": null
+    },
+    {
+      "id": "f-6ae7d524",
+      "severity": "note",
+      "category": "correctness",
+      "file": "compose.yml",
+      "line_hint": "LOGIN_* entries after SENTRY_DSN",
+      "description": "The compose entries use `${NAME:-}` (empty default), which correctly defers to the `Settings` defaults when unset, matching task 3's \"Do not repeat the defaults here.\" Verified against the checkpoint expectation that `docker compose config` shows `\"7\"` when set and empty otherwise.",
+      "suggested_fix": "No change needed; noting the behavior is correct.",
+      "first_seen_round": 1,
+      "disposition": null
+    }
+  ],
+  "raw_output": "### Summary\nAll five US1 tasks are implemented: the three `PositiveInt` settings with defaults, the env-var tests, the compose and workflow pass-throughs, and the documentation in both deployment docs. The implementation matches the task descriptions closely; I found only minor test-robustness and documentation-wording notes, none blocking.\n\n### Findings\nFINDING|note|testing|backend/tests/test_config.py|test_login_lockout_defaults_when_unset|The \"unset\" and \"empty\" tests only `delenv`/`setenv` the three `LOGIN_*` variables, so they rely on the ambient environment not already defining them; if a developer or CI shell exports one of these, the \"unset\" test would fail spuriously. The `delenv(..., raising=False)` handles the common case, but the test does not assert the variables are absent before constructing `Settings()`.|Optionally assert `name not in os.environ` after the `delenv` loop, or use `monkeypatch.setattr`/a clean env fixture, to make the precondition explicit.\nFINDING|note|testing|backend/tests/test_config.py|test_login_lockout_rejects_invalid_values|The parametrized invalid-value test sets only the variable under test and leaves the other two at ambient values; if an ambient value were invalid, the `loc` assertion `== [(name,)]` could fail for an unrelated reason. This is acceptable given the other tests, but slightly fragile.|Consider clearing the other two `LOGIN_*` variables in the test (or asserting the error `loc` contains `name`) to isolate the failure to the variable under test.\nFINDING|note|documentation|deployment.md|\"otherwise the backend does not start\"|The docs state the backend \"does not start\" on an invalid value. With `PositiveInt` validation in `Settings`, an invalid value raises `ValidationError` at settings construction, which in practice prevents startup — accurate, but the phrasing is slightly stronger than the code guarantees (e.g., if settings were lazily constructed). This is a wording nuance only.|Optionally soften to \"the backend fails to start\" or \"startup fails with a validation error\" for precision.\nFINDING|note|correctness|compose.yml|LOGIN_* entries after SENTRY_DSN|The compose entries use `${NAME:-}` (empty default), which correctly defers to the `Settings` defaults when unset, matching task 3's \"Do not repeat the defaults here.\" Verified against the checkpoint expectation that `docker compose config` shows `\"7\"` when set and empty otherwise.|No change needed; noting the behavior is correct.\n\n### Verdict\nPASS"
+}
