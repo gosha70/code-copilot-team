@@ -28,6 +28,13 @@ full run.** The owner set 50 US dollars as the limit for all benchmark runs
 together. D3 to D6 and the matrix below stay as they were approved, for a
 later experiment with more money; what runs now is "The small run".
 
+**Run on 2026-12-29, graded on 2026-12-30.** The result is in
+[`docs/saas-delivery-benchmark.md`](../../docs/saas-delivery-benchmark.md). Two
+things differ from "Documents" below. The checks, the solutions and the
+guesses written before the run are not published with the report: they stay
+encrypted until the owner opens them. The briefs of T2, T3 and T5 are not
+published either, because no arm attempted them and they can still be used.
+
 ## Read this first: what the comparison can and cannot support
 
 The issue hopes for evidence a SaaS engineering leader can use. The experiment

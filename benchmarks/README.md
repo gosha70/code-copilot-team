@@ -691,7 +691,10 @@ The `saas-delivery` adapter carries a controlled comparison of a plain coding
 agent with the CCT workflow on SaaS feature work (issue 658). The design, the
 measures and the limits of what it can show are in
 [`specs/saas-delivery-benchmark/spec.md`](../specs/saas-delivery-benchmark/spec.md).
-No model has been run with it. Two runs spend nothing. The first is the whole
+It was run once, on 2026-12-29: [the report](../docs/saas-delivery-benchmark.md),
+[one page](../docs/saas-delivery-benchmark-summary.md), and a
+[guide for teams](../docs/saas-delivery-benchmark-partner-guide.md) that want to try
+it on their own work. Two runs spend nothing. The first is the whole
 path on two toy tasks, with stand-ins for the arms:
 
 ```bash
@@ -717,7 +720,9 @@ It differs from the other adapters in four ways:
   files and requests to the starting project's public repository.
 
 The real tasks are read from the directory that `CCT_SAAS_DELIVERY_TASKS`
-names, which stays outside this repository until the report is published. They
+names. The seven that were attempted are in
+[`adapters/saas_delivery/tasks/`](adapters/saas_delivery/tasks); the other three
+stay outside this repository. They
 start from one commit of a public project (`REVISION`), fetched once into
 `benchmarks/.cache/`; a workspace is that commit's tree as a single commit
 without a remote. An

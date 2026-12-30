@@ -72,6 +72,14 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   and never stops the run. Multiple gating reviewers (including a second
   gating reviewer for R3 phases) remain unsupported.
 
+- **The first result of the SaaS delivery benchmark.** One small run compared a
+  plain agent, the same agent asked to check its work, and CCT on six small
+  tasks, one attempt each. All three met every requirement. CCT delivered five
+  of six and took longer. One attempt per task is no proof either way, and the
+  tasks were too easy to separate the arms. The report, a one-page summary, a
+  guide for teams that want to try it, and the records of every attempt are
+  published; the hidden checks stay encrypted (`docs/saas-delivery-benchmark.md`,
+  part of issue 658).
 - **The pipeline of the SaaS delivery benchmark, on toy tasks and without any
   spending.** `python3 -m benchmarks.adapters.saas_delivery fixture --out DIR`
   runs two arms on two toy tasks with stand-ins for the agents, grades the

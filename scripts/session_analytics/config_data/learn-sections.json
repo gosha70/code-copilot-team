@@ -96,6 +96,9 @@
         "docs/session-analytics-cookbook.md",
         "scripts/session_analytics/README.md",
         "benchmarks/README.md",
+        "docs/saas-delivery-benchmark-summary.md",
+        "docs/saas-delivery-benchmark.md",
+        "docs/saas-delivery-benchmark-partner-guide.md",
         "knowledge/README.md",
         "shared/capabilities/COMPATIBILITY.md"
       ]
