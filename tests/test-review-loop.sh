@@ -2135,6 +2135,7 @@ assert_exit "#406: a claim the test run confirms still blocks (exit 1)" 1 "$RC"
 F1="$P/.cct/review/findings-round-1.json"
 assert_eq "#406: the confirmed claim is not disputed" "false" "$(jq -r '.findings[0].test_claim.disputed' "$F1")"
 assert_eq "#406: ...and records the failing exit code" "1" "$(jq -r '.findings[0].test_claim.exit_code' "$F1")"
+assert_eq "#406: ...with the outcome in a word" "failed" "$(jq -r '.findings[0].test_claim.outcome' "$F1")"
 assert_eq "#406: the verdict stays FAIL" "FAIL" "$(jq -r '.verdict' "$F1")"
 rm -rf "$P"
 
@@ -2248,6 +2249,78 @@ assert_eq "#406: ...and nothing is run for it" "null" \
     "$(jq -r '.findings[0].test_claim' "$P/.cct/review/findings-round-1.json")"
 rm -rf "$P"; rm -f "$NOERR_PROFILE"
 rm -f "$CLAIM_PROFILE"
+
+# (i) a Python test is run with the project's own environment, from where it
+#     works, and a run that shows nothing is not recorded as a failed test.
+#     The system's python3 is stood in for by one without pytest.
+REAL_PY=$(python3 -c 'import sys; print(sys.executable)')
+NOPYTEST_BIN=$(mktemp -d)
+cat > "$NOPYTEST_BIN/python3" << SH
+#!/usr/bin/env bash
+case "\$*" in *pytest*) echo "\$0: No module named pytest" >&2; exit 1 ;; esac
+exec "$REAL_PY" "\$@"
+SH
+chmod +x "$NOPYTEST_BIN/python3"
+PYCLAIM_PROFILE=$(mktemp)
+cat > "$PYCLAIM_PROFILE" << 'TOML'
+[defaults]
+peer_for.claude = "mock"
+[providers.mock]
+type = "cli"
+model = "mock-reviewer-mock"
+command = "jq -n --arg m 'mock-reviewer-mock' '{model:$m}' > $CCT_REVIEW_MODEL_FILE; printf '### Summary\nA test fails.\n\n### Findings\nFINDING|blocking|testing|backend/tests/test_claim.py|whole file|backend/tests/test_claim.py fails on the new branch|Fix it\n\n### Verdict\nFAIL\n'"
+timeout_sec = 10
+healthcheck = "true"
+TOML
+run_py_claim() {
+    # run_py_claim <venv dir or ""> <body of the test> — sets P, RC, OUTPUT, CLAIM
+    P=$(setup_project); write_state "$P" 0
+    mkdir -p "$P/backend/tests"
+    printf '[project]\nname = "app"\n' > "$P/backend/pyproject.toml"
+    echo here > "$P/backend/in-backend.txt"; echo here > "$P/in-root.txt"
+    printf '%b' "$2" > "$P/backend/tests/test_claim.py"
+    if [[ -n "$1" ]]; then
+        mkdir -p "$P/$1/bin"
+        printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$REAL_PY" > "$P/$1/bin/python"
+        chmod +x "$P/$1/bin/python"
+    fi
+    git -C "$P" add -A -f && git -C "$P" commit -q -m "fixture: a Python project in backend/"
+    RC=0; OUTPUT=$(PATH="$NOPYTEST_BIN:$PATH" CCT_PROVIDER_PROFILE="$PYCLAIM_PROFILE" bash "$RUNNER" "$P" 2>&1) || RC=$?
+    CLAIM=$(jq -c '.findings[0].test_claim' "$P/.cct/review/findings-round-1.json")
+}
+claim_field() { jq -r ".$1" <<<"$CLAIM"; }
+
+run_py_claim "" 'def test_ok():\n    assert True\n'
+assert_exit "test claim: with no pytest anywhere the finding still blocks (exit 1)" 1 "$RC"
+assert_eq "test claim: ...recorded as inconclusive, not as a failed test" "inconclusive null false" \
+    "$(claim_field outcome) $(claim_field exit_code) $(claim_field disputed)"
+assert_contains "test claim: ...and the runner says so" "$OUTPUT" "could not check it"
+rm -rf "$P"
+
+for _venv in .venv backend/.venv backend/venv; do
+    run_py_claim "$_venv" 'def test_ok():\n    assert open("in-backend.txt").read()\n'
+    assert_exit "test claim: $_venv has pytest, the test passes, the claim is disputed (exit 0)" 0 "$RC"
+    assert_eq "test claim: ...run from the directory of its project file ($_venv)" "passed backend" \
+        "$(claim_field outcome) $(claim_field directory)"
+    rm -rf "$P"
+done
+
+run_py_claim .venv 'def test_ok():\n    assert open("in-root.txt").read()\n'
+assert_exit "test claim: a test that passes only from the root still disputes the claim (exit 0)" 0 "$RC"
+assert_eq "test claim: ...recorded with the root as its directory" "passed ." \
+    "$(claim_field outcome) $(claim_field directory)"
+rm -rf "$P"
+
+run_py_claim .venv 'def test_ok():\n    assert False\n'
+assert_exit "test claim: a test that really fails blocks (exit 1)" 1 "$RC"
+assert_eq "test claim: ...recorded as failed" "failed 1" "$(claim_field outcome) $(claim_field exit_code)"
+rm -rf "$P"
+
+run_py_claim .venv 'import no_such_module_here\ndef test_ok():\n    assert True\n'
+assert_exit "test claim: an error before any test ran leaves the finding blocking (exit 1)" 1 "$RC"
+assert_eq "test claim: ...recorded as inconclusive" "inconclusive 2 false" \
+    "$(claim_field outcome) $(claim_field exit_code) $(claim_field disputed)"
+rm -rf "$P" "$NOPYTEST_BIN"; rm -f "$PYCLAIM_PROFILE"
 
 # ── Issue #667: model-based reviewer independence ─────────────
 
