@@ -14664,8 +14664,10 @@ assert_exit "#671 legacy: the printed set-aside command sets the ledger aside (e
 assert_contains "#671 legacy: …reporting where it moved" "$OUTPUT" "ledger set aside"
 assert_eq "#671 legacy: …old name gone, moved copy intact" "absent present true" \
     "$([[ -e "$P/.cct/auto-build/demo-feat" ]] && echo present || echo absent) $(ls -d "$P"/.cct/auto-build/demo-feat.set-aside-* >/dev/null 2>&1 && echo present || echo absent) $(jq -r .old "$P"/.cct/auto-build/demo-feat.set-aside-*/state.json 2>/dev/null)"
-run_isolated "$P"
-assert_exit "#671 legacy: after setting it aside, a fresh isolated run lands (exit 0)" 0 "$RC"
+FRESH_CMD_LINE=$(printf '%s\n' "$OUTPUT" | sed -n 's/^\[auto-build\] start a fresh run: //p' | head -1)
+assert_eq "#671 legacy: …the printed fresh-run command carries no set-aside flag" "demo-feat" "${FRESH_CMD_LINE##* }"
+run_isolated_cmd "$FRESH_CMD_LINE"
+assert_exit "#671 legacy: after setting it aside, the printed fresh-run command lands (exit 0)" 0 "$RC"
 run_isolated "$P" --set-aside-legacy-ledger
 assert_exit "#671 legacy: set-aside refuses while an isolated clone exists (exit 1)" 1 "$RC"
 assert_contains "#671 legacy: …saying the ledger is in use" "$OUTPUT" "cannot be set aside"

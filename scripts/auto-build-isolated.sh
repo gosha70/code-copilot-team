@@ -196,7 +196,7 @@ _ri=0
 while [[ $_ri -lt ${#ORIG_ARGS[@]} ]]; do
     _ra="${ORIG_ARGS[$_ri]}"
     case "$_ra" in
-        --resume|--detach|--dry-run)
+        --resume|--detach|--dry-run|--set-aside-legacy-ledger)
             _ri=$((_ri + 1)) ;;
         --profile|--config|--max-phases|--start-phase)
             RESUME_ARGS+=("$_ra")
