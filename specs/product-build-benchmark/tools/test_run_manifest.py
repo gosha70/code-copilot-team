@@ -1,0 +1,189 @@
+import argparse, importlib.util, json, os, pathlib, tempfile, unittest
+from unittest import mock
+
+SPEC = importlib.util.spec_from_file_location("run_manifest", pathlib.Path(__file__).with_name("run_manifest.py"))
+run_manifest = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(run_manifest)
+
+
+class RunManifest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.config = self.tmp / "claude"; (self.config / "agents").mkdir(parents=True)
+        (self.config / "settings.json").write_text('{"permissions": {"allow": ["Bash"]}}')
+        (self.config / "agents" / "build.md").write_text("---\nmodel: sonnet\neffort: medium\n---\nbuild\n")
+        self.project = self.tmp / "product"; self.project.mkdir()
+
+    def record(self, arm="cct-robust", **env):
+        args = argparse.Namespace(arm=arm, builder_model="claude-sonnet-5", builder_effort="medium", reviewer_model="r",
+                                  stand_in_model="s", cct_commit="c", project=str(self.project), automation="", claude="true")
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
+        with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
+            return run_manifest.make(args)
+
+    def test_every_frozen_file_and_tool_is_hashed_the_plan_too(self):
+        files = run_manifest.frozen_files()
+        for name in ("plan.md", "request.md", "stand-in.md", "arms.md", "tools/effort_ledger.py", "tools/save-trees.sh", "tools/claude-guard"):
+            self.assertIn(name, files)
+        self.assertFalse([n for n in files if "test_" in n])
+
+    def test_two_attempts_on_the_same_set_up_match(self):
+        self.assertEqual(run_manifest.compare(self.record(), self.record()), [])
+
+    def test_a_default_model_in_the_settings_is_seen(self):
+        before = self.record()
+        (self.config / "settings.json").write_text('{"permissions": {"allow": ["Bash"]}, "model": "claude-opus-5"}')
+        diff = run_manifest.compare(before, self.record())
+        self.assertTrue(any(d.endswith("settings.json.model") for d in diff), diff)
+
+    def test_a_model_variable_a_project_setting_and_an_agent_file_are_seen(self):
+        before = self.record()
+        self.assertIn("model_variables.ANTHROPIC_MODEL", run_manifest.compare(before, self.record(ANTHROPIC_MODEL="x")))
+        (self.project / ".claude").mkdir(); (self.project / ".claude" / "settings.local.json").write_text('{"effortLevel": "high"}')
+        self.assertTrue(run_manifest.compare(before, self.record()))
+        (self.project / ".claude" / "settings.local.json").unlink()
+        (self.config / "agents" / "build.md").write_text("---\nmodel: opus\neffort: medium\n---\nbuild\n")
+        self.assertIn("agents.build.md.model", run_manifest.compare(before, self.record()))
+
+    def test_different_arms_are_compared_on_what_they_share(self):
+        plain, robust = self.record(arm="plain"), self.record()
+        (self.config / "agents" / "build.md").unlink()
+        self.assertEqual(run_manifest.compare(self.record(arm="plain"), robust), [])
+        self.assertIn("model_variables.ANTHROPIC_MODEL", run_manifest.compare(self.record(arm="plain", ANTHROPIC_MODEL="x"), robust))
+        changed = json.loads(json.dumps(plain)); changed["declared"]["builder_effort"] = "high"
+        self.assertEqual(run_manifest.compare(changed, robust), ["declared.builder_effort"])
+
+    def test_the_models_that_really_answered_are_read_and_compared(self):
+        sessions = self.tmp / "sessions" / "p"; sessions.mkdir(parents=True)
+        def answer(i, model):
+            return json.dumps({"type": "assistant", "message": {"role": "assistant", "id": i, "model": model}})
+        (sessions / "a.jsonl").write_text("\n".join([answer("1", "claude-sonnet-5"), answer("1", "claude-sonnet-5"), answer("2", "claude-sonnet-5")]))
+        self.assertEqual(run_manifest.observed(self.tmp / "sessions"), {"claude-sonnet-5": 2})
+
+    def answered(self, *models, arm="plain"):
+        return dict(self.record(arm=arm), observed_models={m: 3 for m in models})
+
+    def test_a_finished_attempt_matches_the_reference_made_before_any_attempt(self):
+        reference = self.record()
+        path, frozen = self.tmp / "attempt.json", self.tmp / "reference.json"
+        frozen.write_text(json.dumps(reference)); path.write_text(json.dumps(self.record()))
+        sessions = self.tmp / "s"; sessions.mkdir()
+        (sessions / "a.jsonl").write_text(json.dumps({"message": {"role": "assistant", "id": "1", "model": "claude-sonnet-5"}}))
+        self.assertEqual(run_manifest.main(["observed", "--into", str(path), str(sessions)]), 0)
+        self.assertEqual(json.loads(path.read_text())["observed_models"], {"claude-sonnet-5": 1})
+        self.assertEqual(run_manifest.main(["same", str(path), str(frozen)]), 0)
+        self.assertEqual(run_manifest.main(["same", str(frozen), str(path)]), 0)
+        # and a changed input is still seen on a finished attempt
+        changed = dict(json.loads(path.read_text()), claude_code="other")
+        self.assertEqual(run_manifest.compare(changed, reference), ["claude_code"])
+
+    def test_the_models_that_answered_are_checked_on_their_own(self):
+        wrong = run_manifest.models_wrong
+        self.assertEqual(wrong(self.answered("claude-sonnet-5")), [])
+        self.assertEqual(wrong(self.answered("claude-sonnet-5-20260901")), [])
+        self.assertEqual(len(wrong(self.record())), 1)                               # nothing on record is no pass
+        self.assertEqual(len(wrong(self.answered())), 1)
+        self.assertEqual(len(wrong(self.answered("claude-opus-5"))), 2)              # the builder silent, a stranger there
+        self.assertEqual(len(wrong(self.answered("claude-sonnet-5", "claude-opus-5"))), 1)
+        self.assertIn("claude-sonnet-5 is declared and never answered", wrong(self.answered("claude-sonnet-50")))   # another id
+        self.assertEqual(len(wrong(self.answered("claude-sonnet-5", arm="cct-robust"))), 1)   # the reviewer never answered
+        self.assertEqual(wrong(self.answered("claude-sonnet-5", "r", arm="cct-robust")), [])
+        (self.config / "agents" / "plan.md").write_text("---\nmodel: opus\n---\n")
+        self.assertEqual(wrong(self.answered("claude-sonnet-5", "claude-opus-5", arm="cct-light")), [])
+
+    def test_two_attempts_of_one_arm_must_be_answered_by_the_same_models(self):
+        a = self.answered("claude-sonnet-5", "r", arm="cct-robust")
+        self.assertEqual(run_manifest.models_wrong(a, dict(a, observed_models={"claude-sonnet-5": 90, "r": 1})), [])
+        self.assertEqual(len(run_manifest.models_wrong(a, dict(a, observed_models={"claude-sonnet-5": 90}))), 1)
+        self.assertEqual(len(run_manifest.models_wrong(a, self.answered("claude-sonnet-5"))), 1)
+
+    def test_what_claude_code_writes_itself_is_no_answer_of_a_model(self):
+        sessions = self.tmp / "s"; sessions.mkdir()
+        (sessions / "a.jsonl").write_text(json.dumps({"message": {"role": "assistant", "id": "1", "model": "<synthetic>"}}))
+        self.assertEqual(run_manifest.observed(sessions), {})
+
+    def permissions(self, arm, **block):
+        (self.config / "settings.json").write_text(json.dumps({"permissions": block, "hooks": {} if arm == "plain" else {"Stop": []}}))
+        return self.record(arm=arm)
+
+    def test_different_permissions_are_seen_across_arms(self):
+        same = dict(defaultMode="dontAsk", allow=["Bash", "Read"], deny=["Bash(sudo:*)"])
+        plain = self.permissions("plain", **same)
+        compare = lambda **changed: run_manifest.compare(plain, self.permissions("cct-robust", **dict(same, **changed)))
+        self.assertEqual(compare(), [])                                              # the hooks differ, the permissions do not
+        self.assertEqual(compare(allow=["Read", "Bash", "Read"]), [])                # order and repetition do not matter
+        self.assertEqual(compare(allow=["Read"]), ["permissions.allow"])
+        self.assertEqual(compare(deny=[]), ["permissions.deny"])
+        self.assertEqual(compare(defaultMode="bypassPermissions"), ["permissions.defaultMode"])
+        self.assertEqual(compare(ask=["Bash"]), ["permissions.ask"])
+        self.assertEqual(compare(disableBypassPermissionsMode="disable"), ["permissions.disableBypassPermissionsMode"])
+
+    def chosen(self, arm, project=None, **settings):
+        (self.config / "settings.json").write_text(json.dumps(dict(settings, hooks={} if arm == "plain" else {"Stop": []})))
+        own = self.project / ".claude" / "settings.json"
+        own.parent.mkdir(exist_ok=True)
+        own.write_text(json.dumps(project or {}))
+        return self.record(arm=arm)
+
+    def test_another_model_or_effort_in_the_settings_is_seen_across_arms(self):
+        same = dict(model="claude-sonnet-5", effortLevel="medium", env={"HOOK_STOP_BLOCK": "false"})
+        reference = self.chosen("cct-robust", **same)
+        compare = lambda **changed: run_manifest.compare(self.chosen("plain", **dict(same, **changed)), reference)
+        self.assertEqual(compare(), [])
+        self.assertEqual(compare(env={}), [])                                        # this variable chooses no model
+        self.assertEqual(compare(model="claude-opus-5"), ["model_settings.model"])
+        self.assertEqual(compare(effortLevel="high"), ["model_settings.effortLevel"])
+        self.assertEqual(compare(effortLevel=None), ["model_settings.effortLevel"])
+        self.assertEqual(compare(alwaysThinkingEnabled=True), ["model_settings.alwaysThinkingEnabled"])
+        self.assertEqual(compare(fallbackModel="claude-opus-5"), ["model_settings.fallbackModel"])
+        for name in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "MAX_THINKING_TOKENS"):
+            self.assertEqual(compare(env={name: "x"}), ["model_settings.env." + name])
+            self.assertEqual(run_manifest.compare(self.record(arm="plain", **{name: "x"}), self.record()), ["model_variables." + name])
+
+    def test_the_setting_that_wins_is_compared_whichever_file_it_stands_in(self):
+        reference = self.chosen("cct-robust", model="claude-sonnet-5", effortLevel="medium")
+        plain = self.chosen("plain", project={"model": "claude-sonnet-5", "effortLevel": "medium"}, model="claude-opus-5")
+        self.assertEqual(run_manifest.compare(plain, reference), [])
+        plain = self.chosen("plain", project={"model": "claude-opus-5"}, model="claude-sonnet-5", effortLevel="medium")
+        self.assertEqual(run_manifest.compare(plain, reference), ["model_settings.model"])
+
+    def test_model_settings_that_cannot_be_read_or_are_missing_never_match(self):
+        (self.config / "settings.json").write_text('{"env": ["ANTHROPIC_MODEL=x"]}')
+        self.assertIn("model_settings (unreadable)", run_manifest.compare(self.record(arm="plain"), self.record()))
+        (self.config / "settings.json").write_text("{}")
+        old, older = self.record(arm="plain"), self.record()
+        del old["model_settings"], older["model_settings"]
+        self.assertEqual(run_manifest.compare(old, older), ["model_settings (missing)"])
+
+    def test_a_projects_own_permissions_count(self):
+        plain = self.permissions("plain", allow=["Read"])
+        robust = self.permissions("cct-robust", allow=["Read"])
+        self.assertEqual(run_manifest.compare(plain, robust), [])
+        (self.project / ".claude").mkdir(); (self.project / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Bash"], "defaultMode": "plan"}}')
+        self.assertEqual(run_manifest.compare(plain, self.record()), ["permissions.allow", "permissions.defaultMode"])
+
+    def test_permissions_that_cannot_be_read_or_are_missing_never_match(self):
+        for text in ("not json", "[]", '{"permissions": {"allow": "Bash"}}', '{"permissions": ["Bash"]}'):
+            (self.config / "settings.json").write_text(text)
+            for other in ("plain", "cct-robust"):
+                self.assertIn("permissions (unreadable)", run_manifest.compare(self.record(arm="plain"), self.record(arm=other)), text)
+        (self.config / "settings.json").write_text("{}")
+        old = self.record(arm="plain"); del old["permissions"]
+        older = self.record(); del older["permissions"]
+        self.assertEqual(run_manifest.compare(old, older), ["permissions (missing)"])
+
+    def test_the_same_set_up_in_another_folder_matches(self):
+        before = self.record()
+        import shutil
+        moved = self.tmp / "elsewhere"; shutil.copytree(self.config, moved / "claude"); shutil.copytree(self.project, moved / "product")
+        self.config, self.project = moved / "claude", moved / "product"
+        self.assertEqual(run_manifest.compare(before, self.record()), [])
+
+    def test_same_as_a_command(self):
+        (self.tmp / "a").write_text('{"x": 1, "made_at": "1"}'); (self.tmp / "b").write_text('{"x": 1, "made_at": "2"}'); (self.tmp / "c").write_text('{"x": 2}')
+        self.assertEqual(run_manifest.main(["same", str(self.tmp / "a"), str(self.tmp / "b")]), 0)
+        self.assertEqual(run_manifest.main(["same", str(self.tmp / "a"), str(self.tmp / "c")]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

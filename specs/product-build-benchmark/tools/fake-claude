@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""fake-claude: stands in for the real `claude` in the set-up rehearsal (setup_run.py). It calls no model and no network.
+
+It answers the way Claude Code's command line does, as far as CCT's launcher, driver and reviewer look:
+  --version               a version line
+  auth status             the login in $FAKE_LOGIN, else a plan login
+  -p                      reads the prompt from its arguments or from standard input; with no prompt at all it fails,
+                          as the real one does. A review request gets a review, anything else is taken as a build
+                          order: it changes files. The answer is the JSON result, as an array with --verbose
+  (no -p)                 a session in a terminal: prints "READY", takes lines until "/exit"
+
+Every session leaves a session file under ~/.claude/projects, and one line in $FAKE_DIR/calls.jsonl: what it was given
+(model, effort, permission mode), how many bytes of prompt arrived, their hash, and, when standard input was a file,
+the size of that file. The prompt itself is kept beside it. The model is taken where Claude Code takes it: the flag,
+the environment, the project's settings, the user's settings. THAT THE REAL ONE HONOURS THESE KEYS IS NOT SHOWN HERE.
+
+The build orders follow a fixed play, so that every kind of session of the driver is called once: the first review
+finds a fault, and the build of phase 2 leaves a test failing.
+"""
+import hashlib, json, os, pathlib, re, stat, sys, time, uuid
+
+HOME = pathlib.Path(os.path.expanduser("~"))
+CONFIG = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", HOME / ".claude"))
+PLAN_LOGIN = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}
+WITH_VALUE = {"--model", "--effort", "--permission-mode", "--output-format", "--max-turns", "--session-id", "--resume", "--settings"}
+
+
+def parse(argv):
+    flags, words, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a.startswith("--") and "=" in a:
+            name, value = a.split("=", 1)
+            flags[name] = value
+        elif a in WITH_VALUE and i + 1 < len(argv):
+            i += 1
+            flags[a] = argv[i]
+        elif a.startswith("-"):
+            flags["--print" if a == "-p" else a] = True
+        else:
+            words.append(a)
+        i += 1
+    return flags, words
+
+
+def setting(key):
+    for path in (pathlib.Path(".claude/settings.local.json"), pathlib.Path(".claude/settings.json"), CONFIG / "settings.json"):
+        try:
+            value = json.loads(path.read_text()).get(key)
+        except (OSError, ValueError):
+            continue
+        if value:
+            return value
+    return None
+
+
+def count(name):
+    """1 for the first call with this name, 2 for the second ..."""
+    path = pathlib.Path(os.environ["FAKE_DIR"]) / (name + ".count")
+    n = int(path.read_text()) + 1 if path.exists() else 1
+    path.write_text(str(n))
+    return n
+
+
+def review():
+    if count("review") == 1:
+        return ("### Summary\nOne fault.\n\n### Findings\nFINDING|blocking|correctness|app/one.txt|line 1|The first part is "
+                "not finished|Finish it\n\n### Verdict\nFAIL\n")
+    return "### Summary\nLooks right.\n\n### Findings\n\n### Verdict\nPASS\n"
+
+
+def build(prompt):
+    """Do what the play says for this order. The phase is the one whose file does not exist yet."""
+    app = pathlib.Path("app")
+    app.mkdir(exist_ok=True)
+    broken = app / "BROKEN"
+    if broken.exists():
+        broken.unlink()
+        return "Repaired the failing test."
+    findings = sorted(pathlib.Path(".cct/review").glob("findings-round-*.json"), key=lambda p: int(re.findall(r"\d+", p.name)[-1]))
+    if findings and "not finished" in prompt:
+        last = json.loads(findings[-1].read_text())
+        (app / "one.txt").write_text("the first part, finished\n")
+        (findings[-1].parent / findings[-1].name.replace("findings", "resolution")).write_text(json.dumps({
+            "round": last.get("round"),
+            "resolutions": [{"finding_id": f["id"], "disposition": "fixed", "detail": "finished", "commit_ref": ""}
+                            for f in last.get("findings", [])]}))
+        return "Repaired what the review found."
+    for name in ("one", "two", "three"):
+        path = app / (name + ".txt")
+        if not path.exists():
+            path.write_text("part %s\n" % name)
+            if name == "two":
+                broken.write_text("the play: phase 2 leaves a test failing\n")
+            return "Built part %s." % name
+    return "Nothing to build."
+
+
+def session_file(session, model, prompt, text):
+    slug = re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
+    folder = CONFIG / "projects" / slug
+    folder.mkdir(parents=True, exist_ok=True)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    lines = [{"type": "user", "timestamp": now, "sessionId": session, "message": {"role": "user", "content": prompt}},
+             {"type": "assistant", "timestamp": now, "sessionId": session,
+              "message": {"role": "assistant", "id": "msg_" + uuid.uuid4().hex, "model": model,
+                          "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 1, "output_tokens": 1}}}]
+    with open(folder / (session + ".jsonl"), "a") as f:
+        f.write("".join(json.dumps(line) + "\n" for line in lines))
+
+
+def record(**line):
+    folder = pathlib.Path(os.environ["FAKE_DIR"])
+    prompt = line.pop("prompt")
+    n = count("call")
+    (folder / ("prompt-%03d.bin" % n)).write_bytes(prompt)
+    line.update(n=n, cwd=os.getcwd(), bytes=len(prompt), sha256=hashlib.sha256(prompt).hexdigest())
+    with open(folder / "calls.jsonl", "a") as f:
+        f.write(json.dumps(line) + "\n")
+
+
+def main(argv):
+    if "--version" in argv:
+        print("2.1.358 (Claude Code)")
+        return 0
+    if argv[:2] == ["auth", "status"]:
+        print(os.environ.get("FAKE_LOGIN") or json.dumps(PLAN_LOGIN))
+        return 0
+    flags, words = parse(argv)
+    given = {"model": flags.get("--model") or os.environ.get("ANTHROPIC_MODEL") or setting("model"),
+             "effort": flags.get("--effort") or os.environ.get("CLAUDE_CODE_EFFORT_LEVEL") or setting("effortLevel"),
+             "permission_mode": flags.get("--permission-mode"),
+             "session": flags.get("--session-id") or flags.get("--resume") or str(uuid.uuid4())}
+    model = given["model"] or "no-model-was-set"
+
+    if not flags.get("--print"):
+        print("READY", flush=True)
+        lines = []
+        for line in sys.stdin:
+            if line.rstrip("\r\n") == "/exit":
+                break
+            lines.append(line)
+        prompt = "".join(lines)
+        record(kind="terminal", prompt=prompt.encode(), terminal=os.isatty(0) and os.isatty(1), **given)
+        session_file(given["session"], model, prompt, "finished")
+        print("finished")
+        return 0
+
+    size = None
+    if words:
+        raw = " ".join(words).encode()
+    else:
+        info = os.fstat(0)
+        size = info.st_size if stat.S_ISREG(info.st_mode) else None
+        raw = sys.stdin.buffer.read()
+    prompt = raw.decode(errors="replace")
+    is_review = "### Verdict" in prompt and given["permission_mode"] == "plan"
+    record(kind="review" if is_review else "build", prompt=raw, stdin_file_bytes=size, **given)
+    if not prompt.strip():
+        print("Error: Input must be provided either through stdin or as a prompt argument when using --print", file=sys.stderr)
+        return 1
+    text = review() if is_review else build(prompt)
+    session_file(given["session"], model, prompt, text)
+    result = {"type": "result", "subtype": "success", "is_error": False, "session_id": given["session"], "num_turns": 1,
+              "total_cost_usd": 0.0, "result": text, "modelUsage": {model: {"canonicalModel": model}}}
+    if flags.get("--verbose"):
+        print(json.dumps([{"type": "system", "subtype": "init", "session_id": given["session"], "claude_code_version": "2.1.358"}, result]))
+    else:
+        print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

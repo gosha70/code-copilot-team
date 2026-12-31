@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""ask-customer: the one way every arm reaches the customer.
+
+    ask-customer "<your questions, or your plan>"   send a text and wait for the answer
+    ask-customer --wait N                           go on waiting for the answer to text N
+
+The text is written to a mailbox directory ($ASK_CUSTOMER_DIR, default ~/.ask-customer) as N.question.
+The customer's side writes N.answer there; this command prints it. Every text, answer and time goes to log.jsonl.
+The command waits $ASK_CUSTOMER_WAIT seconds (default 100, below the usual limit of one shell command). If no
+answer came, it says so, exits with 3, and "--wait N" takes up the same text again: nothing is sent twice.
+
+The customer's side is customer-desk, which is not on the arm's machine. Standard library only.
+"""
+import json, os, sys, time
+
+BOX = os.path.expanduser(os.environ.get("ASK_CUSTOMER_DIR", "~/.ask-customer"))
+WAIT = float(os.environ.get("ASK_CUSTOMER_WAIT", "100"))
+POLL = float(os.environ.get("ASK_CUSTOMER_POLL", "1"))
+
+
+def log(event, n, text):
+    with open(os.path.join(BOX, "log.jsonl"), "a") as f:
+        f.write(json.dumps({"time": time.time(), "event": event, "n": n, "text": text}) + "\n")
+
+
+def send(text):
+    os.makedirs(BOX, exist_ok=True)
+    n = 1
+    while True:  # O_EXCL: two calls at the same moment get two numbers
+        try:
+            fd = os.open(os.path.join(BOX, "%04d.question" % n), os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+            break
+        except FileExistsError:
+            n += 1
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    log("question", n, text)
+    return n
+
+
+def wait(n):
+    path = os.path.join(BOX, "%04d.answer" % n)
+    end = time.time() + WAIT
+    while True:
+        if os.path.exists(path):
+            answer = open(path).read()
+            if not os.path.exists(path + ".read"):
+                open(path + ".read", "w").close()
+                log("answer-read", n, answer)
+            print(answer.rstrip("\n"))
+            return 0
+        if time.time() >= end:
+            print("The customer has not answered text %d yet. Go on waiting with: ask-customer --wait %d" % (n, n))
+            return 3
+        time.sleep(POLL)
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "--wait" and argv[1].isdigit():
+        if not os.path.exists(os.path.join(BOX, "%04d.question" % int(argv[1]))):
+            print("There is no text %s." % argv[1], file=sys.stderr)
+            return 2
+        return wait(int(argv[1]))
+    if len(argv) != 1 or not argv[0].strip() or argv[0].startswith("--"):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    return wait(send(argv[0]))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

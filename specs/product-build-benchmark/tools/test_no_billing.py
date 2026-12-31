@@ -1,0 +1,206 @@
+import datetime, json, os, pathlib, stat, subprocess, tempfile, unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+CHECK, GUARD = str(HERE / "no-billing-check.sh"), str(HERE / "claude-guard")
+
+
+class NoBilling(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.fake = self.tmp / "claude-real"
+        self.fake.write_text('#!/bin/sh\nif [ "$1" = auth ]; then cat "$FAKE_STATUS"; else echo ran "$@"; fi\n')
+        self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC)
+        self.status = self.tmp / "status.json"
+        self.login(authMethod="claude.ai", apiProvider="firstParty", subscriptionType="max")
+        self.note = self.tmp / "credits-off.txt"
+        self.note.write_text(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d") + " operator: checked in the account's settings\n")
+        clean = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_API_TOKEN")) and not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))}
+        self.env = dict(clean, HOME=str(self.tmp), BENCH_CLAUDE=str(self.fake), FAKE_STATUS=str(self.status),
+                        BENCH_CREDITS_OFF=str(self.note), BENCH_CALLS=str(self.tmp / "calls.jsonl"))
+        self.env.pop("CLAUDE_CONFIG_DIR", None); self.env.pop("CCT_HOME", None)
+
+    def login(self, **fields):
+        self.status.write_text(json.dumps(dict({"loggedIn": True}, **fields)))
+
+    def check(self, *args, **more):
+        return subprocess.run(["bash", CHECK, *args], env=dict(self.env, **more), capture_output=True, text=True, cwd=self.tmp)
+
+    def test_a_clean_machine_passes(self):
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_every_billed_route_is_refused(self):
+        for more in ({"ANTHROPIC_API_KEY": "x"}, {"ANTHROPIC_AUTH_TOKEN": "x"}, {"ANTHROPIC_BASE_URL": "https://gw"},
+                     {"CLAUDE_CODE_USE_BEDROCK": "1"}, {"DEEPSEEK_API_KEY": "x"}, {"OPENAI_API_KEY": "x"}, {"BENCH_CREDITS_OFF": ""}):
+            self.assertEqual(self.check(**more).returncode, 1, more)
+
+    OTHER_ROUTES = ("CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_SOMETHING_NEW",
+                    "ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_AWS_BASE_URL",
+                    "ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_IDENTITY_TOKEN",
+                    "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_SOMETHING_NEW", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+                    "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_SIMPLE")
+    NO_ROUTE = ("ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_LOG",
+                "CLAUDE_CODE_USE_POWERSHELL_TOOL", "CLAUDE_CODE_EFFORT_LEVEL", "HOOK_STOP_BLOCK")
+
+    def test_every_other_route_is_refused_before_one_launch_also_one_nobody_listed(self):
+        for name in self.OTHER_ROUTES:
+            r = self.check("--launch", "-p", **{name: "1"})
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn(name + " is set", r.stderr)
+        for name in self.NO_ROUTE:
+            r = self.check("--launch", "-p", **{name: "1"})
+            self.assertEqual((r.returncode, r.stderr), (0, ""), name)
+        self.assertEqual(self.check("--launch", "-p", ANTHROPIC_BASE_URL="").returncode, 0)
+
+    def test_every_other_route_is_refused_in_a_settings_file_too(self):
+        (self.tmp / ".claude").mkdir()
+        path = self.tmp / ".claude" / "settings.local.json"
+        for name in self.OTHER_ROUTES:
+            path.write_text(json.dumps({"env": {"HOOK_STOP_BLOCK": "false", name: "1"}}))
+            r = self.check("--launch", "-p")
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn("sets " + name, r.stderr)
+        path.write_text(json.dumps({"env": dict({name: "1" for name in self.NO_ROUTE}, ANTHROPIC_BASE_URL="")}))
+        r = self.check("--launch", "-p")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_a_key_helper_a_keyed_reviewer_and_an_old_statement_are_refused(self):
+        (self.tmp / ".claude").mkdir()
+        (self.tmp / ".claude" / "settings.json").write_text('{"apiKeyHelper": "get-key"}')
+        self.assertIn("apiKeyHelper", self.check().stderr)
+        (self.tmp / ".claude" / "settings.json").write_text("{}")
+        (self.tmp / ".cct").mkdir()
+        (self.tmp / ".cct" / "providers.toml").write_text('[providers.x]\napi_key_env = "X_KEY"\n')
+        self.assertIn("providers.toml", self.check().stderr)
+        (self.tmp / ".cct" / "providers.toml").write_text('[providers.claude]\ntype = "cli"\n')
+        self.assertEqual(self.check().returncode, 0)
+        self.note.write_text("2020-01-01 operator\n")
+        self.assertIn("not from today", self.check().stderr)
+
+    def test_only_a_plan_login_passes(self):
+        for fields in ({"authMethod": "console", "apiProvider": "firstParty", "subscriptionType": "max"},
+                       {"authMethod": "claude.ai", "apiProvider": "bedrock", "subscriptionType": "max"},
+                       {"authMethod": "claude.ai", "apiProvider": "firstParty"},
+                       {"authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "free"},
+                       {"authMethod": "oauth_token", "apiProvider": "firstParty"},
+                       {"authMethod": "api_key", "apiProvider": "firstParty", "subscriptionType": "max"}):
+            self.login(**fields)
+            self.assertEqual(self.check().returncode, 1, fields)
+        self.status.write_text(json.dumps({"loggedIn": False, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))
+        self.assertEqual(self.check().returncode, 1)
+        self.status.write_text("not json")
+        self.assertEqual(self.check().returncode, 1)
+
+    def test_an_answer_the_check_does_not_recognise_is_refused(self):
+        good = self.status.read_text()
+        for text in ("[]", "[%s]" % good, "{}", "null", "true", "1", '"plan"', "plan", "", good + good, good[:-1],
+                     '{"loggedIn": "true", "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}',
+                     '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": ["max"]}'):
+            self.status.write_text(text)
+            r = self.check()
+            self.assertEqual(r.returncode, 1, text)
+            self.assertIn("Claude Code: ", r.stderr, text)
+        self.status.write_text(good)
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_a_parser_that_fails_or_says_nothing_clears_nothing(self):
+        (self.tmp / ".claude").mkdir(); (self.tmp / ".claude" / "settings.json").write_text("{}")
+        self.assertEqual(self.check().returncode, 0)
+        broken = self.tmp / "bin"; broken.mkdir()
+        for body in ("exit 1", "exit 0", "echo Traceback >&2; exit 1"):
+            (broken / "python3").write_text("#!/bin/sh\n%s\n" % body); (broken / "python3").chmod(0o755)
+            r = self.check(PATH="%s:%s" % (broken, self.env["PATH"]))
+            self.assertEqual(r.returncode, 1, body)
+            self.assertIn("Claude Code: ", r.stderr)
+            self.assertIn("settings.json is not cleared", r.stderr)
+
+    def test_a_settings_file_that_cannot_be_judged_is_refused(self):
+        (self.tmp / ".claude").mkdir()
+        for text in ("[]", "null", "", "{", '{"env": ["ANTHROPIC_API_KEY=x"]}'):
+            (self.tmp / ".claude" / "settings.json").write_text(text)
+            self.assertEqual(self.check("--launch", "-p").returncode, 1, text)
+
+    def test_what_one_launch_reads_is_checked(self):
+        project = self.tmp / "product"; (project / ".claude").mkdir(parents=True)
+        launch = lambda *a: subprocess.run(["bash", CHECK, "--launch", *a], env=self.env, capture_output=True, text=True, cwd=project)
+        self.assertEqual(launch("-p", "hello").returncode, 0)
+        (project / ".claude" / "settings.local.json").write_text('{"env": {"ANTHROPIC_API_KEY": "k"}}')
+        self.assertIn("sets ANTHROPIC_API_KEY", launch("-p").stderr)
+        (project / ".claude" / "settings.local.json").write_text('{"env": {"ANTHROPIC_BASE_URL": "https://gw"}}')
+        self.assertEqual(launch("-p").returncode, 1)
+        (project / ".claude" / "settings.local.json").unlink()
+        other = self.tmp / "other.json"; other.write_text('{"apiKeyHelper": "x"}')
+        self.assertEqual(launch("--settings", str(other)).returncode, 1)
+        self.assertEqual(launch("--settings=" + str(other)).returncode, 1)
+        self.assertEqual(launch("--settings", '{"env": {"OPENAI_API_KEY": "k"}}').returncode, 1)
+        self.assertEqual(launch("--bare", "-p").returncode, 1)
+        self.assertEqual(launch("--settings", '{"model": "claude-sonnet-5"}').returncode, 0)
+
+    def calls(self):
+        return [json.loads(l) for l in (self.tmp / "calls.jsonl").read_text().splitlines()]
+
+    def test_the_guard_refuses_a_call_with_a_key_and_records_the_others(self):
+        r = subprocess.run(["bash", GUARD, "-p", "--model", "m", "hello"], env=dict(self.env, ANTHROPIC_API_KEY="x"), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 97)
+        self.assertNotIn("ran", r.stdout)
+        r = subprocess.run(["bash", GUARD, "-p", "--model", "m", "hello"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        start, end = self.calls()
+        self.assertEqual(r.stdout, "ran --session-id %s -p --model m hello\n" % start["session"])
+        self.assertEqual((start["event"], end["event"], end["exit"]), ("start", "end", 0))
+        self.assertEqual(start["call"], end["call"])
+        self.assertEqual(start["flags"], ["-p", "--model"])
+        self.assertEqual((start["model"], start["effort"]), ("m", None))
+        self.assertLessEqual(start["time"], end["time"])
+
+    def test_the_guard_keeps_a_session_that_the_call_names(self):
+        r = subprocess.run(["bash", GUARD, "-p", "--resume", "abc", "go"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.stdout, "ran -p --resume abc go\n")
+        self.assertEqual(self.calls()[0]["session"], "abc")
+
+    def reads_its_input(self):
+        """The fake claude keeps what it was given on standard input."""
+        self.fake.write_text('#!/bin/sh\ncat > "$FAKE_GOT"\necho ran\n')
+        self.env["FAKE_GOT"] = str(self.tmp / "got")
+        return self.tmp / "got"
+
+    def test_a_prompt_on_standard_input_reaches_claude_whole(self):
+        got = self.reads_its_input()
+        prompt = ("Build phase 1. \u00e9\u4e2d \x00 'quotes' $HOME `x`\n" * 60000).encode() + b"the last line has no newline"
+        self.assertGreater(len(prompt), 2_000_000)   # far more than a pipe or an argument list holds
+        (self.tmp / "prompt.md").write_bytes(prompt)
+        with open(self.tmp / "prompt.md", "rb") as f:   # the driver's and the reviewer's way: claude -p < file
+            r = subprocess.run(["bash", GUARD, "-p", "--output-format", "json"], env=self.env, stdin=f, capture_output=True)
+        self.assertEqual((r.returncode, r.stdout), (0, b"ran\n"), r.stderr)
+        self.assertEqual(got.read_bytes(), prompt)
+        got.write_bytes(b"")
+        r = subprocess.run(["bash", GUARD, "-p"], env=self.env, input=prompt, capture_output=True)   # through a pipe
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(got.read_bytes(), prompt)
+
+    def test_an_interactive_session_keeps_its_terminal(self):
+        import pty
+        self.fake.write_text('#!/bin/sh\ntest -t 0 && echo terminal\nread line\necho "got $line"\n')
+        main, side = pty.openpty()
+        p = subprocess.Popen(["bash", GUARD, "--model", "m"], env=self.env, stdin=side, stdout=subprocess.PIPE, text=True)
+        os.close(side); os.write(main, b"the request\n")
+        out, _ = p.communicate(timeout=20)
+        os.close(main)
+        self.assertEqual(out, "terminal\ngot the request\n")
+
+    def test_a_killed_call_is_on_record(self):
+        self.fake.write_text("#!/bin/sh\nsleep 30\n")
+        p = subprocess.Popen(["bash", GUARD, "-p", "long"], env=self.env)
+        import time, signal
+        for _ in range(100):
+            if (self.tmp / "calls.jsonl").exists() and (self.tmp / "calls.jsonl").read_text().strip():
+                break
+            time.sleep(0.05)
+        self.assertEqual([c["event"] for c in self.calls()], ["start"])  # on record before it ends
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(timeout=10), 143)
+        start, end = self.calls()
+        self.assertEqual((end["event"], end["call"]), ("killed", start["call"]))
+
+if __name__ == "__main__":
+    unittest.main()
