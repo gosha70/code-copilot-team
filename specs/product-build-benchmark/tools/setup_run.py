@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""The set-up run without spend: does the machinery of an attempt work, before any model is called?
+
+    setup_run.py rehearse [--work DIR]     the machinery, with a fake Claude. About half a minute
+    setup_run.py account [--claude PATH] [--statement FILE --operator NAME]
+                                           the real account: how it is logged in, and whether usage credits are off
+
+`rehearse` makes two machines in a new folder, one as the arm `plain` gets it and one as `cct-robust` gets it, and
+goes through an attempt with tools/fake-claude in the place of Claude Code: the installer, the settings, the billing
+check, the run record, a session in a terminal for both arms (through CCT's launcher in the second), the reviewer's
+probe, and CCT's driver over three phases with a review that fails once, a test that fails once and a milestone pause.
+Then it compares what arrived with what was sent, byte by byte, and the run records with each other.
+NO MODEL CAN BE CALLED: every `claude` on the path is the guard in front of the fake, the environment is built from
+nothing, and every proxy points to a closed port. The folder is kept, so that every file can be looked at.
+
+`account` runs `claude auth status` on this machine and shows the four fields that say how it is logged in, and
+nothing else of the answer: no name, no address, no organisation. That command calls no model. Whether usage credits
+are off is on a page of the account that no command shows, so a person has to look; with --statement this script asks
+what they saw and writes the statement no-billing-check.sh wants. Run it where the attempts will run.
+
+What neither shows: which model really answers, and whether the real Claude Code takes model and effort from the
+settings file. That needs a real call, and the owner approves the first one.
+
+Exit 0: every check passed. Exit 1: at least one did not; it is named. Standard library only.
+"""
+from __future__ import annotations
+import argparse, datetime, hashlib, json, os, pathlib, pty, select, shutil, subprocess, sys, tempfile, time
+
+TOOLS = pathlib.Path(__file__).resolve().parent
+BENCH = TOOLS.parent
+REPO = BENCH.parent.parent
+BUILDER, EFFORT = "claude-sonnet-5", "medium"          # the owner's decision
+REVIEWER, STAND_IN = "claude-rehearsal-reviewer", "claude-rehearsal-stand-in"   # made-up names: nobody has chosen yet
+PITCH = "rehearsal"
+NEEDED = ("bash", "git", "jq", "python3", "node", "timeout", "shasum", "sha256sum", "uuidgen", "tmux")
+
+
+class Report:
+    def __init__(self):
+        self.failed = []
+
+    def title(self, text):
+        print("\n" + text, flush=True)
+
+    def check(self, text, ok, detail=""):
+        print("  %s  %s" % ("ok  " if ok else "FAIL", text), flush=True)
+        if not ok:
+            self.failed.append(text)
+            if detail:
+                print("        " + str(detail).strip()[-1500:].replace("\n", "\n        "), flush=True)
+        return ok
+
+
+def quoted_request() -> str:
+    lines = [l for l in (BENCH / "request.md").read_text().splitlines() if l.startswith(">")]
+    return "\n".join(l[1:].strip() for l in lines) + "\n"
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def lines_of(path: pathlib.Path) -> list[dict]:
+    return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+
+class Machine:
+    """One attempt's machine: a home folder, a path with nothing on it but what is needed, and an environment."""
+
+    def __init__(self, work: pathlib.Path, arm: str):
+        self.arm, self.root = arm, work / arm
+        self.home, self.bin, self.product = self.root / "home", self.root / "bin", self.root / "product"
+        self.fake_dir, self.calls = self.root / "fake", self.root / "calls.jsonl"
+        for folder in (self.home / ".claude", self.bin, self.product, self.fake_dir, self.root / "tmp"):
+            folder.mkdir(parents=True)
+        for name in NEEDED:
+            found = shutil.which(name)
+            if found:
+                (self.bin / name).symlink_to(found)
+        (self.bin / "claude").symlink_to(TOOLS / "claude-guard")
+        (self.bin / "ask-customer").symlink_to(TOOLS / "ask-customer")
+        self.statement = self.root / "credits-off.txt"
+        self.statement.write_text("%s rehearsal: made up, says nothing about the real account\n" % today())
+        dead = "http://127.0.0.1:9"
+        self.env = {
+            "HOME": str(self.home), "PATH": "%s:%s:/usr/bin:/bin:/usr/sbin:/sbin" % (self.bin, self.home / ".local" / "bin"),
+            "LANG": "C.UTF-8", "TERM": "xterm", "USER": "operator", "TMPDIR": str(self.root / "tmp"),
+            "HTTP_PROXY": dead, "HTTPS_PROXY": dead, "ALL_PROXY": dead, "http_proxy": dead, "https_proxy": dead,
+            "PIP_NO_INDEX": "1", "PIP_RETRIES": "0", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+            "BENCH_CLAUDE": str(TOOLS / "fake-claude"), "BENCH_CALLS": str(self.calls),
+            "BENCH_CREDITS_OFF": str(self.statement), "FAKE_DIR": str(self.fake_dir)}
+        for key, value in (("user.name", "operator"), ("user.email", "operator@example.invalid"), ("init.defaultBranch", "master")):
+            self.run("git", "config", "--global", key, value)
+
+    def run(self, *cmd, cwd=None, timeout=300, **env):
+        return subprocess.run([str(c) for c in cmd], cwd=cwd or self.root, env=dict(self.env, **env), text=True,
+                              capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+
+    def claudes(self) -> list[str]:
+        """Every `claude` on this machine's path, the first one first."""
+        return [str(p / "claude") for p in map(pathlib.Path, self.env["PATH"].split(":")) if (p / "claude").exists()]
+
+    def fake_calls(self, kind=None) -> list[dict]:
+        return [c for c in lines_of(self.fake_dir / "calls.jsonl") if kind in (None, c["kind"])]
+
+    def settings(self):
+        """The common part of every arm: the balanced permissions, the model, the effort. The rest stays as it is."""
+        path = self.home / ".claude" / "settings.json"
+        data = json.loads(path.read_text()) if path.exists() else {}
+        data["permissions"] = json.loads((REPO / "adapters/claude-code/permissions/balanced.json").read_text())["permissions"]
+        data["model"], data["effortLevel"] = BUILDER, EFFORT
+        path.write_text(json.dumps(data, indent=2) + "\n")
+
+    def record(self, name: str, commit: str) -> pathlib.Path:
+        out = self.root / name
+        r = self.run("python3", TOOLS / "run_manifest.py", "make", "--arm", self.arm, "--out", out, "--builder-model", BUILDER,
+                     "--builder-effort", EFFORT, "--reviewer-model", REVIEWER, "--stand-in-model", STAND_IN,
+                     "--cct-commit", commit, "--project", self.product)
+        if r.returncode:
+            raise RuntimeError(r.stderr)
+        return out
+
+    def manifest(self, *args):
+        return self.run("python3", TOOLS / "run_manifest.py", *args)
+
+    def terminal(self, cmd: list[str], text: str, timeout=60) -> tuple[int, str]:
+        """Run a command in a terminal of its own, wait until the session is there, type the text, leave."""
+        main, side = pty.openpty()
+        p = subprocess.Popen(cmd, cwd=self.product, env=self.env, stdin=side, stdout=side, stderr=side, start_new_session=True)
+        os.close(side)
+        out, typed, end = b"", False, time.time() + timeout
+        while time.time() < end:
+            if select.select([main], [], [], 0.1)[0]:
+                try:
+                    piece = os.read(main, 65536)
+                except OSError:   # the other side is closed: the session has ended
+                    break
+                if not piece:
+                    break
+                out += piece
+            elif p.poll() is not None:
+                break
+            if not typed and b"READY" in out:
+                typed = True
+                os.write(main, (text + "/exit\n").encode())
+        if p.poll() is None:
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.terminate()   # our own child
+                p.wait()
+        os.close(main)
+        return p.returncode, out.decode(errors="replace")
+
+
+def today() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def write_pitch(m: Machine):
+    """A tiny shaped and approved pitch with three phases, in the form arms.md describes for cct-robust."""
+    folder = m.product / "specs" / "pitches" / PITCH
+    (folder / "origin").mkdir(parents=True)
+    (folder / "origin" / "request.md").write_text("Three small files, to try the machinery.\n")
+    (folder / "plan.md").write_text(
+        "---\nspec_mode: full\nfeature_id: %s\nstatus: approved\ndate: %s\norigin:\n  transcripts:\n    - specs/pitches/%s/origin/request.md\n"
+        "  origin_claim: |\n    Three small files, to try the machinery.\n---\n\n# Plan: rehearsal\n" % (PITCH, today(), PITCH))
+    (folder / "spec.md").write_text("# Spec: rehearsal\n\n## User Scenarios\n\n- The operator sees three files.\n\n## Requirements\n\n"
+                                    "- FR-1: app/one.txt exists.\n- FR-2: app/two.txt exists.\n- FR-3: app/three.txt exists.\n\n"
+                                    "## Constraints\n\n- None.\n\n## Success Criteria\n\n- SC-1: check.sh passes.\n")
+    (folder / "pitch.md").write_text('---\npitch_id: %s\ntitle: "Rehearsal"\nappetite: 2w\nbet_status: building\ncycle: "01"\ncircuit_breaker: "none"\n'
+                                     'shaped_by: "setup_run"\nshaped_date: %s\n---\n# Rehearsal\n\n## Scopes\n\n### S1: One\n### S2: Two\n### S3: Three\n' % (PITCH, today()))
+    names = ("one", "two", "three")
+    (folder / "tasks.md").write_text("# Tasks: rehearsal\n\n" + "\n".join(
+        "## US%d: Part %s (S%d)\n\n| # | Task | File(s) |\n|---|------|---------|\n| %d | Write app/%s.txt | app/%s.txt |\n" % (i, n, i, i, n, n)
+        for i, n in enumerate(names, 1)))
+    stamp = today() + "T00:00:00Z"
+    (folder / "hill.json").write_text(json.dumps({"pitch_id": PITCH, "cycle": "01", "updated_at": stamp, "scopes": [
+        {"id": "S%d" % i, "name": n, "status": "uphill", "last_updated": stamp} for i, n in enumerate(names, 1)]}, indent=2) + "\n")
+    config = json.loads((REPO / "shared/templates/sdd/automation-template.json").read_text())
+    config["branch"].update(name="feature/" + PITCH, base="master")
+    config["phases"].update(max_phases=30)                                   # from here: the fixed values of arms.md
+    config["review"].update(diff_max_lines=4000, reviewers=[dict(config["review"]["reviewers"][0], provider="claude", gating=True)])
+    config["caps"].update(cost_usd=200, wall_clock_sec=28800)
+    config["test"]["command"], config["setup"]["command"] = "bash ./check.sh", "true"
+    (folder / "automation.json").write_text(json.dumps(config, indent=2) + "\n")
+    (m.product / "check.sh").write_text("#!/usr/bin/env bash\ntest ! -e app/BROKEN\n")
+    (folder / ("origin-alignment-%s.md" % datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d-%H%M"))).write_text(
+        "# Origin alignment check: %s\n\nVerdict: aligned\nConfidence: high\n" % PITCH)
+    m.run("git", "add", "-A", cwd=m.product)
+    m.run("git", "commit", "-q", "-m", "the approved pitch", cwd=m.product)
+
+
+def new_repository(m: Machine):
+    for cmd in (("init", "-q", "-b", "master"), ("commit", "-q", "--allow-empty", "-m", "start")):
+        m.run("git", *cmd, cwd=m.product)
+    with open(m.product / ".git" / "info" / "exclude", "a") as f:
+        f.write(".cct/\n")
+
+
+def rehearse(args) -> int:
+    say = Report()
+    work = pathlib.Path(args.work).resolve() if args.work else pathlib.Path(tempfile.mkdtemp(prefix="setup-run-"))
+    work.mkdir(parents=True, exist_ok=True)
+    if any(work.iterdir()):
+        print("setup_run: %s is not empty; name a new folder" % work, file=sys.stderr)
+        return 1
+    missing = [t for t in ("bash", "git", "jq", "python3") if not shutil.which(t)]
+    if missing:
+        print("setup_run: not on this machine: %s" % ", ".join(missing), file=sys.stderr)
+        return 1
+    print("Rehearsal with a fake Claude. No model is called. Everything is kept in %s" % work)
+    plain, robust = Machine(work, "plain"), Machine(work, "cct-robust")
+
+    say.title("The machines")
+    for m in (plain, robust):
+        found = m.claudes()
+        if not say.check("%s: the only claude on the path is the guard, in front of the fake" % m.arm,
+                         found == [str(m.bin / "claude")] and m.env["BENCH_CLAUDE"].endswith("/fake-claude"), found):
+            return 1   # never go on with a real claude in reach
+    cct = work / "cct"
+    r = robust.run("git", "clone", "-q", "--no-local", REPO, cct)
+    commit = robust.run("git", "rev-parse", "HEAD", cwd=cct).stdout.strip()
+    say.check("CCT is cloned at its commit %s" % commit[:7], r.returncode == 0 and len(commit) == 40, r.stderr)
+    r = robust.run("bash", cct / "scripts/setup.sh", "--claude-code")
+    (robust.root / "install.log").write_text(r.stdout + r.stderr)
+    installed = [robust.home / p for p in (".local/bin/claude-code", ".local/bin/cct", ".claude/agents/build.md", ".claude/settings.json", ".cct/providers.toml")]
+    if not say.check("CCT's installer runs without a terminal", r.returncode == 0 and all(p.exists() for p in installed), r.stdout[-800:] + r.stderr[-800:]):
+        return 1
+    for m in (plain, robust):
+        m.settings()
+        new_repository(m)
+    (robust.home / ".cct" / "providers.toml").write_text(
+        '[defaults]\npeer_for.claude = "claude"\n\n[providers.claude]\ntype = "cli"\n'
+        'command = "claude -p --model %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
+        'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % REVIEWER)
+
+    say.title("Nothing billed")
+    check = TOOLS / "no-billing-check.sh"
+    for m in (plain, robust):
+        r = m.run("bash", check, cwd=m.product)
+        say.check("%s: the check passes on a plan login" % m.arm, r.returncode == 0, r.stderr)
+    for what, env in (("a Console login", {"FAKE_LOGIN": '{"loggedIn": true, "authMethod": "console", "apiProvider": "firstParty"}'}),
+                      ("an answer it does not recognise", {"FAKE_LOGIN": "[]"}), ("a key in the environment", {"DEEPSEEK_API_KEY": "made-up"})):
+        say.check("the check refuses %s" % what, robust.run("bash", check, cwd=robust.product, **env).returncode == 1)
+    before = len(robust.fake_calls())
+    r = robust.run("claude", "-p", "hello", cwd=robust.product, ANTHROPIC_API_KEY="made-up")
+    say.check("the guard stops a call with a key before it reaches claude", r.returncode == 97 and len(robust.fake_calls()) == before, r.stderr)
+
+    say.title("The run records, before the attempt")
+    reference = robust.record("reference.json", commit)
+    records = {m: m.record("attempt.json", commit) for m in (plain, robust)}
+    r = robust.manifest("same", records[robust], reference)
+    say.check("the attempt has the inputs of the reference", r.returncode == 0, r.stdout + r.stderr)
+    r = plain.manifest("same", records[plain], reference)
+    say.check("the plain arm shares what all arms share, the permissions among them", r.returncode == 0, r.stdout + r.stderr)
+
+    say.title("A session in a terminal")
+    request = quoted_request()
+    flags = ["--model=" + BUILDER, "--effort=" + EFFORT]
+    starts = {plain: ["claude", "--model", BUILDER, "--effort", EFFORT],
+              robust: ["cct", "start", "--peer-review-off", "--shell", "direct", *flags, str(robust.product)]}
+    for m, cmd in starts.items():
+        code, out = m.terminal(cmd, request)
+        got = m.fake_calls("terminal")
+        name = "%s, by `%s`" % (m.arm, " ".join(cmd[:2]) if m is robust else "claude")
+        say.check("%s: the session starts, in a terminal" % name, code == 0 and len(got) == 1 and got[0]["terminal"], out[-1000:])
+        say.check("%s: the whole request arrives" % name, bool(got) and got[0]["sha256"] == sha(request.encode()), got)
+        say.check("%s: with the builder's model and effort" % name, bool(got) and (got[0]["model"], got[0]["effort"]) == (BUILDER, EFFORT), got)
+
+    say.title("The reviewer, on its own")
+    out = robust.root / "probe.json"
+    r = robust.run("bash", cct / "scripts/review-round-runner.sh", ".", "--probe", "--peer", "claude", "--subject", "claude", "--out", out, cwd=robust.product)
+    probe = robust.fake_calls("review")
+    say.check("CCT's probe of the reviewer gets a verdict", r.returncode == 0 and len(probe) == 1, r.stdout + r.stderr)
+    (robust.fake_dir / "review.count").unlink(missing_ok=True)   # the play starts with the driver's first review
+
+    say.title("The driver")
+    write_pitch(robust)
+    r = robust.run("cct", "build", PITCH, "--dry-run", cwd=robust.product)
+    say.check("the dry run accepts the plan and the fixed values, and calls no session", r.returncode == 0 and not robust.fake_calls("build"), r.stdout + r.stderr)
+    r = robust.run("cct", "build", PITCH, cwd=robust.product)
+    (robust.root / "driver-1.log").write_text(r.stdout + r.stderr)
+    paused = say.check("it builds two phases and stops at the milestone (exit 3)", r.returncode == 3, r.stdout[-1500:] + r.stderr[-1500:])
+    clones = sorted((robust.home / ".cct" / "auto-build-isolated").glob("*/%s/clone" % PITCH))
+    say.check("it works in a clone of its own", len(clones) == 1 and not (robust.product / "app").exists(), clones)
+    if paused and clones:
+        r = robust.run("cct", "build", PITCH, "--resume", cwd=robust.product)
+        say.check("it does not go on without the sign-off, and says so", r.returncode == 1 and "approved-by:" in r.stdout + r.stderr, r.stdout + r.stderr)
+        with open(clones[0] / "specs" / "pitches" / PITCH / "automation-summary.md", "a") as f:
+            f.write("\napproved-by: stand-in %s\n" % today())
+        r = robust.run("cct", "build", PITCH, "--resume", cwd=robust.product)
+        (robust.root / "driver-2.log").write_text(r.stdout + r.stderr)
+        say.check("after the sign-off it builds the last phase and lands (exit 0)", r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:])
+        say.check("the clone holds all three parts", all((clones[0] / "app" / (n + ".txt")).exists() for n in ("one", "two", "three")))
+
+    say.title("What arrived")
+    ledger = robust.product / ".cct" / "auto-build" / PITCH
+    sent = {sha(p.read_bytes()): p for p in sorted(ledger.glob("phase-*/*prompt*.md"))}
+    builds, reviews = robust.fake_calls("build"), robust.fake_calls("review")[len(probe):]
+    say.check("the driver started 5 build and repair sessions (3 phases, 1 failed review, 1 failed test)", len(builds) == 5, [b["n"] for b in builds])
+    say.check("each got exactly one of the prompts the driver wrote, whole", len(sent) == len(builds) and {b["sha256"] for b in builds} == set(sent),
+              {"written": [str(p.relative_to(ledger)) for p in sent.values()], "arrived": [(b["n"], b["bytes"]) for b in builds]})
+    say.check("the reviewer was called at least once for each phase and once more after the failed review", len(reviews) >= 4, len(reviews))
+    say.check("each review request arrived whole", bool(reviews) and all(c["bytes"] == c["stdin_file_bytes"] > 0 for c in probe + reviews), reviews)
+    say.check("every build session was given the builder's model and effort by the settings file",
+              bool(builds) and {(b["model"], b["effort"]) for b in builds} == {(BUILDER, EFFORT)}, builds)
+    say.check("every review was given the reviewer's model", bool(reviews) and {c["model"] for c in reviews} == {REVIEWER}, reviews)
+
+    say.title("What is on record")
+    for m in (plain, robust):
+        calls = lines_of(m.calls)
+        started = {c["call"]: c for c in calls if c["event"] == "start"}
+        ended = [c for c in calls if c["event"] == "end"]
+        say.check("%s: every call has a start and an end" % m.arm, bool(started) and sorted(started) == sorted(c["call"] for c in ended))
+        headless = {c["session"] for c in m.fake_calls() if c["kind"] != "terminal"}
+        files = {p.stem for p in (m.home / ".claude" / "projects").rglob("*.jsonl")}
+        say.check("%s: no session ran past the guard, and each has its session file" % m.arm,
+                  headless <= {c["session"] for c in started.values()} and {c["session"] for c in m.fake_calls()} <= files, headless)
+
+    say.title("The run records, after the attempt")
+    for m in (plain, robust):
+        r = m.manifest("observed", "--into", records[m], m.home / ".claude" / "projects")
+        same = m.manifest("same", records[m], reference)
+        say.check("%s: the finished attempt still has the inputs of the reference" % m.arm, r.returncode == same.returncode == 0, r.stderr + same.stdout + same.stderr)
+        r = m.manifest("models", records[m])
+        say.check("%s: the models on record are the ones the set-up names" % m.arm, r.returncode == 0, r.stdout)
+    path = plain.home / ".claude" / "settings.json"
+    changed = json.loads(path.read_text())
+    changed["permissions"]["deny"] = []
+    path.write_text(json.dumps(changed))
+    r = plain.manifest("same", plain.record("other-permissions.json", commit), reference)
+    say.check("an arm with other permissions is told apart", r.returncode == 1 and r.stdout.split() == ["permissions.deny"], r.stdout + r.stderr)
+    robust.env["ANTHROPIC_MODEL"] = "claude-other"
+    r = robust.manifest("same", robust.record("other-model.json", commit), reference)
+    say.check("an attempt with another default model is told apart", r.returncode == 1 and r.stdout.split() == ["model_variables.ANTHROPIC_MODEL"], r.stdout + r.stderr)
+
+    print("\n%s. Files: %s" % ("%d FAILED: %s" % (len(say.failed), "; ".join(say.failed)) if say.failed else "Every check passed", work))
+    print("Not shown by a rehearsal: which model really answers, and that the real Claude Code takes model and effort from")
+    print("the settings file. That belongs to the first real call, which the owner approves.")
+    return 1 if say.failed else 0
+
+
+def stored_copy_of_credits() -> object:
+    """Claude Code keeps a copy of the account's data in ~/.claude.json. It can be old. True, False or None (not there)."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR")
+    path = pathlib.Path(folder) / ".claude.json" if folder else pathlib.Path.home() / ".claude.json"
+    try:
+        value = json.loads(path.read_text())["oauthAccount"]["hasExtraUsageEnabled"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+def account(args) -> int:
+    say = Report()
+    print("The real account on this machine. No model is called.")
+    say.title("How Claude Code is logged in")
+    try:
+        r = subprocess.run([args.claude, "auth", "status", "--json"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        answer = json.loads(r.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        say.check("`claude auth status` gives an answer", False, type(error).__name__)
+        answer = None
+    if isinstance(answer, dict):
+        for name in ("loggedIn", "authMethod", "apiProvider", "subscriptionType"):
+            print("        %-17s %s" % (name, json.dumps(answer.get(name)) if name in answer else "(not in the answer)"))
+    with tempfile.NamedTemporaryFile("w", suffix=".txt") as note:   # the login is judged by the real check; the statement is judged below
+        note.write(today() + "\n")
+        note.flush()
+        r = subprocess.run(["bash", str(TOOLS / "no-billing-check.sh")], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, BENCH_CLAUDE=args.claude, BENCH_CREDITS_OFF=note.name))
+    found = [l.replace("no-billing-check: ", "", 1) for l in r.stderr.splitlines() if l.startswith("no-billing-check: ")]
+    login = [l for l in found if l.lower().startswith("claude ")]   # "Claude Code: ..." and "claude auth status failed"
+    others = [l for l in found if l not in login]
+    judged = r.returncode in (0, 1) and (r.returncode == 0 or bool(found))   # a check that broke off has judged nothing
+    say.check("the login is a plan's", judged and not login and isinstance(answer, dict), "\n".join(login) or r.stderr)
+    say.check("no key, gateway or keyed reviewer is in reach on this machine", judged and not others, "\n".join(others) or r.stderr)
+
+    say.title("Usage credits")
+    copy = stored_copy_of_credits()
+    print("        Claude Code's stored copy of the account says: %s. It can be old and is only a hint."
+          % {True: "switched ON", False: "switched off", None: "nothing"}[copy])
+    print("        Look yourself: claude.ai, Settings, Usage. The switch for paying beyond the plan must be off.")
+    confirmed = False
+    if args.statement and sys.stdin.isatty():
+        confirmed = input("        Type  off  if you have just seen that it is off: ").strip().lower() == "off"
+    if copy is True:
+        say.check("usage credits are off", False, "the stored copy says they are on. Switch them off, start Claude Code once so that it renews its copy, and run this again")
+    elif confirmed:
+        pathlib.Path(args.statement).write_text("%s %s: saw on claude.ai, Settings, Usage, that usage credits are switched off\n" % (today(), args.operator))
+        say.check("usage credits are off, by %s's own look today; written to %s" % (args.operator, args.statement), True)
+    else:
+        say.check("usage credits are off", False, "nobody has confirmed it. Run this in a terminal with --statement FILE --operator NAME")
+    print("\n%s" % ("NOT CLEARED: no attempt may start" if say.failed else "Cleared for today"))
+    return 1 if say.failed else 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="what", required=True)
+    r = sub.add_parser("rehearse")
+    r.add_argument("--work", default="")
+    a = sub.add_parser("account")
+    a.add_argument("--claude", default=os.environ.get("BENCH_CLAUDE", "claude"))
+    a.add_argument("--statement", default="")
+    a.add_argument("--operator", default="the operator")
+    args = parser.parse_args(argv)
+    return rehearse(args) if args.what == "rehearse" else account(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

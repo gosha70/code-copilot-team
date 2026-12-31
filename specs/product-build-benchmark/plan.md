@@ -241,8 +241,9 @@ plan with usage credits switched on goes on at pay-as-you-go prices when its inc
   stand-in, refuses a call with a key in reach, and records the call;
 - when the included usage is spent the run waits. Nobody accepts an offer to go on at extra cost.
 
-No command can read whether usage credits are on. That one fact rests on the operator looking at the account's
-settings, and the statement is kept with the attempt.
+No command can be trusted to say whether usage credits are on: Claude Code keeps a copy of that switch, and the copy can
+be old. So that one fact rests on the operator looking at the account's settings, and the statement is kept with the
+attempt.
 
 **People. This is the larger cost, and it is not known yet.** The checklist asks a person to use the product in four
 roles, attack it, restore a backup, plant three faults and make a change of up to 90 minutes. An independent review
@@ -274,14 +275,22 @@ reminders. No figure is promised before a person has marked one real product. At
      kept, and the first and the final hand-over are both saved; the tree saver marks an interval it could not save
      and keeps only source files.
    - Decided: the builder is `claude-sonnet-5` at `medium`, in every arm and in the driver's sessions.
-   - Open, for the set-up run without spend: what `claude auth status` says for a plan login; that the model and
-     effort settings reach the driver's sessions; that the guard is the `claude` every part of CCT calls. The tools
-     are written for the Linux machines the attempts run on and are not tested on macOS.
+   - Done: a third review, with three findings, [worked in](reviews/2026-12-31-pr-692.md): the guard hands the prompt
+     on, the billing check passes only on an answer it positively recognises, and the run record compares the inputs
+     and the models that answered apart.
+   - Done: [the rehearsal with a fake Claude](arms.md#the-set-up-run-without-spend). The launcher, the driver and the
+     reviewer go through a small build from end to end, every prompt arrives whole, the guard is the `claude` every
+     part of CCT calls, and the run records match where they should and differ where they should.
+   - Open: the owner's real login and usage-credit switch, to be read with `tools/setup_run.py account` on the
+     machine that will run the attempts. A Claude Code cloud session is refused by the billing check.
+   - Open, for the first real call, which the owner approves on its own: which model really answers, and that Claude
+     Code takes model and effort from the settings file.
+   - The tools are written for the Linux machines the attempts run on and are not tested on macOS.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
-     `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 18 points for the
+     `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 20 points for the
      owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
      build agent runs on a smaller model than the main session; the driver's own limits (25 US dollars, 4 hours, 8
-     phases) must be raised; which second model reviews; the `ask-customer` command is not built yet.
+     phases) must be raised; which second model reviews.
 2. **Freeze and commit, before the first attempt of the pilot:**
    - the request, the answer sheet, the stand-in's instructions, the checklist, the sheet, the scrub's rules, the
      effort rules, the report's layout, the arms' settings and scripts, and every tool;
@@ -290,14 +299,16 @@ reminders. No figure is promised before a person has marked one real product. At
      the stand-in's model, the commit of CCT), and what is in effect on the machine.
 
    Keep this directory from every arm's machine. **Every attempt makes its own record on its own machine at its
-   start,** and adds after its end the models that really answered. A record is never copied from another attempt.
+   start,** and adds after its end the models that really answered. These are checked on their own, because the
+   reference is made before anything has answered. A record is never copied from another attempt.
 3. **Pilot:** one attempt per arm, four products, marked completely by both evaluators. It tests the benchmark and
    measures what an attempt uses, in tokens and in hours. Its report says, for each arm, what that workflow delivered
    and what it used, and compares no arms. **Stop and rethink** if all four products get the same marks on nine of every
    ten items: the job is then too easy again, or the checklist too blunt.
 4. **Decide the size of the full run** from the pilot's hours: two or three products per arm.
 5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its own record matches
-   theirs and the reference, which the tool checks: everything within an arm, the shared part across arms. If the
+   theirs and the reference, which the tool checks: every input within an arm, the shared part across arms, the
+   permissions among it. The models that answered must be the ones the set-up names. If the
    pilot showed that something must change, it is changed, a new reference is made, and the pilot's attempts are kept
    in the report as a separate group and are not pooled.
 6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.
@@ -328,4 +339,4 @@ reminders. No figure is promised before a person has marked one real product. At
 | 7 | Models inside CCT | **Decided:** CCT is tested as shipped; its agents keep their own models, and the report shows tokens by model | |
 | 8 | Who answers when an arm waits for a person | **Decided:** a model stands in for the owner, with its tokens and time kept apart ([stand-in.md](stand-in.md)). The owner reads its answers after the pilot | |
 | 9 | A plain arm with CCT's money | Not in the pilot. Decide after it, when the real spend of each arm is known | A fifth arm: `plain`, told after "finished" to go on improving until it has spent what `cct-robust` spent |
-| 10 | The 18 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 4, 7, 13 and 14 | Answer them one by one |
+| 10 | The 20 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 4, 7, 13, 14 and 19 | Answer them one by one |
