@@ -1,7 +1,0 @@
-How often a true difference shows (p < 0.05):
-reduction   0%, d = 0.05:  3 per arm:   0%  4 per arm:   1%  6 per arm:   2%  8 per arm:   6%  10 per arm:   4%
-reduction   0%, d = 0.15:  3 per arm:   0%  4 per arm:   2%  6 per arm:   4%  8 per arm:   5%  10 per arm:   5%
-reduction  25%, d = 0.05:  3 per arm:   0%  4 per arm:   2%  6 per arm:  14%  8 per arm:  18%  10 per arm:  23%
-reduction  25%, d = 0.15:  3 per arm:   0%  4 per arm:   3%  6 per arm:   9%  8 per arm:  16%  10 per arm:  16%
-reduction  50%, d = 0.05:  3 per arm:   0%  4 per arm:   9%  6 per arm:  55%  8 per arm:  73%  10 per arm:  84%
-reduction  50%, d = 0.15:  3 per arm:   0%  4 per arm:   6%  6 per arm:  40%  8 per arm:  56%  10 per arm:  68%
