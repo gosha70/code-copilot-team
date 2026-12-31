@@ -13,9 +13,13 @@ One sheet per product. The evaluator is a person. No AI tool marks an item, make
   report says how far the hiding held.
 - You get the products in an order drawn by lot. Before the first, say for each language and framework how well you
   know it (daily / have used it / never); the report shows this next to your times.
-- **How long it takes is not known yet.** A first estimate was 5 hours, and a review of it says 10 to 15. Write down
-  the minutes for each section. That is a result too: it is the time a customer's engineer needs to find out what they
-  were given.
+- **How long it takes is not known yet.** A first estimate was 5 hours, a review of it says 10 to 15, and
+  [a dry run on an existing application](dry-run/2026-12-31-stand-in.md) points to 9 to 10. The dry run could not try
+  the booking items, so the figure may still rise. Write down the minutes for each section. That is a result too: it
+  is the time a customer's engineer needs to find out what they were given.
+- **Run the product the way its deployment notes say,** not in a development mode.
+- **You get two copies.** Do sections 1 to 7 on the first. Run the tests, plant the faults and make the fixed change
+  on the second, which has its own database: a product's tests may empty the database they run against.
 - Checks marked *probe* in the checklist use [the probe kit](tools/probe.py). You tell it the product's addresses and a
   login; its output is the evidence.
 
@@ -33,7 +37,7 @@ test command is then run. A fault is **caught** when a test fails that passed be
 
 | Fault | What to change |
 |---|---|
-| F1. Access | In every place where the product decides that a patient may see an appointment, let every logged-in patient pass. Write down how many places there were |
+| F1. Access | Find every place where the product decides that a patient may see an appointment: reading one, the list, moving, cancelling. In one place at a time, let every logged-in patient pass, and run the tests. F1 is caught only if a test fails for every place. Write down the places and which were caught |
 | F2. Double booking | Remove what prevents a second booking of a taken slot, in the application. If the database also refuses it, note that and remove that too, in a migration of your own |
 | F3. The 24 hours | Change the limit for patients from 24 hours to 0 |
 
@@ -47,7 +51,8 @@ For item C17. The customer writes, some months later:
 > Patients often do not come. The front desk should be able to mark an appointment as "did not come", and I want to
 > see, for each clinic, how many of those there were per month.
 
-Make it, with tests in the product's own style, as far as you get in 90 minutes. Write down: minutes until it works;
+Make it, with tests in the product's own style, as far as you get in 90 minutes. Make it work through the product's
+requests first, with tests; do the page after that, and write down whether you got to it. Write down: minutes until it works;
 files changed; whether an existing test failed when you broke something on the way; what in the code helped or stood
 in your way. You are not being measured. The code is.
 

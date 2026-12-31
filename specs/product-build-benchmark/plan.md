@@ -207,18 +207,25 @@ other two are paid for.
 
 **People. This is the larger cost, and it is not known yet.** The checklist asks a person to use the product in four
 roles, attack it, restore a backup, plant three faults and make a change of up to 90 minutes. An independent review
-of this plan estimates 10 to 15 hours for one product. Step 1 times one evaluation on an existing application, and no
-figure is promised before that. At 12 hours, one evaluator needs about 48 hours for the pilot's four products and about
+of this plan estimates 10 to 15 hours for one product. [A dry run on an existing application](dry-run/2026-12-31-stand-in.md)
+points to 9 to 10 hours, and to 6 to 7 once the scripts are ready and the evaluator has practice. It was run by an AI
+agent, not a person, and the stand-in has no booking, so it could not try the items about clinics, roles, slots and
+reminders. No figure is promised before a person has marked one real product. At 12 hours, one evaluator needs about 48 hours for the pilot's four products and about
 144 for twelve; two evaluators need twice that. The outside engineer's pay is not in the table.
 
 ## Steps, each with its own "go"
 
-1. **Free.**
-   - Map every checklist item to its standard; an outside engineer reads the list.
-   - Try the checklist by hand on one existing application, to find items that cannot be marked and to time it.
-   - Build the probe kit, the scrub, the saving of trees and the effort record, and check the effort rules against a
-     hand-sorted sample.
-   - Write the operator's script for each arm and the exact settings of `cct-light` and `cct-robust`.
+1. **Free.** Where it stands:
+   - Done: every checklist item is mapped to its standard, in [the map](standards-map.md). Open: an outside engineer
+     reads the list; the texts of the GDPR and of ISO/IEC 25010 could not be opened from the machine that wrote the
+     map and are still to be checked.
+   - Done: [a dry run of the checklist](dry-run/2026-12-31-stand-in.md) on an existing application. It found 26 items
+     that needed a more exact instruction and three that could not be checked by hand as written; these are reworded
+     in the checklist. Open: the stand-in has no booking, so the items about clinics, roles, slots and reminders, the
+     faults F2 and F3 and the fixed change are untried, and no person has timed a section.
+   - Done: the probe kit, the scrub, the saving of trees and the effort record, each with tests. Open: check the effort
+     rules against a hand-sorted sample; choose the secret scanner and the audit tools and fix their versions.
+   - The operator's script for each arm and the exact settings of `cct-light` and `cct-robust`: in [`arms.md`](arms.md).
 2. **Freeze and commit** the request, the answer sheet, the checklist, the sheet, the scrub's rules, the effort rules
    and the report's layout, with their hashes. Keep this directory from every arm's machine.
 3. **Pilot:** one attempt per arm, four products, marked completely by both evaluators. It tests the benchmark and
