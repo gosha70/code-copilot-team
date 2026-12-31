@@ -9,7 +9,8 @@
 # The owner's rule: nothing is billed; only the usage included in the monthly plan is used. Claude Code bills when it
 # is given an API key or a gateway, when it is logged in to the Console and not to a plan, and when a plan with usage
 # credits switched on has spent its included usage. So this check wants:
-#   1. no key, token, gateway or cloud-provider switch in the environment, for Anthropic or any other vendor;
+#   1. no key, token, gateway or cloud-provider switch in the environment, for Anthropic or any other vendor. This goes
+#      by pattern (see billed_route), because `claude auth status` does not show most of these and new ones appear;
 #   2. none of these in the "env" block of a settings file the launch reads, no "apiKeyHelper" there, no --bare flag
 #      (it reads only API keys), and no reviewer in CCT's providers file that is reached with a key;
 #   3. (full check) Claude Code positively logged in to a plan: `claude auth status` must say loggedIn, authMethod
@@ -22,19 +23,26 @@
 set -uo pipefail
 bad=0
 say() { echo "no-billing-check: $*" >&2; bad=1; }
-BILLED='ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_VERTEX_BASE_URL CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX CLAUDE_CODE_USE_FOUNDRY AWS_BEARER_TOKEN_BEDROCK CLAUDE_CODE_SIMPLE'
+
+# Could this variable take a call away from the plan's login? Everything with these beginnings is refused except the
+# names known to be harmless, so a name nobody has thought of is refused and not let through.
+billed_route() {
+  case "$1" in
+    ANTHROPIC_MODEL|ANTHROPIC_SMALL_FAST_MODEL|ANTHROPIC_DEFAULT_*|ANTHROPIC_LOG) return 1 ;;  # which model, not who pays
+    CLAUDE_CODE_USE_POWERSHELL_TOOL|CLAUDE_CODE_USE_COWORK_PLUGINS|CLAUDE_CODE_USE_NATIVE_FILE_SEARCH) return 1 ;;  # no providers
+    ANTHROPIC_*|CLAUDE_CODE_USE_*) return 0 ;;                       # keys, addresses, sockets, identities, providers
+    CLAUDE_CODE_OAUTH_*|CLAUDE_CODE_CUSTOM_OAUTH_URL|CLAUDE_CODE_API_KEY_*) return 0 ;;   # a login other than the one checked
+    CLAUDE_CODE_SIMPLE|AWS_BEARER_TOKEN_BEDROCK|*_API_KEY|*_API_TOKEN) return 0 ;;
+  esac
+  return 1
+}
 
 mode=full
 if [ "${1:-}" = "--launch" ]; then mode=launch; shift; fi
 
-for v in $BILLED; do
-  [ -n "${!v:-}" ] && say "$v is set: Claude Code would not use the plan's login"
-done
-while IFS='=' read -r name _; do
-  case "$name" in
-    *_API_KEY|*_API_TOKEN) [ -n "${!name:-}" ] && say "$name is set: a key for a billed service is in reach of the run" ;;
-  esac
-done < <(env)
+while IFS= read -r name; do
+  if billed_route "$name" && [ -n "${!name:-}" ]; then say "$name is set: a call could leave the plan's login"; fi
+done < <(compgen -e)
 
 # every settings file this launch reads: the user's, the project's, the machine's, and any named with --settings
 settings=("${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.local.json"
@@ -52,8 +60,8 @@ for a in "$@"; do
 done
 look() {  # $1: a name for messages, stdin: JSON settings
   local found last
-  found=$(BILLED="$BILLED" python3 -c '
-import json, os, sys
+  found=$(python3 -c '
+import json, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
@@ -63,14 +71,18 @@ if not isinstance(d, dict) or not isinstance(d.get("env", {}), dict):
 if "apiKeyHelper" in d:
     print("has an apiKeyHelper")
 for name, value in d.get("env", {}).items():
-    if value and (name in os.environ["BILLED"].split() or name.endswith(("_API_KEY", "_API_TOKEN"))):
-        print("sets " + name)
+    if value not in ("", None):
+        print("variable " + " ".join(name.split()))
 print("checked")
 ' 2>/dev/null)
   last=
   while IFS= read -r line; do
     last=$line
-    if [ -n "$line" ] && [ "$line" != checked ]; then say "$1 $line"; fi
+    case "$line" in
+      ""|checked) ;;
+      "variable "*) if billed_route "${line#variable }"; then say "$1 sets ${line#variable }"; fi ;;
+      *) say "$1 $line" ;;
+    esac
   done <<<"$found"
   # a parser that failed or said nothing has cleared nothing
   [ "$last" = checked ] || say "$1 is not cleared"

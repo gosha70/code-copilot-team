@@ -14,7 +14,7 @@ class NoBilling(unittest.TestCase):
         self.login(authMethod="claude.ai", apiProvider="firstParty", subscriptionType="max")
         self.note = self.tmp / "credits-off.txt"
         self.note.write_text(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d") + " operator: checked in the account's settings\n")
-        clean = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_API_TOKEN")) and not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_"))}
+        clean = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_API_TOKEN")) and not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))}
         self.env = dict(clean, HOME=str(self.tmp), BENCH_CLAUDE=str(self.fake), FAKE_STATUS=str(self.status),
                         BENCH_CREDITS_OFF=str(self.note), BENCH_CALLS=str(self.tmp / "calls.jsonl"))
         self.env.pop("CLAUDE_CONFIG_DIR", None); self.env.pop("CCT_HOME", None)
@@ -33,6 +33,36 @@ class NoBilling(unittest.TestCase):
         for more in ({"ANTHROPIC_API_KEY": "x"}, {"ANTHROPIC_AUTH_TOKEN": "x"}, {"ANTHROPIC_BASE_URL": "https://gw"},
                      {"CLAUDE_CODE_USE_BEDROCK": "1"}, {"DEEPSEEK_API_KEY": "x"}, {"OPENAI_API_KEY": "x"}, {"BENCH_CREDITS_OFF": ""}):
             self.assertEqual(self.check(**more).returncode, 1, more)
+
+    OTHER_ROUTES = ("CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_GATEWAY", "CLAUDE_CODE_USE_SOMETHING_NEW",
+                    "ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_BEDROCK_MANTLE_BASE_URL", "ANTHROPIC_AWS_BASE_URL",
+                    "ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_AUTH_TOKEN", "ANTHROPIC_UNIX_SOCKET", "ANTHROPIC_IDENTITY_TOKEN",
+                    "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_SOMETHING_NEW", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+                    "AWS_BEARER_TOKEN_BEDROCK", "CLAUDE_CODE_SIMPLE")
+    NO_ROUTE = ("ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_LOG",
+                "CLAUDE_CODE_USE_POWERSHELL_TOOL", "CLAUDE_CODE_EFFORT_LEVEL", "HOOK_STOP_BLOCK")
+
+    def test_every_other_route_is_refused_before_one_launch_also_one_nobody_listed(self):
+        for name in self.OTHER_ROUTES:
+            r = self.check("--launch", "-p", **{name: "1"})
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn(name + " is set", r.stderr)
+        for name in self.NO_ROUTE:
+            r = self.check("--launch", "-p", **{name: "1"})
+            self.assertEqual((r.returncode, r.stderr), (0, ""), name)
+        self.assertEqual(self.check("--launch", "-p", ANTHROPIC_BASE_URL="").returncode, 0)
+
+    def test_every_other_route_is_refused_in_a_settings_file_too(self):
+        (self.tmp / ".claude").mkdir()
+        path = self.tmp / ".claude" / "settings.local.json"
+        for name in self.OTHER_ROUTES:
+            path.write_text(json.dumps({"env": {"HOOK_STOP_BLOCK": "false", name: "1"}}))
+            r = self.check("--launch", "-p")
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn("sets " + name, r.stderr)
+        path.write_text(json.dumps({"env": dict({name: "1" for name in self.NO_ROUTE}, ANTHROPIC_BASE_URL="")}))
+        r = self.check("--launch", "-p")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
 
     def test_a_key_helper_a_keyed_reviewer_and_an_old_statement_are_refused(self):
         (self.tmp / ".claude").mkdir()

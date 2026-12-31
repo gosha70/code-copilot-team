@@ -14,8 +14,9 @@ a copy would say nothing about the machine it was copied to. A record holds
     instructions, the checklist, the sheet, the report layout, the effort rules, the arms, every tool);
   - what was declared: the arm, the models, the effort, the commit of CCT;
   - what is in effect on this machine: the version of Claude Code, every Claude Code settings file whole, the
-    permissions these files add up to, the environment variables that choose a model or an effort, every agent file
-    with the model and effort it names, CCT's own configuration, and the driver's automation file.
+    permissions these files add up to and the model, effort and thinking they set, the environment variables that
+    choose a model or an effort, every agent file with the model and effort it names, CCT's own configuration, and the
+    driver's automation file.
 `observed` adds what the session files show: every model that answered, with the number of answers.
 
 INPUTS AND RESULTS ARE CHECKED APART. `same` looks at the inputs only, everything `make` wrote, so a finished attempt
@@ -24,9 +25,12 @@ An attempt is pooled only if both pass.
 
 `same` compares every input for two attempts of one arm. For two different arms it compares what all arms share: the
 frozen files, the version of Claude Code, the declared models and effort, the model variables of the environment, and
-the permissions. The settings files themselves differ between arms (CCT's has hooks), so their permissions are
-compared in a normal form: the rules of all files together, sorted, each once, and the mode that wins. A shared input
-that is missing from either record, or permissions that could not be read, count as a difference.
+two things out of the settings files. The files themselves differ between arms (CCT's has hooks), so these two are
+taken out and compared in a normal form:
+  - the permissions: the rules of all files together, sorted, each once, and the mode that wins;
+  - the model settings: every key about a model, an effort or thinking, and every variable of the `env` block that
+    chooses one, with the value that wins. Every session but the main one gets its model and effort from here.
+A shared input that is missing from either record, or one that could not be read, counts as a difference.
 """
 from __future__ import annotations
 import argparse, hashlib, json, os, pathlib, re, subprocess, sys, time
@@ -34,11 +38,11 @@ import argparse, hashlib, json, os, pathlib, re, subprocess, sys, time
 HERE = pathlib.Path(__file__).resolve().parent.parent
 FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checklist.md", "evaluation-sheet.md",
           "report-template.md", "effort-record.md", "arms.md"]
-MODEL_VARIABLES = ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
-                   "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
-                   "CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS", "CCT_ROUTING_LLM"]
+# By pattern and not by a list: a new version of Claude Code brings new names.
+MODEL_VARIABLE = re.compile(r"(ANTHROPIC|CLAUDE_CODE)_\w*(MODEL|EFFORT|THINKING)\w*|MAX_THINKING_TOKENS|CCT_ROUTING_LLM")
+MODEL_KEY = re.compile(r"model|effort|thinking", re.I)
 NOT_AN_INPUT = {"made_at", "observed_models"}
-SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions"}
+SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions", "model_settings"}
 RULE_LISTS = ("allow", "ask", "deny", "additionalDirectories")
 
 
@@ -102,6 +106,25 @@ def permissions_in_effect(files: list) -> dict:
     return out
 
 
+def model_settings_in_effect(files: list) -> dict:
+    """What the settings files together say about model, effort and thinking. The stronger file wins, key by key."""
+    out: dict = {"env": {}}
+    unreadable = []
+    for name, path in files:
+        try:
+            data = json.loads(path.read_bytes())
+            chosen = {key: value for key, value in data.items() if MODEL_KEY.search(key)}
+            variables = {key: value for key, value in (data.get("env") or {}).items() if MODEL_VARIABLE.fullmatch(key)}
+        except (ValueError, AttributeError, TypeError):
+            unreadable.append(name)
+            continue
+        out.update(chosen)
+        out["env"].update(variables)
+    if unreadable:
+        out["unreadable"] = unreadable
+    return out
+
+
 def agents_in_effect(config: pathlib.Path) -> dict:
     out = {}
     folder = config / "agents"
@@ -133,9 +156,10 @@ def make(args) -> dict:
                      "reviewer_model": args.reviewer_model, "stand_in_model": args.stand_in_model,
                      "cct_commit": args.cct_commit},
         "arm": args.arm,
-        "model_variables": {name: os.environ.get(name) for name in MODEL_VARIABLES},
+        "model_variables": {name: value for name, value in os.environ.items() if MODEL_VARIABLE.fullmatch(name)},
         "settings": settings_in_effect(files),
         "permissions": permissions_in_effect(files),
+        "model_settings": model_settings_in_effect(files),
         "agents": agents_in_effect(config),
         "cct": {"harness.json": hashed(cct / "harness.json"), "providers.toml": hashed(cct / "providers.toml"),
                 "automation.json": hashed(pathlib.Path(args.automation)) if args.automation else None},
@@ -184,8 +208,9 @@ def compare(a: dict, b: dict) -> list[str]:
     else:
         out = differences(a, b, only=SHARED_BY_ALL_ARMS)
         out += [f"{key} (missing)" for key in sorted(SHARED_BY_ALL_ARMS) if key not in a or key not in b]
-    if any((record.get("permissions") or {}).get("unreadable") for record in (a, b)):
-        out.append("permissions (unreadable)")
+    for key in ("permissions", "model_settings"):
+        if any((record.get(key) or {}).get("unreadable") for record in (a, b)):
+            out.append(f"{key} (unreadable)")
     return out
 
 

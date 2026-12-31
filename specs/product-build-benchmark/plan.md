@@ -278,13 +278,16 @@ reminders. No figure is promised before a person has marked one real product. At
    - Done: a third review, with three findings, [worked in](reviews/2026-12-31-pr-692.md): the guard hands the prompt
      on, the billing check passes only on an answer it positively recognises, and the run record compares the inputs
      and the models that answered apart.
+   - Done: a fourth review, with three findings, worked in in the same file: the run record also compares, across arms,
+     the model and effort that the settings files set; the billing check refuses every switch to another provider by
+     pattern; and the rule for which sessions are a review fits the reviewer the owner chose.
    - Done: [the rehearsal with a fake Claude](arms.md#the-set-up-run-without-spend). The launcher, the driver and the
      reviewer go through a small build from end to end, every prompt arrives whole, the guard is the `claude` every
      part of CCT calls, and the run records match where they should and differ where they should.
    - Open: the owner's real login and usage-credit switch, to be read with `tools/setup_run.py account` on the
      machine that will run the attempts. A Claude Code cloud session is refused by the billing check.
-   - Open, for the first real call, which the owner approves on its own: which model really answers, and that Claude
-     Code takes model and effort from the settings file.
+   - Open, for the first real call, which the owner approves on its own: which model really answers, that Claude
+     Code takes model and effort from the settings file, and whether a smaller side model shows up in the session files.
    - The tools are written for the Linux machines the attempts run on and are not tested on macOS.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 20 points for the
@@ -308,7 +311,7 @@ reminders. No figure is promised before a person has marked one real product. At
 4. **Decide the size of the full run** from the pilot's hours: two or three products per arm.
 5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its own record matches
    theirs and the reference, which the tool checks: every input within an arm, the shared part across arms, the
-   permissions among it. The models that answered must be the ones the set-up names. If the
+   permissions and the model and effort of the settings files among it. The models that answered must be the ones the set-up names. If the
    pilot showed that something must change, it is changed, a new reference is made, and the pilot's attempts are kept
    in the report as a separate group and are not pooled.
 6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.

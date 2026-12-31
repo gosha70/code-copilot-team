@@ -17,7 +17,7 @@ class RunManifest(unittest.TestCase):
     def record(self, arm="cct-robust", **env):
         args = argparse.Namespace(arm=arm, builder_model="claude-sonnet-5", builder_effort="medium", reviewer_model="r",
                                   stand_in_model="s", cct_commit="c", project=str(self.project), automation="", claude="true")
-        clean = {k: v for k, v in os.environ.items() if k not in run_manifest.MODEL_VARIABLES}
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
         with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
             return run_manifest.make(args)
 
@@ -117,6 +117,43 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(compare(defaultMode="bypassPermissions"), ["permissions.defaultMode"])
         self.assertEqual(compare(ask=["Bash"]), ["permissions.ask"])
         self.assertEqual(compare(disableBypassPermissionsMode="disable"), ["permissions.disableBypassPermissionsMode"])
+
+    def chosen(self, arm, project=None, **settings):
+        (self.config / "settings.json").write_text(json.dumps(dict(settings, hooks={} if arm == "plain" else {"Stop": []})))
+        own = self.project / ".claude" / "settings.json"
+        own.parent.mkdir(exist_ok=True)
+        own.write_text(json.dumps(project or {}))
+        return self.record(arm=arm)
+
+    def test_another_model_or_effort_in_the_settings_is_seen_across_arms(self):
+        same = dict(model="claude-sonnet-5", effortLevel="medium", env={"HOOK_STOP_BLOCK": "false"})
+        reference = self.chosen("cct-robust", **same)
+        compare = lambda **changed: run_manifest.compare(self.chosen("plain", **dict(same, **changed)), reference)
+        self.assertEqual(compare(), [])
+        self.assertEqual(compare(env={}), [])                                        # this variable chooses no model
+        self.assertEqual(compare(model="claude-opus-5"), ["model_settings.model"])
+        self.assertEqual(compare(effortLevel="high"), ["model_settings.effortLevel"])
+        self.assertEqual(compare(effortLevel=None), ["model_settings.effortLevel"])
+        self.assertEqual(compare(alwaysThinkingEnabled=True), ["model_settings.alwaysThinkingEnabled"])
+        self.assertEqual(compare(fallbackModel="claude-opus-5"), ["model_settings.fallbackModel"])
+        for name in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "MAX_THINKING_TOKENS"):
+            self.assertEqual(compare(env={name: "x"}), ["model_settings.env." + name])
+            self.assertEqual(run_manifest.compare(self.record(arm="plain", **{name: "x"}), self.record()), ["model_variables." + name])
+
+    def test_the_setting_that_wins_is_compared_whichever_file_it_stands_in(self):
+        reference = self.chosen("cct-robust", model="claude-sonnet-5", effortLevel="medium")
+        plain = self.chosen("plain", project={"model": "claude-sonnet-5", "effortLevel": "medium"}, model="claude-opus-5")
+        self.assertEqual(run_manifest.compare(plain, reference), [])
+        plain = self.chosen("plain", project={"model": "claude-opus-5"}, model="claude-sonnet-5", effortLevel="medium")
+        self.assertEqual(run_manifest.compare(plain, reference), ["model_settings.model"])
+
+    def test_model_settings_that_cannot_be_read_or_are_missing_never_match(self):
+        (self.config / "settings.json").write_text('{"env": ["ANTHROPIC_MODEL=x"]}')
+        self.assertIn("model_settings (unreadable)", run_manifest.compare(self.record(arm="plain"), self.record()))
+        (self.config / "settings.json").write_text("{}")
+        old, older = self.record(arm="plain"), self.record()
+        del old["model_settings"], older["model_settings"]
+        self.assertEqual(run_manifest.compare(old, older), ["model_settings (missing)"])
 
     def test_a_projects_own_permissions_count(self):
         plain = self.permissions("plain", allow=["Read"])

@@ -20,7 +20,7 @@ the session file splits an answer into entries. Money per kind is these four cou
 |---|---|---|
 | 1 | **A person** | The time between an `ask-customer` call and its answer, and the time from a message with which the agent stopped to the next message of a person. This is the time of [the owner's stand-in](stand-in.md) or of the operator, counted apart from the agent's. The stand-in's own tokens come from its own session file |
 | 2 | **Understanding** | The `ask-customer` call itself |
-| 3 | **Checking** | Any step of a session that the arm runs as a review, with another model or the same one. A review session is one the driver records with the role `review`, or one started by a review command |
+| 3 | **Checking** | Any step of a session that the arm runs as a review, with another model or the same one. A review session is one whose call the guard recorded with the reviewer's model (`cct-robust`), or the session file of a subagent named `review` (`cct-light`) |
 | 4 | **Repairing** | A change to product code or tests while the session is "red": after a test command failed or a review finding was read, until a test command passes |
 | 5 | **Testing** | A test command; a change to a test file |
 | 6 | **Hand-over** | A change to `README*`, to a file whose name starts with `DEPLOY` or `INSTALL`, or under a `deploy` directory |

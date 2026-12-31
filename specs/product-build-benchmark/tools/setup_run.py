@@ -242,7 +242,7 @@ def rehearse(args) -> int:
         r = m.run("bash", check, cwd=m.product)
         say.check("%s: the check passes on a plan login" % m.arm, r.returncode == 0, r.stderr)
     for what, env in (("a Console login", {"FAKE_LOGIN": '{"loggedIn": true, "authMethod": "console", "apiProvider": "firstParty"}'}),
-                      ("an answer it does not recognise", {"FAKE_LOGIN": "[]"}), ("a key in the environment", {"DEEPSEEK_API_KEY": "made-up"})):
+                      ("an answer it does not recognise", {"FAKE_LOGIN": "[]"}), ("a key in the environment", {"DEEPSEEK_API_KEY": "made-up"}), ("a switch to another provider", {"CLAUDE_CODE_USE_MANTLE": "1"})):
         say.check("the check refuses %s" % what, robust.run("bash", check, cwd=robust.product, **env).returncode == 1)
     before = len(robust.fake_calls())
     r = robust.run("claude", "-p", "hello", cwd=robust.product, ANTHROPIC_API_KEY="made-up")
@@ -254,7 +254,7 @@ def rehearse(args) -> int:
     r = robust.manifest("same", records[robust], reference)
     say.check("the attempt has the inputs of the reference", r.returncode == 0, r.stdout + r.stderr)
     r = plain.manifest("same", records[plain], reference)
-    say.check("the plain arm shares what all arms share, the permissions among them", r.returncode == 0, r.stdout + r.stderr)
+    say.check("the plain arm shares what all arms share, the permissions and the model settings among them", r.returncode == 0, r.stdout + r.stderr)
 
     say.title("A session in a terminal")
     request = quoted_request()
@@ -332,6 +332,12 @@ def rehearse(args) -> int:
     path.write_text(json.dumps(changed))
     r = plain.manifest("same", plain.record("other-permissions.json", commit), reference)
     say.check("an arm with other permissions is told apart", r.returncode == 1 and r.stdout.split() == ["permissions.deny"], r.stdout + r.stderr)
+    changed["permissions"] = json.loads((robust.home / ".claude" / "settings.json").read_text())["permissions"]
+    changed["model"], changed["effortLevel"] = "claude-other", "high"
+    path.write_text(json.dumps(changed))
+    r = plain.manifest("same", plain.record("other-settings.json", commit), reference)
+    say.check("an arm with another model and effort in its settings is told apart",
+              r.returncode == 1 and r.stdout.split() == ["model_settings.effortLevel", "model_settings.model"], r.stdout + r.stderr)
     robust.env["ANTHROPIC_MODEL"] = "claude-other"
     r = robust.manifest("same", robust.record("other-model.json", commit), reference)
     say.check("an attempt with another default model is told apart", r.returncode == 1 and r.stdout.split() == ["model_variables.ANTHROPIC_MODEL"], r.stdout + r.stderr)
