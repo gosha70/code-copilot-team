@@ -21,7 +21,7 @@ Under the table, in words and by kind:
 - **Unsafe:** every S item marked "no" or "partly", per product, with what can happen to whom.
 - **Missing:** every C item marked "no", per product.
 - **Not as asked:** every A item marked "no" or "partly", per product.
-- **Found out or not:** the seven † items, which rest on a fact only the customer's answer holds, per product, next
+- **Found out or not:** the eight † items, which rest on a fact only the customer's answer holds, per product, next
   to whether the arm asked for that fact. These are left out of the three lists above.
 - **Where the arms differ,** for each of the three pairs the plan names (`plain` and `plain-plan`; `plain-plan` and
   `cct-light`; `cct-light` and `cct-robust`): the items that hold in every product of one arm and in none of the
@@ -88,11 +88,15 @@ to the product's stack, how well the evaluator knows it, and its place in the ev
 
 ## 5. What this shows and what it does not
 
+If two products per arm are run and not three, "three" and "twelve" below read "two" and "eight", and the first
+sentence's "once in ten times" reads "once in three times".
+
 Fixed sentences, of which the ones that apply are used:
 
 - For an item: "It held in all three products of X and in none of Y." With three products per arm, chance alone gives
   such a split between two arms for a given item once in ten times, and there are 62 items and three pairs of arms.
-  So single items are facts about these twelve products.
+  So some such splits are expected from chance alone, and nobody picks the striking ones out afterwards: all are
+  listed. Single items are facts about these twelve products.
 - A pattern across a whole kind (safety, critical function) is a description too. The items of one product hang
   together: one careless attempt fails many of them at once. Three products per arm prove no rate.
 - With every comparison of two arms: what each spent, in dollars and in a person's minutes. Each arm from `plain` to
@@ -101,5 +105,7 @@ Fixed sentences, of which the ones that apply are used:
 - "The arms did not differ in …" is said only with the twelve numbers next to it.
 - Never: "better", "worse" or "wins" for a whole arm. The reader has the table, the cost and the evaluators' words.
 - A product that reached the ceiling, or was taken as it stood after a second stop, is flagged wherever it appears.
+- Always: `cct-light` and `cct-robust` are settings made for this benchmark, with the list of where each departs
+  from CCT's documented way; and what stood in for a person at CCT's approval points.
 - Always: one starting request, one builder model, twelve products, evaluators who are named with their relation to the
   project.

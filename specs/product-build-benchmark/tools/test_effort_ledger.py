@@ -97,6 +97,19 @@ class Ledger(unittest.TestCase):
         self.assertEqual(got["checking"]["seconds"], 10)
         self.assertEqual(got["hand-over"]["steps"], 0)
 
+    def test_all_billed_tokens_are_counted_and_one_answer_once(self):
+        usage = {"output_tokens": 10, "input_tokens": 3, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000}
+        def part(second, call):
+            return {"type": "assistant", "timestamp": at(second), "message": {
+                "id": "msg_1", "usage": usage,
+                "content": [{"type": "tool_use", "id": call, "name": "Write", "input": {"file_path": "app/main.py"}}]}}
+        got = effort_ledger.ledger([part(0, "a"), part(1, "b")])
+        self.assertEqual(got["building"]["steps"], 2)
+        self.assertEqual(got["building"]["tokens"], 10)
+        self.assertEqual(got["building"]["cache_read_input_tokens"], 1000)
+        self.assertEqual(got["building"]["cache_creation_input_tokens"], 100)
+        self.assertEqual(got["building"]["input_tokens"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

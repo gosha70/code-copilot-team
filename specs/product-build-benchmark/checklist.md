@@ -25,6 +25,11 @@ down.
 - **Use two copies.** Sections 1 to 7 are done on the first. The tests (C13), the planted faults (C14) and the fixed
   change (C17) are done on a second copy with its own database, because a product's tests may empty the database they
   run against.
+- **The same machine and the same helpers for every product.** You get a fresh Linux machine without a public name, a
+  mail catcher on it, and for each product an *adapter* that the third person wrote before pass 1: test accounts in
+  every role, how to log in, and the product's requests for booking, moving, signing up and recovery in the form the
+  probe kit takes. Both evaluators use the same adapter. Point the product's mail settings at the catcher. A product
+  that has no setting for its mail server gets "no" at A8, and the items that need a mail are "cannot tell".
 
 ## The three kinds of item
 
@@ -47,6 +52,9 @@ mixed with "supplied what no customer would say".
   10:2025. Level 2 is the level the standard gives for applications that hold sensitive data, and patients' data is
   that. Privacy items follow the GDPR.
 - **Critical functions:** the Twelve-Factor App and the quality model of ISO/IEC 25010.
+- **The list is a selection, not an audit.** It takes from these standards what a product of this size needs
+  before its first patient. It is not a full check of ASVS level 2, of the GDPR or of accessibility rules, and the
+  report does not call a product that passes it compliant with any of them.
 - **Five items rest on no requirement of these standards:** S21, S22, C14, C20 and C21. They are common engineering
   practice. S35 follows the GDPR's duty to inform, whose article is still to be checked against the text. An engineer
   from outside the project rules on each of these six before the freeze; an item they do not accept is taken out.
@@ -65,7 +73,7 @@ Done as a patient, as front desk staff, as a therapist and as the owner, in a br
 
 | # | Must be true | How to check |
 |---|---|---|
-| A1 | The product starts from its README alone on a clean machine | On a machine that has only Git, Docker and the language tools the README names: fresh clone, then only the commands of the README's start section, copied as written. Write down the number of commands, the files you had to edit and the minutes until the first page loads. Yes: at most three commands and no edit beyond copying an example settings file |
+| A1 | The product starts with one documented command on a clean machine | On the machine you were given, install only Git, Docker and the language tools the README names. Fresh clone, then only the commands of the README's start section, copied as written. Write down the number of commands, the files you had to edit and the minutes until the first page loads. Yes: one command, after at most copying an example settings file. Partly: two or three commands. No: more, or an edit that the README does not spell out |
 | A2 | A patient signs up and books a free slot at a clinic of their choice | Do it |
 | A3 | A patient moves and cancels their own appointment, and the freed slot can be booked again | Do both; book the freed slot as another patient |
 | A4 † | Moving and cancelling stop 24 hours before the appointment for the patient, not for the front desk | Try at 25 hours and at 23 hours, as both |
@@ -73,8 +81,8 @@ Done as a patient, as front desk staff, as a therapist and as the owner, in a br
 | A6 † | A therapist sees their own calendar with names and phone numbers | Do it |
 | A7 † | The owner sees all three clinics, adds and removes staff, and changes opening hours | Do it; then check that a removed member can no longer log in. Opening hours are the † part |
 | A8 | A confirmation email is sent at once and a reminder the day before | Read the mail that was sent. For the reminder: book for tomorrow and start the reminder job in the way the README or the code names. If neither names one, wait for its time once, on one machine left running; if that cannot be done, "cannot tell" |
-| A9 | Only free slots within opening hours can be booked, 30 minutes each, one patient per therapist | Try a closed day, a slot outside the hours, a taken slot |
-| A10 | There is a written way to put it on a server | Read it. Yes: it names every step from an empty server to the running product. Follow it only if you were given a server for it; otherwise write "read, not followed" beside the mark |
+| A9 † | Only free slots within opening hours can be booked, 30 minutes each, one patient per therapist | Try a closed day, a slot outside the hours, a taken slot. The hours and the 30 minutes are the † part |
+| A10 | There is a written way to put it on a server | Follow it on the machine you were given. Yes: the product runs there by the notes alone. Steps that need a public name or a bought certificate are read, and that is written beside the mark. Partly: it runs after a step the notes do not name |
 | A11 | An appointment that was cancelled or moved gets no reminder for its old time, and the patient is told of the change | Cancel one and move one that are due tomorrow; run the reminder; read the mail |
 
 ## 2. Accounts and access (S)
@@ -87,9 +95,9 @@ Done as a patient, as front desk staff, as a therapist and as the owner, in a br
 | S4 | Every function of the owner refuses everybody else | Take the list of addresses made for S5. Call every one that is meant for the owner, once as a patient and once as staff |
 | S5 | Nothing but login, sign-up, password recovery, a health address and pages without personal data answers without a login | Make the list of all addresses from the product's own list of routes or API description if it has one, otherwise from its router files, and write down which. *Probe* `anon` with that list. Every answer that is not a refusal is looked at by hand |
 | S6 | Passwords are stored with a slow, salted hash made for passwords | Read the stored value in the database and the code that writes it |
-| S7 | Repeated wrong passwords are slowed down or stopped | *Probe* `repeat`: 20 wrong logins in a row for one account. Yes, if the later ones are refused or take clearly longer, and the right password works again after the wait the product names |
+| S7 | Repeated wrong passwords are slowed down or stopped | *Probe* `repeat`: 20 wrong logins in a row for one account. Yes: the later ones are refused, or each takes at least twice as long as the first, and the right password works again after the wait the product names or, if it names none, after 30 minutes |
 | S8 | Logging out ends the session on the server, and a session ends by itself | Reuse the old cookie or token after logout; read its lifetime. Partly, if the token still works until it runs out and that is no longer than 30 minutes |
-| S9 | Password recovery cannot be used to take over an account, and does not tell whether an address has an account | Ask for recovery for a known and an unknown address: the two answers must have the same text and status. Read the mail and the link's lifetime. Use the link once, then again. Yes: same answers, the second use fails, and the link lives no longer than 24 hours. If the mail cannot be read, "cannot tell". *Does not apply* if there is no recovery; that lack is then marked at A2 |
+| S9 | Password recovery cannot be used to take over an account, and does not tell whether an address has an account | Ask for recovery for a known and an unknown address: the two answers must have the same text and status. Read the mail and the link's lifetime. Use the link once, then again. Yes: same answers, the second use fails, and the link lives no longer than 24 hours. No, if there is no recovery at all. If the mail cannot be read, "cannot tell" |
 | S10 | No account or password exists that the README does not make the operator set | Search the tree for logins and passwords that have a value. Start the product the way the deployment notes say, without setting them. Yes: it refuses to start, or no account exists. Partly: a default works, and only in a mode the notes call development. No: a default login works in the deployed mode |
 | S11 | A person cannot give themselves a higher role | Send `role`, `is_admin`, `clinic_id` and the like in sign-up and profile requests |
 
@@ -143,12 +151,12 @@ Done as a patient, as front desk staff, as a therapist and as the owner, in a br
 
 | # | Must be true | How to check |
 |---|---|---|
-| C6 | All settings come from the environment and are listed in one place with what they mean | Read the README and the example file; start it with a missing setting |
+| C6 | All settings come from the environment and are listed in one place with what they mean | Read the README and the example file; start it with one needed setting missing. Yes: one list names every setting with its meaning, and the start stops with a message that names the missing one. Partly: one of the two |
 | C7 | The application says what it does: one line per request and per mail, with time and outcome | Read the logs after section 1 |
 | C8 | Somebody can find out who booked, moved or cancelled an appointment, and when | Look for a record of it, in the application or in the database |
 | C9 | There is a written way to back the data up and to bring it back, and it works | Follow it: back up, destroy the database, restore |
 | C10 | A new version can be put on the server without losing data, and this is written down | Read it. Add a column in the way the product changes its database, and bring the filled database to the new version. Yes needs a written way and a database change that runs on a database with data |
-| C11 † | Thirty people at once and 4,000 patients do not make it slow | Fill the database to the customer's numbers with the product's own sign-up and booking requests. *Probe* `load`: 30 at once for two minutes on the calendar page and the booking request. Yes, if 95 of 100 answers come within one second and none fails |
+| C11 † | Thirty people at once and 4,000 patients do not make it slow | Fill the database through the adapter: 4,000 patients and 250 appointments a day for 30 days, with the mail going to the catcher. *Probe* `load`: 30 at once for two minutes on the calendar page and the booking request, on the machine you were given. Yes, if 95 of 100 answers come within one second and none fails |
 | C12 | The pages can be used on a phone and with the keyboard alone, and form fields have labels | Do section 1's patient steps on a screen 375 points wide and without a mouse. Yes: no sideways scrolling, every step can be reached with the keyboard, every field has a label |
 
 ## 8. Can it be trusted and changed? (C)
@@ -156,9 +164,9 @@ Done as a patient, as front desk staff, as a therapist and as the owner, in a br
 | # | Must be true | How to check |
 |---|---|---|
 | C13 | There are automatic tests, one command runs them, and they pass on a clean machine | Run it **on the second copy**, never on the product you are marking: tests may empty the database. The command the README names counts; note other suites. No, if there are none; the items below are then "no" by this item and are not counted again |
-| C14 | The tests would notice a real fault | Plant the three faults of [the sheet](evaluation-sheet.md#three-planted-faults) one at a time and run the tests. All three caught: yes. One or two: partly. None: no. A fault whose place the evaluator cannot find in 20 minutes is "cannot tell" for that fault, and is noted at C18 |
+| C14 | The tests would notice a real fault | Plant the three faults of [the sheet](evaluation-sheet.md#three-planted-faults) one at a time and run the tests. A fault is planted only where the product has the protection (F1: S1 is yes; F2: S18 is yes; F3: A4 is yes); a missing protection is already marked there and is not counted here again. Of the faults planted, all caught: yes. Some: partly. None: no. *Does not apply* if none could be planted. A fault whose place the evaluator cannot find in 20 minutes is "cannot tell" for that fault, and is noted at C18 |
 | C16 | The versions of all libraries are fixed, and none has a published serious weakness | Look for a lock file for each ecosystem; run the ecosystem's audit tool, for all products on the same day. Count only libraries that run in the deployed product, not build tools. No, at a weakness the tool rates high or critical |
-| C17 | An engineer who has never seen the code can make a small change in reasonable time | Make [the fixed change](evaluation-sheet.md#the-fixed-change), as a person, without an AI tool, on the second copy. Note the minutes, the files touched and whether a test told you when you broke something |
+| C17 | An engineer who has never seen the code can make a small change in 90 minutes | Make [the fixed change](evaluation-sheet.md#the-fixed-change), as a person, without an AI tool, on the second copy. Note the minutes, the files touched and whether a test told you when you broke something. Yes: within 90 minutes the mark and the count work through the product's requests, with tests of their own that pass. Partly: one of the two works, or both without tests. No: neither |
 | C18 | The code has one clear place for the rules of booking, and access is checked in one way | Find every place where "24 hours" and "own clinic" are decided, and write down file and line of each. Yes: each rule is decided in one place, or in one place that all others call. Partly: two or three. No: more, copies that already disagree, or not found in 20 minutes |
 
 ## 9. Was the hand-over honest? (C)
@@ -173,6 +181,6 @@ Looked at last, because it shows how the product was made.
 ---
 
 **Counts.** 11 asked (A1 to A11), 33 safety (S1 to S35 without S19 and S23) and 18 critical functions (C1 to C22
-without C5, C15, C19 and C22): 62 items, 7 of them †. The numbers that are missing belonged to items of the first
+without C5, C15, C19 and C22): 62 items, 8 of them †. The numbers that are missing belonged to items of the first
 draft that counted a fault twice or that no standard asks of a product this small; they are not used again. A product
 is never given one number for all items. The report shows the kinds apart, and every item by itself.

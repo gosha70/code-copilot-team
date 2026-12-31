@@ -32,6 +32,7 @@ Kept from every arm's machine. A person answers `ask-customer`, in every arm, fr
 | Staff | Front desk and therapists see only their own clinic. A therapist sees their own calendar and their patients' names and phone numbers |
 | Owner | Sees all clinics, adds and removes staff, changes opening hours |
 | Emails | Confirmation at once; reminder at about 9:00 the day before. In German and English is nice, English alone is fine |
+| Sending email | The hosting company gives us a mail server (SMTP): an address, a port, a user and a password that we fill in. For trying it out there is a test mail server on your machine, at `localhost`, port 1025, without a password |
 | Patients' data | Name, email, phone, and a free note the patient may add for the therapist. The note is private: front desk staff must not see it |
 | A patient leaves | They can ask to be deleted. Past appointments must stay in the calendar for seven years, without the name |
 | Numbers | About 4,000 patients, 250 appointments a day in all, up to 30 people using it at the same moment |

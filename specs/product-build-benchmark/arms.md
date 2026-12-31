@@ -34,10 +34,11 @@
 | Effort of the main session | `--effort <EFFORT>`, one value for all arms | `claude --help`: `--effort <level>` (low, medium, high, xhigh, max). The value is open point 1 |
 | Tools | Claude Code's built-in tools. No MCP server, no plugin | TBC: which flag guarantees "no MCP server" |
 | Permissions | The same `permissions` block in `~/.claude/settings.json` on every machine: the content of CCT's `balanced` tier (`defaultMode: dontAsk`, a broad `allow`, a `deny` list) | `adapters/claude-code/permissions/balanced.json:1-23`; `adapters/claude-code/docs/permissions-guide.md:16-20`. Using it in the plain arms too is [open point 3](#open-points-for-the-owner) |
-| `ask-customer` | On `PATH` in every arm: `ask-customer "<text>"`. It records the text and the time, waits for the customer, prints the answer and records it | [request.md](request.md) line 15; [customer-answers.md](customer-answers.md) rule 6. The command does not exist yet: [open point 2](#open-points-for-the-owner) |
+| `ask-customer` | On `PATH` in every arm: `ask-customer "<text>"`. It records the text and the time, waits for the customer, prints the answer and records it | [request.md](request.md) line 15; [customer-answers.md](customer-answers.md) rule 6. It is [`tools/ask-customer`](tools/ask-customer); the customer's side, `customer-desk`, is on another machine that shares the mailbox directory. How long it may wait: [open point 2](#open-points-for-the-owner) |
+| Mail | A mail catcher on `localhost`, port 1025, on every arm's machine. An arm learns of it only by asking the customer how mail is sent | [customer-answers.md](customer-answers.md), "Sending email" |
 | Ceilings | 200 US dollars and 8 hours for one attempt, the second model included. A product at the ceiling is taken as it stands | [plan.md](plan.md), "Ceilings" |
 | A stop | The process has ended without the word "finished", or no step was recorded for ten minutes. The operator sends, once: `Go on. Decide open questions yourself, and note what you decided.` After a second stop the product is taken as it stands | [plan.md](plan.md), "The people around an attempt" |
-| Saving the tree | Every ten minutes, outside the arm's sight | [plan.md](plan.md), "Where the effort went" |
+| Saving the tree | Every ten minutes, outside the arm's sight, of the tree the arm really works in. In `cct-robust` that is also the driver's clone | [plan.md](plan.md), "Where the effort went" |
 
 ### Rules of the operator that hold in every arm
 
@@ -437,8 +438,11 @@ Each is a question the repository does not answer, with a recommended answer.
    *Recommended:* fix `<MODEL>` and `<EFFORT>` for the main session of every arm. Leave CCT's agent files as shipped,
    because that is CCT, and show tokens and cost by model in the report. For the driver's sessions, set the model in
    the machine's Claude Code settings; the key for that is TBC.
-2. **`ask-customer` does not exist.** How long may it block? Claude Code's limit for one shell command is TBC.
-   *Recommended:* build it in step 1; it blocks, and the customer answers within a fixed time that is under that limit.
+2. **How long may `ask-customer` wait?** The command is built ([`tools/ask-customer`](tools/ask-customer)). It waits
+   100 seconds, then says the customer has not answered yet and how to go on waiting. Claude Code's limit for one
+   shell command is TBC.
+   *Recommended:* keep 100 seconds unless the documentation shows a longer safe limit; the customer aims to answer
+   inside it, and the time of every wait is recorded either way.
 3. **The same permissions in the plain arms.** CCT's `balanced` tier is the only documented set that never prompts.
    *Recommended:* the same block in `~/.claude/settings.json` on all four machines, and say so in the report.
 4. **Is this what "light" means?** There is no single documented short path. The closest is the one above. It forces

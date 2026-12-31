@@ -23,6 +23,7 @@ TEST_COMMAND = re.compile(
 )
 TEST_NAME = re.compile(r"(^test_.*|.*_test\.[^.]+|.*\.(test|spec)\.[^.]+)$")
 DOCUMENT = {".md", ".rst", ".txt", ".adoc"}
+INPUT_FIELDS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 CHANGING = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
@@ -66,14 +67,21 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
         if entry.get("type") == "user" and told and when(entry):
             prompts.append(when(entry))
     red = False
+    counted: set = set()
     for entry in entries:
         if entry.get("type") != "assistant":
             continue
         message = entry.get("message") or {}
         calls = [p for p in message.get("content") or [] if isinstance(p, dict) and p.get("type") == "tool_use"]
-        tokens = ((message.get("usage") or {}).get("output_tokens") or 0) / max(len(calls), 1)
+        usage = message.get("usage") or {}
+        if message.get("id") and message.get("id") in counted:
+            usage = {}  # one answer of the model can fill several entries; its usage is counted once
+        counted.add(message.get("id"))
+        share = max(len(calls), 1)
+        tokens = (usage.get("output_tokens") or 0) / share
+        read_in = {field: (usage.get(field) or 0) / share for field in INPUT_FIELDS}
         if not calls:
-            steps.append({"kind": "checking" if role == "review" else None, "start": when(entry), "tokens": tokens})
+            steps.append({"kind": "checking" if role == "review" else None, "start": when(entry), "tokens": tokens, **read_in})
             continue
         for call in calls:
             name, given = call.get("name", ""), call.get("input") or {}
@@ -85,7 +93,7 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
                 kind = "checking"
             elif name == "Bash" and re.search(r"(^|[\s;&|(])ask-customer\b", command):
                 kind = "understanding"
-                steps.append({"kind": kind, "start": when(entry), "tokens": tokens, "wait_until": answered})
+                steps.append({"kind": kind, "start": when(entry), "tokens": tokens, "wait_until": answered, **read_in})
                 continue
             elif name == "Bash" and TEST_COMMAND.search(command):
                 kind = "testing"
@@ -96,8 +104,8 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
                     kind = "repairing"
             elif name == "Bash":
                 kind = "repairing" if red else "building"
-            steps.append({"kind": kind, "start": when(entry), "tokens": tokens})
-    result = {k: {"seconds": 0.0, "tokens": 0.0, "steps": 0} for k in KINDS}
+            steps.append({"kind": kind, "start": when(entry), "tokens": tokens, **read_in})
+    result = {k: {"seconds": 0.0, "tokens": 0.0, "steps": 0, **{f: 0.0 for f in INPUT_FIELDS}} for k in KINDS}
     last = max((t for t in (when(e) for e in entries) if t), default=None)
     following = "hand-over"
     for index in range(len(steps) - 1, -1, -1):
@@ -123,6 +131,8 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
             seconds -= waited
         result[step["kind"]]["seconds"] += max(seconds, 0.0)
         result[step["kind"]]["tokens"] += step["tokens"]
+        for field in INPUT_FIELDS:
+            result[step["kind"]][field] += step.get(field, 0.0)
         result[step["kind"]]["steps"] += 1
     return result
 
@@ -143,7 +153,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--role", default="", help="'review' makes every step checking")
     args = parser.parse_args(argv)
     for kind, row in ledger(read(args.session), args.role).items():
-        print(f"{kind:14} {row['seconds']:9.1f} s  {row['tokens']:9.0f} tokens  {row['steps']:4d} steps")
+        print(f"{kind:14} {row['seconds']:9.1f} s  {row['steps']:5d} steps  tokens: {row['tokens']:9.0f} written, "
+              f"{row['input_tokens']:9.0f} read, {row['cache_creation_input_tokens']:10.0f} cache written, "
+              f"{row['cache_read_input_tokens']:11.0f} cache read")
     return 0
 
 

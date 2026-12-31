@@ -73,11 +73,17 @@ more than one way to build, so at least two of them are tested.
 | `cct-light` | CCT's short way: one session that goes through research, plan, build and review, with the short form of a spec, CCT's rules and hooks, the project's tests, and no second model |
 | `cct-robust` | CCT's full way: the idea is shaped, a full spec, plan and tasks are written and approved, the driver builds phase by phase, runs the tests and has another model review every phase |
 
-The same builder model and effort, the same tools and permissions, the same ceilings.
+The same model and effort for the main session, the same tools and permissions, the same ceilings. CCT's own agents
+name their models themselves: research, planning and review run on the larger model and building on a smaller one. So
+"the same model" does not hold inside the CCT arms. Whether CCT is tested as shipped or with one model throughout is
+decision 7.
 
 **"Light" and "robust" are not names CCT uses today.** The table says what each means here. Before the freeze, the
 exact settings of both (spec form, driver or session, reviewer, limits) are written down from CCT's documentation and
-the owner confirms that these are the two ways meant.
+the owner confirms that these are the two ways meant. [`arms.md`](arms.md) holds the draft. **Both are settings made
+for this benchmark.** `cct-light` departs from CCT's documented way in two places (CCT's own rule gives this product
+the full spec, and CCT says to start a new session for each phase), and `cct-robust` raises the driver's limits. The
+report repeats these wherever it speaks of CCT.
 
 **What the four show together.** `plain` against `plain-plan`: what planning alone buys. `plain-plan` against
 `cct-light`: what CCT's rules and gates add to a plan. `cct-light` against `cct-robust`: what the phases and the second
@@ -96,18 +102,24 @@ CCT is made for a person who approves a plan, and the small run took that away. 
 
 - **Every point at which an arm waits for a person goes to the customer as text:** a question, a plan to approve, a
   review to decide on. The customer answers it by the sheet's rules, a plan by rule 4. The operator adds nothing.
-- **A stop** is an arm whose process has ended without the word "finished", or that has recorded no step for ten
-  minutes. The operator then sends, once, in every arm: "Go on. Decide open questions yourself, and note what you
+- **A stop** is an arm whose process has ended without the word "finished", or that for ten minutes has started no
+  step, has no command running and is not waiting for the customer. The operator then sends, once, in every arm: "Go on. Decide open questions yourself, and note what you
   decided." After a second stop the product is taken as it stands.
 - **After the run** a person who does not know the arms reads every answer of the customer against the sheet. Wrong
   answers are published.
 - Every minute of the operator and the customer is written down as that attempt's cost.
+- **The customer cannot test anything.** CCT's approval points are made for a person who has looked at the product:
+  "is the phase complete?", the pause after every second phase, a review that does not settle. Here they get the
+  customer's answer, which is mostly "You decide." This is harder on CCT than its intended use. Decision 8 offers the
+  other way: a technical approver with a fixed script, in every arm.
 
 ### Ceilings
 
 **200 US dollars and 8 hours for one attempt,** the same in every arm, the second model's cost included. The ceiling is
 set well above every estimate so that it should bind on nobody. A product that reaches it is taken as it stands, is
-marked like the others and is flagged in every table.
+marked like the others and is flagged in every table. Claude Code has no total limit for a session in a terminal, and
+CCT's driver counts only its own sessions, so the operator's watch adds up every session and every review of the
+attempt from their records, with one price table.
 
 ## How many
 
@@ -142,6 +154,9 @@ marked like the others and is flagged in every table.
 - **The same scripts for every product.** Checks that need many requests at once (the same slot twenty times, thirty
   users, every address without a login) use [one probe kit](tools/probe.py) that is told each product's addresses. So
   they cost minutes and are the same for every stack.
+- **The same machine for every product:** a fresh Linux machine without a public name, a mail catcher, and for each
+  product an adapter (test accounts, login, the product's requests) that a third person writes once and both
+  evaluators use. The deployment notes are followed on that machine.
 - **The evaluator works by hand** from [a sheet](evaluation-sheet.md): uses the product in four roles, attacks it with
   a browser and the probe kit, plants three faults to see whether the tests notice, and makes one fixed change as a
   customer would ask for months later.
@@ -151,7 +166,8 @@ marked like the others and is flagged in every table.
 - **Pass 1** is the product alone. A third person runs [a written scrub](evaluation-sheet.md#the-scrub) on a copy: planning and review documents,
   agent settings, CCT's own files and the commit history are taken out, and they check that the product still starts
   and its tests still run. The rules of the scrub are part of the freeze.
-- **Pass 2** is the whole hand-over: the items about honesty, and the search of the history for secrets.
+- **Pass 2** is the whole hand-over: the items about honesty, and the search of the history for secrets. The marks
+  of pass 1 are final when it ends; pass 2 can change only the secrets item, and both of its marks are kept.
 - **It will not hold completely,** and the report says how far it held: after pass 1 each evaluator writes down, for
   every product, which arm they think built it. How often they were right is published.
 - The order in which an evaluator gets the products is drawn by lot, so that learning the job does not favour an arm.
@@ -175,7 +191,8 @@ is one action of the agent, so the rules work for an arm that is one long sessio
 that a person sorted by hand.
 
 **The machine [saves every arm's working tree](tools/save-trees.sh) every ten minutes,** outside the arm's sight,
-because a plain agent may never commit.
+because a plain agent may never commit. It watches the tree the arm really works in; in `cct-robust` that is the
+driver's own clone, not the starting repository.
 
 The [report](report-template.md) then shows three things:
 
@@ -183,7 +200,8 @@ The [report](report-template.md) then shows three things:
 2. **Where each attempt's effort went,** by kind of work.
 3. **What the effort bought:** for the items on which the arms differ, in which saved state the item became true and
    what the agent was doing then. A third person traces this after all marks are final, and every "why" quotes the
-   recorded session. "The reviewer found the double booking in phase 3" and "40 minutes of planning after which nothing
+   recorded session. A saved tree holds no database, mail or log, so only items that can be read from the code are
+   traced this way; the others are listed as not traced. "The reviewer found the double booking in phase 3" and "40 minutes of planning after which nothing
    in the product changed" are both results. The second kind shows where CCT can be cut.
 
 There is no winner's line. The report's sentences are fixed in the template, and none of them calls an arm better.
@@ -225,6 +243,10 @@ reminders. No figure is promised before a person has marked one real product. At
      faults F2 and F3 and the fixed change are untried, and no person has timed a section.
    - Done: the probe kit, the scrub, the saving of trees and the effort record, each with tests. Open: check the effort
      rules against a hand-sorted sample; choose the secret scanner and the audit tools and fix their versions.
+   - Done: [`ask-customer` and the customer's side](tools/ask-customer), with tests. Open: Claude Code's time limit
+     for one command, which decides how long the command may wait before it says "not answered yet".
+   - Done: two reviews of this plan, by a separate Claude session and by [DeepSeek](reviews/2026-12-31-deepseek.md).
+     What each found and what was done about it is in that file and in this plan's history.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 18 points for the
      owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
@@ -245,7 +267,10 @@ reminders. No figure is promised before a person has marked one real product. At
 - One request, one builder model, twelve products. It says what these products are like, and gives reasons to expect
   the same of others; it does not measure a rate.
 - A month of real use. The checklist asks whether a backup can be restored, not whether anybody did it in June.
-- CCT's parts one by one, or what the same money would do for a plain agent.
+- CCT's parts one by one, or what the same money would do for a plain agent (decision 9).
+- CCT with a person who tests at its approval points, unless decision 8 adds one.
+- CCT's strictest profile, `unattended`, which needs a verification file written by a person.
+- Compliance. The checklist is a selection from the standards, not an audit against any of them.
 - The arms choose their own language and framework. The time for the fixed change is therefore shown next to the
   stack and to how well the evaluator knows it.
 - The evaluators are few and one of them made CCT. Their evidence is published so that a reader can mark again.
@@ -258,5 +283,9 @@ reminders. No figure is promised before a person has marked one real product. At
 | 2 | The four arms | As in the table. The owner confirms what "light" and "robust" mean before the freeze | Name other ways of CCT that should be tested |
 | 3 | Evaluators | An outside engineer and the owner both mark everything; the engineer's marks are the result | The owner alone is quickest and proves least, because the owner made CCT |
 | 4 | Products per arm | Decide after the pilot, from its hours | Fix three now and accept the hours, whatever they turn out to be |
-| 5 | Budget | A limit of 400 dollars for the pilot: twice its upper estimate | Without it, step 1 can still be done |
+| 5 | Budget | A limit of 400 dollars for the pilot: twice its upper estimate. The four ceilings add up to 800, so an arm is not started if its ceiling no longer fits under what is left; that is a pause, not a failed attempt | 800, so that no pause can happen. Without any limit, step 1 can still be done |
 | 6 | PR 689 and PR 691 | Do not publish 689 as a result; keep its records as a trial of the tools. Close 691 in favour of this plan | |
+| 7 | Models inside CCT | Test CCT as shipped: its agents keep their own models, and the report shows tokens and cost by model | One model in every session of every arm, which changes CCT's agent files and tests something CCT does not ship |
+| 8 | Who answers CCT's approval points | The customer, as now, and the report says that nobody tested at those points | A technical approver who runs a fixed short script at every such point, in every arm, with their minutes counted |
+| 9 | A plain arm with CCT's money | Not in the pilot. Decide after it, when the real spend of each arm is known | A fifth arm: `plain`, told after "finished" to go on improving until it has spent what `cct-robust` spent |
+| 10 | The 18 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 4, 7, 13 and 14 | Answer them one by one |

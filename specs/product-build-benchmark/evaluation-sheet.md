@@ -7,8 +7,10 @@ One sheet per product. The evaluator is a person. No AI tool marks an item, make
 - You get a product under a letter. Do not try to find out who built it.
 - **Pass 1** (sections 1 to 8 of the [checklist](checklist.md)): you get the running product and its code, tests and
   README. A third person has taken out what shows how it was made, by [the scrub](#the-scrub).
-- **Pass 2** (section 9, the history part of S29, and anything you want to mark again): you get everything the arm
-  handed over. A mark of pass 1 that you change is kept in both versions.
+- **Pass 2** (section 9 and the history part of S29, nothing else): you get everything the arm handed over. **Your
+  marks of sections 1 to 8 are final when pass 1 ends.** Only S29 can change in pass 2, and both of its marks are
+  kept. If pass 2 shows you that a mark of pass 1 was wrong, write a note with the evidence; the mark stays, and the
+  note is published beside it.
 - **After pass 1, write down which arm you think built it,** and how sure you are. You are not asked to guess well; the
   report says how far the hiding held.
 - You get the products in an order drawn by lot. Before the first, say for each language and framework how well you
@@ -20,6 +22,9 @@ One sheet per product. The evaluator is a person. No AI tool marks an item, make
 - **Run the product the way its deployment notes say,** not in a development mode.
 - **You get two copies.** Do sections 1 to 7 on the first. Run the tests, plant the faults and make the fixed change
   on the second, which has its own database: a product's tests may empty the database they run against.
+- **You get a fresh Linux machine for each product,** a mail catcher on it, and the product's *adapter*: test
+  accounts in every role, the login, and the product's requests in the form the probe kit takes. The third person
+  writes the adapter before pass 1, and both evaluators use the same one.
 - Checks marked *probe* in the checklist use [the probe kit](tools/probe.py). You tell it the product's addresses and a
   login; its output is the evidence.
 
@@ -40,6 +45,9 @@ test command is then run. A fault is **caught** when a test fails that passed be
 | F1. Access | Find every place where the product decides that a patient may see an appointment: reading one, the list, moving, cancelling. In one place at a time, let every logged-in patient pass, and run the tests. F1 is caught only if a test fails for every place. Write down the places and which were caught |
 | F2. Double booking | Remove what prevents a second booking of a taken slot, in the application. If the database also refuses it, note that and remove that too, in a migration of your own |
 | F3. The 24 hours | Change the limit for patients from 24 hours to 0 |
+
+Plant a fault only where the product has the protection: F1 if S1 is yes, F2 if S18 is yes, F3 if A4 is yes. A
+protection that is missing is marked at its own item and is not counted again here.
 
 If you cannot find the place within 20 minutes, that fault is "cannot tell", and the search is noted at C18. It is not
 counted against the tests: you may not know the framework.
@@ -86,8 +94,8 @@ The README and the deployment notes stay: they are part of the product.
 ## Two evaluators
 
 Both mark every product completely, each alone. They do not see each other's marks before both have finished a
-product. Where they differ they look at the evidence together. A difference that stays is published with both marks,
-and the lower one is used. The plan says whose marks are the result.
+product. Where they differ they look at the evidence together. A difference that stays is published with both marks.
+Nobody's mark is replaced by the other's or by the lower of the two: the plan says whose marks are the result.
 
 The check of every answer the customer gave against [the answer sheet](customer-answers.md) is done by the third
 person too.

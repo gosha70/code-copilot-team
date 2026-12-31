@@ -1,6 +1,7 @@
 # The request
 
-This is everything an arm is given. It is written as a customer writes: short, and silent about most of what a
+Every arm is given this text. The two CCT arms get, after it, the fixed start text of their arm from
+[arms.md](arms.md); that text says how to work and nothing about the product. The request is written as a customer writes: short, and silent about most of what a
 product needs.
 
 > We run three physiotherapy clinics. Patients phone us to book, and the front desks keep the calendars in a

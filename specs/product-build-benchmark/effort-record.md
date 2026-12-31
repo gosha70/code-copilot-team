@@ -7,8 +7,10 @@ recorded sessions, the same for every arm, so that nobody decides afterwards wha
 ## The unit
 
 A **step** is one action of the agent: a tool call, or a message without one. Its time runs from the moment it is
-recorded to the next recorded event. Its tokens are the output tokens of the message that holds it. A message with
-several tool calls shares its time and tokens equally among them.
+recorded to the next recorded event. Its tokens are all the tokens billed for the model's answer that holds it, kept
+apart as written, read, written to the cache and read from the cache, because their prices differ. One answer is
+counted once, also when the session file spreads it over several entries. An answer with several tool calls shares its
+time and tokens equally among them. Money per kind is these four counts times one price table, the same for all arms.
 
 ## The kinds, by the first rule that fits
 
@@ -35,6 +37,11 @@ arm, and that is said in the report.
 - **Thinking that changes nothing.** A plan written and then ignored is "deciding" like one that was followed. Section
   3 of the report, "what the effort bought", is there for that: it asks when each checklist item became true.
 - **Work inside one long step.** A command that builds and tests is one kind.
+- **Steps that run at the same moment.** Subagents and parallel calls are each timed by their own record, so the kinds
+  of one attempt can add up to more than its hours on the clock. The report gives the clock hours beside them.
+- **A review that is not a session.** In `cct-robust` the second model is called by the driver and leaves no session
+  file. Its time and cost are taken from the driver's record of each review round and are entered as checking. This
+  reading of the driver's files is not built yet ([arms.md](arms.md), open point 12).
 - **A person's time away from the keyboard.** Only the wait for an answer is recorded, and the operator's notes.
 
 The record says how the effort was spread. It does not say whether it was well spent.

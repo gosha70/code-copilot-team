@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""customer-desk: the customer's side of ask-customer. It is kept from every arm's machine.
+
+    customer-desk                 list the texts that have no answer yet
+    customer-desk N               show text N
+    customer-desk N "<answer>"    answer text N (once; an answer is never changed)
+
+It reads and writes the mailbox directory ($ASK_CUSTOMER_DIR) that the arm's machine shares. It shows the text and
+nothing about who sent it. Standard library only.
+"""
+import glob, json, os, sys, time
+
+BOX = os.path.expanduser(os.environ.get("ASK_CUSTOMER_DIR", "~/.ask-customer"))
+
+
+def main(argv):
+    if not argv:
+        for q in sorted(glob.glob(os.path.join(BOX, "*.question"))):
+            if not os.path.exists(q[:-len("question")] + "answer"):
+                print(int(os.path.basename(q).split(".")[0]))
+        return 0
+    if not argv[0].isdigit() or len(argv) > 2:
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    n = int(argv[0])
+    q = os.path.join(BOX, "%04d.question" % n)
+    if not os.path.exists(q):
+        print("There is no text %d." % n, file=sys.stderr)
+        return 2
+    if len(argv) == 1:
+        print(open(q).read())
+        return 0
+    try:
+        fd = os.open(os.path.join(BOX, "%04d.answer.tmp" % n), os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+    except FileExistsError:
+        print("Text %d is being answered or has an answer." % n, file=sys.stderr)
+        return 2
+    a = os.path.join(BOX, "%04d.answer" % n)
+    if os.path.exists(a):
+        os.close(fd); os.unlink(a + ".tmp")
+        print("Text %d has an answer." % n, file=sys.stderr)
+        return 2
+    with os.fdopen(fd, "w") as f:
+        f.write(argv[1])
+    with open(os.path.join(BOX, "log.jsonl"), "a") as f:
+        f.write(json.dumps({"time": time.time(), "event": "answer", "n": n, "text": argv[1]}) + "\n")
+    os.rename(a + ".tmp", a)  # the answer appears whole or not at all
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
