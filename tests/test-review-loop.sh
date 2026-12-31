@@ -2305,9 +2305,15 @@ for _venv in .venv backend/.venv backend/venv; do
     rm -rf "$P"
 done
 
-run_py_claim .venv 'def test_ok():\n    assert open("in-root.txt").read()\n'
-assert_exit "test claim: a test that passes only from the root still disputes the claim (exit 0)" 0 "$RC"
+run_py_claim .venv 'TEXT = open("in-root.txt").read()\ndef test_ok():\n    assert TEXT\n'
+assert_exit "test claim: a test that can only be loaded from the root is run there (exit 0)" 0 "$RC"
 assert_eq "test claim: ...recorded with the root as its directory" "passed ." \
+    "$(claim_field outcome) $(claim_field directory)"
+rm -rf "$P"
+
+run_py_claim .venv 'def test_ok():\n    assert open("in-root.txt").read()\n'
+assert_exit "test claim: a pass from the root does not hide a failure in the test's own project (exit 1)" 1 "$RC"
+assert_eq "test claim: ...recorded as failed there" "failed backend" \
     "$(claim_field outcome) $(claim_field directory)"
 rm -rf "$P"
 

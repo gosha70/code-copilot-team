@@ -361,8 +361,8 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   pytest there, that ends with exit code 1, and the record looked as if the
   test had failed. Two findings of the SaaS benchmark run were recorded that
   way. The runner now uses the nearest `.venv` or `venv` that has pytest, runs
-  the test where its project file is and then from the root, and records
-  `test_claim.outcome`: `passed`, `failed` or `inconclusive`. An inconclusive
+  the test where its project file is, or from the root if that settles
+  nothing, and records `test_claim.outcome`: `passed`, `failed` or `inconclusive`. An inconclusive
   finding still blocks, and the fix prompt says that nothing confirmed it.
 
 - **A build session that is resumed is counted once against the cost cap.** When

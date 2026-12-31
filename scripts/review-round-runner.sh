@@ -1426,8 +1426,8 @@ check_test_claim() {
                   output_tail: "not run: neither python3 nor a .venv or venv of the project has pytest"}'
             return 0
         fi
-        # Where the test's own project is, then the root: a test may need
-        # either as its working directory. The first run that passes decides.
+        # Where the test's own project is. The root is tried only when that
+        # run settles nothing: a pass there must not hide a real failure.
         dirs=$(claim_pytest_dir "$dir")
         [[ "$dirs" == "." ]] || dirs="$dirs"$'\n'"."
     fi
@@ -1450,15 +1450,13 @@ check_test_claim() {
             pytest:*) outcome="inconclusive" ;;
             *) outcome="failed" ;;
         esac
-        # A failure is kept over a later run that shows nothing.
-        if [[ -z "$best" || "$outcome" == "passed" \
-              || ( "$outcome" == "failed" && "$(jq -r '.outcome' <<<"$best")" == "inconclusive" ) ]]; then
+        if [[ -z "$best" || "$outcome" != "inconclusive" ]]; then
             best=$(jq -n --arg ref "$ref" --arg cmd "${cmd[*]}" --arg dir "$dir" --argjson rc "$rc" \
                 --arg outcome "$outcome" --arg tail "$(printf '%s' "$out" | tail -5)" \
                 '{reference: $ref, command: $cmd, directory: $dir, exit_code: $rc,
                   outcome: $outcome, disputed: ($outcome == "passed"), output_tail: $tail}')
         fi
-        [[ "$outcome" != "passed" ]] || break
+        [[ "$outcome" == "inconclusive" ]] || break
     done <<<"$dirs"
     printf '%s\n' "$best"
 }
