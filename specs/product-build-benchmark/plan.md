@@ -131,7 +131,8 @@ whose marks show whether the first were fair.
 ## Where the effort went, and what it bought
 
 Every session of every attempt is recorded with its kind of work (understanding, deciding, building, testing,
-checking, repairing, hand-over), its minutes and its cost, and a person's minutes apart. The
+checking, repairing, hand-over), its minutes and its cost, and a person's minutes apart. The kinds are sorted by
+[fixed rules](effort-record.md), the same for every arm, and a [small tool](tools/effort_ledger.py) applies them. The
 [report](report-template.md) then shows three things:
 
 1. **What each product has and lacks,** item by item, the twelve products next to each other.
