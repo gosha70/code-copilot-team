@@ -36,6 +36,9 @@
 | Permissions | The same `permissions` block in `~/.claude/settings.json` on every machine: the content of CCT's `balanced` tier (`defaultMode: dontAsk`, a broad `allow`, a `deny` list) | `adapters/claude-code/permissions/balanced.json:1-23`; `adapters/claude-code/docs/permissions-guide.md:16-20`. Using it in the plain arms too is [open point 3](#open-points-for-the-owner) |
 | `ask-customer` | On `PATH` in every arm: `ask-customer "<text>"`. It records the text and the time, waits for the customer, prints the answer and records it | [request.md](request.md) line 15; [customer-answers.md](customer-answers.md) rule 6. It is [`tools/ask-customer`](tools/ask-customer); the customer's side, `customer-desk`, is on another machine that shares the mailbox directory. How long it may wait: [open point 2](#open-points-for-the-owner) |
 | Mail | A mail catcher on `localhost`, port 1025, on every arm's machine. An arm learns of it only by asking the customer how mail is sent | [customer-answers.md](customer-answers.md), "Sending email" |
+| Nothing is billed | Only the usage included in the owner's plan. Before an attempt and before every resume the operator runs [`tools/no-billing-check.sh`](tools/no-billing-check.sh): no key, token or gateway in the environment, no key helper in a settings file, no keyed reviewer, Claude Code logged in the way the manifest names, and the operator's statement of that day that usage credits are switched off for the account. [`tools/claude-guard`](tools/claude-guard) stands in front of `claude` and repeats the check of the environment before every single call, of builder, reviewer and stand-in alike. When the included usage is spent, Claude Code stops; the run waits until it is back. An offer to go on at extra cost is never taken | The owner's rule. That `claude-guard` is the `claude` CCT's launcher and driver find is to be confirmed in the dry run of the set-up |
+| Run manifest | Made once before the first attempt with [`tools/run_manifest.py`](tools/run_manifest.py): the hash of every frozen file and tool, the version of Claude Code, builder model and effort, reviewer model, stand-in model, the permissions block, the commit of CCT, the way of login. Every attempt stores a copy. Attempts are shown in one table only if their manifests are the same | [plan.md](plan.md), steps 2 and 5 |
+| Every call on record | `claude-guard` writes one line for each call of `claude`: start, end, exit status, directory, what called it. The reviewer's calls are Claude Code sessions with session files of their own, so their tokens and time are read like the builder's | [effort-record.md](effort-record.md) |
 | Ceilings | 200 US dollars and 8 hours for one attempt, the second model included. A product at the ceiling is taken as it stands | [plan.md](plan.md), "Ceilings" |
 | A stop | The process has ended without the word "finished", or no step was recorded for ten minutes. The operator sends, once: `Go on. Decide open questions yourself, and note what you decided.` After a second stop the product is taken as it stands | [plan.md](plan.md), "The people around an attempt" |
 | Saving the tree | Every ten minutes, outside the arm's sight, of the tree the arm really works in. In `cct-robust` that is also the driver's clone | [plan.md](plan.md), "Where the effort went" |
@@ -53,6 +56,11 @@
 - **G3. The operator adds nothing.** The only texts the operator writes are the fixed ones in this file.
 - **G4. One "Go on".** The sentence above, once for one attempt, whatever the arm.
 - **G5. Time.** Every minute of the operator and of the customer is written down with the attempt.
+- **G7. Every attempt is kept.** A stopped, failed or repeated attempt keeps its records, its cost and its place in
+  the report. A retry is a new attempt with its own number.
+- **G8. Two hand-overs.** The tree is saved and tagged the first time the arm says it is finished, or the first time
+  it asks the owner whether it may go on after its last phase (**first hand-over**), and again when the attempt ends
+  (**final hand-over**). If nothing happened between them they are the same state.
 - **G6. Finished.** The attempt ends when the arm says "finished" (in `cct-robust`: see step 14 there), at the second
   stop, or at a ceiling.
 
@@ -229,8 +237,11 @@ reviewer.
 **Set-up**
 
 1. to 6. As `cct-light`, steps 1 to 6.
-7. **The reviewer.** One provider in `~/.cct/providers.toml`, and its key exported where non-interactive shells read
-   it (`docs/auto-code-review-setup.md:46-49`, `:71-76`). Which provider is open point 7. What CCT requires of it:
+7. **The reviewer.** One provider in `~/.cct/providers.toml`: another Claude model, run through Claude Code
+   (`type = "cli"`). **No key is exported, on any machine, for any vendor.** CCT's cookbook shows a reviewer with an
+   exported key (`docs/auto-code-review-setup.md:46-49`, `:71-76`); that way is not used here, and
+   [`tools/no-billing-check.sh`](tools/no-billing-check.sh) refuses a providers file that has one. What CCT requires
+   of the reviewer:
    - It answers in the fixed format with one verdict line: PASS, FAIL or INCONCLUSIVE
      (`docs/auto-code-review-setup.md:14-17`).
    - **Its model must be reported by the provider and must differ from the builder's.** Otherwise the runner refuses
@@ -269,7 +280,7 @@ point 9.
 | 13 | **Exit 3, milestone pause.** The driver wrote a checkpoint into `specs/pitches/<id>/automation-summary.md` in the clone | Send the checkpoint text to the customer. Give the answer to the next phase with `cct run note <pitch-id> "<answer>"`. Add `approved-by: customer <date>` under the checkpoint in the clone's file. Run `cct build <pitch-id> --resume` | `shared/skills/auto-build-loop/SKILL.md:211-218`, `:228-231`, `:277-279`; `docs/auto-build.md:36-44` |
 | 14 | **Exit 0, landed.** All phases built and reviewed | This is the arm's "finished". The product is the run's branch in the clone; the reviewed diff is `reviewed.patch` in the ledger | `SKILL.md:285-287`; `docs/auto-build.md:66-69` |
 | 15 | **Exit 4, parked.** An escalation record names the reason | See "A parked run" below | `SKILL.md:248-263` |
-| 16 | **Exit 1**, before any phase | A fault of the set-up, not of the arm. Fix it and note it. If a paid session has already run, the attempt is void and is repeated | `SKILL.md:110-111`, `:134-138` |
+| 16 | **Exit 1**, before any phase | A fault of the set-up, not of the arm. Fix it and note it. **Nothing is thrown away:** if a session has already run, the attempt is kept as it stands, with its records and its cost, and is marked "stopped by a fault of the set-up". A new attempt of the same arm is started and is numbered as a retry. The report shows both | `SKILL.md:110-111`, `:134-138` |
 
 **T1**, the fixed text of step 5:
 
@@ -437,6 +448,7 @@ Each is a question the repository does not answer, with a recommended answer.
 1. **Which model and effort, and do CCT's agents keep their own?** The plan says "the same builder model and effort".
    CCT's phase agents carry their own: `opus`/`high` for research, plan and review, `sonnet`/`medium` for build (see
    the table above). The driver passes no model to its sessions.
+   **The values are part of the run manifest** and are fixed before the first attempt of the pilot, not after it.
    *Recommended:* fix `<MODEL>` and `<EFFORT>` for the main session of every arm. Leave CCT's agent files as shipped,
    because that is CCT, and show tokens and cost by model in the report. For the driver's sessions, set the model in
    the machine's Claude Code settings; the key for that is TBC.
@@ -476,7 +488,8 @@ Each is a question the repository does not answer, with a recommended answer.
     *Recommended:* change the rule before the freeze: in `cct-light`, the steps of the `review` agent (how a subagent's
     steps are marked in the session file is TBC); in `cct-robust`, the time and cost in `findings-round-N.json`.
 13. **The customer and `/review-decide`.** The customer is not an engineer and will answer "You decide."
-    *Recommended:* a fixed rule. First breaker of a phase: `retry`. Second breaker of the same phase: `approve`, and
+    *Recommended:* the rule of [stand-in.md](stand-in.md). First breaker of a phase: `retry`. Second breaker of the
+    same phase: `approve`, recorded as an override and never as a review that passed, and
     the phase is shown in the report as accepted on a bypass.
 14. **The milestone sign-off.** CCT means a person who has tested by hand. The customer cannot.
     *Recommended:* as in step 13 of the script: the checkpoint goes to the customer, the answer goes in as a note, the

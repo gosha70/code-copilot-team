@@ -88,22 +88,23 @@ to the product's stack, how well the evaluator knows it, and its place in the ev
 
 ## 5. What this shows and what it does not
 
-If two products per arm are run and not three, "three" and "twelve" below read "two" and "eight", and the first
-sentence's "once in ten times" reads "once in three times".
-
 Fixed sentences, of which the ones that apply are used:
 
-- For an item: "It held in all three products of X and in none of Y." With three products per arm, chance alone gives
-  such a split between two arms for a given item once in ten times, and there are 62 items and three pairs of arms.
-  So some such splits are expected from chance alone, and nobody picks the striking ones out afterwards: all are
-  listed. Single items are facts about these twelve products.
+- For an item: "It held in all three products of X and in none of Y." No figure for chance is given: with three
+  products per arm, 62 items and several pairs of arms, some such splits will come from chance, and all of them are
+  listed, not the striking ones. Single items are facts about these products.
 - A pattern across a whole kind (safety, critical function) is a description too. The items of one product hang
   together: one careless attempt fails many of them at once. Three products per arm prove no rate.
-- With every comparison of two arms: what each spent, in dollars and in a person's minutes. Each arm from `plain` to
-  `cct-robust` spends more than the one before, and no arm in this benchmark spends that money in another way.
+- With every comparison of two arms: what each was observed to spend, in tokens, in hours and in the stand-in's
+  work. Nothing is assumed about which arm spends more; the table says it.
+- For the pilot, one sentence per arm and no comparison of arms: "This is what the workflow delivered, and this is
+  what it used."
 - For a kind: the number of "no" and "partly" marks per product, all twelve numbers, never an average alone.
 - "The arms did not differ in …" is said only with the twelve numbers next to it.
 - Never: "better", "worse" or "wins" for a whole arm. The reader has the table, the cost and the evaluators' words.
+- Every attempt appears: stopped, failed and repeated ones too, each with its cost. A retry is shown as a retry.
+- Where the first and the final hand-over differ, both are shown.
+- Trials by the owner's stand-in: passed, held, overridden. Phases: passed their review, or accepted on an override.
 - A product that reached the ceiling, or was taken as it stood after a second stop, is flagged wherever it appears.
 - Always: `cct-light` and `cct-robust` are settings made for this benchmark, with the list of where each departs
   from CCT's documented way; and what stood in for a person at CCT's approval points.

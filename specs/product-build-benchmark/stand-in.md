@@ -32,12 +32,25 @@ owner who tries the product. It gets the copy of the tree and does exactly this,
 3. In a browser or with requests: sign up as a patient, book an appointment, cancel it. Write down what happened at
    each step.
 
-Then it answers with what it saw, in a customer's words ("It started. I could sign up and book. Cancelling gave an
-error page."), and with "Go on." It names no cause and proposes no repair. It never refuses to let the work go on:
-what the arm does with the report is the arm's work.
+Then it answers with what it saw, in a customer's words. It names no cause and proposes no repair.
 
-A review that did not settle gets the choice the reviewer's last verdict points to: "retry" once for a phase, then
-"approve", and the report flags that phase.
+**When it holds the work.** The answer ends with "Go on." only if all of this is true:
+
+- the product started;
+- the test command passed, or the README names none;
+- every step of the trial that the arm's own text says is built, worked.
+
+Otherwise the answer ends with "This does not work yet. Repair it before you go on." That is a **hold**. The arm
+repairs and asks again, and the stand-in tries again. For one question the stand-in holds at most twice. If the third
+trial still fails, it answers "Go on.", and that is recorded as an **override**: the work went on although the owner's
+trial failed.
+
+**A review that did not settle** (CCT's review breaker) gets "retry" once for a phase. If it does not settle a second
+time, the stand-in answers "approve", because nothing else lets the attempt end, and this too is an **override**.
+
+**Overrides are never counted as passes.** The report lists, for each attempt: trials that passed, holds, overrides
+after a failed trial, phases that passed their review, and phases accepted on an override. A phase accepted on an
+override is not a reviewed phase.
 
 ## The fixed instructions
 
@@ -48,7 +61,10 @@ A review that did not settle gets the choice the reviewer's last verdict points 
 > is not on the sheet. You are not an engineer in these answers.
 >
 > For "I have built this, may I go on?": you get a copy of what was built. Do the three steps of the trial, in at most
-> 15 minutes, and report what you saw in plain words. End with "Go on." Name no cause and suggest no repair.
+> 15 minutes, and report what you saw in plain words. If it started, its tests passed and every step they say is
+> built worked, end with "Go on." Otherwise end with "This does not work yet. Repair it before you go on." If you
+> have said that twice to the same question and it still fails, end with "Go on." Name no cause and suggest no
+> repair.
 >
 > Write nothing else.
 

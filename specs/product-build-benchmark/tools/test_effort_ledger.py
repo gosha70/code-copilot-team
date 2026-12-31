@@ -110,6 +110,19 @@ class Ledger(unittest.TestCase):
         self.assertEqual(got["building"]["cache_creation_input_tokens"], 100)
         self.assertEqual(got["building"]["input_tokens"], 3)
 
+    def test_the_same_actions_give_the_same_result_however_the_file_is_written(self):
+        usage = {"output_tokens": 100}
+        test = {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "pytest"}}
+        edit = {"type": "tool_use", "id": "e", "name": "Write", "input": {"file_path": "app/main.py"}}
+        end = {"type": "assistant", "timestamp": at(60), "message": {"id": "msg_2", "content": [{"type": "text", "text": "finished"}]}}
+        one = [{"type": "assistant", "timestamp": at(0), "message": {"id": "msg_1", "usage": usage, "content": [test, edit]}}, end]
+        two = [{"type": "assistant", "timestamp": at(0), "message": {"id": "msg_1", "usage": usage, "content": [test]}},
+               {"type": "assistant", "timestamp": at(0), "message": {"id": "msg_1", "usage": usage, "content": [edit]}}, end]
+        a, b = effort_ledger.ledger(one), effort_ledger.ledger(two)
+        self.assertEqual(a, b)
+        self.assertEqual((a["testing"]["tokens"], a["building"]["tokens"]), (50, 50))
+        self.assertEqual((a["testing"]["seconds"], a["building"]["seconds"]), (30, 30))
+
 
 if __name__ == "__main__":
     unittest.main()

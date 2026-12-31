@@ -67,21 +67,30 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
         if entry.get("type") == "user" and told and when(entry):
             prompts.append(when(entry))
     red = False
-    counted: set = set()
+    # One answer of the model is one unit, however many entries the session file spreads it over: its calls share
+    # its tokens and its time equally, so the result does not depend on how the file was written.
+    answers_of_model: list[dict] = []
+    by_id: dict = {}
     for entry in entries:
         if entry.get("type") != "assistant":
             continue
         message = entry.get("message") or {}
-        calls = [p for p in message.get("content") or [] if isinstance(p, dict) and p.get("type") == "tool_use"]
-        usage = message.get("usage") or {}
-        if message.get("id") and message.get("id") in counted:
-            usage = {}  # one answer of the model can fill several entries; its usage is counted once
-        counted.add(message.get("id"))
+        key = message.get("id")
+        group = by_id.get(key) if key else None
+        if group is None:
+            group = {"start": when(entry), "usage": message.get("usage") or {}, "calls": []}
+            answers_of_model.append(group)
+            if key:
+                by_id[key] = group
+        group["calls"] += [p for p in message.get("content") or [] if isinstance(p, dict) and p.get("type") == "tool_use"]
+    for number, group in enumerate(answers_of_model):
+        calls, usage, start = group["calls"], group["usage"], group["start"]
         share = max(len(calls), 1)
         tokens = (usage.get("output_tokens") or 0) / share
         read_in = {field: (usage.get(field) or 0) / share for field in INPUT_FIELDS}
+        common = {"start": start, "tokens": tokens, "answer": number, "share": share, **read_in}
         if not calls:
-            steps.append({"kind": "checking" if role == "review" else None, "start": when(entry), "tokens": tokens, **read_in})
+            steps.append({"kind": "checking" if role == "review" else None, **common})
             continue
         for call in calls:
             name, given = call.get("name", ""), call.get("input") or {}
@@ -92,8 +101,7 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
             if role == "review":
                 kind = "checking"
             elif name == "Bash" and re.search(r"(^|[\s;&|(])ask-customer\b", command):
-                kind = "understanding"
-                steps.append({"kind": kind, "start": when(entry), "tokens": tokens, "wait_until": answered, **read_in})
+                steps.append({"kind": "understanding", "wait_until": answered, **common})
                 continue
             elif name == "Bash" and TEST_COMMAND.search(command):
                 kind = "testing"
@@ -104,7 +112,7 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
                     kind = "repairing"
             elif name == "Bash":
                 kind = "repairing" if red else "building"
-            steps.append({"kind": kind, "start": when(entry), "tokens": tokens, **read_in})
+            steps.append({"kind": kind, **common})
     result = {k: {"seconds": 0.0, "tokens": 0.0, "steps": 0, **{f: 0.0 for f in INPUT_FIELDS}} for k in KINDS}
     last = max((t for t in (when(e) for e in entries) if t), default=None)
     following = "hand-over"
@@ -113,22 +121,25 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
         if step["kind"] is None:
             step["kind"] = following
         following = step["kind"]
+    starts = [group["start"] for group in answers_of_model]
     for index, step in enumerate(steps):
-        end = steps[index + 1]["start"] if index + 1 < len(steps) else last
-        seconds = (end - step["start"]).total_seconds() if end and step["start"] else 0.0
+        # the answer's time runs to the next answer of the model, and is shared among the answer's calls
+        end = starts[step["answer"] + 1] if step["answer"] + 1 < len(starts) else last
+        whole = (end - step["start"]).total_seconds() if end and step["start"] else 0.0
+        seconds = whole / step["share"]
         wait = step.get("wait_until")
         told = next((t for t in prompts if step["start"] and end and step["start"] < t <= end), None)
         if told:  # the agent had stopped and a person spoke: the wait is theirs, the rest is the next step's
-            result["a person"]["seconds"] += (told - step["start"]).total_seconds()
+            result["a person"]["seconds"] += (told - step["start"]).total_seconds() / step["share"]
             result["a person"]["steps"] += 1
-            later = steps[index + 1]["kind"] if index + 1 < len(steps) else step["kind"]
-            result[later]["seconds"] += (end - told).total_seconds()
+            later = next((s["kind"] for s in steps[index + 1:] if s["answer"] > step["answer"]), step["kind"])
+            result[later]["seconds"] += (end - told).total_seconds() / step["share"]
             seconds = 0.0
         elif wait and step["start"] and end and step["start"] <= wait <= end:
             waited = (wait - step["start"]).total_seconds()
             result["a person"]["seconds"] += waited
             result["a person"]["steps"] += 1
-            seconds -= waited
+            seconds = max(whole - waited, 0.0) / step["share"]
         result[step["kind"]]["seconds"] += max(seconds, 0.0)
         result[step["kind"]]["tokens"] += step["tokens"]
         for field in INPUT_FIELDS:

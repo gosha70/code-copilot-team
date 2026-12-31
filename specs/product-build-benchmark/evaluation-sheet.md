@@ -91,9 +91,17 @@ listed for pass 2.
 
 The README and the deployment notes stay: they are part of the product.
 
+## First and final hand-over
+
+If an attempt's first hand-over and its final one are different states ([arms.md](arms.md), rule G8), the final one
+is marked completely, as above. For the first one the third person marks only what can be read or run without a
+person's judgement: does it start, do its tests pass, and the items of section 1. The report shows both, so that it
+can say what the work after the first "finished" changed.
+
 ## Two evaluators
 
-Both mark every product completely, each alone. They do not see each other's marks before both have finished a
+Both mark every product completely, each alone. **Both sets of pass-1 marks are handed in and frozen before either
+evaluator is told which arm built which product.** They do not see each other's marks before both have finished a
 product. Where they differ they look at the evidence together. A difference that stays is published with both marks.
 Nobody's mark is replaced by the other's or by the lower of the two: the plan says whose marks are the result.
 

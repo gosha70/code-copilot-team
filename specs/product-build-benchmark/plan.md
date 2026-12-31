@@ -2,7 +2,7 @@
 spec_mode: none
 feature_id: product-build-benchmark
 risk_category: docs
-justification: "This file and its neighbours only decide the design and hold the evaluation material. Tools for running the attempts come after its approval, as a change of their own with spec_mode full."
+justification: "This directory decides the design and holds the evaluation material, with small helper scripts of its own and their tests. It changes no file of CCT. A harness that runs the attempts comes after its approval, as a change of its own with spec_mode full."
 status: draft
 date: 2026-12-31
 issue: https://github.com/gosha70/code-copilot-team/issues/658
@@ -87,8 +87,8 @@ report repeats these wherever it speaks of CCT.
 
 **What the four show together.** `plain` against `plain-plan`: what planning alone buys. `plain-plan` against
 `cct-light`: what CCT's rules and gates add to a plan. `cct-light` against `cct-robust`: what the phases and the second
-model add, and at what price. Each step up also spends more. No arm spends CCT's money on a plain agent, so the report
-says with every such comparison that more money was spent too, and how much.
+model add, and at what price. What each arm spends is measured, not assumed, and the report gives it with every comparison. No arm spends CCT's
+tokens on a plain agent.
 
 ### The people around an attempt
 
@@ -178,12 +178,13 @@ attempt from their records, with one price table.
 
 ### Who evaluates
 
-A decision for the owner. The plan recommends:
+Decided:
 
-- **An engineer from outside the project marks every product.** Their marks are the result.
+- **An engineer from outside the project marks every product.** Their marks, made alone, are the result.
 - **The owner marks every product too,** alone and without seeing the other's marks, because the owner asked to see
   the facts with their own eyes. The owner made CCT and will recognise its products, so the owner's marks are shown
   next to the engineer's and never in their place.
+- Both hand in their pass-1 marks, and these are frozen, before either is told which arm built which product.
 - Where they differ they look at the evidence together. A difference that stays is published with both marks.
 
 ## Where the effort went, and what it bought
@@ -202,6 +203,8 @@ The [report](report-template.md) then shows three things:
 
 1. **What each product has and lacks,** item by item, the twelve products next to each other.
 2. **Where each attempt's effort went,** by kind of work.
+   Every attempt is in these tables: stopped, failed and repeated ones too. Where an arm's first hand-over and its
+   final one differ, both are shown, so that the report can say what the work after the first "finished" changed.
 3. **What the effort bought:** for the items on which the arms differ, in which saved state the item became true and
    what the agent was doing then. A third person traces this after all marks are final, and every "why" quotes the
    recorded session. A saved tree holds no database, mail or log, so only items that can be read from the code are
@@ -228,6 +231,19 @@ The owner decided that the runs may use the monthly Anthropic credits and nothin
 of `cct-robust` is another Claude model, run through Claude Code, and not a model of another vendor. The pilot runs
 `plain` first and `cct-robust` second, so that the largest arm's real use is known early.
 
+**The rule is enforced, not trusted.** An API key in the environment makes Claude Code leave the plan's login, and a
+plan with usage credits switched on goes on at pay-as-you-go prices when its included usage is spent. So:
+
+- before every attempt and every resume, [`tools/no-billing-check.sh`](tools/no-billing-check.sh) must pass: no key,
+  token or gateway of any vendor, no key helper, no reviewer that needs a key, the login the manifest names, and the
+  operator's statement of that day that usage credits are switched off for the account;
+- [`tools/claude-guard`](tools/claude-guard) stands in front of every call of `claude`, by builder, reviewer and
+  stand-in, refuses a call with a key in reach, and records the call;
+- when the included usage is spent the run waits. Nobody accepts an offer to go on at extra cost.
+
+No command can read whether usage credits are on. That one fact rests on the operator looking at the account's
+settings, and the statement is kept with the attempt.
+
 **People. This is the larger cost, and it is not known yet.** The checklist asks a person to use the product in four
 roles, attack it, restore a backup, plant three faults and make a change of up to 90 minutes. An independent review
 of this plan estimates 10 to 15 hours for one product. [A dry run on an existing application](dry-run/2026-12-31-stand-in.md)
@@ -252,20 +268,33 @@ reminders. No figure is promised before a person has marked one real product. At
      for one command, which decides how long the command may wait before it says "not answered yet".
    - Done: two reviews of this plan, by a separate Claude session and by [DeepSeek](reviews/2026-12-31-deepseek.md).
      What each found and what was done about it is in that file and in this plan's history.
+   - Done: a second review, of PR 692, with six findings. Worked in: the no-billing check and the guard in front of
+     every model call; the run manifest; the stand-in holds the work when its trial fails, and overrides are counted
+     apart from passes; the effort tool gives the same result however a session file is written; every attempt is
+     kept, and the first and the final hand-over are both saved; the tree saver marks an interval it could not save
+     and keeps only source files.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 18 points for the
      owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
      build agent runs on a smaller model than the main session; the driver's own limits (25 US dollars, 4 hours, 8
      phases) must be raised; which second model reviews; the `ask-customer` command is not built yet.
-2. **Freeze and commit** the request, the answer sheet, the checklist, the sheet, the scrub's rules, the effort rules
-   and the report's layout, with their hashes. Keep this directory from every arm's machine.
+2. **Freeze and commit, before the first attempt of the pilot:**
+   - the request, the answer sheet, the stand-in's instructions, the checklist, the sheet, the scrub's rules, the
+     effort rules, the report's layout, the arms' settings and scripts, and every tool;
+   - **one run manifest** ([`tools/run_manifest.py`](tools/run_manifest.py)): the hashes of all of these, the version
+     of Claude Code, the builder's model and effort, the reviewer's model, the stand-in's model, the permissions, the
+     commit of CCT and the way of login.
+
+   Keep this directory from every arm's machine. Every attempt stores a copy of the manifest it ran under.
 3. **Pilot:** one attempt per arm, four products, marked completely by both evaluators. It tests the benchmark and
-   prices it, in dollars and in hours. **Stop and rethink** if all four products get the same marks on nine of every
+   measures what an attempt uses, in tokens and in hours. Its report says, for each arm, what that workflow delivered
+   and what it used, and compares no arms. **Stop and rethink** if all four products get the same marks on nine of every
    ten items: the job is then too easy again, or the checklist too blunt.
 4. **Decide the size of the full run** from the pilot's hours: two or three products per arm.
-5. **Full run.** The pilot's products count only if no frozen file was changed after it. If the pilot showed that
-   something must change, it is changed, and the pilot's products are dropped.
-6. **Evaluation, tracing, then the report,** in the fixed layout. The letters are opened after pass 1 of all products.
+5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its manifest is the same
+   as theirs, which the tool checks. If the pilot showed that something must change, it is changed, a new manifest is
+   made, and the pilot's attempts are kept in the report as a separate group and are not pooled.
+6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.
 
 ## What it will not show
 
@@ -286,7 +315,7 @@ reminders. No figure is promised before a person has marked one real product. At
 |---|---|---|---|
 | 1 | Is this the benchmark? | **Decided: yes.** | |
 | 2 | The four arms | **Decided.** `cct-light` is one session through CCT's four phases with the short spec and no second model, because that is the shape of `plain-plan`: one session, one approved plan, then the build. `cct-robust` reviews with another Claude model | |
-| 3 | Evaluators | An outside engineer and the owner both mark everything; the engineer's marks are the result | The owner alone is quickest and proves least, because the owner made CCT |
+| 3 | Evaluators | **Decided:** the outside engineer's marks, made alone, are the result; the owner's are published beside them; both first-pass sets are frozen before the arms are named | |
 | 4 | Products per arm | Decide after the pilot, from its hours | Fix three now and accept the hours, whatever they turn out to be |
 | 5 | Budget | **Decided: no billed money.** The monthly Anthropic credits only | |
 | 6 | PR 689 and PR 691 | **Decided:** they wait for the new results | |

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# claude-guard: stands in front of the real `claude` in every arm (put it first on PATH under the name `claude`).
+#
+# Before every call it runs no-billing-check.sh --env and refuses the call if a key or gateway is in the environment.
+# It writes one line per call to $BENCH_CALLS (start, end, exit status, directory, the command that called it, the
+# arguments without the prompt), so that every model call of an attempt is on record with its duration, the
+# reviewer's calls among them. It changes no argument and no output.
+set -uo pipefail
+here=$(dirname "$(readlink -f "$0")")
+real=${BENCH_CLAUDE:?BENCH_CLAUDE must name the real claude}
+if ! "$here/no-billing-check.sh" --env; then
+  echo "claude-guard: call refused, see above" >&2
+  exit 97
+fi
+start=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+parent=$(ps -o args= -p "$PPID" 2>/dev/null | cut -c1-300)
+"$real" "$@"
+code=$?
+if [ -n "${BENCH_CALLS:-}" ]; then
+  BG_START=$start BG_END=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ) BG_CODE=$code BG_PARENT=$parent python3 - "$@" >> "$BENCH_CALLS" <<'PY'
+import json, os, sys
+flags = [a for a in sys.argv[1:] if a.startswith("-")]
+print(json.dumps({"start": os.environ["BG_START"], "end": os.environ["BG_END"], "exit": int(os.environ["BG_CODE"]),
+                  "cwd": os.getcwd(), "called_by": os.environ["BG_PARENT"], "flags": flags}))
+PY
+fi
+exit $code
