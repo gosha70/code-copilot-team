@@ -16,7 +16,7 @@ time and tokens equally among them. Money per kind is these four counts times on
 
 | # | A step is | When |
 |---|---|---|
-| 1 | **A person** | The time between an `ask-customer` call and its answer, and the time from a message with which the agent stopped to the next message of a person. A person's minutes, counted apart from the agent's |
+| 1 | **A person** | The time between an `ask-customer` call and its answer, and the time from a message with which the agent stopped to the next message of a person. This is the time of [the owner's stand-in](stand-in.md) or of the operator, counted apart from the agent's. The stand-in's own tokens come from its own session file |
 | 2 | **Understanding** | The `ask-customer` call itself |
 | 3 | **Checking** | Any step of a session that the arm runs as a review, with another model or the same one. A review session is one the driver records with the role `review`, or one started by a review command |
 | 4 | **Repairing** | A change to product code or tests while the session is "red": after a test command failed or a review finding was read, until a test command passes |

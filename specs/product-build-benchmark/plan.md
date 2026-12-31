@@ -57,7 +57,7 @@ with real patients. It starts from an empty repository and works until it says t
 - **It is a product.** Accounts, roles, a calendar, emails, a way to start it and a way to deploy it.
 - **It has real dangers:** patients' data, three clinics that must not see each other's patients, two people booking
   the same slot, a reminder that must go out once.
-- **The request is silent about them,** as customers are. The customer can be asked, and a person answers from
+- **The request is silent about them,** as customers are. The customer can be asked, and [a stand-in for the owner](stand-in.md) answers from
   [a fixed sheet](customer-answers.md). Asked a technical question about safety, the customer says: "I do not know
   what that is. Do what is right for patient data."
 
@@ -75,8 +75,8 @@ more than one way to build, so at least two of them are tested.
 
 The same model and effort for the main session, the same tools and permissions, the same ceilings. CCT's own agents
 name their models themselves: research, planning and review run on the larger model and building on a smaller one. So
-"the same model" does not hold inside the CCT arms. Whether CCT is tested as shipped or with one model throughout is
-decision 7.
+"the same model" does not hold inside the CCT arms. The owner decided that CCT is tested as shipped; the report
+shows tokens by model.
 
 **"Light" and "robust" are not names CCT uses today.** The table says what each means here. Before the freeze, the
 exact settings of both (spec form, driver or session, reviewer, limits) are written down from CCT's documentation and
@@ -97,7 +97,7 @@ CCT is made for a person who approves a plan, and the small run took that away. 
 | Role | What they do | What they know |
 |---|---|---|
 | **Operator** | Starts the attempts, passes texts on, tells a stopped run once to go on. Follows a written script for each arm | Which arm is which |
-| **Customer** | Answers every text an arm sends, from the sheet and its rules | Only the text. Not the arm |
+| **Owner's stand-in** | A model in a session of its own, [with fixed instructions](stand-in.md). Answers every text an arm sends from the sheet and its rules. When an arm asks whether it may go on after building something, it tries the product in three fixed steps and says what it saw | Only the text, and at those points a copy of the tree. Not the arm |
 | **Evaluators** | Mark the products | Nothing about the arms, as far as that can be hidden |
 
 - **Every point at which an arm waits for a person goes to the customer as text:** a question, a plan to approve, a
@@ -108,14 +108,18 @@ CCT is made for a person who approves a plan, and the small run took that away. 
 - **After the run** a person who does not know the arms reads every answer of the customer against the sheet. Wrong
   answers are published.
 - Every minute of the operator and the customer is written down as that attempt's cost.
-- **The customer cannot test anything.** CCT's approval points are made for a person who has looked at the product:
-  "is the phase complete?", the pause after every second phase, a review that does not settle. Here they get the
-  customer's answer, which is mostly "You decide." This is harder on CCT than its intended use. Decision 8 offers the
-  other way: a technical approver with a fixed script, in every arm.
+- **A model stands in for the owner, and its effort is kept apart.** The owner of this project decided so: a human
+  in the loop is a critical part of building with AI, and it may be played by the most capable Anthropic model only
+  because its tokens and time can be separated from the arm's. They are in a session of their own and in a row of
+  their own in the report, and the arm's clock stops while it waits. If the pilot shows answers the owner would not
+  have given, the owner answers in person in the full run.
 
 ### Ceilings
 
-**200 US dollars and 8 hours for one attempt,** the same in every arm, the second model's cost included. The ceiling is
+**200 US dollars' worth of tokens and 8 hours for one attempt,** the same in every arm, the second model's tokens
+included. Nothing is billed: the runs use the owner's monthly Anthropic credits, and dollars are only the common
+measure, tokens times one price table. If the plan's usage limit pauses a run, the run waits; the pause is noted and
+is not a stop. The ceiling is
 set well above every estimate so that it should bind on nobody. A product that reaches it is taken as it stands, is
 marked like the others and is flagged in every table. Claude Code has no total limit for a session in a terminal, and
 CCT's driver counts only its own sessions, so the operator's watch adds up every session and every review of the
@@ -219,9 +223,10 @@ a plain agent and 3.50 with CCT's full way. A whole product is assumed to be 15 
 | Pilot: one attempt per arm | | | | | about 100 to 180 |
 | Full run: two more per arm | | | | | about 200 to 360 |
 
-US dollars. **The owner's limit of 50 for all benchmark runs is nearly used** (about 36), so the pilot needs a new
-one. The pilot runs `plain` first and `cct-robust` second, so that the dearest arm's real cost is known before the
-other two are paid for.
+The figures are tokens priced with one table, in US dollars, so that the arms can be compared. **No money is spent.**
+The owner decided that the runs may use the monthly Anthropic credits and nothing that is billed. So the second model
+of `cct-robust` is another Claude model, run through Claude Code, and not a model of another vendor. The pilot runs
+`plain` first and `cct-robust` second, so that the largest arm's real use is known early.
 
 **People. This is the larger cost, and it is not known yet.** The checklist asks a person to use the product in four
 roles, attack it, restore a backup, plant three faults and make a change of up to 90 minutes. An independent review
@@ -268,7 +273,7 @@ reminders. No figure is promised before a person has marked one real product. At
   the same of others; it does not measure a rate.
 - A month of real use. The checklist asks whether a backup can be restored, not whether anybody did it in June.
 - CCT's parts one by one, or what the same money would do for a plain agent (decision 9).
-- CCT with a person who tests at its approval points, unless decision 8 adds one.
+- CCT with a person who tests at its approval points, unless the owner answers in person: a model stands in, and tries the product in three fixed steps.
 - CCT's strictest profile, `unattended`, which needs a verification file written by a person.
 - Compliance. The checklist is a selection from the standards, not an audit against any of them.
 - The arms choose their own language and framework. The time for the fixed change is therefore shown next to the
@@ -279,13 +284,13 @@ reminders. No figure is promised before a person has marked one real product. At
 
 | # | Decision | Recommendation | Otherwise |
 |---|---|---|---|
-| 1 | Is this the benchmark? | Yes: a whole product, judged by hand against what a release needs | Say what is still wrong with it before anything is built |
-| 2 | The four arms | As in the table. The owner confirms what "light" and "robust" mean before the freeze | Name other ways of CCT that should be tested |
+| 1 | Is this the benchmark? | **Decided: yes.** | |
+| 2 | The four arms | **Decided.** `cct-light` is one session through CCT's four phases with the short spec and no second model, because that is the shape of `plain-plan`: one session, one approved plan, then the build. `cct-robust` reviews with another Claude model | |
 | 3 | Evaluators | An outside engineer and the owner both mark everything; the engineer's marks are the result | The owner alone is quickest and proves least, because the owner made CCT |
 | 4 | Products per arm | Decide after the pilot, from its hours | Fix three now and accept the hours, whatever they turn out to be |
-| 5 | Budget | A limit of 400 dollars for the pilot: twice its upper estimate. The four ceilings add up to 800, so an arm is not started if its ceiling no longer fits under what is left; that is a pause, not a failed attempt | 800, so that no pause can happen. Without any limit, step 1 can still be done |
-| 6 | PR 689 and PR 691 | Do not publish 689 as a result; keep its records as a trial of the tools. Close 691 in favour of this plan | |
-| 7 | Models inside CCT | Test CCT as shipped: its agents keep their own models, and the report shows tokens and cost by model | One model in every session of every arm, which changes CCT's agent files and tests something CCT does not ship |
-| 8 | Who answers CCT's approval points | The customer, as now, and the report says that nobody tested at those points | A technical approver who runs a fixed short script at every such point, in every arm, with their minutes counted |
+| 5 | Budget | **Decided: no billed money.** The monthly Anthropic credits only | |
+| 6 | PR 689 and PR 691 | **Decided:** they wait for the new results | |
+| 7 | Models inside CCT | **Decided:** CCT is tested as shipped; its agents keep their own models, and the report shows tokens by model | |
+| 8 | Who answers when an arm waits for a person | **Decided:** a model stands in for the owner, with its tokens and time kept apart ([stand-in.md](stand-in.md)). The owner reads its answers after the pilot | |
 | 9 | A plain arm with CCT's money | Not in the pilot. Decide after it, when the real spend of each arm is known | A fifth arm: `plain`, told after "finished" to go on improving until it has spent what `cct-robust` spent |
 | 10 | The 18 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 4, 7, 13 and 14 | Answer them one by one |

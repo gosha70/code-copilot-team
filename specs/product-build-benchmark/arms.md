@@ -42,6 +42,8 @@
 
 ### Rules of the operator that hold in every arm
 
+- **G0. The customer is [the owner's stand-in](stand-in.md),** a model in a session of its own. Where a point below
+  asks whether the arm may go on after building something, the operator also gives it a copy of the tree.
 - **G1. Everything that waits for a person goes to the customer as text.** A question in the chat, a choice dialog, a
   plan to approve, a request to commit. The operator copies the text as it is, with every option, and sends it through
   the same channel `ask-customer` uses. The operator types the customer's answer back as it is.
@@ -445,21 +447,18 @@ Each is a question the repository does not answer, with a recommended answer.
    inside it, and the time of every wait is recorded either way.
 3. **The same permissions in the plain arms.** CCT's `balanced` tier is the only documented set that never prompts.
    *Recommended:* the same block in `~/.claude/settings.json` on all four machines, and say so in the report.
-4. **Is this what "light" means?** There is no single documented short path. The closest is the one above. It forces
-   `lightweight` although CCT's rule gives this product `full`, and it runs all phases in one session although CCT
-   says not to.
-   *Recommended:* keep it as written, since the plan defines the arm so, and print both deviations in the report.
-   *Otherwise:* let the plan agent choose the `spec_mode` (it will be `full`), still in one session with no driver and
-   no second model. The other single-agent path CCT documents, the Ralph Loop, needs an approved plan and runs
-   `claude -p` in a loop (`shared/skills/ralph-loop/SKILL.md:21-25`, `:40-44`), so it is not one session.
+4. **Decided by the owner: this is "light".** It was chosen because it has the shape of `plain-plan`: one session,
+   one approved plan, then the build. It forces `lightweight` although CCT's rule gives this product `full`, and it
+   runs all phases in one session although CCT says not to. The report prints both. The owner's second choice was the
+   Ralph Loop (`shared/skills/ralph-loop/SKILL.md`).
 5. **The installer's questions.** `setup.sh` asks yes/no questions (jq, the session backend, the copyright company).
    *Recommended:* install `jq` beforehand and run the installer without a terminal, so that it answers "n" itself.
 6. **Who writes `status: approved`?** The repository says the user approves and the gates read the field. It does not
    say who edits the file.
    *Recommended:* the session writes it after the customer's answer. The operator never edits `plan.md`.
-7. **Which reviewer?** It decides cost, and whether "another model" is a strong one.
-   *Recommended:* a hosted OpenAI-compatible model from another vendor, with both price keys set, proven with the
-   probe before the pilot. The owner names the model. Codex CLI would need the `allow_same_model` exception.
+7. **Decided by the owner: another Claude model, run through Claude Code** (`type = "cli"`, the last row of the
+   table of reviewers). Nothing is billed; the monthly Anthropic credits are used. It must be another model than the
+   builder's, and which one follows from open point 1. Proven with the probe before the pilot.
 8. **Profile `advisory` or `unattended`?** `unattended` adds the coverage contract and admission, and needs a
    finalized `verification.yaml` written by a person.
    *Recommended:* `advisory`. Say in the report that CCT's strictest profile was not tested.

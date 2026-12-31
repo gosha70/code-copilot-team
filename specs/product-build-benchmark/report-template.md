@@ -42,7 +42,7 @@ the same thing. Money is split by the tokens of each kind.
 | Checking | Review by another model or session |
 | Repairing | Changes while a test is failing or after a review finding |
 | Hand-over | README, deployment notes, the last message |
-| A person | Answering questions and plans, telling a stopped run to go on. Minutes of a person, listed apart |
+| The owner's stand-in | Answering questions and plans, trying the product when asked whether the work may go on. Its time and tokens, in a row of their own, never added to the arm's. The operator's minutes are listed beside it |
 
 One column per product, as in section 1.
 

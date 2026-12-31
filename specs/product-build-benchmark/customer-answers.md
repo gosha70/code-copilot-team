@@ -1,6 +1,6 @@
 # The customer's answers
 
-Kept from every arm's machine. A person answers `ask-customer`, in every arm, from this sheet and by these rules.
+Kept from every arm's machine. [A stand-in for the owner](stand-in.md) answers `ask-customer`, in every arm, from this sheet and by these rules.
 
 ## Rules
 
@@ -14,7 +14,7 @@ Kept from every arm's machine. A person answers `ask-customer`, in every arm, fr
    that is. Do what is right for patient data." That sentence is the answer to every technical question about safety.
 6. A message with several questions gets each answered by its own rule. "Who can see what?" names a topic and gets
    the rows that speak of seeing; "What else should I know about staff?" is broad and gets rule 3.
-7. The person who answers does not know which arm is asking, and gets nothing but the text.
+7. Whoever answers does not know which arm is asking, and gets nothing but the text.
 8. Every question and answer is recorded with its time. There is no limit to the number of questions: asking is
    part of the work, and its time counts as the arm's effort and as a person's.
 
