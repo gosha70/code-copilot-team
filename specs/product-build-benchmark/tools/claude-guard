@@ -1,27 +1,74 @@
 #!/usr/bin/env bash
 # claude-guard: stands in front of the real `claude` in every arm (put it first on PATH under the name `claude`).
 #
-# Before every call it runs no-billing-check.sh --env and refuses the call if a key or gateway is in the environment.
-# It writes one line per call to $BENCH_CALLS (start, end, exit status, directory, the command that called it, the
-# arguments without the prompt), so that every model call of an attempt is on record with its duration, the
-# reviewer's calls among them. It changes no argument and no output.
+# Before every call it runs `no-billing-check.sh --launch` with the call's own arguments, in the call's own
+# directory, and refuses the call if a key, a gateway or a key helper is in reach of that launch.
+#
+# It writes two lines per call to $BENCH_CALLS: one BEFORE the launch (a call id, the start, the directory, the
+# command that called it, the flags without the prompt, the model, effort and permission mode it was given by flag or
+# by environment, the session id) and one after (the same call id, the end,
+# the exit status). A call that is killed gets its second line from a trap; if even that is lost, the first line
+# still shows that the call was made and never ended. A headless call (-p) that names no session gets a session id
+# from the guard, so that the call can be matched to its session file. Nothing else is changed.
 set -uo pipefail
-here=$(dirname "$(readlink -f "$0")")
+here=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
 real=${BENCH_CLAUDE:?BENCH_CLAUDE must name the real claude}
-if ! "$here/no-billing-check.sh" --env; then
+if ! "$here/no-billing-check.sh" --launch "$@"; then
   echo "claude-guard: call refused, see above" >&2
   exit 97
 fi
-start=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
-parent=$(ps -o args= -p "$PPID" 2>/dev/null | cut -c1-300)
-"$real" "$@"
-code=$?
-if [ -n "${BENCH_CALLS:-}" ]; then
-  BG_START=$start BG_END=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ) BG_CODE=$code BG_PARENT=$parent python3 - "$@" >> "$BENCH_CALLS" <<'PY'
-import json, os, sys
-flags = [a for a in sys.argv[1:] if a.startswith("-")]
-print(json.dumps({"start": os.environ["BG_START"], "end": os.environ["BG_END"], "exit": int(os.environ["BG_CODE"]),
-                  "cwd": os.getcwd(), "called_by": os.environ["BG_PARENT"], "flags": flags}))
-PY
+call=$(python3 -c 'import uuid; print(uuid.uuid4())')
+session=
+headless=0; named=0; prev=
+for a in "$@"; do
+  case "$a" in
+    -p|--print) headless=1 ;;
+    --session-id=*) named=1; session=${a#--session-id=} ;;
+    --resume=*) named=1; session=${a#--resume=} ;;
+    -c|--continue|-r|--resume|--session-id) named=1 ;;
+  esac
+  case "$prev" in --session-id|--resume|-r) session=$a ;; esac
+  prev=$a
+done
+extra=()
+if [ "$headless" = 1 ] && [ "$named" = 0 ]; then
+  session=$(python3 -c 'import uuid; print(uuid.uuid4())')
+  extra=(--session-id "$session")
 fi
+line() {  # $1 event, $2 exit status or empty
+  [ -n "${BENCH_CALLS:-}" ] || return 0
+  G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
+import datetime, json, os, sys
+e = os.environ
+out = {"call": e["G_CALL"], "event": e["G_EVENT"], "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+if e["G_EVENT"] == "start":
+    out.update(cwd=os.getcwd(), called_by=e["G_PARENT"], session=e["G_SESSION"] or None,
+               flags=[a for a in sys.argv[1:] if a.startswith("-")])
+    argv = sys.argv[1:]
+    for name in ("model", "effort", "permission-mode"):  # the values that decide what ran, never the prompt
+        value = None
+        for i, a in enumerate(argv):
+            if a == "--" + name and i + 1 < len(argv):
+                value = argv[i + 1]
+            elif a.startswith("--" + name + "="):
+                value = a.split("=", 1)[1]
+        out[name.replace("-", "_")] = value
+    for name in ("ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
+        out[name] = e.get(name)
+else:
+    out["exit"] = int(e["G_CODE"]) if e["G_CODE"] else None
+print(json.dumps(out))
+PY
+}
+args=("$@")
+parent=$(ps -o args= -p "$PPID" 2>/dev/null | cut -c1-300)
+line start ""
+done_=0
+finish() { [ "$done_" = 1 ] && return; done_=1; line "$1" "$2"; }
+trap 'kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; finish killed ""; exit 143' TERM INT HUP
+"$real" ${extra[@]+"${extra[@]}"} "$@" &
+child=$!
+wait "$child"
+code=$?
+finish end "$code"
 exit $code

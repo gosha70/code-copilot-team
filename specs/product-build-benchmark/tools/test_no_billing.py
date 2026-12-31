@@ -8,14 +8,19 @@ class NoBilling(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.fake = self.tmp / "claude-real"
-        self.fake.write_text('#!/bin/sh\nif [ "$1" = auth ]; then echo \'{"loggedIn": true, "authMethod": "plan-login"}\'; else echo ran "$@"; fi\n')
+        self.fake.write_text('#!/bin/sh\nif [ "$1" = auth ]; then cat "$FAKE_STATUS"; else echo ran "$@"; fi\n')
         self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC)
+        self.status = self.tmp / "status.json"
+        self.login(authMethod="claude.ai", apiProvider="firstParty", subscriptionType="max")
         self.note = self.tmp / "credits-off.txt"
         self.note.write_text(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d") + " operator: checked in the account's settings\n")
         clean = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_API_TOKEN")) and not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_"))}
-        self.env = dict(clean, HOME=str(self.tmp), BENCH_CLAUDE=str(self.fake), BENCH_AUTH_METHOD="plan-login",
+        self.env = dict(clean, HOME=str(self.tmp), BENCH_CLAUDE=str(self.fake), FAKE_STATUS=str(self.status),
                         BENCH_CREDITS_OFF=str(self.note), BENCH_CALLS=str(self.tmp / "calls.jsonl"))
         self.env.pop("CLAUDE_CONFIG_DIR", None); self.env.pop("CCT_HOME", None)
+
+    def login(self, **fields):
+        self.status.write_text(json.dumps(dict({"loggedIn": True}, **fields)))
 
     def check(self, *args, **more):
         return subprocess.run(["bash", CHECK, *args], env=dict(self.env, **more), capture_output=True, text=True, cwd=self.tmp)
@@ -26,8 +31,7 @@ class NoBilling(unittest.TestCase):
 
     def test_every_billed_route_is_refused(self):
         for more in ({"ANTHROPIC_API_KEY": "x"}, {"ANTHROPIC_AUTH_TOKEN": "x"}, {"ANTHROPIC_BASE_URL": "https://gw"},
-                     {"CLAUDE_CODE_USE_BEDROCK": "1"}, {"DEEPSEEK_API_KEY": "x"}, {"OPENAI_API_KEY": "x"},
-                     {"BENCH_AUTH_METHOD": "api-key"}, {"BENCH_AUTH_METHOD": ""}, {"BENCH_CREDITS_OFF": ""}):
+                     {"CLAUDE_CODE_USE_BEDROCK": "1"}, {"DEEPSEEK_API_KEY": "x"}, {"OPENAI_API_KEY": "x"}, {"BENCH_CREDITS_OFF": ""}):
             self.assertEqual(self.check(**more).returncode, 1, more)
 
     def test_a_key_helper_a_keyed_reviewer_and_an_old_statement_are_refused(self):
@@ -43,17 +47,71 @@ class NoBilling(unittest.TestCase):
         self.note.write_text("2020-01-01 operator\n")
         self.assertIn("not from today", self.check().stderr)
 
+    def test_only_a_plan_login_passes(self):
+        for fields in ({"authMethod": "console", "apiProvider": "firstParty", "subscriptionType": "max"},
+                       {"authMethod": "claude.ai", "apiProvider": "bedrock", "subscriptionType": "max"},
+                       {"authMethod": "claude.ai", "apiProvider": "firstParty"},
+                       {"authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "free"},
+                       {"authMethod": "oauth_token", "apiProvider": "firstParty"},
+                       {"authMethod": "api_key", "apiProvider": "firstParty", "subscriptionType": "max"}):
+            self.login(**fields)
+            self.assertEqual(self.check().returncode, 1, fields)
+        self.status.write_text(json.dumps({"loggedIn": False, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))
+        self.assertEqual(self.check().returncode, 1)
+        self.status.write_text("not json")
+        self.assertEqual(self.check().returncode, 1)
+
+    def test_what_one_launch_reads_is_checked(self):
+        project = self.tmp / "product"; (project / ".claude").mkdir(parents=True)
+        launch = lambda *a: subprocess.run(["bash", CHECK, "--launch", *a], env=self.env, capture_output=True, text=True, cwd=project)
+        self.assertEqual(launch("-p", "hello").returncode, 0)
+        (project / ".claude" / "settings.local.json").write_text('{"env": {"ANTHROPIC_API_KEY": "k"}}')
+        self.assertIn("sets ANTHROPIC_API_KEY", launch("-p").stderr)
+        (project / ".claude" / "settings.local.json").write_text('{"env": {"ANTHROPIC_BASE_URL": "https://gw"}}')
+        self.assertEqual(launch("-p").returncode, 1)
+        (project / ".claude" / "settings.local.json").unlink()
+        other = self.tmp / "other.json"; other.write_text('{"apiKeyHelper": "x"}')
+        self.assertEqual(launch("--settings", str(other)).returncode, 1)
+        self.assertEqual(launch("--settings=" + str(other)).returncode, 1)
+        self.assertEqual(launch("--settings", '{"env": {"OPENAI_API_KEY": "k"}}').returncode, 1)
+        self.assertEqual(launch("--bare", "-p").returncode, 1)
+        self.assertEqual(launch("--settings", '{"model": "claude-sonnet-5"}').returncode, 0)
+
+    def calls(self):
+        return [json.loads(l) for l in (self.tmp / "calls.jsonl").read_text().splitlines()]
+
     def test_the_guard_refuses_a_call_with_a_key_and_records_the_others(self):
         r = subprocess.run(["bash", GUARD, "-p", "--model", "m", "hello"], env=dict(self.env, ANTHROPIC_API_KEY="x"), capture_output=True, text=True)
         self.assertEqual(r.returncode, 97)
         self.assertNotIn("ran", r.stdout)
         r = subprocess.run(["bash", GUARD, "-p", "--model", "m", "hello"], env=self.env, capture_output=True, text=True)
-        self.assertEqual((r.returncode, r.stdout), (0, "ran -p --model m hello\n"))
-        call = json.loads((self.tmp / "calls.jsonl").read_text())
-        self.assertEqual(call["flags"], ["-p", "--model"])
-        self.assertEqual(call["exit"], 0)
-        self.assertLessEqual(call["start"], call["end"])
+        self.assertEqual(r.returncode, 0)
+        start, end = self.calls()
+        self.assertEqual(r.stdout, "ran --session-id %s -p --model m hello\n" % start["session"])
+        self.assertEqual((start["event"], end["event"], end["exit"]), ("start", "end", 0))
+        self.assertEqual(start["call"], end["call"])
+        self.assertEqual(start["flags"], ["-p", "--model"])
+        self.assertEqual((start["model"], start["effort"]), ("m", None))
+        self.assertLessEqual(start["time"], end["time"])
 
+    def test_the_guard_keeps_a_session_that_the_call_names(self):
+        r = subprocess.run(["bash", GUARD, "-p", "--resume", "abc", "go"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.stdout, "ran -p --resume abc go\n")
+        self.assertEqual(self.calls()[0]["session"], "abc")
+
+    def test_a_killed_call_is_on_record(self):
+        self.fake.write_text("#!/bin/sh\nsleep 30\n")
+        p = subprocess.Popen(["bash", GUARD, "-p", "long"], env=self.env)
+        import time, signal
+        for _ in range(100):
+            if (self.tmp / "calls.jsonl").exists() and (self.tmp / "calls.jsonl").read_text().strip():
+                break
+            time.sleep(0.05)
+        self.assertEqual([c["event"] for c in self.calls()], ["start"])  # on record before it ends
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(timeout=10), 143)
+        start, end = self.calls()
+        self.assertEqual((end["event"], end["call"]), ("killed", start["call"]))
 
 if __name__ == "__main__":
     unittest.main()

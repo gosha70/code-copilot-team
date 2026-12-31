@@ -82,6 +82,10 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
             answers_of_model.append(group)
             if key:
                 by_id[key] = group
+        else:  # a later entry of the same answer may carry the usage, or a fuller count of it
+            for field, value in (message.get("usage") or {}).items():
+                if isinstance(value, (int, float)) and value > (group["usage"].get(field) or 0):
+                    group["usage"][field] = value
         group["calls"] += [p for p in message.get("content") or [] if isinstance(p, dict) and p.get("type") == "tool_use"]
     for number, group in enumerate(answers_of_model):
         calls, usage, start = group["calls"], group["usage"], group["start"]
@@ -122,6 +126,7 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
             step["kind"] = following
         following = step["kind"]
     starts = [group["start"] for group in answers_of_model]
+    waits: list[tuple] = []  # times a person was waited for; overlapping ones are counted once
     for index, step in enumerate(steps):
         # the answer's time runs to the next answer of the model, and is shared among the answer's calls
         end = starts[step["answer"] + 1] if step["answer"] + 1 < len(starts) else last
@@ -130,21 +135,29 @@ def ledger(entries: list[dict], role: str = "") -> dict[str, dict[str, float]]:
         wait = step.get("wait_until")
         told = next((t for t in prompts if step["start"] and end and step["start"] < t <= end), None)
         if told:  # the agent had stopped and a person spoke: the wait is theirs, the rest is the next step's
-            result["a person"]["seconds"] += (told - step["start"]).total_seconds() / step["share"]
-            result["a person"]["steps"] += 1
+            waits.append((step["start"], told))
             later = next((s["kind"] for s in steps[index + 1:] if s["answer"] > step["answer"]), step["kind"])
             result[later]["seconds"] += (end - told).total_seconds() / step["share"]
             seconds = 0.0
         elif wait and step["start"] and end and step["start"] <= wait <= end:
-            waited = (wait - step["start"]).total_seconds()
-            result["a person"]["seconds"] += waited
-            result["a person"]["steps"] += 1
-            seconds = max(whole - waited, 0.0) / step["share"]
+            waits.append((step["start"], wait))
+            asking = [s.get("wait_until") for s in steps if s["answer"] == step["answer"] and s.get("wait_until")]
+            # several questions in one answer wait side by side: the answer's own time starts when the last is answered
+            seconds = max((end - max(asking)).total_seconds(), 0.0) / step["share"]
         result[step["kind"]]["seconds"] += max(seconds, 0.0)
         result[step["kind"]]["tokens"] += step["tokens"]
         for field in INPUT_FIELDS:
             result[step["kind"]][field] += step.get(field, 0.0)
         result[step["kind"]]["steps"] += 1
+    covered_until = None
+    for begin, finish in sorted(waits):
+        if covered_until is None or begin > covered_until:
+            result["a person"]["seconds"] += (finish - begin).total_seconds()
+            covered_until = finish
+        elif finish > covered_until:
+            result["a person"]["seconds"] += (finish - covered_until).total_seconds()
+            covered_until = finish
+        result["a person"]["steps"] += 1
     return result
 
 

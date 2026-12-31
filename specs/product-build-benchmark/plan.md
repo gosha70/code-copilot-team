@@ -235,7 +235,7 @@ of `cct-robust` is another Claude model, run through Claude Code, and not a mode
 plan with usage credits switched on goes on at pay-as-you-go prices when its included usage is spent. So:
 
 - before every attempt and every resume, [`tools/no-billing-check.sh`](tools/no-billing-check.sh) must pass: no key,
-  token or gateway of any vendor, no key helper, no reviewer that needs a key, the login the manifest names, and the
+  token or gateway of any vendor, no key helper, no reviewer that needs a key, Claude Code positively logged in to a plan (a Console login is refused), and the
   operator's statement of that day that usage credits are switched off for the account;
 - [`tools/claude-guard`](tools/claude-guard) stands in front of every call of `claude`, by builder, reviewer and
   stand-in, refuses a call with a key in reach, and records the call;
@@ -270,9 +270,13 @@ reminders. No figure is promised before a person has marked one real product. At
      What each found and what was done about it is in that file and in this plan's history.
    - Done: a second review, of PR 692, with six findings. Worked in: the no-billing check and the guard in front of
      every model call; the run manifest; the stand-in holds the work when its trial fails, and overrides are counted
-     apart from passes; the effort tool gives the same result however a session file is written; every attempt is
+     apart from passes, and the operator's script branches on pass, hold and override; the effort tool gives the same result however a session file is written; every attempt is
      kept, and the first and the final hand-over are both saved; the tree saver marks an interval it could not save
      and keeps only source files.
+   - Decided: the builder is `claude-sonnet-5` at `medium`, in every arm and in the driver's sessions.
+   - Open, for the set-up run without spend: what `claude auth status` says for a plan login; that the model and
+     effort settings reach the driver's sessions; that the guard is the `claude` every part of CCT calls. The tools
+     are written for the Linux machines the attempts run on and are not tested on macOS.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 18 points for the
      owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
@@ -281,19 +285,21 @@ reminders. No figure is promised before a person has marked one real product. At
 2. **Freeze and commit, before the first attempt of the pilot:**
    - the request, the answer sheet, the stand-in's instructions, the checklist, the sheet, the scrub's rules, the
      effort rules, the report's layout, the arms' settings and scripts, and every tool;
-   - **one run manifest** ([`tools/run_manifest.py`](tools/run_manifest.py)): the hashes of all of these, the version
-     of Claude Code, the builder's model and effort, the reviewer's model, the stand-in's model, the permissions, the
-     commit of CCT and the way of login.
+   - **one run record** ([`tools/run_manifest.py`](tools/run_manifest.py)) as the reference: the hashes of all of
+     these and of this plan, what is declared (`claude-sonnet-5` at `medium` for the builder, the reviewer's model,
+     the stand-in's model, the commit of CCT), and what is in effect on the machine.
 
-   Keep this directory from every arm's machine. Every attempt stores a copy of the manifest it ran under.
+   Keep this directory from every arm's machine. **Every attempt makes its own record on its own machine at its
+   start,** and adds after its end the models that really answered. A record is never copied from another attempt.
 3. **Pilot:** one attempt per arm, four products, marked completely by both evaluators. It tests the benchmark and
    measures what an attempt uses, in tokens and in hours. Its report says, for each arm, what that workflow delivered
    and what it used, and compares no arms. **Stop and rethink** if all four products get the same marks on nine of every
    ten items: the job is then too easy again, or the checklist too blunt.
 4. **Decide the size of the full run** from the pilot's hours: two or three products per arm.
-5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its manifest is the same
-   as theirs, which the tool checks. If the pilot showed that something must change, it is changed, a new manifest is
-   made, and the pilot's attempts are kept in the report as a separate group and are not pooled.
+5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its own record matches
+   theirs and the reference, which the tool checks: everything within an arm, the shared part across arms. If the
+   pilot showed that something must change, it is changed, a new reference is made, and the pilot's attempts are kept
+   in the report as a separate group and are not pooled.
 6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.
 
 ## What it will not show

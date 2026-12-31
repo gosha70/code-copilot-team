@@ -9,7 +9,8 @@ recorded sessions, the same for every arm, so that nobody decides afterwards wha
 A **step** is one action of the agent: a tool call, or a message without one. Its time runs from the moment it is
 recorded to the next recorded event. Its tokens are all the tokens billed for the model's answer that holds it, kept
 apart as written, read, written to the cache and read from the cache, because their prices differ. One answer is
-counted once, also when the session file spreads it over several entries. An answer with several tool calls shares its
+counted once, also when the session file spreads it over several entries, and its usage is taken from whichever of
+them carries it. Waits for a person that overlap are counted once. An answer with several tool calls shares its
 time and tokens equally among them, and its time runs to the model's next answer. The result is the same however
 the session file splits an answer into entries. Money per kind is these four counts times one price table, the same for all arms.
 
@@ -42,8 +43,9 @@ arm, and that is said in the report.
   of one attempt can add up to more than its hours on the clock. The report gives the clock hours beside them.
 - **Which session is a review.** In `cct-robust` the second model is another Claude model called through Claude Code,
   so every review is a session with a file of its own, with tokens and times like any other. CCT's own record of a
-  review round holds neither. [`tools/claude-guard`](tools/claude-guard) writes down what called each session, and
-  that is how a session is known to be a review. This has not been tried on a real run.
+  review round holds neither. [`tools/claude-guard`](tools/claude-guard) writes a line before each call starts, with a call id, the session id
+  and what called it, and a line when it ends or is killed. That is how a session is known to be a review, and how
+  a call that never ended is still on record. This has not been tried on a real run.
 - **A person's time away from the keyboard.** Only the wait for an answer is recorded, and the operator's notes.
 
 The record says how the effort was spread. It does not say whether it was well spent.

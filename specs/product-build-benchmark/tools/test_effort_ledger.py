@@ -123,6 +123,28 @@ class Ledger(unittest.TestCase):
         self.assertEqual((a["testing"]["tokens"], a["building"]["tokens"]), (50, 50))
         self.assertEqual((a["testing"]["seconds"], a["building"]["seconds"]), (30, 30))
 
+    def test_usage_on_the_later_half_of_a_split_answer_is_kept(self):
+        def part(usage, call):
+            return {"type": "assistant", "timestamp": at(0), "message": {"id": "msg_1", "usage": usage, "content": [
+                {"type": "tool_use", "id": call, "name": "Write", "input": {"file_path": "app/main.py"}}]}}
+        got = effort_ledger.ledger([part({}, "a"), part({"output_tokens": 80, "cache_read_input_tokens": 500}, "b")])
+        self.assertEqual(got["building"]["tokens"], 80)
+        self.assertEqual(got["building"]["cache_read_input_tokens"], 500)
+        got = effort_ledger.ledger([part({"output_tokens": 1}, "a"), part({"output_tokens": 80}, "b")])
+        self.assertEqual(got["building"]["tokens"], 80)
+
+    def test_two_questions_at_the_same_time_are_one_wait(self):
+        def ask(call):
+            return {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": "ask-customer 'x'"}}
+        def answer(second, call):
+            return {"type": "user", "timestamp": at(second), "message": {"content": [{"type": "tool_result", "tool_use_id": call}]}}
+        entries = [{"type": "assistant", "timestamp": at(0), "message": {"id": "m1", "usage": {"output_tokens": 10}, "content": [ask("a"), ask("b")]}},
+                   answer(20, "a"), answer(20, "b"),
+                   {"type": "assistant", "timestamp": at(20), "message": {"id": "m2", "content": [{"type": "text", "text": "finished"}]}}]
+        got = effort_ledger.ledger(entries)
+        self.assertEqual(got["a person"]["seconds"], 20)
+        self.assertEqual(sum(row["seconds"] for row in got.values()), 20)
+
 
 if __name__ == "__main__":
     unittest.main()
