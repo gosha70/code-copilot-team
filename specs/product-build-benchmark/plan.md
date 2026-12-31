@@ -284,22 +284,24 @@ reminders. No figure is promised before a person has marked one real product. At
    - Done: [the rehearsal with a fake Claude](arms.md#the-set-up-run-without-spend). The launcher, the driver and the
      reviewer go through a small build from end to end, every prompt arrives whole, the guard is the `claude` every
      part of CCT calls, and the run records match where they should and differ where they should.
-   - Open: the owner's real login and usage-credit switch, to be read with `tools/setup_run.py account` on the
-     machine that will run the attempts. A Claude Code cloud session is refused by the billing check.
+   - Decided: the reviewer of `cct-robust` is `claude-opus-5-6` at `high`.
+   - Done: the owner's real login is recognised as a plan's, and the owner saw that usage credits are off
+     ([arms.md](arms.md#the-set-up-run-without-spend)). Open: the same check on every attempt's own machine, on its
+     day. A computer in daily use and a Claude Code cloud session are refused.
    - Open, for the first real call, which the owner approves on its own: which model really answers, that Claude
      Code takes model and effort from the settings file, and whether a smaller side model shows up in the session files.
-   - The tools are written for the Linux machines the attempts run on and are not tested on macOS.
+   - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 20 points for the
      owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
      build agent runs on a smaller model than the main session; the driver's own limits (25 US dollars, 4 hours, 8
-     phases) must be raised; which second model reviews.
+     phases) must be raised.
 2. **Freeze and commit, before the first attempt of the pilot:**
    - the request, the answer sheet, the stand-in's instructions, the checklist, the sheet, the scrub's rules, the
      effort rules, the report's layout, the arms' settings and scripts, and every tool;
    - **one run record** ([`tools/run_manifest.py`](tools/run_manifest.py)) as the reference: the hashes of all of
-     these and of this plan, what is declared (`claude-sonnet-5` at `medium` for the builder, the reviewer's model,
-     the stand-in's model, the commit of CCT), and what is in effect on the machine.
+     these and of this plan, what is declared (`claude-sonnet-5` at `medium` for the builder, `claude-opus-5-6` at `high`
+     for the reviewer, the stand-in's model, the commit of CCT), and what is in effect on the machine.
 
    Keep this directory from every arm's machine. **Every attempt makes its own record on its own machine at its
    start,** and adds after its end the models that really answered. These are checked on their own, because the

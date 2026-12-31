@@ -32,6 +32,7 @@ billed_route() {
     CLAUDE_CODE_USE_POWERSHELL_TOOL|CLAUDE_CODE_USE_COWORK_PLUGINS|CLAUDE_CODE_USE_NATIVE_FILE_SEARCH) return 1 ;;  # no providers
     ANTHROPIC_*|CLAUDE_CODE_USE_*) return 0 ;;                       # keys, addresses, sockets, identities, providers
     CLAUDE_CODE_OAUTH_*|CLAUDE_CODE_CUSTOM_OAUTH_URL|CLAUDE_CODE_API_KEY_*) return 0 ;;   # a login other than the one checked
+    CLAUDE_CODE_HOST_*|CLAUDE_GATEWAY_*|CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST|CLAUDE_CODE_SESSION_ACCESS_TOKEN) return 0 ;;  # one handed over by another program
     CLAUDE_CODE_SIMPLE|AWS_BEARER_TOKEN_BEDROCK|*_API_KEY|*_API_TOKEN) return 0 ;;
   esac
   return 1

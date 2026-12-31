@@ -15,7 +15,7 @@ class RunManifest(unittest.TestCase):
         self.project = self.tmp / "product"; self.project.mkdir()
 
     def record(self, arm="cct-robust", **env):
-        args = argparse.Namespace(arm=arm, builder_model="claude-sonnet-5", builder_effort="medium", reviewer_model="r",
+        args = argparse.Namespace(arm=arm, builder_model="claude-sonnet-5", builder_effort="medium", reviewer_model="r", reviewer_effort="high",
                                   stand_in_model="s", cct_commit="c", project=str(self.project), automation="", claude="true")
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
         with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
@@ -52,6 +52,13 @@ class RunManifest(unittest.TestCase):
         self.assertIn("model_variables.ANTHROPIC_MODEL", run_manifest.compare(self.record(arm="plain", ANTHROPIC_MODEL="x"), robust))
         changed = json.loads(json.dumps(plain)); changed["declared"]["builder_effort"] = "high"
         self.assertEqual(run_manifest.compare(changed, robust), ["declared.builder_effort"])
+
+    def test_another_effort_of_the_reviewer_is_seen(self):
+        reference = self.record()
+        self.assertEqual(reference["declared"]["reviewer_effort"], "high")
+        changed = json.loads(json.dumps(reference)); changed["declared"]["reviewer_effort"] = "medium"
+        self.assertEqual(run_manifest.compare(changed, reference), ["declared.reviewer_effort"])
+        self.assertEqual(run_manifest.compare(changed, self.record(arm="plain")), ["declared.reviewer_effort"])
 
     def test_the_models_that_really_answered_are_read_and_compared(self):
         sessions = self.tmp / "sessions" / "p"; sessions.mkdir(parents=True)

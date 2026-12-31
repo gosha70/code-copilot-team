@@ -30,7 +30,8 @@ TOOLS = pathlib.Path(__file__).resolve().parent
 BENCH = TOOLS.parent
 REPO = BENCH.parent.parent
 BUILDER, EFFORT = "claude-sonnet-5", "medium"          # the owner's decision
-REVIEWER, STAND_IN = "claude-rehearsal-reviewer", "claude-rehearsal-stand-in"   # made-up names: nobody has chosen yet
+REVIEWER, REVIEWER_EFFORT = "claude-opus-5-6", "high"  # the owner's decision
+STAND_IN = "claude-rehearsal-stand-in"                 # a made-up name: it is chosen on the day of the freeze
 PITCH = "rehearsal"
 NEEDED = ("bash", "git", "jq", "python3", "node", "timeout", "shasum", "sha256sum", "uuidgen", "tmux")
 
@@ -115,8 +116,8 @@ class Machine:
     def record(self, name: str, commit: str) -> pathlib.Path:
         out = self.root / name
         r = self.run("python3", TOOLS / "run_manifest.py", "make", "--arm", self.arm, "--out", out, "--builder-model", BUILDER,
-                     "--builder-effort", EFFORT, "--reviewer-model", REVIEWER, "--stand-in-model", STAND_IN,
-                     "--cct-commit", commit, "--project", self.product)
+                     "--builder-effort", EFFORT, "--reviewer-model", REVIEWER, "--reviewer-effort", REVIEWER_EFFORT,
+                     "--stand-in-model", STAND_IN, "--cct-commit", commit, "--project", self.product)
         if r.returncode:
             raise RuntimeError(r.stderr)
         return out
@@ -233,8 +234,8 @@ def rehearse(args) -> int:
         new_repository(m)
     (robust.home / ".cct" / "providers.toml").write_text(
         '[defaults]\npeer_for.claude = "claude"\n\n[providers.claude]\ntype = "cli"\n'
-        'command = "claude -p --model %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
-        'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % REVIEWER)
+        'command = "claude -p --model %s --effort %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
+        'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % (REVIEWER, REVIEWER_EFFORT))
 
     say.title("Nothing billed")
     check = TOOLS / "no-billing-check.sh"
@@ -306,7 +307,8 @@ def rehearse(args) -> int:
     say.check("each review request arrived whole", bool(reviews) and all(c["bytes"] == c["stdin_file_bytes"] > 0 for c in probe + reviews), reviews)
     say.check("every build session was given the builder's model and effort by the settings file",
               bool(builds) and {(b["model"], b["effort"]) for b in builds} == {(BUILDER, EFFORT)}, builds)
-    say.check("every review was given the reviewer's model", bool(reviews) and {c["model"] for c in reviews} == {REVIEWER}, reviews)
+    say.check("every review was given the reviewer's own model and effort, and not those of the settings file",
+              bool(reviews) and {(c["model"], c["effort"]) for c in probe + reviews} == {(REVIEWER, REVIEWER_EFFORT)}, reviews)
 
     say.title("What is on record")
     for m in (plain, robust):

@@ -2,7 +2,7 @@
 """The run record: what must be the same for two attempts to be shown in one table.
 
     run_manifest.py make --arm ARM --out FILE --builder-model M --builder-effort E --reviewer-model M
-                         --stand-in-model M --cct-commit SHA [--automation automation.json]
+                         --reviewer-effort E --stand-in-model M --cct-commit SHA [--automation automation.json]
     run_manifest.py same A B        exit 0 if two records have the same inputs, else 1 with the keys that differ
     run_manifest.py observed --into FILE SESSIONS_DIR     after the attempt: the models its sessions really ran on
     run_manifest.py models A [B]    exit 0 if the models that answered in A are the ones its set-up names (and, with a
@@ -153,8 +153,8 @@ def make(args) -> dict:
         "frozen": frozen_files(),
         "claude_code": version,
         "declared": {"builder_model": args.builder_model, "builder_effort": args.builder_effort,
-                     "reviewer_model": args.reviewer_model, "stand_in_model": args.stand_in_model,
-                     "cct_commit": args.cct_commit},
+                     "reviewer_model": args.reviewer_model, "reviewer_effort": args.reviewer_effort,
+                     "stand_in_model": args.stand_in_model, "cct_commit": args.cct_commit},
         "arm": args.arm,
         "model_variables": {name: value for name, value in os.environ.items() if MODEL_VARIABLE.fullmatch(name)},
         "settings": settings_in_effect(files),
@@ -248,7 +248,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="what", required=True)
     m = sub.add_parser("make")
-    for flag in ("--arm", "--out", "--builder-model", "--builder-effort", "--reviewer-model", "--stand-in-model", "--cct-commit"):
+    for flag in ("--arm", "--out", "--builder-model", "--builder-effort", "--reviewer-model", "--reviewer-effort",
+                 "--stand-in-model", "--cct-commit"):
         m.add_argument(flag, required=True)
     m.add_argument("--project", default=".")
     m.add_argument("--automation", default="")
