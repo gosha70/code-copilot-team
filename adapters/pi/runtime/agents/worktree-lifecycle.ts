@@ -39,6 +39,7 @@ import * as path from "node:path";
 import {
   cleanupWorker,
   createWorker,
+  discardWorker,
   listWorktrees,
   loadLedger,
   pruneWorktrees,
@@ -58,6 +59,7 @@ export const WORKTREE_AUDIT = {
   notIsolated: "worktree.not-isolated",
   create: "worktree.create",
   cleanup: "worktree.cleanup",
+  discard: "worktree.discard",
   reconcile: "worktree.reconcile",
   reconcileSkipped: "worktree.reconcile-skipped",
 } as const;
@@ -613,6 +615,7 @@ export interface ProvisionResult {
   path?: string;
   errors?: string[];
   reason?: string;
+  refused?: boolean;
 }
 
 /**
@@ -625,7 +628,12 @@ export interface ProvisionResult {
 export function provisionWorktree(
   repoRoot: string,
   input: ProvisionInput,
-  opts: { mode: string; now: string },
+  opts: {
+    mode: string;
+    now: string;
+    check?: (worktreePath: string) => string[];
+    launchId?: string | null;
+  },
   _deps: LifecycleDeps = {},
 ): ProvisionResult {
   const worktreePath = input.worktreePath
@@ -643,7 +651,7 @@ export function provisionWorktree(
 
   const res = withLedgerLock(repoRoot, () => {
     const ledger = loadLedger(repoRoot);
-    const r = createWorker(repoRoot, ledger, req, opts.now);
+    const r = createWorker(repoRoot, ledger, req, opts.now, opts);
     if (r.ok) saveLedger(repoRoot, r.ledger);
     return r;
   });
@@ -657,8 +665,37 @@ export function provisionWorktree(
     origin: AUDIT_ORIGIN,
   });
 
-  if (!res.ok) return { ok: false, errors: res.errors, reason: res.reason };
+  if (!res.ok)
+    return {
+      ok: false,
+      errors: res.errors,
+      reason: res.reason,
+      refused: res.refused,
+    };
   return { ok: true, path: res.record?.worktreePath };
+}
+
+export function discardWorktree(
+  repoRoot: string,
+  workerId: string,
+  launchId: string,
+  opts: { mode: string },
+): ProvisionResult {
+  const res = withLedgerLock(repoRoot, () => {
+    const ledger = loadLedger(repoRoot);
+    const r = discardWorker(repoRoot, ledger, workerId, launchId);
+    if (r.ledger !== ledger) saveLedger(repoRoot, r.ledger);
+    return r;
+  });
+  audit({
+    mode: opts.mode,
+    actor: "worktree.discard",
+    decision: res.ok ? "discarded" : "deny",
+    rule: WORKTREE_AUDIT.discard,
+    subject: workerId,
+    origin: AUDIT_ORIGIN,
+  });
+  return { ok: res.ok, reason: res.reason };
 }
 
 // ── explicit cleanup + list commands (FR-6) ──────────────────────────────────

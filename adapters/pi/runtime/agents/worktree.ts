@@ -13,7 +13,8 @@
  * the permission layer). The `origin:"cct"` marker is the hard deletion
  * boundary: only worktrees CCT created + recorded are ever removable; a foreign
  * worktree is reported, never touched. The manager never issues force/reset/
- * branch-force-delete. See specs/pi-harness-adoption/design-t73-worktree-manager.md.
+ * branch-force-delete, except to undo a creation of its own that nothing has
+ * worked in. See specs/pi-harness-adoption/design-t73-worktree-manager.md.
  */
 
 import { spawnSync } from "node:child_process";
@@ -51,6 +52,8 @@ export interface WorkerRecord {
   createdAt: string;
   /** Provenance — only "cct" is cleanable. Hard deletion boundary. */
   origin: WorkerOrigin;
+  launchId: string | null;
+  baseCommit: string | null;
 }
 
 /**
@@ -345,6 +348,8 @@ function sanitizeRecord(raw: unknown): WorkerRecord | null {
     // (tampered / injected / hand-recorded foreign) loads as "foreign" so
     // cleanup refuses it. This is the no-delete-user-worktrees invariant.
     origin: r.origin === "cct" ? "cct" : "foreign",
+    launchId: sanitizeText(r.launchId, MAX_ID) || null,
+    baseCommit: sanitizeText(r.baseCommit, MAX_ID) || null,
   };
 }
 
@@ -484,7 +489,12 @@ export function createWorktree(
   const args = ["worktree", "add", worktreePath, "-b", branch];
   if (base) args.push(base);
   const { code, stderr } = git(repoRoot, args);
-  return code === 0 ? { ok: true } : { ok: false, reason: stderr.trim() };
+  if (code === 0) return { ok: true };
+  const said = stderr
+    .split("\n")
+    .filter((l) => l.trim() && !l.startsWith("Preparing worktree"))
+    .join("\n");
+  return { ok: false, reason: said || `git worktree add exited ${code}` };
 }
 
 /**
@@ -502,6 +512,115 @@ export function removeWorktree(
   return code === 0 ? { ok: true } : { ok: false, reason: stderr.trim() };
 }
 
+function liveWorktreeAt(
+  repoRoot: string,
+  worktreePath: string,
+): LiveWorktree | undefined {
+  const wanted = resolveWorktreePath(worktreePath);
+  return listWorktrees(repoRoot).find(
+    (l) => resolveWorktreePath(l.path) === wanted,
+  );
+}
+
+function branchTip(repoRoot: string, branch: string): string {
+  return git(repoRoot, ["rev-parse", "-q", "--verify", `refs/heads/${branch}`])
+    .stdout.trim();
+}
+
+function deleteBranchAt(
+  repoRoot: string,
+  branch: string,
+  head: string,
+): GitOpResult {
+  const { code, stderr } = git(repoRoot, [
+    "update-ref",
+    "-d",
+    `refs/heads/${branch}`,
+    head,
+  ]);
+  return code === 0
+    ? { ok: true }
+    : { ok: false, reason: `the branch '${branch}' was kept: ${stderr.trim()}` };
+}
+
+function isCheckoutOutput(worktreePath: string, file: string): boolean {
+  const mode = git(worktreePath, [
+    "--literal-pathspecs",
+    "diff-files",
+    "--raw",
+    "--",
+    file,
+  ]);
+  if (mode.code !== 0 || !/^:(\d+) \1 /.test(mode.stdout)) return false;
+  const written = spawnSync(
+    "git",
+    ["-C", worktreePath, "cat-file", "--filters", `HEAD:${file}`],
+    { maxBuffer: Infinity },
+  );
+  if (written.status !== 0) return false;
+  try {
+    const abs = path.join(worktreePath, file);
+    const onDisk = fs.lstatSync(abs).isSymbolicLink()
+      ? Buffer.from(fs.readlinkSync(abs))
+      : fs.readFileSync(abs);
+    return onDisk.equals(written.stdout);
+  } catch {
+    return false;
+  }
+}
+
+function inspectCheckout(
+  worktreePath: string,
+  head: string,
+): { touched?: string; filtered: boolean } {
+  if (git(worktreePath, ["rev-parse", "HEAD"]).stdout.trim() !== head)
+    return { touched: "its HEAD has moved", filtered: false };
+  const status = git(worktreePath, [
+    "status",
+    "--porcelain",
+    "-z",
+    "--ignored",
+    "--untracked-files=normal",
+    "--ignore-submodules=none",
+  ]);
+  if (status.code !== 0)
+    return { touched: "git could not read its status", filtered: false };
+  const entries = status.stdout.split("\0").filter(Boolean);
+  for (const entry of entries) {
+    const file = entry.slice(3);
+    if (!entry.startsWith(" M ") || !isCheckoutOutput(worktreePath, file))
+      return {
+        touched: `something other than the checkout changed '${file}'`,
+        filtered: false,
+      };
+  }
+  return { filtered: entries.length > 0 };
+}
+
+export function rollbackWorktree(
+  repoRoot: string,
+  worktreePath: string,
+  branch: string,
+  head: string,
+): GitOpResult {
+  const keep = (why: string): GitOpResult => ({
+    ok: false,
+    reason: `${why}, so the worktree '${worktreePath}' and the branch '${branch}' were kept; remove them to use this worker again`,
+  });
+  const live = liveWorktreeAt(repoRoot, worktreePath);
+  if (live) {
+    if (live.isPrimary) return keep("it is the primary worktree");
+    if (live.branch !== branch) return keep("it is on another branch");
+    const { touched, filtered } = inspectCheckout(worktreePath, head);
+    if (touched) return keep(touched);
+    const removed = removeWorktree(repoRoot, worktreePath, { force: filtered });
+    if (!removed.ok) return keep(`git did not remove it (${removed.reason})`);
+  } else if (fs.existsSync(worktreePath)) {
+    return keep("git does not list it as a worktree");
+  }
+  return deleteBranchAt(repoRoot, branch, head);
+}
+
 /** Prune administrative records for worktrees whose directories are gone. */
 export function pruneWorktrees(repoRoot: string): GitOpResult {
   const { code, stderr } = git(repoRoot, ["worktree", "prune"]);
@@ -516,6 +635,7 @@ export interface WorkerOpResult {
   record?: WorkerRecord;
   errors?: string[];
   reason?: string;
+  refused?: boolean;
 }
 
 /**
@@ -528,6 +648,10 @@ export function createWorker(
   ledger: WorktreeLedger,
   req: CreateRequest,
   nowIso: string,
+  opts: {
+    check?: (worktreePath: string) => string[];
+    launchId?: string | null;
+  } = {},
 ): WorkerOpResult {
   // Confine managed worktrees to the repo's parent (the managed root).
   const managedRoot = path.dirname(repoRoot);
@@ -548,13 +672,70 @@ export function createWorker(
       ],
     };
 
+  const hadBranch = !!branchTip(repoRoot, req.branch);
+  const hadWorktree = !!liveWorktreeAt(repoRoot, req.worktreePath);
+  const hadPath = fs.existsSync(req.worktreePath);
+  const head = git(repoRoot, [
+    "rev-parse",
+    "--verify",
+    "-q",
+    `${req.base || "HEAD"}^{commit}`,
+  ]).stdout.trim();
   const created = createWorktree(
     repoRoot,
     req.worktreePath,
     req.branch,
     req.base,
   );
-  if (!created.ok) return { ok: false, ledger, reason: created.reason };
+  if (!created.ok) {
+    const madeWorktree =
+      !hadBranch &&
+      !hadWorktree &&
+      (!!liveWorktreeAt(repoRoot, req.worktreePath) ||
+        (!hadPath && fs.existsSync(req.worktreePath)));
+    if (!madeWorktree) {
+      if (!hadBranch && head && branchTip(repoRoot, req.branch))
+        deleteBranchAt(repoRoot, req.branch, head);
+      return { ok: false, ledger, reason: created.reason };
+    }
+    const undone = rollbackWorktree(
+      repoRoot,
+      req.worktreePath,
+      req.branch,
+      head,
+    );
+    return {
+      ok: false,
+      ledger,
+      reason:
+        "git worktree add failed after it had made the worktree, as it does when a post-checkout hook fails " +
+        `(${created.reason}); ${undone.ok ? "what it made was removed" : undone.reason}`,
+    };
+  }
+
+  if (opts.check) {
+    let errors: string[];
+    try {
+      errors = opts.check(req.worktreePath);
+    } catch (e) {
+      errors = [`the worktree could not be checked: ${(e as Error).message}`];
+    }
+    if (errors.length > 0) {
+      const undone = rollbackWorktree(
+        repoRoot,
+        req.worktreePath,
+        req.branch,
+        head,
+      );
+      return {
+        ok: false,
+        ledger,
+        refused: true,
+        errors,
+        reason: undone.ok ? undefined : undone.reason,
+      };
+    }
+  }
 
   const record: WorkerRecord = {
     workerId: req.workerId,
@@ -571,6 +752,8 @@ export function createWorker(
     cleanupStatus: "active",
     createdAt: nowIso,
     origin: "cct",
+    launchId: opts.launchId || null,
+    baseCommit: head || null,
   };
   return {
     ok: true,
@@ -645,5 +828,47 @@ export function cleanupWorker(
       ),
     },
     record,
+  };
+}
+
+export function discardWorker(
+  repoRoot: string,
+  ledger: WorktreeLedger,
+  workerId: string,
+  launchId: string,
+): WorkerOpResult {
+  const refuse = (reason: string): WorkerOpResult => ({
+    ok: false,
+    ledger,
+    reason,
+  });
+  const record = ledger.workers.find(
+    (w) => w.workerId === workerId && w.cleanupStatus === "active",
+  );
+  if (!record) return refuse(`no active worker '${workerId}'`);
+  const live = liveWorktreeAt(repoRoot, record.worktreePath);
+  const decision = cleanupEligibility(record, {
+    isClean: true,
+    isPrimary: live?.isPrimary ?? false,
+    force: true,
+  });
+  if (!decision.eligible) return refuse(decision.reason);
+  if (!launchId || record.launchId !== launchId || !record.baseCommit)
+    return refuse(`worker '${workerId}' was not made by this launch`);
+  if (!live)
+    return refuse(`git lists no worktree at '${record.worktreePath}'`);
+  const undone = rollbackWorktree(
+    repoRoot,
+    record.worktreePath,
+    record.branch,
+    record.baseCommit,
+  );
+  if (!undone.ok && fs.existsSync(record.worktreePath))
+    return refuse(undone.reason ?? "");
+  return {
+    ok: undone.ok,
+    ledger: { ...ledger, workers: ledger.workers.filter((w) => w !== record) },
+    record,
+    reason: undone.reason,
   };
 }

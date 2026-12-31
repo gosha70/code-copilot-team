@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 import { parseToml, TomlError } from "../../adapters/pi/runtime/config/toml.ts";
 import {
@@ -34,6 +35,7 @@ import {
   trustDrift,
 } from "../../adapters/pi/runtime/config/trust.ts";
 import { hasErrors, lintConfig } from "../../adapters/pi/runtime/config/lint.ts";
+import { runCli } from "../../adapters/pi/runtime/cli.ts";
 import {
   ALWAYS_CONTEXT_SOFT_LIMIT_BYTES,
   loadAlwaysContext,
@@ -545,4 +547,145 @@ test("context: falls back to a later dir when the first has no bundle", () => {
   const withBundle = tempTree({ "resources/context/always-context.md": "policy" });
   const r = loadAlwaysContext(["/nonexistent-first", withBundle]);
   assert.equal(r.text, "policy");
+});
+
+const SECURITY_TOML = "[security]\ndeny_network = true\nsandbox_required = true\n";
+
+function configCheck(files) {
+  const dir = tempTree(files);
+  return runCli({
+    argv: ["config-check"],
+    cwd: path.join(dir, "proj"),
+    globalDir: path.join(dir, "global"),
+    runtimeEntry: null,
+  });
+}
+
+test("config-check: readable files pass with no output", () => {
+  const r = configCheck({ "global/config.toml": SECURITY_TOML, "proj/.keep": "" });
+  assert.equal(r.code, 0);
+  assert.equal(r.out, "");
+});
+
+test("config-check: a global file with one bad line fails and names the file and line", () => {
+  const r = configCheck({
+    "global/config.toml": SECURITY_TOML + "this line is not valid toml\n",
+    "proj/.keep": "",
+  });
+  assert.equal(r.code, 78);
+  assert.match(r.out, /config\.toml/);
+  assert.match(r.out, /line 4/);
+});
+
+test("config-check: reads a project file even though trust is unknown outside a session", () => {
+  const r = configCheck({
+    "global/config.toml": SECURITY_TOML,
+    "proj/.cct.toml": "[security]\nnot valid toml\n",
+  });
+  assert.equal(r.code, 78);
+  assert.match(r.out, /\.cct\.toml/);
+});
+
+test("config-check: the loader still drops the file, which is why the launch must refuse", () => {
+  const dir = tempTree({ "global/config.toml": SECURITY_TOML + "this line is not valid toml\n" });
+  const cfg = loadLayeredConfig({
+    globalDir: path.join(dir, "global"),
+    projectDir: path.join(dir, "proj"),
+    trusted: false,
+    profile: "disciplined",
+  });
+  assert.equal(cfg.resolved.get("security.deny_network")?.value, false);
+  assert.equal(cfg.errors.length, 1);
+});
+
+test("toml: no parse error repeats text from the file", () => {
+  const secret = "sk-dummy-684";
+  const lines = [
+    `api_key = ${secret}`,
+    `${secret}`,
+    `api_key = "x" ${secret}`,
+    `${secret}/+ = 1`,
+    `"a" ${secret} = 1`,
+    `api_key = "\\${secret}"`,
+    `api_key = "${secret}`,
+    `api_key = '${secret}`,
+    `api_key = ["a" ${secret}]`,
+    `api_key = { a = 1 ${secret} }`,
+    `api_key = { ${secret} }`,
+    `[${secret}`,
+    `[[${secret}]]`,
+    `${secret} = 1\n${secret} = 2`,
+    `${secret} = 1\n${secret}.a = 2`,
+  ];
+  for (const text of lines) {
+    assert.throws(
+      () => parseToml(text),
+      (e) => e instanceof TomlError && /line \d+/.test(e.message) && !e.message.includes("dummy"),
+      text,
+    );
+  }
+  assert.throws(() => parseToml('a = "\\q"'), (e) => !e.message.includes("q"));
+});
+
+function linkedConfig(target) {
+  const dir = tempTree({ "global/.keep": "", "proj/.keep": "", "real.toml": SECURITY_TOML });
+  fs.symlinkSync(path.join(dir, target), path.join(dir, "global", "config.toml"));
+  return loadLayeredConfig({
+    globalDir: path.join(dir, "global"),
+    projectDir: path.join(dir, "proj"),
+    trusted: false,
+    profile: "disciplined",
+  });
+}
+
+test("loader: a config symlink whose target is missing is an error, not an absent file", () => {
+  const cfg = linkedConfig("nowhere.toml");
+  assert.equal(cfg.errors.length, 1);
+  assert.match(cfg.errors[0], /config\.toml: a symlink whose target does not exist/);
+});
+
+test("loader: a config symlink to a readable file is read", () => {
+  const cfg = linkedConfig("real.toml");
+  assert.deepEqual(cfg.errors, []);
+  assert.equal(cfg.resolved.get("security.deny_network")?.value, true);
+});
+
+test("loader: a broken project symlink is ignored, not an error, while the project is untrusted", () => {
+  const dir = tempTree({ "global/.keep": "", "proj/.keep": "" });
+  fs.symlinkSync(path.join(dir, "nowhere.toml"), path.join(dir, "proj", ".cct.toml"));
+  const load = (trusted) =>
+    loadLayeredConfig({ globalDir: path.join(dir, "global"), projectDir: path.join(dir, "proj"), trusted, profile: "disciplined" });
+  assert.deepEqual(load(false).errors, []);
+  assert.equal(load(true).errors.length, 1);
+});
+
+const POSIX_ONLY = { skip: process.platform === "win32" };
+
+test("config: a symlink to a device is an error for the check and the loader", POSIX_ONLY, () => {
+  for (const file of ["global/config.toml", "proj/.cct.toml"]) {
+    const dir = tempTree({ "global/.keep": "", "proj/.keep": "" });
+    fs.symlinkSync("/dev/null", path.join(dir, file));
+    const dirs = { globalDir: path.join(dir, "global"), projectDir: path.join(dir, "proj") };
+    const cfg = loadLayeredConfig({ ...dirs, trusted: true, profile: "disciplined" });
+    const r = runCli({ argv: ["config-check"], cwd: dirs.projectDir, globalDir: dirs.globalDir, runtimeEntry: null });
+    assert.equal(r.code, 78, file);
+    assert.match(r.out, /not a regular file/);
+    assert.deepEqual(cfg.errors, r.out.split("\n"));
+  }
+});
+
+test("config-check: a project symlink to a FIFO is refused without waiting on it", POSIX_ONLY, () => {
+  const dir = tempTree({ "global/.keep": "", "proj/.keep": "" });
+  const fifo = path.join(dir, "pipe");
+  assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+  fs.symlinkSync(fifo, path.join(dir, "proj", ".cct.toml"));
+  const cli = path.resolve(import.meta.dirname, "../../adapters/pi/runtime/cli.ts");
+  const r = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", cli, "config-check"], {
+    env: { ...process.env, CCT_HOME: path.join(dir, "global"), CCT_CLI_CWD: path.join(dir, "proj") },
+    encoding: "utf8",
+    timeout: 15000,
+  });
+  assert.equal(r.error, undefined);
+  assert.equal(r.status, 78);
+  assert.match(r.stdout, /not a regular file/);
 });

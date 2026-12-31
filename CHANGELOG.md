@@ -356,6 +356,21 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
 
 ### Fixed
 
+- **`pi-code` refuses to start when a config file cannot be read.** One
+  malformed line in `~/.cct/config.toml` or the project's `.cct.toml` made
+  the loader drop the whole file and carry on with the built-in defaults, so
+  `security.deny_network` and `security.sandbox_required` silently became
+  `false` and nothing was printed. An enforced launch now checks the files
+  first and exits 78 with the file, the line and the kind of error; a symlink
+  whose target is missing, or a file that is not a regular file, counts as
+  unreadable. `worktree run` checks the project files in the new worktree
+  and, if one cannot be read or the launch stops before pi starts,
+  removes the worktree, its branch and the ledger entry. The launch is
+  also refused when the check cannot run, so an enforced launch now needs
+  `node` 22.6 or later on `PATH`; `pi-code doctor` fails without it, and on a
+  config file that cannot be read. `--no-cct` still starts, and
+  `--no-project-config` skips the project files. TOML parse errors no longer
+  repeat the file's text, which could be a key (#618).
 - **A build session that is resumed is counted once against the cost cap.** When
   a session stops at its limit of turns, the auto-build driver resumes it, and
   Claude Code from 2.1.277 then reports the session's whole total, not only the

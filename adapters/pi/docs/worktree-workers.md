@@ -82,6 +82,15 @@ anywhere other than the allocated worktree or with enforcement disabled. To run
 an unenforced worker, use `worktree create` + a manual `pi-code --no-cct` launch
 instead.
 
+`worktree run` reads the config files in the new worktree before it records the
+worker. If one cannot be read, or the launch is refused or interrupted (INT,
+TERM, HUP) before pi starts, the worktree, its branch and the ledger entry are removed, so
+the same worker can be run again. If anything but Git's
+checkout has written there (a `post-checkout` hook, for example, ignored files
+included), the worktree and the branch are both kept, and the message says
+where they are. For the two-step form, `worktree create --check-config` does
+the same check.
+
 ## The `CCT_WORKER_*` env contract
 
 Set by the spawning driver. **Every value is untrusted** and re-validated by the
