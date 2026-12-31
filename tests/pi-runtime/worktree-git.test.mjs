@@ -13,6 +13,7 @@ import path from "node:path";
 import {
   cleanupWorker,
   createWorker,
+  discardWorker,
   emptyLedger,
   isWorktreeClean,
   listWorktrees,
@@ -202,4 +203,72 @@ test("createWorker refuses a symlink escape out of the managed root", { skip: !H
   assert.equal(res.ok, false);
   assert.ok((res.errors || []).some((e) => /managed root|symlink escape/.test(e)), (res.errors || []).join("; "));
   assert.ok(!fs.existsSync(path.join(outside, "worker")), "no worktree created outside via the symlink");
+});
+
+const branchExists = (repo, b) =>
+  spawnSync("git", ["-C", repo, "show-ref", "--verify", "--quiet", `refs/heads/${b}`]).status === 0;
+const headOf = (dir) =>
+  spawnSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
+
+test("createWorker checks the materialized worktree before recording it", { skip: !HAS_GIT }, () => {
+  const repo = initRepo();
+  const p = wtPath(repo, "c1");
+  const req = { workerId: "c1", branch: "feature/c1", worktreePath: p };
+  let sawFile = false;
+  const res = createWorker(repo, emptyLedger(), req, NOW, (dir) => {
+    sawFile = fs.existsSync(path.join(dir, "README.md"));
+    return ["bad config"];
+  });
+  assert.equal(sawFile, true);
+  assert.equal(res.ok, false);
+  assert.equal(res.refused, true);
+  assert.deepEqual(res.errors, ["bad config"]);
+  assert.equal(res.reason, undefined);
+  assert.equal(res.ledger.workers.length, 0);
+  assert.equal(fs.existsSync(p), false);
+  assert.equal(branchExists(repo, "feature/c1"), false);
+  assert.equal(listWorktrees(repo).length, 1);
+  assert.equal(createWorker(repo, emptyLedger(), req, NOW, () => []).ok, true);
+});
+
+test("createWorker rolls back when the check itself throws", { skip: !HAS_GIT }, () => {
+  const repo = initRepo();
+  const p = wtPath(repo, "c2");
+  const res = createWorker(repo, emptyLedger(), { workerId: "c2", branch: "feature/c2", worktreePath: p }, NOW, () => {
+    throw new Error("boom");
+  });
+  assert.equal(res.refused, true);
+  assert.match(res.errors[0], /could not be checked: boom/);
+  assert.equal(fs.existsSync(p), false);
+  assert.equal(branchExists(repo, "feature/c2"), false);
+});
+
+test("a failed create keeps a branch that was already there", { skip: !HAS_GIT }, () => {
+  const repo = initRepo();
+  spawnSync("git", ["-C", repo, "branch", "feature/c3"]);
+  const res = createWorker(repo, emptyLedger(), { workerId: "c3", branch: "feature/c3", worktreePath: wtPath(repo, "c3") }, NOW, () => ["x"]);
+  assert.equal(res.ok, false);
+  assert.equal(res.refused, undefined);
+  assert.equal(branchExists(repo, "feature/c3"), true);
+});
+
+test("discardWorker undoes an untouched worker and refuses one with work in it", { skip: !HAS_GIT }, () => {
+  const repo = initRepo();
+  const p = wtPath(repo, "d1");
+  const { ledger } = createWorker(repo, emptyLedger(), { workerId: "d1", branch: "feature/d1", worktreePath: p }, NOW);
+  const base = headOf(repo);
+  assert.equal(discardWorker(repo, ledger, "nobody", base).ok, false);
+  assert.equal(discardWorker(repo, ledger, "d1", "").ok, false);
+  fs.writeFileSync(path.join(p, "work.txt"), "x");
+  assert.equal(discardWorker(repo, ledger, "d1", base).ok, false);
+  spawnSync("git", ["-C", p, "add", "-A"]);
+  spawnSync("git", ["-C", p, "commit", "-q", "-m", "work"]);
+  assert.equal(discardWorker(repo, ledger, "d1", base).ok, false);
+  assert.ok(fs.existsSync(p) && branchExists(repo, "feature/d1"));
+  spawnSync("git", ["-C", p, "reset", "-q", "--hard", base]);
+  const res = discardWorker(repo, ledger, "d1", base);
+  assert.equal(res.ok, true, res.reason);
+  assert.equal(res.ledger.workers.length, 0);
+  assert.equal(fs.existsSync(p), false);
+  assert.equal(branchExists(repo, "feature/d1"), false);
 });

@@ -13,7 +13,8 @@
  * the permission layer). The `origin:"cct"` marker is the hard deletion
  * boundary: only worktrees CCT created + recorded are ever removable; a foreign
  * worktree is reported, never touched. The manager never issues force/reset/
- * branch-force-delete. See specs/pi-harness-adoption/design-t73-worktree-manager.md.
+ * branch-force-delete, except to undo a creation of its own that nothing has
+ * worked in. See specs/pi-harness-adoption/design-t73-worktree-manager.md.
  */
 
 import { spawnSync } from "node:child_process";
@@ -502,6 +503,25 @@ export function removeWorktree(
   return code === 0 ? { ok: true } : { ok: false, reason: stderr.trim() };
 }
 
+export function rollbackWorktree(
+  repoRoot: string,
+  worktreePath: string,
+  branch: string,
+  head: string,
+): GitOpResult {
+  const removed = removeWorktree(repoRoot, worktreePath, { force: true });
+  if (!removed.ok) return removed;
+  const { code, stderr } = git(repoRoot, [
+    "update-ref",
+    "-d",
+    `refs/heads/${branch}`,
+    head,
+  ]);
+  return code === 0
+    ? { ok: true }
+    : { ok: false, reason: `branch '${branch}' was kept: ${stderr.trim()}` };
+}
+
 /** Prune administrative records for worktrees whose directories are gone. */
 export function pruneWorktrees(repoRoot: string): GitOpResult {
   const { code, stderr } = git(repoRoot, ["worktree", "prune"]);
@@ -516,6 +536,7 @@ export interface WorkerOpResult {
   record?: WorkerRecord;
   errors?: string[];
   reason?: string;
+  refused?: boolean;
 }
 
 /**
@@ -528,6 +549,7 @@ export function createWorker(
   ledger: WorktreeLedger,
   req: CreateRequest,
   nowIso: string,
+  check?: (worktreePath: string) => string[],
 ): WorkerOpResult {
   // Confine managed worktrees to the repo's parent (the managed root).
   const managedRoot = path.dirname(repoRoot);
@@ -548,13 +570,49 @@ export function createWorker(
       ],
     };
 
+  const ref = `refs/heads/${req.branch}`;
+  const branchExisted =
+    git(repoRoot, ["show-ref", "--verify", "--quiet", ref]).code === 0;
+  const head = git(repoRoot, [
+    "rev-parse",
+    "--verify",
+    "-q",
+    `${req.base || "HEAD"}^{commit}`,
+  ]).stdout.trim();
   const created = createWorktree(
     repoRoot,
     req.worktreePath,
     req.branch,
     req.base,
   );
-  if (!created.ok) return { ok: false, ledger, reason: created.reason };
+  if (!created.ok) {
+    if (!branchExisted && head) git(repoRoot, ["update-ref", "-d", ref, head]);
+    return { ok: false, ledger, reason: created.reason };
+  }
+
+  if (check) {
+    let errors: string[];
+    try {
+      errors = check(req.worktreePath);
+    } catch (e) {
+      errors = [`the worktree could not be checked: ${(e as Error).message}`];
+    }
+    if (errors.length > 0) {
+      const undone = rollbackWorktree(
+        repoRoot,
+        req.worktreePath,
+        req.branch,
+        head,
+      );
+      return {
+        ok: false,
+        ledger,
+        refused: true,
+        errors,
+        reason: undone.ok ? undefined : undone.reason,
+      };
+    }
+  }
 
   const record: WorkerRecord = {
     workerId: req.workerId,
@@ -645,5 +703,39 @@ export function cleanupWorker(
       ),
     },
     record,
+  };
+}
+
+export function discardWorker(
+  repoRoot: string,
+  ledger: WorktreeLedger,
+  workerId: string,
+  base: string,
+): WorkerOpResult {
+  const record = ledger.workers.find(
+    (w) => w.workerId === workerId && w.cleanupStatus === "active",
+  );
+  if (!record)
+    return { ok: false, ledger, reason: `no active worker '${workerId}'` };
+  const head = git(record.worktreePath, ["rev-parse", "HEAD"]).stdout.trim();
+  if (!base || head !== base || !isWorktreeClean(record.worktreePath))
+    return {
+      ok: false,
+      ledger,
+      reason: `worktree '${record.worktreePath}' has changes or is not at '${base}'`,
+    };
+  const undone = rollbackWorktree(
+    repoRoot,
+    record.worktreePath,
+    record.branch,
+    head,
+  );
+  if (!undone.ok && fs.existsSync(record.worktreePath))
+    return { ok: false, ledger, reason: undone.reason };
+  return {
+    ok: undone.ok,
+    ledger: { ...ledger, workers: ledger.workers.filter((w) => w !== record) },
+    record,
+    reason: undone.reason,
   };
 }

@@ -17,7 +17,9 @@ this guide is the enforced path.
 ./scripts/setup.sh --pi          # installs the runtime + the pi-code launcher to ~/.local/bin
 ```
 
-Requires `pi` ≥ 0.79.0 on PATH (the launcher validates the version). `setup.sh`
+Requires `pi` ≥ 0.79.0 and `node` ≥ 22.6 on PATH (the launcher validates the
+`pi` version and needs `node` to check the config files; `pi-code doctor`
+checks both). `setup.sh`
 also supports `--all` (every adapter) and repair/uninstall.
 
 ## 2. Verify

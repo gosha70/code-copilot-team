@@ -26,6 +26,7 @@ import { CONFIG_SCHEMA_VERSION } from "./config/migrate.ts";
 import { seedCapabilities } from "./capabilities.ts";
 import { continuityReport } from "./workflow/continuity.ts";
 import {
+  discardWorktree,
   primaryRepoRoot,
   provisionWorktree,
 } from "./agents/worktree-lifecycle.ts";
@@ -498,21 +499,28 @@ function continuity(opts: CliOptions, json: boolean): CliResult {
 
 /**
  * Parse `worktree` argv (flag VALUES are not `--`-prefixed, so runCli's naive
- * positional split is unsafe here — parse explicitly). `--force` is a boolean.
+ * positional split is unsafe here — parse explicitly). `--force` and
+ * `--check-config` are booleans.
  */
 function parseWorktreeArgs(argv: string[]): {
   pos: string[];
   flags: Record<string, string>;
   force: boolean;
+  checkConfig: boolean;
 } {
   const pos: string[] = [];
   const flags: Record<string, string> = {};
   let force = false;
+  let checkConfig = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") continue;
     if (a === "--force") {
       force = true;
+      continue;
+    }
+    if (a === "--check-config") {
+      checkConfig = true;
       continue;
     }
     if (a.startsWith("--")) {
@@ -522,12 +530,13 @@ function parseWorktreeArgs(argv: string[]): {
       pos.push(a);
     }
   }
-  return { pos, flags, force };
+  return { pos, flags, force, checkConfig };
 }
 
 const WORKTREE_USAGE =
   "usage: pi-code worktree create <workerId> --branch <branch> " +
-  "[--base <ref>] [--path <dir>] [--tasks a,b] [--areas x,y] [--feature <id>]\n" +
+  "[--base <ref>] [--path <dir>] [--tasks a,b] [--areas x,y] [--feature <id>] [--check-config]\n" +
+  "       pi-code worktree discard <workerId> --base <commit>\n" +
   "note: list / cleanup / reconcile are in-session commands (/cct:worktree ...)";
 
 /**
@@ -539,13 +548,15 @@ const WORKTREE_USAGE =
  * effect. Diagnostics only: this never starts a session.
  */
 function worktree(opts: CliOptions, json: boolean): CliResult {
-  const { pos, flags } = parseWorktreeArgs(opts.argv);
-  if ((pos[1] ?? "") !== "create") {
-    return { out: WORKTREE_USAGE, code: 64 };
-  }
+  const { pos, flags, checkConfig } = parseWorktreeArgs(opts.argv);
+  const action = pos[1] ?? "";
   const workerId = pos[2] ?? "";
   const branch = flags.branch ?? "";
-  if (!workerId || !branch) {
+  const complete =
+    action === "create"
+      ? workerId && branch
+      : action === "discard" && workerId && flags.base;
+  if (!complete) {
     return { out: WORKTREE_USAGE, code: 64 };
   }
   // Use the PRIMARY repo root (the checkout that owns .cct/worktrees.json), not
@@ -559,6 +570,19 @@ function worktree(opts: CliOptions, json: boolean): CliResult {
         ? jsonOut({ ok: false, reason: "not a git repository" })
         : `error: not a git repository: ${opts.cwd}`,
       code: 69,
+    };
+  }
+  if (action === "discard") {
+    const res = discardWorktree(repoRoot, workerId, flags.base, {
+      mode: "print",
+    });
+    return {
+      out: json
+        ? jsonOut({ ok: res.ok, reason: res.reason })
+        : res.ok
+          ? `discarded worker '${workerId}'`
+          : `error: ${res.reason ?? "discard failed"}`,
+      code: res.ok ? 0 : 1,
     };
   }
   const list = (s?: string): string[] =>
@@ -579,15 +603,40 @@ function worktree(opts: CliOptions, json: boolean): CliResult {
       areas: list(flags.areas),
       featureId: flags.feature || null,
     },
-    { mode: "print", now: new Date().toISOString() },
+    {
+      mode: "print",
+      now: new Date().toISOString(),
+      check: checkConfig
+        ? (worktreePath) =>
+            configFileErrors({
+              globalDir: opts.globalDir,
+              projectDir: worktreePath,
+            }).map((e) =>
+              e.startsWith(worktreePath + path.sep)
+                ? e.slice(worktreePath.length + 1)
+                : e,
+            )
+        : undefined,
+    },
   );
+  if (res.refused && !json) {
+    return {
+      out: [
+        ...(res.errors ?? []),
+        res.reason
+          ? `rollback is incomplete: ${res.reason}`
+          : "the worktree and branch made for this worker were removed",
+      ].join("\n"),
+      code: 78,
+    };
+  }
   if (!res.ok) {
     const msg = (res.errors ?? []).join("; ") || res.reason || "create failed";
     return {
       out: json
         ? jsonOut({ ok: false, errors: res.errors, reason: res.reason })
         : `error: ${msg}`,
-      code: 1,
+      code: res.refused ? 78 : 1,
     };
   }
   // Success: print ONLY the path (text mode) so a driver can capture it.
@@ -724,6 +773,10 @@ export function main(argv: string[]): CliResult {
 
 // Executed directly by `pi-code` (node --experimental-strip-types cli.ts ...).
 if (process.argv[1] && process.argv[1].endsWith("cli.ts")) {
+  if (process.argv[2] === "worktree") {
+    for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+      process.on(s, () => {});
+  }
   const result = main(process.argv.slice(2));
   process.stdout.write(result.out + "\n");
   process.exit(result.code);

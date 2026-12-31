@@ -325,10 +325,12 @@ enforced runtime. See `adapters/pi/docs/quickstart.md`.
   `false` and nothing was printed. An enforced launch now checks the files
   first and exits 78 with the file, the line and the kind of error; a symlink
   whose target is missing, or a file that is not a regular file, counts as
-  unreadable. `worktree run` checks before it creates the worktree, and
-  refuses a config symlink that leaves the worker's base tree. The launch is
+  unreadable. `worktree run` checks the project files in the new worktree
+  and, if one cannot be read or the launch stops before pi starts,
+  removes the worktree, its branch and the ledger entry. The launch is
   also refused when the check cannot run, so an enforced launch now needs
-  `node` 22.6 or later on `PATH`. `--no-cct` still starts, and
+  `node` 22.6 or later on `PATH`; `pi-code doctor` fails without it, and on a
+  config file that cannot be read. `--no-cct` still starts, and
   `--no-project-config` skips the project files. TOML parse errors no longer
   repeat the file's text, which could be a key (#618).
 - **A build session that is resumed is counted once against the cost cap.** When

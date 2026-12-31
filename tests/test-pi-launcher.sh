@@ -47,6 +47,7 @@ if [[ "\${1:-}" == "--version" ]]; then echo "$version"; exit 0; fi
   echo "ARGS:\$*"
   echo "PWD:\$PWD"
   echo "CCT_WORKER_ID:\${CCT_WORKER_ID:-unset}"
+  echo "CCT_WORKER_HANDOFF:\${CCT_WORKER_HANDOFF:-unset}"
   echo "CCT_RUNTIME:\${CCT_RUNTIME:-unset}"
   echo "CCT_PI_CODE_ACTIVE:\${CCT_PI_CODE_ACTIVE:-unset}"
   echo "CCT_PROFILE:\${CCT_PROFILE:-unset}"
@@ -962,6 +963,22 @@ RC=0; cfg_launch "$DIAG_PATH" > "$TMP/cfg-link.txt" 2>&1 || RC=$?
 assert "a global config whose symlink target is missing refuses the launch" "[[ '$RC' == '78' && ! -f '$TMP/capture.txt' ]] && grep -q 'symlink' '$TMP/cfg-link.txt'"
 rm -f "${CFG_HOME:?}/.cct/config.toml"
 
+cfg_doctor() {
+  RC=0; OUT=$(cd "$CFG_PROJ" && HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$1" "$LAUNCHER" doctor 2>&1) || RC=$?
+}
+cfg_doctor "$DIAG_PATH"
+assert "doctor passes when an enforced launch would start, and reports node" "[[ '$RC' == '0' ]] && echo \"\$OUT\" | grep -q '^\[ok\]   node: '"
+cfg_doctor "$TMP/bin-nonode"
+assert "doctor fails without node, as the launch does" "[[ '$RC' == '1' ]] && echo \"\$OUT\" | grep -q '^\[fail\] node not found on PATH.*22.6'"
+mkdir -p "$TMP/node-old"
+printf '#!/bin/sh\necho v22.5.1\n' > "$TMP/node-old/node"; chmod +x "$TMP/node-old/node"
+cfg_doctor "$TMP/node-old:$TMP/bin-new:$BASE_PATH"
+assert "doctor fails on a node older than 22.6" "[[ '$RC' == '1' ]] && echo \"\$OUT\" | grep -q '^\[fail\] node 22.5.1 < minimum supported 22.6'"
+printf 'api_key = sk-dummy-684\n' > "$CFG_HOME/.cct/config.toml"
+cfg_doctor "$DIAG_PATH"
+assert "doctor fails on an unreadable config, naming the file and not its text" "[[ '$RC' == '1' ]] && echo \"\$OUT\" | grep -q '^\[fail\] configuration: .*config.toml: TOML parse error (line 1)' && ! echo \"\$OUT\" | grep -q 'sk-dummy'"
+rm -f "${CFG_HOME:?}/.cct/config.toml"
+
 CFG_OTHER="$TMP/cfg-other"; mkdir -p "$CFG_OTHER"; printf 'not valid toml\n' > "$CFG_OTHER/.cct.toml"
 rm -f "${TMP:?}/capture.txt"
 RC=0; ( export CCT_CLI_CWD="$CFG_OTHER"; cfg_launch "$DIAG_PATH" --project "$CFG_PROJ" ) > "$TMP/cfg-cwd.txt" 2>&1 || RC=$?
@@ -995,7 +1012,7 @@ cfg_worker() {
 cfg_unprovisioned() {
   [[ "$RC" == 78 && ! -f "$TMP/capture.txt" ]] && [[ "$(git -C "$CFG_WT" worktree list | wc -l | tr -d ' ')" == 1 ]] \
     && ! git -C "$CFG_WT" rev-parse -q --verify "feat/$1" >/dev/null \
-    && [[ -z "$(find "$CFG_WT/.cct" -type f 2>/dev/null)" ]]
+    && ! grep -rqs '"workerId"' "$CFG_WT/.cct" && [[ -z "$(find "$CFG_WT/.cct" -type f ! -name worktrees.json 2>/dev/null)" ]]
 }
 printf 'not valid toml\n' > "$CFG_HOME/.cct/config.toml"
 cfg_worker cw1 --branch feat/cw1 -- -p hi
@@ -1003,27 +1020,67 @@ assert "worktree run with an unreadable global config provisions nothing" "cfg_u
 rm -f "${CFG_HOME:?}/.cct/config.toml"
 cfg_worker cw2 --branch feat/cw2 --base badconf -- -p hi
 assert "worktree run with an unreadable project config in the base provisions nothing" "cfg_unprovisioned cw2"
-assert "...naming the commit's file and not its text" "echo \"\$OUT\" | grep -q '[0-9a-f]\{12\}:.cct.toml: TOML parse error (line 1)' && ! echo \"\$OUT\" | grep -q 'sk-dummy'"
+assert "...naming the commit and the file, not its text" "echo \"\$OUT\" | grep -q 'checkout of [0-9a-f]\{12\} ' && echo \"\$OUT\" | grep -q '  .cct.toml: TOML parse error (line 1)' && ! echo \"\$OUT\" | grep -q 'sk-dummy'"
 cfg_worker cw3 --branch feat/cw3 --base linkconf -- -p hi
 assert "worktree run with a broken config symlink in the base provisions nothing" "cfg_unprovisioned cw3"
-cfg_worker cw6 --branch feat/cw6 --base abslink -- -p hi
-assert "worktree run refuses an absolute config symlink out of the base tree before provisioning" "cfg_unprovisioned cw6 && echo \"\$OUT\" | grep -q 'outside the worker.s base tree'"
 cfg_worker cw7 --branch feat/cw7 --base rellink -- -p hi
-assert "...and a relative one" "cfg_unprovisioned cw7 && echo \"\$OUT\" | grep -q 'outside the worker.s base tree'"
-mkdir -p "$TMP/cat-file-bin"
-cat > "$TMP/cat-file-bin/git" <<GITWRAP
-#!/usr/bin/env bash
-if [[ " \$* " == *" --batch-check "* ]]; then exit 1; fi
-exec "$(command -v git)" "\$@"
-GITWRAP
-chmod +x "$TMP/cat-file-bin/git"
+assert "worktree run with a config symlink that does not resolve in the worktree leaves nothing" "cfg_unprovisioned cw7"
+git -C "$CFG_WT" config filter.cfgbreak.smudge 'sed s/^/BROKEN_/'; git -C "$CFG_WT" config filter.cfgbreak.clean cat
+git -C "$CFG_WT" checkout -q -b filtered master
+printf '[security]\ndeny_network = true\n' > "$CFG_WT/.cct.toml"; git -C "$CFG_WT" add .cct.toml
+echo '.cct.toml filter=cfgbreak' > "$CFG_WT/.gitattributes"; git -C "$CFG_WT" add .gitattributes; git -C "$CFG_WT" commit -q -m filtered
+git -C "$CFG_WT" checkout -q master
+cfg_worker cw8 --branch feat/cw8 --base filtered -- -p hi
+assert "a config that only the worker's checkout filter breaks leaves nothing" "cfg_unprovisioned cw8 && echo \"\$OUT\" | grep -q '  .cct.toml: TOML parse error' && echo \"\$OUT\" | grep -q 'worktree and branch made for this worker were removed'"
+git -C "$CFG_WT" config filter.cfgbreak.smudge cat
+cfg_worker cw8 --branch feat/cw8 --base filtered -- -p hi
+assert "...and the same worker starts once the filter is fixed" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw8' '$TMP/capture.txt'"
+git -C "$CFG_WT" worktree remove --force "$(git -C "$CFG_WT" worktree list --porcelain | sed -n 's/^worktree //p' | sed -n 2p)"
+git -C "$CFG_WT" branch -q -D feat/cw8 || true; rm -rf "${CFG_WT:?}/.cct"
+git -C "$CFG_WT" config core.symlinks false
+cfg_worker cw9 --branch feat/cw9 --base goodlink -- -p hi
+assert "a config symlink checked out as a plain file (core.symlinks=false) leaves nothing" "cfg_unprovisioned cw9"
+git -C "$CFG_WT" config core.symlinks true
+printf '#!/bin/sh\ngit commit -q --allow-empty -m hook\n' > "$CFG_WT/.git/hooks/post-checkout"; chmod +x "$CFG_WT/.git/hooks/post-checkout"
+cfg_worker cw10 --branch feat/cw10 --base badconf -- -p hi
+rm -f "${CFG_WT:?}/.git/hooks/post-checkout"
+assert "a branch that a checkout hook committed to is kept, and named" "[[ '$RC' == '78' ]] && git -C '$CFG_WT' rev-parse -q --verify feat/cw10 >/dev/null && echo \"\$OUT\" | grep -q \"rollback is incomplete: branch 'feat/cw10' was kept\""
+git -C "$CFG_WT" branch -q -D feat/cw10 2>/dev/null || true
+mkdir -p "$TMP/bin-oldpi"
+printf '#!/bin/sh\necho 0.1.0\n' > "$TMP/bin-oldpi/pi"; chmod +x "$TMP/bin-oldpi/pi"
 rm -f "${TMP:?}/capture.txt"; RC=0
-OUT=$(cd "$CFG_WT" && HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$TMP/cat-file-bin:$DIAG_PATH" "$LAUNCHER" worktree run cw8 --branch feat/cw8 -- -p hi 2>&1 </dev/null) || RC=$?
-assert "worktree run refuses when git cannot read the base tree's config" "cfg_unprovisioned cw8 && echo \"\$OUT\" | grep -q 'not readable with git'"
+OUT=$(cd "$CFG_WT" && HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$TMP/bin-oldpi:$DIAG_PATH" "$LAUNCHER" worktree run cw11 --branch feat/cw11 -- -p hi 2>&1 </dev/null) || RC=$?
+assert "a launch in the worktree that refuses to start pi keeps its exit code and leaves nothing" "[[ '$RC' == '65' ]] && RC=78 && cfg_unprovisioned cw11"
+mkdir -p "$TMP/node-pause"
+cat > "$TMP/node-pause/node" <<NODEWRAP
+#!/usr/bin/env bash
+if [[ " \$* " == *" worktree create "* ]]; then
+  [[ "\${CFG_PAUSE:-}" != before ]] || { : > "$TMP/paused"; sleep 2; }
+  RC=0; "$(command -v node)" "\$@" || RC=\$?
+  [[ "\${CFG_PAUSE:-}" != after ]] || { : > "$TMP/paused"; sleep 2; }
+  exit "\$RC"
+fi
+if [[ "\${CFG_PAUSE:-}" == handoff && " \$* " == *" config-check "* && "\$PWD" == *cct-worktrees* ]]; then : > "$TMP/paused"; sleep 2; fi
+exec "$(command -v node)" "\$@"
+NODEWRAP
+chmod +x "$TMP/node-pause/node"
+for when in before after handoff; do
+  for signal in TERM HUP; do
+    rm -f "${TMP:?}/paused" "${TMP:?}/capture.txt"
+    ( cd "$CFG_WT" && export CFG_PAUSE="$when" HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$TMP/node-pause:$DIAG_PATH" && exec "$LAUNCHER" worktree run cs --branch feat/cs -- -p hi ) > "$TMP/cfg-sig.txt" 2>&1 </dev/null &
+    SIG_PID=$!
+    for _ in $(seq 100); do [[ -f "$TMP/paused" ]] && break; sleep 0.1; done
+    kill -s "$signal" "$SIG_PID" 2>/dev/null || true; RC=0; wait "$SIG_PID" 2>/dev/null || RC=$?
+    assert "SIG$signal ($when) before pi starts leaves nothing and exits by the signal" "[[ '$RC' == $((128 + $(kill -l "$signal"))) ]] && RC=78 && cfg_unprovisioned cs"
+  done
+done
 cfg_worker cw1 --branch feat/cw1 -- -p hi
 assert "the same worker starts once the config is fixed" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw1' '$TMP/capture.txt'"
+assert "...and pi does not see the launcher's handoff marker" "grep -q 'CCT_WORKER_HANDOFF:unset' '$TMP/capture.txt' && git -C '$CFG_WT' rev-parse -q --verify feat/cw1 >/dev/null"
 cfg_worker cw4 --branch feat/cw4 --base goodlink -- -p hi
 assert "a config symlink that resolves in the base tree starts the worker" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw4' '$TMP/capture.txt'"
+cfg_worker cw6 --branch feat/cw6 --base abslink -- -p hi
+assert "...and so does an absolute one to a readable file" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw6' '$TMP/capture.txt'"
 cfg_worker cw5 --branch feat/cw5 --base badconf -- --no-project-config -p hi
 assert "--no-project-config after -- starts the worker past the project file" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw5' '$TMP/capture.txt'"
 

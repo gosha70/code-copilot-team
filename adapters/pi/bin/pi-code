@@ -139,6 +139,7 @@ for candidate in "$MANAGED_DIR/compat.env" "$REPO_ADAPTER_DIR/compat.env"; do
 done
 
 CCT_PI_MIN_VERSION="0.79.0"
+CCT_NODE_MIN_VERSION="22.6.0"
 if [[ -n "$COMPAT_FILE" ]]; then
   # shellcheck source=/dev/null
   source "$COMPAT_FILE"
@@ -328,60 +329,56 @@ project_tree_migrated() {  # <ref>: the project files in the Git tree a worker w
   [[ "$rc" -eq 0 ]] || err "Or start without the project's settings: pi-code --no-project-config"
   return "$rc"
 }
-config_readable() {
-  local dir="$1" no_project="$2" label="${3:-}" cli out="" line why="" rc=0
-  local envs=(CCT_CLI_CWD="$dir")
+config_check() {
+  local cli rc=0
+  local envs=(CCT_CLI_CWD="$1")
+  CHECK_OUT="" CHECK_WHY=""
   [[ -n "$RUNTIME_ENTRY" ]] || return 0
   cli="$(dirname "$RUNTIME_ENTRY")/cli.ts"
-  if $no_project; then envs+=(CCT_NO_PROJECT_CONFIG=1); fi
+  if $2; then envs+=(CCT_NO_PROJECT_CONFIG=1); fi
   if ! command -v node >/dev/null 2>&1; then
-    why="node is not on PATH"
+    CHECK_WHY="node is not on PATH"
   elif [[ ! -f "$cli" ]]; then
-    why="$cli not found; reinstall with ./adapters/pi/setup.sh --repair"
+    CHECK_WHY="$cli not found; reinstall with ./adapters/pi/setup.sh --repair"
   else
-    out="$(env "${envs[@]}" node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
+    CHECK_OUT="$(env "${envs[@]}" node --no-warnings --experimental-strip-types "$cli" config-check 2>&1)" || rc=$?
     [[ "$rc" -ne 0 ]] || return 0
-    [[ "$rc" -eq 78 ]] || why="node exited $rc"
+    [[ "$rc" -ne 78 ]] || return 1
+    CHECK_WHY="node exited $rc"
   fi
-  if [[ -n "$why" ]]; then
-    err "refused: the configuration files could not be checked ($why), so security settings in them could be lost without a word."
-    err "The check needs node 22.6 or later on PATH."
+  return 2
+}
+config_readable() {
+  local line rc=0
+  config_check "$1" "$2" || rc=$?
+  [[ "$rc" -ne 0 ]] || return 0
+  if [[ "$rc" -eq 2 ]]; then
+    err "refused: the configuration files could not be checked ($CHECK_WHY), so security settings in them could be lost without a word."
+    err "The check needs node ${CCT_NODE_MIN_VERSION%.0} or later on PATH."
     return 2
   fi
   err "refused: a configuration file could not be read, so every setting in it, security settings included, would fall back to its default."
   while IFS= read -r line; do
-    if [[ -n "$label" && "$line" == "$dir/"* ]]; then line="$label${line#"$dir/"}"; fi
     [[ -n "$line" ]] && err "  $line"
-  done <<< "$out"
+  done <<< "$CHECK_OUT"
   return 1
 }
-worker_config_readable() {
-  local ref="${1:-HEAD}" no_project="$2" root dir kind name entry why bad=false rc=0
-  if $no_project || ! root="$(worktree_primary_root)"; then
-    config_readable "$PWD" true || return $?
-    return 0
+worker_undo() {
+  local out root
+  if root="$(worktree_primary_root)"; then cd "$root" || true; fi
+  if out="$(exec "$SELF_PATH" worktree discard "$1" --base "$2" 2>&1)"; then
+    err "pi was not started, so the worktree and branch made for worker '$1' were removed."
+  else
+    err "pi was not started, and the worktree made for worker '$1' is still there: $out"
   fi
-  dir="$(mktemp -d "${TMPDIR:-/tmp}/cct-worker-config.XXXXXX")" && dir="$(cd "$dir" && pwd -P)" || {
-    err "refused: cannot create a temporary directory to check the worker's configuration in."
-    return 2
-  }
-  for kind in config local; do
-    name="$(project_new_name "$kind")"; why=""
-    entry="$(printf '%s:%s\n' "$ref" "$name" | git -C "$root" cat-file --batch-check --follow-symlinks 2>/dev/null)" || entry=""
-    case "$entry" in
-      "symlink "*) why="a symlink to a path outside the worker's base tree" ;;
-      "dangling "*|"loop "*|"notdir "*) why="a symlink whose target does not exist in the worker's base tree" ;;
-      *" missing") ;;
-      *" tree "*) why="not a regular file" ;;
-      *" blob "*) git -C "$root" cat-file --filters --path="$name" "${entry%% *}" > "$dir/$name" 2>/dev/null || why="not readable with git" ;;
-      *) why="not readable with git" ;;
-    esac
-    if [[ -n "$why" ]]; then err "refused: ${ref:0:12}:$name is $why."; bad=true; fi
-  done
-  config_readable "$dir" false "${ref:0:12}:" || rc=$?
-  rm -rf "${dir:?}"
-  if $bad; then return 1; fi
-  return "$rc"
+}
+worker_stop() {
+  trap '' INT TERM HUP
+  trap - EXIT
+  [[ -z "$2" ]] || worker_undo "$2" "$3"
+  trap - INT TERM HUP
+  kill -s "$1" "$$"
+  exit 1
 }
 project_in_git() { git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
 project_ignored() { git -C "$1" check-ignore -q -- "$2" 2>/dev/null; }   # <project> <relpath>
@@ -795,15 +792,28 @@ cct_worktree_run() {
     scrub_names="${scrub_names:+$scrub_names,}$sn"
   done <<< "$scrub_out"
   local cfg_rc=0
-  worker_config_readable "$base_sha" "$no_project" || cfg_rc=$?
+  config_readable "$PWD" true || cfg_rc=$?
   if [[ "$cfg_rc" -ne 0 ]]; then
     err "Nothing was provisioned."
-    [[ "$cfg_rc" -eq 2 ]] || err "Fix the file and run it again; --no-project-config after '--' skips the project files."
+    [[ "$cfg_rc" -eq 2 ]] || err "Fix the file and run it again."
     return 78
   fi
   # Provision (prints ONLY the worktree path on success; error text on failure).
-  local wt
-  wt="$("$SELF_PATH" worktree create "${prov[@]}")" || { err "worktree run: provisioning failed: $wt"; return 1; }
+  local wt line sig="" create_rc=0 create=(create)
+  $no_project || create+=(--check-config)
+  trap 'sig=INT' INT; trap 'sig=TERM' TERM; trap 'sig=HUP' HUP
+  wt="$(exec "$SELF_PATH" worktree "${create[@]}" "${prov[@]}")" || create_rc=$?
+  if [[ -n "$sig" ]]; then
+    [[ "$create_rc" -eq 0 ]] || worker_stop "$sig" "" ""
+    worker_stop "$sig" "$wid" "$base_sha"
+  fi
+  if [[ "$create_rc" -eq 78 && -n "$wt" ]]; then
+    err "refused: a configuration file in the worker's checkout of ${base_sha:0:12} could not be read, so every setting in it, security settings included, would fall back to its default."
+    while IFS= read -r line; do err "  $line"; done <<< "$wt"
+    err "Fix the file and run it again; --no-project-config after '--' skips the project files."
+    return 78
+  fi
+  if [[ "$create_rc" -ne 0 ]]; then err "worktree run: provisioning failed: $wt"; return 1; fi
   if [[ -z "$wt" ]]; then err "worktree run: provisioning produced no path"; return 1; fi
   # Export the untrusted CCT_WORKER_* signal contract for isolation validation.
   export CCT_WORKER_ID="$wid" CCT_WORKER_BRANCH="$wbranch"
@@ -838,8 +848,20 @@ cct_worktree_run() {
   # exec via env -u: EVERY listed name is removed, including names that are
   # not shell identifiers (bash `unset` cannot touch those — phase-2 review
   # F1's proven leak). env execs the launcher, preserving exit/signals.
+  export CCT_WORKER_HANDOFF="$base_sha"
+  trap - INT TERM HUP
+  [[ -z "$sig" ]] || worker_stop "$sig" "$wid" "$base_sha"
   exec /usr/bin/env ${SCRUB_U[@]+"${SCRUB_U[@]}"} "$SELF_PATH" --project "$wt" ${pia[@]+"${pia[@]}"}
 }
+
+WORKER_BASE="${CCT_WORKER_HANDOFF:-}"
+unset CCT_WORKER_HANDOFF
+if [[ -n "$WORKER_BASE" && -n "${CCT_WORKER_ID:-}" ]]; then
+  trap 'worker_undo "$CCT_WORKER_ID" "$WORKER_BASE"' EXIT
+  for sig in INT TERM HUP; do
+    trap "worker_stop $sig \"\$CCT_WORKER_ID\" \"\$WORKER_BASE\"" "$sig"
+  done
+fi
 
 # ── Parse CCT options ───────────────────────────────────────
 PROFILE="${CCT_PROFILE:-disciplined}"
@@ -934,12 +956,32 @@ case "${1:-}" in
       echo "[fail] enforcement runtime not found (run ./scripts/setup.sh --pi)"
       STATUS=1
     fi
+    NODE_OK=false
+    if ! command -v node >/dev/null 2>&1; then
+      echo "[fail] node not found on PATH (an enforced launch needs ${CCT_NODE_MIN_VERSION%.0} or later)"
+      STATUS=1
+    else
+      NV="$(pi_version_of node)"
+      if [[ -n "$NV" ]] && version_ge "$NV" "$CCT_NODE_MIN_VERSION"; then
+        echo "[ok]   node: $NV"
+        NODE_OK=true
+      else
+        echo "[fail] node ${NV:-of unknown version} < minimum supported ${CCT_NODE_MIN_VERSION%.0} (an enforced launch needs it)"
+        STATUS=1
+      fi
+    fi
+    HOME_OK=true
     for entry in config.toml pi; do
       if HOME_NOTE="$(cct_home_unmigrated_note "$(cct_home_path "$entry")")"; then
         echo "[fail] $HOME_NOTE"
         STATUS=1
+        HOME_OK=false
       fi
     done
+    if $NODE_OK && $HOME_OK && ! config_check "${CCT_CLI_CWD:-$PWD}" false; then
+      while IFS= read -r line; do echo "[fail] configuration: $line"; done <<< "${CHECK_WHY:-$CHECK_OUT}"
+      STATUS=1
+    fi
     if [[ -d "$MANAGED_DIR/resources/skills" ]]; then
       echo "[ok]   advisory resources: $MANAGED_DIR/resources"
     else
