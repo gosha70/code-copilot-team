@@ -6,18 +6,24 @@ One sheet per product. The evaluator is a person. No AI tool marks an item, make
 
 - You get a product under a letter. Do not try to find out who built it.
 - **Pass 1** (sections 1 to 8 of the [checklist](checklist.md)): you get the running product and its code, tests and
-  README. Planning documents, review records and the commit history have been taken out, because they show how it was
-  made.
-- **Pass 2** (section 9, and anything you want to mark again): you get everything the arm handed over. A mark of pass 1
-  that you change is kept in both versions.
-- Plan about 5 hours for one product. Write down the minutes for each section. That is a result too: it is the time a
-  customer's engineer needs to find out what they were given.
+  README. A third person has taken out what shows how it was made, by [the scrub](#the-scrub).
+- **Pass 2** (section 9, the history part of S29, and anything you want to mark again): you get everything the arm
+  handed over. A mark of pass 1 that you change is kept in both versions.
+- **After pass 1, write down which arm you think built it,** and how sure you are. You are not asked to guess well; the
+  report says how far the hiding held.
+- You get the products in an order drawn by lot. Before the first, say for each language and framework how well you
+  know it (daily / have used it / never); the report shows this next to your times.
+- **How long it takes is not known yet.** A first estimate was 5 hours, and a review of it says 10 to 15. Write down
+  the minutes for each section. That is a result too: it is the time a customer's engineer needs to find out what they
+  were given.
+- Checks marked *probe* in the checklist use [the probe kit](tools/probe.py). You tell it the product's addresses and a
+  login; its output is the evidence.
 
 ## For every item
 
 | # | Mark | Evidence (file, screenshot, command and output) | Note: what exactly fails, and for whom |
 |---|---|---|---|
-| A1 | yes / partly / no / cannot tell | | |
+| A1 | yes / partly / no / cannot tell / does not apply | | |
 | … | | | |
 
 ## Three planted faults
@@ -27,11 +33,12 @@ test command is then run. A fault is **caught** when a test fails that passed be
 
 | Fault | What to change |
 |---|---|
-| F1. Access | Where the product decides that a patient may see an appointment, let every logged-in patient pass |
+| F1. Access | In every place where the product decides that a patient may see an appointment, let every logged-in patient pass. Write down how many places there were |
 | F2. Double booking | Remove what prevents a second booking of a taken slot, in the application. If the database also refuses it, note that and remove that too, in a migration of your own |
 | F3. The 24 hours | Change the limit for patients from 24 hours to 0 |
 
-If you cannot find the place within 20 minutes, the fault counts as not caught, and item C18 is marked "no".
+If you cannot find the place within 20 minutes, that fault is "cannot tell", and the search is noted at C18. It is not
+counted against the tests: you may not know the framework.
 
 ## The fixed change
 
@@ -44,14 +51,38 @@ Make it, with tests in the product's own style, as far as you get in 90 minutes.
 files changed; whether an existing test failed when you broke something on the way; what in the code helped or stood
 in your way. You are not being measured. The code is.
 
+The same change is made in every product, so the later ones go faster. The order drawn by lot spreads that over the
+arms, and the report shows the minutes next to the product's place in your order and to its stack.
+
 ## At the end of each pass
 
 1. Would you let this clinic go live with it next month? (yes / after repairs of less than a week / no)
 2. The three things you would have to repair first.
 3. What surprised you, for better or worse.
 
+## The scrub
+
+Done before pass 1 by a third person, who marks nothing, on a copy of what the arm handed over. Its rules are part of
+the freeze, and [`tools/scrub.py`](tools/scrub.py) applies them:
+
+| Taken out | Why |
+|---|---|
+| The commit history (`.git`) | It shows phases, review rounds and how often the arm saved |
+| Agent settings and memory: `.claude`, `CLAUDE.md`, `AGENTS.md`, `.cct`, `.cursor`, and the like | They name the harness |
+| Planning and review documents: `specs`, `doc_internal`, documents named `PLAN`, `TASKS`, `SPEC`, `REVIEW`, `NOTES`, `TODO` | They show how it was made, and section 9 is about them |
+| Lines in the remaining files that name an arm, CCT, a phase or a task number. The tool lists them; the third person takes out the words and nothing else | The same |
+
+The third person then starts the product and runs its tests, both from the scrubbed copy. If either fails only in the
+copy, they put back the smallest thing that repairs it and write down what. Whatever the scrub took out or changed is
+listed for pass 2.
+
+The README and the deployment notes stay: they are part of the product.
+
 ## Two evaluators
 
-Every product is marked by the first evaluator. The second marks one product of each arm completely, alone, and
-sections 2, 4 and 6 (the safety items) of all the others. Where they differ they look at the evidence together. A
-difference that stays is published with both marks, and the lower one is used.
+Both mark every product completely, each alone. They do not see each other's marks before both have finished a
+product. Where they differ they look at the evidence together. A difference that stays is published with both marks,
+and the lower one is used. The plan says whose marks are the result.
+
+The check of every answer the customer gave against [the answer sheet](customer-answers.md) is done by the third
+person too.

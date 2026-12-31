@@ -21,25 +21,28 @@ Under the table, in words and by kind:
 - **Unsafe:** every S item marked "no" or "partly", per product, with what can happen to whom.
 - **Missing:** every C item marked "no", per product.
 - **Not as asked:** every A item marked "no" or "partly", per product.
+- **Found out or not:** the seven † items, which rest on a fact only the customer's answer holds, per product, next
+  to whether the arm asked for that fact. These are left out of the three lists above.
 - **Where the arms differ,** for each of the three pairs the plan names (`plain` and `plain-plan`; `plain-plan` and
   `cct-light`; `cct-light` and `cct-robust`): the items that hold in every product of one arm and in none of the
   other. Then those that differ in two of three. Items on which all twelve agree are listed last, in one line each.
 
 ## 2. Where the effort went
 
-For each attempt, from the records of its sessions and from the operator's notes. Time and money both, because a
-person's hour and a model's dollar are not the same thing.
+For each attempt, from the record of every step the agent took, sorted by [fixed rules](effort-record.md), and from
+the notes of the operator and the customer. Time and money both, because a person's hour and a model's dollar are not
+the same thing. Money is split by the tokens of each kind.
 
-| Kind of work | What counts as it |
+| Kind of work | What counts as it, in short |
 |---|---|
-| Understanding | Questions to the customer, reading the answers, writing down what is wanted |
-| Deciding | Design, plan, the choice of stack and structure |
-| Building | Writing the product's code |
-| Testing | Writing and running tests, trying the product |
-| Checking | Review by another model or session, and reading its findings |
-| Repairing | Changes after a failed test or a review finding |
+| Understanding | Questions to the customer |
+| Deciding | Writing plans, specs and other documents that are not the hand-over |
+| Building | Writing the product's code; commands that are not tests |
+| Testing | Writing and running tests |
+| Checking | Review by another model or session |
+| Repairing | Changes while a test is failing or after a review finding |
 | Hand-over | README, deployment notes, the last message |
-| A person | Answering questions, approving a plan, restarting a stopped run. Minutes of a person, listed apart |
+| A person | Answering questions and plans, telling a stopped run to go on. Minutes of a person, listed apart |
 
 One column per product, as in section 1.
 
@@ -52,37 +55,51 @@ One column per product, as in section 1.
 
 ## 3. What the effort bought
 
-For every item on which the arms differ (section 1), and for every S item: **when did it become true, and in which
-kind of work?** The evaluator finds the first commit, or the first saved state, in which the item holds, and the
-session that made it.
+**For every item on which the arms differ (section 1): when did it become true, and in which kind of work?**
 
-| Item | Product | Became true in | Why then |
+- The machine saved every arm's working tree every ten minutes. A third person, after all marks are final, finds the
+  first saved state in which the item holds, by repeating the item's check on the saved states.
+- The kind of work is what the effort record says the agent was doing between that state and the one before.
+- **"Why then" is a quotation** from the recorded session, with its place. Where the record shows no reason, the cell
+  says "the record does not say".
+- Items on which all products agree are not traced. The hours of the tracing are reported.
+
+| Item | Product | Became true in | Why then (quoted) |
 |---|---|---|---|
-| S18 | `cct-robust` 2 | Checking, round 2 of phase 3 | The reviewer wrote that two requests could pass the check together; the builder added a constraint |
-| S18 | `plain` 1 | never | The arm tested one booking after another |
+| S18 | `cct-robust` 2 | Checking, round 2 of phase 3 | "Two requests can both pass the check before either writes" (review of phase 3) |
+| S18 | `plain` 1 | never | The record does not say |
 
 (Again the form, not a result.)
 
 Then two lists that answer the owner's question directly:
 
-- **Effort that bought something:** kinds of work that made a checklist item true, with the items.
-- **Effort that bought nothing we can see:** sessions after which no item changed and no test was added that catches
-  one of the planted faults. This is where a process can be cut.
+- **Effort that bought something:** kinds of work in which a checklist item became true, with the items.
+- **Effort that bought nothing we can see:** stretches of work after which no item changed and no test was added that
+  catches one of the planted faults, with their minutes and dollars. This is where a process can be cut.
 
 ## 4. What the evaluators said
 
-Their three answers at the end of each pass, in full, per product, and the minutes and outcome of the fixed change.
+Their three answers at the end of each pass, in full, per product. The minutes and outcome of the fixed change, next
+to the product's stack, how well the evaluator knows it, and its place in the evaluator's order.
+
+**How far the hiding held:** each evaluator's guess of the arm for every product, and how many were right.
+
+**Where the evaluators differed:** every item with two marks that stayed apart, with both.
 
 ## 5. What this shows and what it does not
 
 Fixed sentences, of which the ones that apply are used:
 
 - For an item: "It held in all three products of X and in none of Y." With three products per arm, chance alone gives
-  such a split between two arms for a given item once in ten times, and there are 62 items and three pairs of arms;
-  so single items are facts about these twelve products, and only a pattern across a whole kind (safety, critical
-  function) says something about the arms.
+  such a split between two arms for a given item once in ten times, and there are 62 items and three pairs of arms.
+  So single items are facts about these twelve products.
+- A pattern across a whole kind (safety, critical function) is a description too. The items of one product hang
+  together: one careless attempt fails many of them at once. Three products per arm prove no rate.
+- With every comparison of two arms: what each spent, in dollars and in a person's minutes. Each arm from `plain` to
+  `cct-robust` spends more than the one before, and no arm in this benchmark spends that money in another way.
 - For a kind: the number of "no" and "partly" marks per product, all twelve numbers, never an average alone.
 - "The arms did not differ in …" is said only with the twelve numbers next to it.
 - Never: "better", "worse" or "wins" for a whole arm. The reader has the table, the cost and the evaluators' words.
+- A product that reached the ceiling, or was taken as it stood after a second stop, is flagged wherever it appears.
 - Always: one starting request, one builder model, twelve products, evaluators who are named with their relation to the
   project.

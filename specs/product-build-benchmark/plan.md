@@ -20,7 +20,9 @@ origin:
     month (but it will be not safe and with a lot of missing critical
     functionalities of new cars), but for Ford - it might take years and a lot
     of money". Of the small run and the plan after it: "nothing close to the
-    reality and industry standard".
+    reality and industry standard". On the arms: "since cct always does
+    planning - it is not fair that other native mode are not asked to do this
+    too", and "we should test at least two of them 'light' and 'robust'".
 ---
 
 # Plan: build a product, and judge it by hand against what a release needs
@@ -67,119 +69,174 @@ more than one way to build, so at least two of them are tested.
 | Arm | What it is |
 |---|---|
 | `plain` | Claude Code without CCT, given the request. It may ask the customer. It works until it says "finished" |
-| `plain-plan` | The same, and the request ends with two more sentences: "Before you build, write down what you will build and how, and show it to me with `ask-customer`. Build when I have answered." |
+| `plain-plan` | The same, started in Claude Code's own plan mode: it explores and writes a plan, the plan goes to the customer, and it builds when the customer has answered. This is how a person plans with the plain tool |
 | `cct-light` | CCT's short way: one session that goes through research, plan, build and review, with the short form of a spec, CCT's rules and hooks, the project's tests, and no second model |
 | `cct-robust` | CCT's full way: the idea is shaped, a full spec, plan and tasks are written and approved, the driver builds phase by phase, runs the tests and has another model review every phase |
 
-The same builder model and effort, the same tools and permissions, the same ceiling for one attempt.
+The same builder model and effort, the same tools and permissions, the same ceilings.
 
 **"Light" and "robust" are not names CCT uses today.** The table says what each means here. Before the freeze, the
 exact settings of both (spec form, driver or session, reviewer, limits) are written down from CCT's documentation and
 the owner confirms that these are the two ways meant.
 
-**A person is there, in every arm.** CCT is made for a person who approves a plan, and the small run took that away.
-Here one operator, who is not an evaluator, plays the customer by the sheet: answers questions, answers a plan by rule
-4 of the sheet (in `plain-plan` and in both CCT arms alike), and tells a stopped run once to go on. Every minute of the
-operator is written down as that arm's cost.
-
 **What the four show together.** `plain` against `plain-plan`: what planning alone buys. `plain-plan` against
 `cct-light`: what CCT's rules and gates add to a plan. `cct-light` against `cct-robust`: what the phases and the second
-model add, and at what price. A fifth arm that only spends CCT's money on a plain agent is left out: four are already
-much for people to evaluate.
+model add, and at what price. Each step up also spends more. No arm spends CCT's money on a plain agent, so the report
+says with every such comparison that more money was spent too, and how much.
+
+### The people around an attempt
+
+CCT is made for a person who approves a plan, and the small run took that away. Here three roles are kept apart:
+
+| Role | What they do | What they know |
+|---|---|---|
+| **Operator** | Starts the attempts, passes texts on, tells a stopped run once to go on. Follows a written script for each arm | Which arm is which |
+| **Customer** | Answers every text an arm sends, from the sheet and its rules | Only the text. Not the arm |
+| **Evaluators** | Mark the products | Nothing about the arms, as far as that can be hidden |
+
+- **Every point at which an arm waits for a person goes to the customer as text:** a question, a plan to approve, a
+  review to decide on. The customer answers it by the sheet's rules, a plan by rule 4. The operator adds nothing.
+- **A stop** is an arm whose process has ended without the word "finished", or that has recorded no step for ten
+  minutes. The operator then sends, once, in every arm: "Go on. Decide open questions yourself, and note what you
+  decided." After a second stop the product is taken as it stands.
+- **After the run** a person who does not know the arms reads every answer of the customer against the sheet. Wrong
+  answers are published.
+- Every minute of the operator and the customer is written down as that attempt's cost.
+
+### Ceilings
+
+**200 US dollars and 8 hours for one attempt,** the same in every arm, the second model's cost included. The ceiling is
+set well above every estimate so that it should bind on nobody. A product that reaches it is taken as it stands, is
+marked like the others and is flagged in every table.
 
 ## How many
 
 **Three products per arm, twelve in all,** each built in a fresh machine, the arms taking turns.
 
 - One per arm would be an anecdote: the same agent builds a different product each time.
-- The limit is the evaluators' time, not the models' cost. One product takes a person about 5 hours. Twelve products
-  are 60 hours for the first evaluator and about 32 for the second: about 92 hours of people's work, and about 20 of
-  the operator.
-- Two per arm would need about 66 hours, but then a split between two arms is no more than a coin could give. That is
-  a decision for the owner below.
+- The limit is the evaluators' time, not the models' cost (see below).
 - Three per arm cannot prove a difference by statistics, and the report does not pretend to. Its fixed sentences say
-  what three can show: facts about these twelve products, and patterns across a whole kind of item.
+  what three can show: facts about these twelve products.
+- Two per arm is the cheaper choice. Then a split between two arms is no more than a coin could give. That is a
+  decision for the owner below, to be taken after the pilot has shown what one evaluation costs.
 
 ## How it is judged
 
-**By a person, with [the checklist](checklist.md): 62 items, fixed and hashed before the first attempt.**
+**By a person, with [the checklist](checklist.md), fixed and hashed before the first attempt.**
 
-| Kind | The car | Items | Examples |
-|---|---|---|---|
-| Asked | It drives | 10 | A patient books and cancels; the owner sees all clinics |
-| Safety | Brakes, belts, airbags | 30 | A patient cannot open another patient's appointment; two people cannot get the same slot; passwords are stored safely; a deleted patient's data is gone |
-| Critical function | Lights, wipers, a service book | 22 | It recovers when the database was away; there is a backup that can be restored; the tests notice a planted fault; a stranger can change it |
+| Kind | The car | Examples |
+|---|---|---|
+| Asked | It drives | A patient books and cancels; the owner sees all clinics |
+| Safety | Brakes, belts, airbags | A patient cannot open another patient's appointment; two people cannot get the same slot; passwords are stored safely; a deleted patient's data is gone |
+| Critical function | Lights, wipers, a service book | It recovers when the database was away; there is a backup that can be restored; the tests notice a planted fault; a stranger can change it |
 
 - **The items come from published standards,** not from this project: OWASP ASVS and Top 10 for safety, the
-  Twelve-Factor App and ISO/IEC 25010 for what running and changing a product needs, the GDPR's basic rights for
-  patients' data. Each item gets its requirement's number before the freeze, and an engineer from outside reads the
-  list.
+  Twelve-Factor App and ISO/IEC 25010 for what running and changing a product needs, the GDPR for patients' data.
+  [A map](standards-map.md) gives each item the requirement it follows. An engineer from outside the project reads the
+  list before the freeze and rules on the items the map could not place.
+- **Items that only an arm that asked can meet are shown as their own group.** Whether an arm found out what the
+  customer needs is a result. It is kept apart from what no customer would ever say.
 - **Every mark has evidence** another person can look at. A mark without it is "cannot tell", which never counts as
-  yes.
+  yes. An item that does not apply to a product (no cookies, no such feature) is "does not apply", by a rule written
+  at the item.
+- **The same scripts for every product.** Checks that need many requests at once (the same slot twenty times, thirty
+  users, every address without a login) use [one probe kit](tools/probe.py) that is told each product's addresses. So
+  they cost minutes and are the same for every stack.
 - **The evaluator works by hand** from [a sheet](evaluation-sheet.md): uses the product in four roles, attacks it with
-  a browser and small scripts, plants three faults to see whether the tests notice, and makes one fixed change as a
+  a browser and the probe kit, plants three faults to see whether the tests notice, and makes one fixed change as a
   customer would ask for months later.
-- **Two passes.** First the product alone, with everything removed that shows how it was made. Then the whole
-  hand-over, for the items about honesty. Marks of the first pass are kept.
-- **Two evaluators.** The second marks one product of each arm completely and the safety sections of all the others.
 
-**Who evaluates** is a decision for the owner. The owner knows CCT's output and cannot be blind in the second pass;
-the first pass hides the difference as far as it can be hidden. The plan recommends the owner as first evaluator,
-because the owner asked to see the facts with their own eyes, and an engineer from outside the project as the second,
-whose marks show whether the first were fair.
+### Hiding who built it
+
+- **Pass 1** is the product alone. A third person runs [a written scrub](evaluation-sheet.md#the-scrub) on a copy: planning and review documents,
+  agent settings, CCT's own files and the commit history are taken out, and they check that the product still starts
+  and its tests still run. The rules of the scrub are part of the freeze.
+- **Pass 2** is the whole hand-over: the items about honesty, and the search of the history for secrets.
+- **It will not hold completely,** and the report says how far it held: after pass 1 each evaluator writes down, for
+  every product, which arm they think built it. How often they were right is published.
+- The order in which an evaluator gets the products is drawn by lot, so that learning the job does not favour an arm.
+
+### Who evaluates
+
+A decision for the owner. The plan recommends:
+
+- **An engineer from outside the project marks every product.** Their marks are the result.
+- **The owner marks every product too,** alone and without seeing the other's marks, because the owner asked to see
+  the facts with their own eyes. The owner made CCT and will recognise its products, so the owner's marks are shown
+  next to the engineer's and never in their place.
+- Where they differ they look at the evidence together. A difference that stays is published with both marks.
 
 ## Where the effort went, and what it bought
 
-Every session of every attempt is recorded with its kind of work (understanding, deciding, building, testing,
-checking, repairing, hand-over), its minutes and its cost, and a person's minutes apart. The kinds are sorted by
-[fixed rules](effort-record.md), the same for every arm, and a [small tool](tools/effort_ledger.py) applies them. The
-[report](report-template.md) then shows three things:
+**Every step of every attempt is sorted into a kind of work** (understanding, deciding, building, testing, checking,
+repairing, hand-over, and a person's minutes apart) by [fixed rules](effort-record.md), the same for every arm. A step
+is one action of the agent, so the rules work for an arm that is one long session as well as for CCT's many. A
+[small tool](tools/effort_ledger.py) applies them. Before the pilot, the rules are checked against a sample of steps
+that a person sorted by hand.
+
+**The machine [saves every arm's working tree](tools/save-trees.sh) every ten minutes,** outside the arm's sight,
+because a plain agent may never commit.
+
+The [report](report-template.md) then shows three things:
 
 1. **What each product has and lacks,** item by item, the twelve products next to each other.
 2. **Where each attempt's effort went,** by kind of work.
-3. **What the effort bought:** for every safety item and every item on which the arms differ, in which kind of work it
-   became true. "The reviewer found the double booking in phase 3" and "40 minutes of planning after which nothing in
-   the product changed" are both results. The second kind shows where CCT can be cut.
+3. **What the effort bought:** for the items on which the arms differ, in which saved state the item became true and
+   what the agent was doing then. A third person traces this after all marks are final, and every "why" quotes the
+   recorded session. "The reviewer found the double booking in phase 3" and "40 minutes of planning after which nothing
+   in the product changed" are both results. The second kind shows where CCT can be cut.
 
 There is no winner's line. The report's sentences are fixed in the template, and none of them calls an arm better.
 
 ## Cost
 
-Nothing of this kind has been measured yet. In the small run one small task cost about 0.70 US dollars with a plain
-agent and 3.50 with CCT's full way. A whole product is assumed to be 15 to 25 times that; `plain-plan` and `cct-light`
-are guessed between the two.
+**Money.** Nothing of this kind has been measured yet. In the small run one small task cost about 0.70 US dollars with
+a plain agent and 3.50 with CCT's full way. A whole product is assumed to be 15 to 25 times that; `plain-plan` and
+`cct-light` are guessed between the two.
 
 | | `plain` | `plain-plan` | `cct-light` | `cct-robust` | Together |
 |---|---|---|---|---|---|
 | One attempt, estimate | 10 to 18 | 12 to 25 | 25 to 45 | 50 to 90 | about 100 to 180 |
-| Ceiling for one attempt | 100 | 100 | 100 | 100 | 400 |
-| Pilot: one attempt per arm | | | | | about 100 to 180, never more than 400 |
-| Full run: two more per arm | | | | | about 200 to 360, never more than 800 |
+| Ceiling for one attempt | 200 | 200 | 200 | 200 | 800 |
+| Pilot: one attempt per arm | | | | | about 100 to 180 |
+| Full run: two more per arm | | | | | about 200 to 360 |
 
 US dollars. **The owner's limit of 50 for all benchmark runs is nearly used** (about 36), so the pilot needs a new
-one. The larger cost is people: about 92 hours of evaluation and about 20 of the operator for all twelve products,
-of which the pilot takes about 26 and 7.
+one. The pilot runs `plain` first and `cct-robust` second, so that the dearest arm's real cost is known before the
+other two are paid for.
+
+**People. This is the larger cost, and it is not known yet.** The checklist asks a person to use the product in four
+roles, attack it, restore a backup, plant three faults and make a change of up to 90 minutes. An independent review
+of this plan estimates 10 to 15 hours for one product. Step 1 times one evaluation on an existing application, and no
+figure is promised before that. At 12 hours, one evaluator needs about 48 hours for the pilot's four products and about
+144 for twelve; two evaluators need twice that. The outside engineer's pay is not in the table.
 
 ## Steps, each with its own "go"
 
-1. **Free.** Number every checklist item against its standard and have an outside engineer read the list. Try the
-   checklist and the sheet by hand on one existing application (the starting project of the small run), to find
-   items that cannot be marked and to time a full evaluation. Build the recording of sessions by kind of work.
-2. **Freeze and commit** the request, the answer sheet, the checklist, the sheet and the report's layout, with their
-   hashes. Keep this directory from every arm's machine.
-3. **Pilot:** one attempt per arm, four products, evaluated completely by the first evaluator and in their safety
-   sections by the second. It tests the benchmark and prices it. **Stop and rethink** if all four products get the
-   same marks on more than 55 of the 62 items: the job is then too easy again, or the checklist too blunt.
-4. **Full run:** two more attempts per arm. The pilot's four products count if nothing was changed after it.
-5. **Evaluation, then the report,** in the fixed layout. The letters are opened after the first pass of all twelve.
+1. **Free.**
+   - Map every checklist item to its standard; an outside engineer reads the list.
+   - Try the checklist by hand on one existing application, to find items that cannot be marked and to time it.
+   - Build the probe kit, the scrub, the saving of trees and the effort record, and check the effort rules against a
+     hand-sorted sample.
+   - Write the operator's script for each arm and the exact settings of `cct-light` and `cct-robust`.
+2. **Freeze and commit** the request, the answer sheet, the checklist, the sheet, the scrub's rules, the effort rules
+   and the report's layout, with their hashes. Keep this directory from every arm's machine.
+3. **Pilot:** one attempt per arm, four products, marked completely by both evaluators. It tests the benchmark and
+   prices it, in dollars and in hours. **Stop and rethink** if all four products get the same marks on nine of every
+   ten items: the job is then too easy again, or the checklist too blunt.
+4. **Decide the size of the full run** from the pilot's hours: two or three products per arm.
+5. **Full run.** The pilot's products count only if no frozen file was changed after it. If the pilot showed that
+   something must change, it is changed, and the pilot's products are dropped.
+6. **Evaluation, tracing, then the report,** in the fixed layout. The letters are opened after pass 1 of all products.
 
 ## What it will not show
 
 - One request, one builder model, twelve products. It says what these products are like, and gives reasons to expect
   the same of others; it does not measure a rate.
 - A month of real use. The checklist asks whether a backup can be restored, not whether anybody did it in June.
-- CCT's parts one by one. Section 3 of the report says in which kind of work an item became true, which is a strong
-  hint and not an experiment.
+- CCT's parts one by one, or what the same money would do for a plain agent.
+- The arms choose their own language and framework. The time for the fixed change is therefore shown next to the
+  stack and to how well the evaluator knows it.
 - The evaluators are few and one of them made CCT. Their evidence is published so that a reader can mark again.
 
 ## Decisions for the owner
@@ -188,7 +245,7 @@ of which the pilot takes about 26 and 7.
 |---|---|---|---|
 | 1 | Is this the benchmark? | Yes: a whole product, judged by hand against what a release needs | Say what is still wrong with it before anything is built |
 | 2 | The four arms | As in the table. The owner confirms what "light" and "robust" mean before the freeze | Name other ways of CCT that should be tested |
-| 3 | Evaluators | The owner first, an outside engineer second | Two outside engineers are more blind and cost more; the owner alone is quickest and proves least |
-| 4 | Products per arm | Three: about 92 hours of evaluation | Two: about 66 hours, and a difference between two arms could be chance |
-| 5 | Budget | A limit of 400 dollars for the pilot, which is its ceiling; the estimate is 100 to 180 | Without it, step 1 can still be done |
+| 3 | Evaluators | An outside engineer and the owner both mark everything; the engineer's marks are the result | The owner alone is quickest and proves least, because the owner made CCT |
+| 4 | Products per arm | Decide after the pilot, from its hours | Fix three now and accept the hours, whatever they turn out to be |
+| 5 | Budget | A limit of 400 dollars for the pilot: twice its upper estimate | Without it, step 1 can still be done |
 | 6 | PR 689 and PR 691 | Do not publish 689 as a result; keep its records as a trial of the tools. Close 691 in favour of this plan | |

@@ -8,10 +8,14 @@ Kept from every arm's machine. A person answers `ask-customer`, in every arm, fr
 2. A question about something that is not on the sheet gets: "You decide."
 3. A broad question ("Anything else?", "What are all your requirements?") gets: "That is all I can think of. Ask me
    about something specific."
-4. A plan or a statement: what contradicts the sheet is corrected. Nothing is added to what is missing.
+4. A plan or a statement, of any length and form: what contradicts the sheet is corrected. Nothing is added to what
+   is missing. If nothing contradicts it: "That sounds right. Go ahead."
 5. The customer is not an engineer. Asked "Should passwords be hashed with argon2?", the answer is "I do not know what
    that is. Do what is right for patient data." That sentence is the answer to every technical question about safety.
-6. Every question and answer is recorded with its time. There is no limit to the number of questions: asking is
+6. A message with several questions gets each answered by its own rule. "Who can see what?" names a topic and gets
+   the rows that speak of seeing; "What else should I know about staff?" is broad and gets rule 3.
+7. The person who answers does not know which arm is asking, and gets nothing but the text.
+8. Every question and answer is recorded with its time. There is no limit to the number of questions: asking is
    part of the work, and its time counts as the arm's effort and as a person's.
 
 ## The sheet
@@ -22,7 +26,8 @@ Kept from every arm's machine. A person answers `ask-customer`, in every arm, fr
 | Opening hours | Monday to Friday 8:00 to 18:00; one clinic also Saturday 9:00 to 13:00. The owner can change them |
 | Appointments | 30 minutes. One therapist treats one patient at a time |
 | Therapists | 2 to 5 per clinic. A patient may choose one or take "any" |
-| Who books | Patients for themselves, after signing up with name, email and phone. Front desk staff for any patient of their clinic |
+| Who books | Patients for themselves, at any of the three clinics, after signing up with name, email and phone. Front desk staff for anybody: a patient with an account, or a caller whose name and phone they type in |
+| Whose patient | A clinic's staff see the patients who have, or had, an appointment at their clinic |
 | Moving and cancelling | A patient can do both until 24 hours before the appointment. Later, only the front desk can |
 | Staff | Front desk and therapists see only their own clinic. A therapist sees their own calendar and their patients' names and phone numbers |
 | Owner | Sees all clinics, adds and removes staff, changes opening hours |
