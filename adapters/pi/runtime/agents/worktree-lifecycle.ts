@@ -632,6 +632,7 @@ export function provisionWorktree(
     mode: string;
     now: string;
     check?: (worktreePath: string) => string[];
+    launchId?: string | null;
   },
   _deps: LifecycleDeps = {},
 ): ProvisionResult {
@@ -650,7 +651,7 @@ export function provisionWorktree(
 
   const res = withLedgerLock(repoRoot, () => {
     const ledger = loadLedger(repoRoot);
-    const r = createWorker(repoRoot, ledger, req, opts.now, opts.check);
+    const r = createWorker(repoRoot, ledger, req, opts.now, opts);
     if (r.ok) saveLedger(repoRoot, r.ledger);
     return r;
   });
@@ -677,12 +678,12 @@ export function provisionWorktree(
 export function discardWorktree(
   repoRoot: string,
   workerId: string,
-  base: string,
+  launchId: string,
   opts: { mode: string },
 ): ProvisionResult {
   const res = withLedgerLock(repoRoot, () => {
     const ledger = loadLedger(repoRoot);
-    const r = discardWorker(repoRoot, ledger, workerId, base);
+    const r = discardWorker(repoRoot, ledger, workerId, launchId);
     if (r.ledger !== ledger) saveLedger(repoRoot, r.ledger);
     return r;
   });

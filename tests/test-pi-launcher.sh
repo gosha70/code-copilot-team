@@ -47,6 +47,7 @@ if [[ "\${1:-}" == "--version" ]]; then echo "$version"; exit 0; fi
   echo "ARGS:\$*"
   echo "PWD:\$PWD"
   echo "CCT_WORKER_ID:\${CCT_WORKER_ID:-unset}"
+  echo "CCT_WORKER_BASE:\${CCT_WORKER_BASE:-unset}"
   echo "CCT_WORKER_HANDOFF:\${CCT_WORKER_HANDOFF:-unset}"
   echo "CCT_RUNTIME:\${CCT_RUNTIME:-unset}"
   echo "CCT_PI_CODE_ACTIVE:\${CCT_PI_CODE_ACTIVE:-unset}"
@@ -1044,8 +1045,24 @@ git -C "$CFG_WT" config core.symlinks true
 printf '#!/bin/sh\ngit commit -q --allow-empty -m hook\n' > "$CFG_WT/.git/hooks/post-checkout"; chmod +x "$CFG_WT/.git/hooks/post-checkout"
 cfg_worker cw10 --branch feat/cw10 --base badconf -- -p hi
 rm -f "${CFG_WT:?}/.git/hooks/post-checkout"
-assert "a branch that a checkout hook committed to is kept, and named" "[[ '$RC' == '78' ]] && git -C '$CFG_WT' rev-parse -q --verify feat/cw10 >/dev/null && echo \"\$OUT\" | grep -q \"rollback is incomplete: branch 'feat/cw10' was kept\""
+CFG_KEPT="$(git -C "$CFG_WT" worktree list --porcelain | sed -n 's/^worktree //p' | sed -n 2p)"
+assert "a worktree that a checkout hook committed in is kept with its branch, and named" "[[ '$RC' == '78' && -n '$CFG_KEPT' ]] && git -C '$CFG_WT' rev-parse -q --verify feat/cw10 >/dev/null && echo \"\$OUT\" | grep -q \"HEAD has moved, so the worktree '$CFG_KEPT' and the branch 'feat/cw10' were kept\""
+git -C "$CFG_WT" worktree remove --force "$CFG_KEPT" 2>/dev/null || true
 git -C "$CFG_WT" branch -q -D feat/cw10 2>/dev/null || true
+printf '#!/bin/sh\nexit 1\n' > "$CFG_WT/.git/hooks/post-checkout"; chmod +x "$CFG_WT/.git/hooks/post-checkout"
+cfg_worker cw12 --branch feat/cw12 -- -p hi
+assert "a failing checkout hook leaves nothing, and the message says it was the hook" "[[ '$RC' == '1' ]] && RC=78 && cfg_unprovisioned cw12 && echo \"\$OUT\" | grep -q 'post-checkout hook fails'"
+printf '#!/bin/sh\n: > "%s"\nexec sleep 4\n' "$TMP/paused" > "$CFG_WT/.git/hooks/post-checkout"
+rm -f "${TMP:?}/paused"
+( cd "$CFG_WT" && export HOME="$CFG_HOME" CCT_HOME="$CFG_HOME/.cct" PATH="$DIAG_PATH" && exec "$LAUNCHER" worktree create cw13 --branch feat/cw13 ) > "$TMP/cfg-sig.txt" 2>&1 </dev/null &
+SIG_PID=$!
+for _ in $(seq 100); do [[ -f "$TMP/paused" ]] && break; sleep 0.1; done
+SIG_AT=$SECONDS; kill -s TERM "$SIG_PID" 2>/dev/null || true; RC=0; wait "$SIG_PID" 2>/dev/null || RC=$?
+assert "SIGTERM cancels a standalone worktree create at once" "[[ '$RC' == 143 && $((SECONDS - SIG_AT)) -lt 3 && ! -s '$TMP/cfg-sig.txt' ]] && ! grep -rqs cw13 '$CFG_WT/.cct'"
+sleep 4; rm -f "${CFG_WT:?}/.git/hooks/post-checkout"
+CFG_KEPT="$(git -C "$CFG_WT" worktree list --porcelain | sed -n 's/^worktree //p' | sed -n 2p)"
+[[ -z "$CFG_KEPT" ]] || git -C "$CFG_WT" worktree remove --force "$CFG_KEPT"
+git -C "$CFG_WT" branch -q -D feat/cw13 2>/dev/null || true; rm -rf "${CFG_WT:?}/.cct"
 mkdir -p "$TMP/bin-oldpi"
 printf '#!/bin/sh\necho 0.1.0\n' > "$TMP/bin-oldpi/pi"; chmod +x "$TMP/bin-oldpi/pi"
 rm -f "${TMP:?}/capture.txt"; RC=0
@@ -1078,7 +1095,7 @@ cfg_worker cw1 --branch feat/cw1 -- -p hi
 assert "the same worker starts once the config is fixed" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw1' '$TMP/capture.txt'"
 assert "...and pi does not see the launcher's handoff marker" "grep -q 'CCT_WORKER_HANDOFF:unset' '$TMP/capture.txt' && git -C '$CFG_WT' rev-parse -q --verify feat/cw1 >/dev/null"
 cfg_worker cw4 --branch feat/cw4 --base goodlink -- -p hi
-assert "a config symlink that resolves in the base tree starts the worker" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw4' '$TMP/capture.txt'"
+assert "a config symlink that resolves in the base tree starts the worker" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw4' '$TMP/capture.txt' && grep -q 'CCT_WORKER_BASE:goodlink' '$TMP/capture.txt'"
 cfg_worker cw6 --branch feat/cw6 --base abslink -- -p hi
 assert "...and so does an absolute one to a readable file" "[[ '$RC' == '0' ]] && grep -q 'CCT_WORKER_ID:cw6' '$TMP/capture.txt'"
 cfg_worker cw5 --branch feat/cw5 --base badconf -- --no-project-config -p hi

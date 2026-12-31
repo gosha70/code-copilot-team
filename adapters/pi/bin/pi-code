@@ -366,10 +366,10 @@ config_readable() {
 worker_undo() {
   local out root
   if root="$(worktree_primary_root)"; then cd "$root" || true; fi
-  if out="$(exec "$SELF_PATH" worktree discard "$1" --base "$2" 2>&1)"; then
+  if out="$(exec "$SELF_PATH" worktree discard "$1" --launch "$2" 2>&1)"; then
     err "pi was not started, so the worktree and branch made for worker '$1' were removed."
   else
-    err "pi was not started, and the worktree made for worker '$1' is still there: $out"
+    err "pi was not started, and worker '$1' is still recorded: $out"
   fi
 }
 worker_stop() {
@@ -800,12 +800,13 @@ cct_worktree_run() {
   fi
   # Provision (prints ONLY the worktree path on success; error text on failure).
   local wt line sig="" create_rc=0 create=(create)
+  local launch="$$-$RANDOM$RANDOM$RANDOM"
   $no_project || create+=(--check-config)
   trap 'sig=INT' INT; trap 'sig=TERM' TERM; trap 'sig=HUP' HUP
-  wt="$(exec "$SELF_PATH" worktree "${create[@]}" "${prov[@]}")" || create_rc=$?
+  wt="$(exec "$SELF_PATH" worktree "${create[@]}" "${prov[@]}" --launch "$launch")" || create_rc=$?
   if [[ -n "$sig" ]]; then
     [[ "$create_rc" -eq 0 ]] || worker_stop "$sig" "" ""
-    worker_stop "$sig" "$wid" "$base_sha"
+    worker_stop "$sig" "$wid" "$launch"
   fi
   if [[ "$create_rc" -eq 78 && -n "$wt" ]]; then
     err "refused: a configuration file in the worker's checkout of ${base_sha:0:12} could not be read, so every setting in it, security settings included, would fall back to its default."
@@ -848,18 +849,18 @@ cct_worktree_run() {
   # exec via env -u: EVERY listed name is removed, including names that are
   # not shell identifiers (bash `unset` cannot touch those — phase-2 review
   # F1's proven leak). env execs the launcher, preserving exit/signals.
-  export CCT_WORKER_HANDOFF="$base_sha"
+  export CCT_WORKER_HANDOFF="$launch"
   trap - INT TERM HUP
-  [[ -z "$sig" ]] || worker_stop "$sig" "$wid" "$base_sha"
+  [[ -z "$sig" ]] || worker_stop "$sig" "$wid" "$launch"
   exec /usr/bin/env ${SCRUB_U[@]+"${SCRUB_U[@]}"} "$SELF_PATH" --project "$wt" ${pia[@]+"${pia[@]}"}
 }
 
-WORKER_BASE="${CCT_WORKER_HANDOFF:-}"
+WORKER_LAUNCH="${CCT_WORKER_HANDOFF:-}"
 unset CCT_WORKER_HANDOFF
-if [[ -n "$WORKER_BASE" && -n "${CCT_WORKER_ID:-}" ]]; then
-  trap 'worker_undo "$CCT_WORKER_ID" "$WORKER_BASE"' EXIT
+if [[ -n "$WORKER_LAUNCH" && -n "${CCT_WORKER_ID:-}" ]]; then
+  trap 'worker_undo "$CCT_WORKER_ID" "$WORKER_LAUNCH"' EXIT
   for sig in INT TERM HUP; do
-    trap "worker_stop $sig \"\$CCT_WORKER_ID\" \"\$WORKER_BASE\"" "$sig"
+    trap "worker_stop $sig \"\$CCT_WORKER_ID\" \"\$WORKER_LAUNCH\"" "$sig"
   done
 fi
 

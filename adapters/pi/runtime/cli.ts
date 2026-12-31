@@ -536,7 +536,6 @@ function parseWorktreeArgs(argv: string[]): {
 const WORKTREE_USAGE =
   "usage: pi-code worktree create <workerId> --branch <branch> " +
   "[--base <ref>] [--path <dir>] [--tasks a,b] [--areas x,y] [--feature <id>] [--check-config]\n" +
-  "       pi-code worktree discard <workerId> --base <commit>\n" +
   "note: list / cleanup / reconcile are in-session commands (/cct:worktree ...)";
 
 /**
@@ -555,7 +554,7 @@ function worktree(opts: CliOptions, json: boolean): CliResult {
   const complete =
     action === "create"
       ? workerId && branch
-      : action === "discard" && workerId && flags.base;
+      : action === "discard" && workerId && flags.launch;
   if (!complete) {
     return { out: WORKTREE_USAGE, code: 64 };
   }
@@ -573,7 +572,7 @@ function worktree(opts: CliOptions, json: boolean): CliResult {
     };
   }
   if (action === "discard") {
-    const res = discardWorktree(repoRoot, workerId, flags.base, {
+    const res = discardWorktree(repoRoot, workerId, flags.launch, {
       mode: "print",
     });
     return {
@@ -606,6 +605,7 @@ function worktree(opts: CliOptions, json: boolean): CliResult {
     {
       mode: "print",
       now: new Date().toISOString(),
+      launchId: flags.launch || null,
       check: checkConfig
         ? (worktreePath) =>
             configFileErrors({
@@ -623,9 +623,8 @@ function worktree(opts: CliOptions, json: boolean): CliResult {
     return {
       out: [
         ...(res.errors ?? []),
-        res.reason
-          ? `rollback is incomplete: ${res.reason}`
-          : "the worktree and branch made for this worker were removed",
+        res.reason ??
+          "the worktree and branch made for this worker were removed",
       ].join("\n"),
       code: 78,
     };
@@ -773,7 +772,7 @@ export function main(argv: string[]): CliResult {
 
 // Executed directly by `pi-code` (node --experimental-strip-types cli.ts ...).
 if (process.argv[1] && process.argv[1].endsWith("cli.ts")) {
-  if (process.argv[2] === "worktree") {
+  if (process.argv[2] === "worktree" && process.argv.includes("--launch")) {
     for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
       process.on(s, () => {});
   }
