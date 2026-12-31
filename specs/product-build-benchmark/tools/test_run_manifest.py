@@ -59,9 +59,88 @@ class RunManifest(unittest.TestCase):
             return json.dumps({"type": "assistant", "message": {"role": "assistant", "id": i, "model": model}})
         (sessions / "a.jsonl").write_text("\n".join([answer("1", "claude-sonnet-5"), answer("1", "claude-sonnet-5"), answer("2", "claude-sonnet-5")]))
         self.assertEqual(run_manifest.observed(self.tmp / "sessions"), {"claude-sonnet-5": 2})
-        a = dict(self.record(), observed_models={"claude-sonnet-5": 2})
-        self.assertEqual(run_manifest.compare(a, dict(self.record(), observed_models={"claude-sonnet-5": 9})), [])
-        self.assertEqual(run_manifest.compare(a, dict(self.record(), observed_models={"claude-opus-5": 2})), ["observed_models"])
+
+    def answered(self, *models, arm="plain"):
+        return dict(self.record(arm=arm), observed_models={m: 3 for m in models})
+
+    def test_a_finished_attempt_matches_the_reference_made_before_any_attempt(self):
+        reference = self.record()
+        path, frozen = self.tmp / "attempt.json", self.tmp / "reference.json"
+        frozen.write_text(json.dumps(reference)); path.write_text(json.dumps(self.record()))
+        sessions = self.tmp / "s"; sessions.mkdir()
+        (sessions / "a.jsonl").write_text(json.dumps({"message": {"role": "assistant", "id": "1", "model": "claude-sonnet-5"}}))
+        self.assertEqual(run_manifest.main(["observed", "--into", str(path), str(sessions)]), 0)
+        self.assertEqual(json.loads(path.read_text())["observed_models"], {"claude-sonnet-5": 1})
+        self.assertEqual(run_manifest.main(["same", str(path), str(frozen)]), 0)
+        self.assertEqual(run_manifest.main(["same", str(frozen), str(path)]), 0)
+        # and a changed input is still seen on a finished attempt
+        changed = dict(json.loads(path.read_text()), claude_code="other")
+        self.assertEqual(run_manifest.compare(changed, reference), ["claude_code"])
+
+    def test_the_models_that_answered_are_checked_on_their_own(self):
+        wrong = run_manifest.models_wrong
+        self.assertEqual(wrong(self.answered("claude-sonnet-5")), [])
+        self.assertEqual(wrong(self.answered("claude-sonnet-5-20260901")), [])
+        self.assertEqual(len(wrong(self.record())), 1)                               # nothing on record is no pass
+        self.assertEqual(len(wrong(self.answered())), 1)
+        self.assertEqual(len(wrong(self.answered("claude-opus-5"))), 2)              # the builder silent, a stranger there
+        self.assertEqual(len(wrong(self.answered("claude-sonnet-5", "claude-opus-5"))), 1)
+        self.assertIn("claude-sonnet-5 is declared and never answered", wrong(self.answered("claude-sonnet-50")))   # another id
+        self.assertEqual(len(wrong(self.answered("claude-sonnet-5", arm="cct-robust"))), 1)   # the reviewer never answered
+        self.assertEqual(wrong(self.answered("claude-sonnet-5", "r", arm="cct-robust")), [])
+        (self.config / "agents" / "plan.md").write_text("---\nmodel: opus\n---\n")
+        self.assertEqual(wrong(self.answered("claude-sonnet-5", "claude-opus-5", arm="cct-light")), [])
+
+    def test_two_attempts_of_one_arm_must_be_answered_by_the_same_models(self):
+        a = self.answered("claude-sonnet-5", "r", arm="cct-robust")
+        self.assertEqual(run_manifest.models_wrong(a, dict(a, observed_models={"claude-sonnet-5": 90, "r": 1})), [])
+        self.assertEqual(len(run_manifest.models_wrong(a, dict(a, observed_models={"claude-sonnet-5": 90}))), 1)
+        self.assertEqual(len(run_manifest.models_wrong(a, self.answered("claude-sonnet-5"))), 1)
+
+    def test_what_claude_code_writes_itself_is_no_answer_of_a_model(self):
+        sessions = self.tmp / "s"; sessions.mkdir()
+        (sessions / "a.jsonl").write_text(json.dumps({"message": {"role": "assistant", "id": "1", "model": "<synthetic>"}}))
+        self.assertEqual(run_manifest.observed(sessions), {})
+
+    def permissions(self, arm, **block):
+        (self.config / "settings.json").write_text(json.dumps({"permissions": block, "hooks": {} if arm == "plain" else {"Stop": []}}))
+        return self.record(arm=arm)
+
+    def test_different_permissions_are_seen_across_arms(self):
+        same = dict(defaultMode="dontAsk", allow=["Bash", "Read"], deny=["Bash(sudo:*)"])
+        plain = self.permissions("plain", **same)
+        compare = lambda **changed: run_manifest.compare(plain, self.permissions("cct-robust", **dict(same, **changed)))
+        self.assertEqual(compare(), [])                                              # the hooks differ, the permissions do not
+        self.assertEqual(compare(allow=["Read", "Bash", "Read"]), [])                # order and repetition do not matter
+        self.assertEqual(compare(allow=["Read"]), ["permissions.allow"])
+        self.assertEqual(compare(deny=[]), ["permissions.deny"])
+        self.assertEqual(compare(defaultMode="bypassPermissions"), ["permissions.defaultMode"])
+        self.assertEqual(compare(ask=["Bash"]), ["permissions.ask"])
+        self.assertEqual(compare(disableBypassPermissionsMode="disable"), ["permissions.disableBypassPermissionsMode"])
+
+    def test_a_projects_own_permissions_count(self):
+        plain = self.permissions("plain", allow=["Read"])
+        robust = self.permissions("cct-robust", allow=["Read"])
+        self.assertEqual(run_manifest.compare(plain, robust), [])
+        (self.project / ".claude").mkdir(); (self.project / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Bash"], "defaultMode": "plan"}}')
+        self.assertEqual(run_manifest.compare(plain, self.record()), ["permissions.allow", "permissions.defaultMode"])
+
+    def test_permissions_that_cannot_be_read_or_are_missing_never_match(self):
+        for text in ("not json", "[]", '{"permissions": {"allow": "Bash"}}', '{"permissions": ["Bash"]}'):
+            (self.config / "settings.json").write_text(text)
+            for other in ("plain", "cct-robust"):
+                self.assertIn("permissions (unreadable)", run_manifest.compare(self.record(arm="plain"), self.record(arm=other)), text)
+        (self.config / "settings.json").write_text("{}")
+        old = self.record(arm="plain"); del old["permissions"]
+        older = self.record(); del older["permissions"]
+        self.assertEqual(run_manifest.compare(old, older), ["permissions (missing)"])
+
+    def test_the_same_set_up_in_another_folder_matches(self):
+        before = self.record()
+        import shutil
+        moved = self.tmp / "elsewhere"; shutil.copytree(self.config, moved / "claude"); shutil.copytree(self.project, moved / "product")
+        self.config, self.project = moved / "claude", moved / "product"
+        self.assertEqual(run_manifest.compare(before, self.record()), [])
 
     def test_same_as_a_command(self):
         (self.tmp / "a").write_text('{"x": 1, "made_at": "1"}'); (self.tmp / "b").write_text('{"x": 1, "made_at": "2"}'); (self.tmp / "c").write_text('{"x": 2}')

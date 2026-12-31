@@ -3,8 +3,10 @@
 
     run_manifest.py make --arm ARM --out FILE --builder-model M --builder-effort E --reviewer-model M
                          --stand-in-model M --cct-commit SHA [--automation automation.json]
+    run_manifest.py same A B        exit 0 if two records have the same inputs, else 1 with the keys that differ
     run_manifest.py observed --into FILE SESSIONS_DIR     after the attempt: the models its sessions really ran on
-    run_manifest.py same A B        exit 0 if the two records match, else 1 with the keys that differ
+    run_manifest.py models A [B]    exit 0 if the models that answered in A are the ones its set-up names (and, with a
+                                    second attempt of the same arm, the same ones as in B), else 1 with what is wrong
 
 `make` is run on the attempt's own machine at the start of EVERY attempt. It is never copied from another attempt:
 a copy would say nothing about the machine it was copied to. A record holds
@@ -12,15 +14,21 @@ a copy would say nothing about the machine it was copied to. A record holds
     instructions, the checklist, the sheet, the report layout, the effort rules, the arms, every tool);
   - what was declared: the arm, the models, the effort, the commit of CCT;
   - what is in effect on this machine: the version of Claude Code, every Claude Code settings file whole, the
-    environment variables that choose a model or an effort, every agent file with the model and effort it names,
-    CCT's own configuration, and the driver's automation file.
+    permissions these files add up to, the environment variables that choose a model or an effort, every agent file
+    with the model and effort it names, CCT's own configuration, and the driver's automation file.
 `observed` adds what the session files show: every model that answered, with the number of answers.
 
-`same` compares everything for two attempts of one arm. For two different arms it compares what all arms share: the
-frozen files, the version of Claude Code, the declared models and effort, and the model variables of the environment.
-The record made at the freeze is the reference; an attempt is pooled only if `same` passes against it and against the
-other attempts of its arm.
+INPUTS AND RESULTS ARE CHECKED APART. `same` looks at the inputs only, everything `make` wrote, so a finished attempt
+can be compared with the reference made at the freeze, which has no answers in it. `models` looks at the answers only.
+An attempt is pooled only if both pass.
+
+`same` compares every input for two attempts of one arm. For two different arms it compares what all arms share: the
+frozen files, the version of Claude Code, the declared models and effort, the model variables of the environment, and
+the permissions. The settings files themselves differ between arms (CCT's has hooks), so their permissions are
+compared in a normal form: the rules of all files together, sorted, each once, and the mode that wins. A shared input
+that is missing from either record, or permissions that could not be read, count as a difference.
 """
+from __future__ import annotations
 import argparse, hashlib, json, os, pathlib, re, subprocess, sys, time
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -29,8 +37,9 @@ FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checkl
 MODEL_VARIABLES = ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
                    "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL",
                    "CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS", "CCT_ROUTING_LLM"]
-NOT_COMPARED = {"made_at"}
-SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables"}
+NOT_AN_INPUT = {"made_at", "observed_models"}
+SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions"}
+RULE_LISTS = ("allow", "ask", "deny", "additionalDirectories")
 
 
 def sha(data: bytes) -> str:
@@ -43,12 +52,19 @@ def frozen_files(root: pathlib.Path = HERE) -> dict:
     return {str(p.relative_to(root)): sha(p.read_bytes()) for p in files}
 
 
-def settings_in_effect(config: pathlib.Path, project: pathlib.Path) -> dict:
+def settings_files(config: pathlib.Path, project: pathlib.Path) -> list:
+    """Every settings file Claude Code reads, weakest first, by a name that does not depend on the machine's paths."""
+    return [(name, path) for name, path in (
+        ("user/settings.json", config / "settings.json"),
+        ("user/settings.local.json", config / "settings.local.json"),
+        ("project/settings.json", project / ".claude" / "settings.json"),
+        ("project/settings.local.json", project / ".claude" / "settings.local.json"),
+        ("managed-settings.json", pathlib.Path("/etc/claude-code/managed-settings.json"))) if path.is_file()]
+
+
+def settings_in_effect(files: list) -> dict:
     out = {}
-    for path in (config / "settings.json", config / "settings.local.json", project / ".claude" / "settings.json",
-                 project / ".claude" / "settings.local.json", pathlib.Path("/etc/claude-code/managed-settings.json")):
-        if not path.is_file():
-            continue
+    for name, path in files:
         raw = path.read_bytes()
         entry = {"sha256": sha(raw)}
         try:
@@ -57,9 +73,32 @@ def settings_in_effect(config: pathlib.Path, project: pathlib.Path) -> dict:
                 if key in data:
                     entry[key] = data[key]
             entry["env_names"] = sorted((data.get("env") or {}).keys())
-        except ValueError:
+        except (ValueError, AttributeError, TypeError):
             entry["unreadable"] = True
-        out[str(path)] = entry
+        out[name] = entry
+    return out
+
+
+def permissions_in_effect(files: list) -> dict:
+    """The permissions of all settings files in one normal form: order, repetition and the file a rule stands in do
+    not matter; a rule, the mode or any other permission key does."""
+    out: dict = {key: [] for key in RULE_LISTS}
+    out["defaultMode"] = None
+    unreadable = []
+    for name, path in files:
+        try:
+            block = json.loads(path.read_bytes()).get("permissions") or {}
+            for key, value in block.items():
+                if key in RULE_LISTS:
+                    if not isinstance(value, list) or not all(isinstance(rule, str) for rule in value):
+                        raise ValueError(key)
+                    out[key] = sorted(set(out[key]) | {rule.strip() for rule in value})
+                else:
+                    out[key] = value  # one value: the stronger file wins
+        except (ValueError, AttributeError, TypeError):
+            unreadable.append(name)
+    if unreadable:
+        out["unreadable"] = unreadable
     return out
 
 
@@ -85,6 +124,7 @@ def make(args) -> dict:
     version = subprocess.run([args.claude, "--version"], capture_output=True, text=True).stdout.strip()
     config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
     cct = pathlib.Path(os.environ.get("CCT_HOME", "~/.cct")).expanduser()
+    files = settings_files(config, pathlib.Path(args.project))
     return {
         "made_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "frozen": frozen_files(),
@@ -94,7 +134,8 @@ def make(args) -> dict:
                      "cct_commit": args.cct_commit},
         "arm": args.arm,
         "model_variables": {name: os.environ.get(name) for name in MODEL_VARIABLES},
-        "settings": settings_in_effect(config, pathlib.Path(args.project)),
+        "settings": settings_in_effect(files),
+        "permissions": permissions_in_effect(files),
         "agents": agents_in_effect(config),
         "cct": {"harness.json": hashed(cct / "harness.json"), "providers.toml": hashed(cct / "providers.toml"),
                 "automation.json": hashed(pathlib.Path(args.automation)) if args.automation else None},
@@ -113,6 +154,8 @@ def observed(folder: pathlib.Path) -> dict:
                 continue
             if message.get("role") != "assistant" or not message.get("model"):
                 continue
+            if message["model"] == "<synthetic>":  # written by Claude Code itself, for example for an error
+                continue
             key = message.get("id") or len(seen)
             if key in seen:
                 continue
@@ -124,7 +167,7 @@ def observed(folder: pathlib.Path) -> dict:
 def differences(a: dict, b: dict, at: str = "", only=None) -> list[str]:
     out = []
     for key in sorted(set(a) | set(b)):
-        if not at and (key in NOT_COMPARED or (only is not None and key not in only)):
+        if not at and (key in NOT_AN_INPUT or (only is not None and key not in only)):
             continue
         x, y = a.get(key), b.get(key)
         if isinstance(x, dict) and isinstance(y, dict):
@@ -135,13 +178,45 @@ def differences(a: dict, b: dict, at: str = "", only=None) -> list[str]:
 
 
 def compare(a: dict, b: dict) -> list[str]:
-    if a.get("arm") != b.get("arm"):
-        return differences(a, b, only=SHARED_BY_ALL_ARMS)
-    x, y = dict(a), dict(b)
-    for record in (x, y):  # the same models must have answered; how often is the attempt's own business
-        if "observed_models" in record:
-            record["observed_models"] = sorted(record["observed_models"])
-    return differences(x, y)
+    """The inputs that differ. What the models answered is no input: see models_wrong."""
+    if a.get("arm") == b.get("arm"):
+        out = differences(a, b)
+    else:
+        out = differences(a, b, only=SHARED_BY_ALL_ARMS)
+        out += [f"{key} (missing)" for key in sorted(SHARED_BY_ALL_ARMS) if key not in a or key not in b]
+    if any((record.get("permissions") or {}).get("unreadable") for record in (a, b)):
+        out.append("permissions (unreadable)")
+    return out
+
+
+def names_model(declared: str, answered: str) -> bool:
+    """Is `answered` the model `declared` names? A full id, with or without its date, or one of the aliases."""
+    if declared in ("opus", "sonnet", "haiku", "fable"):
+        return answered.startswith(f"claude-{declared}-")
+    return re.fullmatch(re.escape(declared) + r"(-\d{8})?", answered) is not None
+
+
+def models_wrong(record: dict, other: dict | None = None) -> list[str]:
+    """What is wrong with the models that answered in an attempt. Nothing recorded is wrong too."""
+    answered = record.get("observed_models")
+    if not answered:
+        return ["no answer of any model is on record: run `observed` first"]
+    declared = record.get("declared") or {}
+    builder = declared.get("builder_model") or ""
+    expected = [builder]
+    if record.get("arm") == "cct-robust":  # the only arm with a second model
+        expected.append(declared.get("reviewer_model") or "")
+    out = [f"{name} is declared and never answered" for name in expected
+           if not any(names_model(name, model) for model in answered)]
+    agents = {entry.get("model") for entry in (record.get("agents") or {}).values()} - {None, "inherit"}
+    out += [f"{model} answered and nothing in the set-up names it" for model in sorted(answered)
+            if not any(names_model(name, model) for name in [*expected, *agents])]
+    if other is not None:
+        if other.get("arm") != record.get("arm"):
+            out.append("the two attempts are of different arms: their models are not expected to be the same")
+        elif sorted(answered) != sorted(other.get("observed_models") or {}):  # how often is the attempt's own business
+            out.append("the two attempts were answered by different models")
+    return out
 
 
 def main(argv=None) -> int:
@@ -157,6 +232,8 @@ def main(argv=None) -> int:
     o.add_argument("--into", required=True); o.add_argument("folder")
     s = sub.add_parser("same")
     s.add_argument("a"); s.add_argument("b")
+    w = sub.add_parser("models")
+    w.add_argument("a"); w.add_argument("b", nargs="?")
     args = parser.parse_args(argv)
     if args.what == "make":
         pathlib.Path(args.out).write_text(json.dumps(make(args), indent=2, sort_keys=True) + "\n")
@@ -169,10 +246,12 @@ def main(argv=None) -> int:
         for model, count in sorted(record["observed_models"].items()):
             print(f"{count:6d}  {model}")
         return 0
-    diff = compare(json.loads(pathlib.Path(args.a).read_text()), json.loads(pathlib.Path(args.b).read_text()))
-    for key in diff:
-        print(key)
-    return 1 if diff else 0
+    a = json.loads(pathlib.Path(args.a).read_text())
+    b = json.loads(pathlib.Path(args.b).read_text()) if args.b else None
+    wrong = compare(a, b) if args.what == "same" else models_wrong(a, b)
+    for line in wrong:
+        print(line)
+    return 1 if wrong else 0
 
 
 if __name__ == "__main__":

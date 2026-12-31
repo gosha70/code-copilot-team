@@ -9,11 +9,12 @@
 # by environment, the session id) and one after (the same call id, the end,
 # the exit status). A call that is killed gets its second line from a trap; if even that is lost, the first line
 # still shows that the call was made and never ended. A headless call (-p) that names no session gets a session id
-# from the guard, so that the call can be matched to its session file. Nothing else is changed.
+# from the guard, so that the call can be matched to its session file. Nothing else is changed: standard input goes to
+# claude whole, because CCT's driver and its command-line reviewer pass their prompts that way.
 set -uo pipefail
 here=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
 real=${BENCH_CLAUDE:?BENCH_CLAUDE must name the real claude}
-if ! "$here/no-billing-check.sh" --launch "$@"; then
+if ! "$here/no-billing-check.sh" --launch "$@" < /dev/null; then
   echo "claude-guard: call refused, see above" >&2
   exit 97
 fi
@@ -66,7 +67,8 @@ line start ""
 done_=0
 finish() { [ "$done_" = 1 ] && return; done_=1; line "$1" "$2"; }
 trap 'kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; finish killed ""; exit 143' TERM INT HUP
-"$real" ${extra[@]+"${extra[@]}"} "$@" &
+# "<&0" is needed: a background command of a script reads /dev/null unless its input is redirected explicitly.
+"$real" ${extra[@]+"${extra[@]}"} "$@" <&0 &
 child=$!
 wait "$child"
 code=$?

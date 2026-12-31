@@ -14,7 +14,8 @@
 #      (it reads only API keys), and no reviewer in CCT's providers file that is reached with a key;
 #   3. (full check) Claude Code positively logged in to a plan: `claude auth status` must say loggedIn, authMethod
 #      "claude.ai", apiProvider "firstParty" and a subscriptionType of pro, max, team or enterprise. Anything else,
-#      a Console login among them, is refused; an answer this script does not know is refused too;
+#      a Console login among them, is refused. Only a positive answer of the parser passes: an answer that is no JSON
+#      object, an empty one and a parser that broke off are refused;
 #   4. (full check) the operator's statement, made today, that usage credits are switched off for the account
 #      (BENCH_CREDITS_OFF, a file with the date, the operator's name and how it was checked). No command reads that.
 # Exit 0: nothing found. Exit 1: the reasons are printed, and no model may be called.
@@ -50,23 +51,29 @@ for a in "$@"; do
   prev=$a
 done
 look() {  # $1: a name for messages, stdin: JSON settings
-  local found
+  local found last
   found=$(BILLED="$BILLED" python3 -c '
 import json, os, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
     print("cannot be read as JSON"); sys.exit()
-if not isinstance(d, dict):
-    sys.exit()
+if not isinstance(d, dict) or not isinstance(d.get("env", {}), dict):
+    print("is not a JSON object with a JSON object as its env"); sys.exit()
 if "apiKeyHelper" in d:
     print("has an apiKeyHelper")
-env = d.get("env") if isinstance(d.get("env"), dict) else {}
-for name, value in env.items():
+for name, value in d.get("env", {}).items():
     if value and (name in os.environ["BILLED"].split() or name.endswith(("_API_KEY", "_API_TOKEN"))):
         print("sets " + name)
+print("checked")
 ' 2>/dev/null)
-  [ -n "$found" ] && while IFS= read -r line; do say "$1 $line"; done <<<"$found"
+  last=
+  while IFS= read -r line; do
+    last=$line
+    if [ -n "$line" ] && [ "$line" != checked ]; then say "$1 $line"; fi
+  done <<<"$found"
+  # a parser that failed or said nothing has cleared nothing
+  [ "$last" = checked ] || say "$1 is not cleared"
 }
 for f in "${settings[@]}"; do [ -f "$f" ] && look "$f" < "$f"; done
 for j in ${inline[@]+"${inline[@]}"}; do look "the --settings text" <<<"$j"; done
@@ -80,21 +87,27 @@ fi
 if ! status=$("${BENCH_CLAUDE:-claude}" auth status --json 2>/dev/null); then
   say "claude auth status failed"
 else
+  # The parser says "plan" for a plan login and a complaint for everything else. Anything but that one word refuses:
+  # a complaint, an empty answer, a parser that broke off.
   verdict=$(printf '%s' "$status" | python3 -c '
 import json, sys
 try:
     d = json.load(sys.stdin)
 except Exception:
     print("its answer cannot be read"); sys.exit()
-plan = str(d.get("subscriptionType") or "").lower()
+if not isinstance(d, dict):
+    print("its answer is not a JSON object"); sys.exit()
+name = str(d.get("subscriptionType") or "").lower()
 if d.get("loggedIn") is not True:
     print("it is not logged in")
 elif d.get("authMethod") != "claude.ai" or d.get("apiProvider") != "firstParty":
     print("it is logged in by %r through %r, not to a plan on claude.ai" % (d.get("authMethod"), d.get("apiProvider")))
-elif plan not in ("pro", "max", "team", "enterprise"):
+elif name not in ("pro", "max", "team", "enterprise"):
     print("it names no plan this check knows (subscriptionType %r)" % d.get("subscriptionType"))
-' 2>/dev/null)
-  [ -n "$verdict" ] && say "Claude Code: $verdict"
+else:
+    print("plan")
+' 2>/dev/null) || verdict="its answer could not be judged"
+  [ "$verdict" = plan ] || say "Claude Code: ${verdict:-its answer could not be judged}"
 fi
 
 note=${BENCH_CREDITS_OFF:-}

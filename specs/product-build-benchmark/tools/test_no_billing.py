@@ -61,6 +61,35 @@ class NoBilling(unittest.TestCase):
         self.status.write_text("not json")
         self.assertEqual(self.check().returncode, 1)
 
+    def test_an_answer_the_check_does_not_recognise_is_refused(self):
+        good = self.status.read_text()
+        for text in ("[]", "[%s]" % good, "{}", "null", "true", "1", '"plan"', "plan", "", good + good, good[:-1],
+                     '{"loggedIn": "true", "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}',
+                     '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": ["max"]}'):
+            self.status.write_text(text)
+            r = self.check()
+            self.assertEqual(r.returncode, 1, text)
+            self.assertIn("Claude Code: ", r.stderr, text)
+        self.status.write_text(good)
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_a_parser_that_fails_or_says_nothing_clears_nothing(self):
+        (self.tmp / ".claude").mkdir(); (self.tmp / ".claude" / "settings.json").write_text("{}")
+        self.assertEqual(self.check().returncode, 0)
+        broken = self.tmp / "bin"; broken.mkdir()
+        for body in ("exit 1", "exit 0", "echo Traceback >&2; exit 1"):
+            (broken / "python3").write_text("#!/bin/sh\n%s\n" % body); (broken / "python3").chmod(0o755)
+            r = self.check(PATH="%s:%s" % (broken, self.env["PATH"]))
+            self.assertEqual(r.returncode, 1, body)
+            self.assertIn("Claude Code: ", r.stderr)
+            self.assertIn("settings.json is not cleared", r.stderr)
+
+    def test_a_settings_file_that_cannot_be_judged_is_refused(self):
+        (self.tmp / ".claude").mkdir()
+        for text in ("[]", "null", "", "{", '{"env": ["ANTHROPIC_API_KEY=x"]}'):
+            (self.tmp / ".claude" / "settings.json").write_text(text)
+            self.assertEqual(self.check("--launch", "-p").returncode, 1, text)
+
     def test_what_one_launch_reads_is_checked(self):
         project = self.tmp / "product"; (project / ".claude").mkdir(parents=True)
         launch = lambda *a: subprocess.run(["bash", CHECK, "--launch", *a], env=self.env, capture_output=True, text=True, cwd=project)
@@ -98,6 +127,36 @@ class NoBilling(unittest.TestCase):
         r = subprocess.run(["bash", GUARD, "-p", "--resume", "abc", "go"], env=self.env, capture_output=True, text=True)
         self.assertEqual(r.stdout, "ran -p --resume abc go\n")
         self.assertEqual(self.calls()[0]["session"], "abc")
+
+    def reads_its_input(self):
+        """The fake claude keeps what it was given on standard input."""
+        self.fake.write_text('#!/bin/sh\ncat > "$FAKE_GOT"\necho ran\n')
+        self.env["FAKE_GOT"] = str(self.tmp / "got")
+        return self.tmp / "got"
+
+    def test_a_prompt_on_standard_input_reaches_claude_whole(self):
+        got = self.reads_its_input()
+        prompt = ("Build phase 1. \u00e9\u4e2d \x00 'quotes' $HOME `x`\n" * 60000).encode() + b"the last line has no newline"
+        self.assertGreater(len(prompt), 2_000_000)   # far more than a pipe or an argument list holds
+        (self.tmp / "prompt.md").write_bytes(prompt)
+        with open(self.tmp / "prompt.md", "rb") as f:   # the driver's and the reviewer's way: claude -p < file
+            r = subprocess.run(["bash", GUARD, "-p", "--output-format", "json"], env=self.env, stdin=f, capture_output=True)
+        self.assertEqual((r.returncode, r.stdout), (0, b"ran\n"), r.stderr)
+        self.assertEqual(got.read_bytes(), prompt)
+        got.write_bytes(b"")
+        r = subprocess.run(["bash", GUARD, "-p"], env=self.env, input=prompt, capture_output=True)   # through a pipe
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(got.read_bytes(), prompt)
+
+    def test_an_interactive_session_keeps_its_terminal(self):
+        import pty
+        self.fake.write_text('#!/bin/sh\ntest -t 0 && echo terminal\nread line\necho "got $line"\n')
+        main, side = pty.openpty()
+        p = subprocess.Popen(["bash", GUARD, "--model", "m"], env=self.env, stdin=side, stdout=subprocess.PIPE, text=True)
+        os.close(side); os.write(main, b"the request\n")
+        out, _ = p.communicate(timeout=20)
+        os.close(main)
+        self.assertEqual(out, "terminal\ngot the request\n")
 
     def test_a_killed_call_is_on_record(self):
         self.fake.write_text("#!/bin/sh\nsleep 30\n")
