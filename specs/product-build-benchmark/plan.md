@@ -225,7 +225,11 @@ reminders. No figure is promised before a person has marked one real product. At
      faults F2 and F3 and the fixed change are untried, and no person has timed a section.
    - Done: the probe kit, the scrub, the saving of trees and the effort record, each with tests. Open: check the effort
      rules against a hand-sorted sample; choose the secret scanner and the audit tools and fix their versions.
-   - The operator's script for each arm and the exact settings of `cct-light` and `cct-robust`: in [`arms.md`](arms.md).
+   - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
+     `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 18 points for the
+     owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
+     build agent runs on a smaller model than the main session; the driver's own limits (25 US dollars, 4 hours, 8
+     phases) must be raised; which second model reviews; the `ask-customer` command is not built yet.
 2. **Freeze and commit** the request, the answer sheet, the checklist, the sheet, the scrub's rules, the effort rules
    and the report's layout, with their hashes. Keep this directory from every arm's machine.
 3. **Pilot:** one attempt per arm, four products, marked completely by both evaluators. It tests the benchmark and
