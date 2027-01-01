@@ -183,9 +183,8 @@ def write_pitch(m: Machine):
         {"id": "S%d" % i, "name": n, "status": "uphill", "last_updated": stamp} for i, n in enumerate(names, 1)]}, indent=2) + "\n")
     config = json.loads((REPO / "shared/templates/sdd/automation-template.json").read_text())
     config["branch"].update(name="feature/" + PITCH, base="master")
-    config["phases"].update(max_phases=30)                                   # from here: the fixed values of arms.md
-    config["review"].update(diff_max_lines=4000, reviewers=[dict(config["review"]["reviewers"][0], provider="claude", gating=True)])
-    config["caps"].update(cost_usd=200, wall_clock_sec=28800)
+    for key, value in json.loads((TOOLS / "automation-decided.json").read_text()).items():   # the fixed values of arms.md
+        config[key] = dict(config[key], **value) if isinstance(value, dict) else value
     config["test"]["command"], config["setup"]["command"] = "bash ./check.sh", "true"
     (folder / "automation.json").write_text(json.dumps(config, indent=2) + "\n")
     (m.product / "check.sh").write_text("#!/usr/bin/env bash\ntest ! -e app/BROKEN\n")
@@ -231,13 +230,17 @@ def rehearse(args) -> int:
     installed = [robust.home / p for p in (".local/bin/claude-code", ".local/bin/cct", ".claude/agents/build.md", ".claude/settings.json", ".cct/providers.toml")]
     if not say.check("CCT's installer runs without a terminal", r.returncode == 0 and all(p.exists() for p in installed), r.stdout[-800:] + r.stderr[-800:]):
         return 1
-    for m in (plain, robust):
+    second = Machine(work / "second", "cct-robust")   # another attempt of the same arm, on a machine of its own
+    r = second.run("bash", cct / "scripts/setup.sh", "--claude-code")
+    say.check("and on a second machine of the same arm", r.returncode == 0, r.stdout[-800:] + r.stderr[-800:])
+    for m in (plain, robust, second):
         m.settings()
         new_repository(m)
-    (robust.home / ".cct" / "providers.toml").write_text(
-        '[defaults]\npeer_for.claude = "claude"\n\n[providers.claude]\ntype = "cli"\n'
-        'command = "claude -p --model %s --effort %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
-        'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % (REVIEWER, REVIEWER_EFFORT))
+    for m in (robust, second):
+        (m.home / ".cct" / "providers.toml").write_text(
+            '[defaults]\npeer_for.claude = "claude"\n\n[providers.claude]\ntype = "cli"\n'
+            'command = "claude -p --model %s --effort %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
+            'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % (REVIEWER, REVIEWER_EFFORT))
 
     say.title("Nothing billed")
     check = TOOLS / "no-billing-check.sh"
@@ -261,6 +264,12 @@ def rehearse(args) -> int:
     records = {m: m.record("attempt.json", commit) for m in (plain, robust)}
     r = robust.manifest("same", records[robust], reference)
     say.check("the attempt has the inputs of the reference", r.returncode == 0, r.stdout + r.stderr)
+    r = second.manifest("same", second.record("attempt.json", commit), reference)
+    say.check("so has another attempt of the same arm, on a machine installed at another time", r.returncode == 0, r.stdout + r.stderr)
+    skill = next((second.home / ".claude").glob("skills/*/SKILL.md"))
+    skill.write_text(skill.read_text() + "\nanother line\n")
+    r = second.manifest("same", second.record("other-skill.json", commit), reference)
+    say.check("an attempt with another skill file is told apart", r.returncode == 1 and r.stdout.split() == ["instructions.user/" + str(skill.relative_to(second.home / ".claude"))], r.stdout + r.stderr)
     r = plain.manifest("same", records[plain], reference)
     say.check("the plain arm shares what all arms share, the permissions and the model settings among them", r.returncode == 0, r.stdout + r.stderr)
 
@@ -286,6 +295,9 @@ def rehearse(args) -> int:
 
     say.title("The driver")
     write_pitch(robust)
+    file = robust.product / "specs" / "pitches" / PITCH / "automation.json"
+    r = robust.manifest("automation", file, "--into", records[robust])
+    say.check("the driver's file has the decided values and goes on record", r.returncode == 0 and "automation" in json.loads(records[robust].read_text()), r.stdout + r.stderr)
     r = robust.run("cct", "build", PITCH, "--dry-run", cwd=robust.product)
     say.check("the dry run accepts the plan and the fixed values, and calls no session", r.returncode == 0 and not robust.fake_calls("build"), r.stdout + r.stderr)
     r = robust.run("cct", "build", PITCH, cwd=robust.product)
@@ -376,9 +388,22 @@ def stored_copy_of_credits() -> object:
     return value if isinstance(value, bool) else None
 
 
+def real_claude(named: str) -> str | None:
+    """The claude that was named, or the first one on the path, that is not the guard. Asked through the guard, the
+    billing check would have the guard call itself."""
+    places = [os.path.join(p, named) for p in os.environ.get("PATH", "").split(os.pathsep)] if os.sep not in named else [named]
+    there = [p for p in places if os.access(p, os.X_OK) and os.path.isfile(p)]
+    return next((p for p in there if pathlib.Path(p).resolve().name != "claude-guard"), None)
+
+
 def account(args) -> int:
     say = Report()
     print("The real account on this machine. No model is called.")
+    found = real_claude(args.claude)
+    if not found:
+        say.check("the real claude is on this machine", False, "%s is not there, or only the guard is. Name it with --claude" % args.claude)
+        return 1
+    args.claude = found
     say.title("How Claude Code is logged in")
     try:
         r = subprocess.run([args.claude, "auth", "status", "--json"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)

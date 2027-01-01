@@ -13,10 +13,11 @@ class RunManifest(unittest.TestCase):
         (self.config / "settings.json").write_text('{"permissions": {"allow": ["Bash"]}}')
         (self.config / "agents" / "build.md").write_text("---\nmodel: sonnet\neffort: medium\n---\nbuild\n")
         self.project = self.tmp / "product"; self.project.mkdir()
+        self.claude = self.tmp / "claude-bin"; self.claude.write_text("#!/bin/sh\necho '2.1.358 (Claude Code)'\n"); self.claude.chmod(0o755)
 
     def record(self, arm="cct-robust", **env):
         args = argparse.Namespace(arm=arm, builder_model="claude-sonnet-5", builder_effort="medium", reviewer_model="r", reviewer_effort="high",
-                                  stand_in_model="s", cct_commit="c", project=str(self.project), automation="", claude="true")
+                                  stand_in_model="s", cct_commit="c", project=str(self.project), claude=str(self.claude))
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
         with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
             return run_manifest.make(args)
@@ -29,6 +30,96 @@ class RunManifest(unittest.TestCase):
 
     def test_two_attempts_on_the_same_set_up_match(self):
         self.assertEqual(run_manifest.compare(self.record(), self.record()), [])
+
+    def harness(self, **fields):
+        (self.tmp / "cct").mkdir(exist_ok=True)
+        (self.tmp / "cct" / "harness.json").write_text(json.dumps(dict({"cct_version": "1.0.0", "cct_sha": "abc"}, **fields)))
+
+    def test_two_installations_at_different_times_match_and_another_commit_does_not(self):
+        self.harness(installed_at="2027-01-01T00:00:00Z"); first = self.record()
+        self.harness(installed_at="2027-01-02T09:30:00Z")
+        self.assertEqual(run_manifest.compare(first, self.record()), [])
+        self.harness(installed_at="2027-01-01T00:00:00Z", cct_sha="def")
+        self.assertEqual(run_manifest.compare(first, self.record()), ["cct.harness.json"])
+        (self.tmp / "cct" / "harness.json").write_text("nonsense")
+        self.assertEqual(run_manifest.compare(first, self.record()), ["cct.harness.json"])
+
+    def test_without_a_version_of_claude_code_there_is_no_record(self):
+        good = self.record()
+        for body in ("exit 0", "echo 2.1.358; exit 1", "echo something else"):
+            self.claude.write_text("#!/bin/sh\n%s\n" % body)
+            with self.assertRaises(SystemExit):
+                self.record()
+        self.claude = self.tmp / "not-there"
+        with self.assertRaises(SystemExit):
+            self.record()
+        empty = dict(good, claude_code="")       # a record from elsewhere: two empty versions are no match
+        self.assertEqual(run_manifest.compare(empty, empty), ["claude_code (missing)"])
+
+    def test_the_instructions_of_an_arm_are_compared_file_by_file(self):
+        before = self.record()
+        for name in ("CLAUDE.md", "rules/safety.md", "skills/spec/SKILL.md", "hooks/protect.sh", "commands/shape.md", "agents/team/nested.md"):
+            path = self.config / name
+            path.parent.mkdir(parents=True, exist_ok=True); path.write_text("one\n")
+            self.assertIn("instructions.user/" + name, run_manifest.compare(before, self.record()), name)
+            there = self.record(); path.write_text("two\n")
+            self.assertIn("instructions.user/" + name, run_manifest.compare(there, self.record()), name)
+            path.unlink()
+        (self.project / "CLAUDE.md").write_text("mine\n")
+        self.assertEqual(run_manifest.compare(before, self.record()), ["instructions.project/CLAUDE.md"])
+        self.assertEqual(run_manifest.compare(self.record(arm="plain"), before), [])   # other arms have other instructions
+        (self.project / "CLAUDE.md").unlink()
+        (self.config / "projects").mkdir(); (self.config / "projects" / "s.jsonl").write_text("{}")
+        self.assertEqual(run_manifest.compare(before, self.record()), [])              # sessions are no instructions
+
+    def test_the_model_of_a_nested_agent_file_is_read(self):
+        (self.config / "agents" / "team").mkdir(); (self.config / "agents" / "team" / "x.md").write_text("---\nmodel: claude-other\n---\n")
+        self.assertEqual(self.record()["agents"]["team/x.md"]["model"], "claude-other")
+
+    def test_drop_in_files_of_managed_settings_are_read(self):
+        folder = self.tmp / "managed"; (folder / "managed-settings.d").mkdir(parents=True)
+        (folder / "managed-settings.d" / "10-x.json").write_text('{"effortLevel": "high"}')
+        with mock.patch.object(run_manifest, "MANAGED", folder):
+            self.assertEqual(self.record()["model_settings"]["effortLevel"], "high")
+
+    def automation(self, **sections):
+        """An automation file as CCT's template gives it, with the decided values and what the session decides."""
+        data = json.loads((run_manifest.HERE.parent.parent / "shared/templates/sdd/automation-template.json").read_text())
+        for source in (run_manifest.DECIDED_AUTOMATION, {"test": {"command": "npm test"}, "setup": {"command": "npm ci"}}, sections):
+            for key, value in source.items():
+                data[key] = dict(data[key], **value) if isinstance(value, dict) else value
+        path = self.tmp / "automation.json"; path.write_text(json.dumps(data))
+        return path
+
+    def test_the_driver_file_is_checked_against_the_decided_values(self):
+        wrong = lambda **sections: run_manifest.automation_wrong(self.automation(**sections))
+        self.assertEqual(wrong(), [])
+        self.assertEqual(wrong(test={"command": "make check"}, branch={"name": "feature/x"}), [])       # the session's own business
+        self.assertEqual(wrong(caps={"cost_usd": 25}), ["caps.cost_usd"])
+        self.assertEqual(wrong(profile="unattended"), ["profile"])
+        self.assertEqual(wrong(branch={"base": "main"}), ["branch.base"])
+        self.assertEqual(wrong(review={"allow_same_model": {"reason": "x"}}), ["review.allow_same_model (not decided)"])
+        two = run_manifest.DECIDED_AUTOMATION["review"]["reviewers"] * 2
+        self.assertEqual(wrong(review={"reviewers": two}), ["review.reviewers"])
+        (self.tmp / "automation.json").write_text("[]")
+        self.assertEqual(run_manifest.automation_wrong(self.tmp / "automation.json"), ["automation.json (unreadable)"])
+        self.assertEqual(run_manifest.automation_wrong(self.tmp / "none.json"), ["none.json (unreadable)"])
+
+    def test_the_driver_file_goes_on_record_and_is_no_input(self):
+        record = self.tmp / "attempt.json"; record.write_text(json.dumps(self.record()))
+        reference = self.record()
+        self.assertEqual(run_manifest.main(["automation", str(self.automation()), "--into", str(record)]), 0)
+        written = json.loads(record.read_text())
+        self.assertEqual((written["automation"]["values"]["test"]["command"], written["automation"]["wrong"]), ("npm test", []))
+        self.assertEqual(run_manifest.compare(written, reference), [])
+        self.assertEqual(run_manifest.main(["automation", str(self.automation(caps={"cost_usd": 25})), "--into", str(record)]), 1)
+        self.assertEqual(json.loads(record.read_text())["automation"]["wrong"], ["caps.cost_usd"])
+
+    def test_the_decided_driver_values_are_ccts_own_but_for_the_four_of_arms_md(self):
+        template = json.loads((run_manifest.HERE.parent.parent / "shared/templates/sdd/automation-template.json").read_text())
+        decided = run_manifest.DECIDED_AUTOMATION
+        other = {f"{s}.{k}" for s, block in decided.items() if isinstance(block, dict) for k, v in block.items() if template[s][k] != v}
+        self.assertEqual(other, {"phases.max_phases", "review.diff_max_lines", "review.reviewers", "caps.cost_usd", "caps.wall_clock_sec"})
 
     def test_a_default_model_in_the_settings_is_seen(self):
         before = self.record()
@@ -265,7 +356,8 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(run_manifest.compare(before, self.record()), [])
 
     def test_same_as_a_command(self):
-        (self.tmp / "a").write_text('{"x": 1, "made_at": "1"}'); (self.tmp / "b").write_text('{"x": 1, "made_at": "2"}'); (self.tmp / "c").write_text('{"x": 2}')
+        (self.tmp / "a").write_text('{"claude_code": "1.0", "x": 1, "made_at": "1"}')
+        (self.tmp / "b").write_text('{"claude_code": "1.0", "x": 1, "made_at": "2"}'); (self.tmp / "c").write_text('{"claude_code": "1.0", "x": 2}')
         self.assertEqual(run_manifest.main(["same", str(self.tmp / "a"), str(self.tmp / "b")]), 0)
         self.assertEqual(run_manifest.main(["same", str(self.tmp / "a"), str(self.tmp / "c")]), 1)
 

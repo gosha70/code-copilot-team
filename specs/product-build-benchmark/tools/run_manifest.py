@@ -2,9 +2,12 @@
 """The run record: what must be the same for two attempts to be shown in one table.
 
     run_manifest.py make --arm ARM --out FILE --builder-model M --builder-effort E --reviewer-model M
-                         --reviewer-effort E --stand-in-model M --cct-commit SHA [--automation automation.json]
+                         --reviewer-effort E --stand-in-model M --cct-commit SHA
     run_manifest.py common [--project DIR]     exit 0 if this machine has the settings every arm shares
                                     (common-settings.json), else 1 with the keys that differ
+    run_manifest.py automation FILE [--into RECORD]       cct-robust, before the driver starts: exit 0 if the driver's
+                                    file has the decided values (automation-decided.json), else 1 with the keys that
+                                    differ. --into puts the whole file on record
     run_manifest.py same A B        exit 0 if two records have the same inputs, else 1 with the keys that differ
     run_manifest.py observed --into FILE SESSIONS_DIR     after the attempt: the models its sessions really ran on
     run_manifest.py models A [B]    exit 0 if the models that answered in A are the ones its set-up names (and, with a
@@ -17,8 +20,12 @@ a copy would say nothing about the machine it was copied to. A record holds
   - what was declared: the arm, the models, the effort, the commit of CCT;
   - what is in effect on this machine: the version of Claude Code, every Claude Code settings file whole, the
     permissions these files add up to and the model, effort and thinking they set, the environment variables that
-    choose a model or an effort, every agent file with the model and effort it names, CCT's own configuration, and the
-    driver's automation file.
+    choose a model or an effort, every agent file with the model and effort it names, every file that instructs a
+    session (CLAUDE.md, rules, skills, hooks, commands, agents; the user's and the project's), and CCT's own
+    configuration. The time CCT was installed at is left out: it differs between two machines that are alike.
+Without a version of Claude Code there is no record: two unknown versions would look like the same one.
+The driver's automation file does not exist yet at the start, and the arm decides a part of it (the test command, for
+example). So it is no input: `automation` checks the decided part when the file is there.
 `common` is run first. Comparing records only shows that machines are alike; this shows that they are as decided.
 `observed` adds what the session files show: every model that answered, with the number of answers.
 
@@ -44,8 +51,11 @@ FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checkl
 # By pattern and not by a list: a new version of Claude Code brings new names.
 MODEL_VARIABLE = re.compile(r"(ANTHROPIC|CLAUDE_CODE)_\w*(MODEL|EFFORT|THINKING)\w*|MAX_THINKING_TOKENS|CCT_ROUTING_LLM")
 MODEL_KEY = re.compile(r"model|effort|thinking|^ultracode$", re.I)
-NOT_AN_INPUT = {"made_at", "observed_models"}
+NOT_AN_INPUT = {"made_at", "observed_models", "automation"}
 SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions", "model_settings"}
+MANAGED = pathlib.Path("/etc/claude-code")
+INSTRUCTIONS = ("CLAUDE.md", "rules", "skills", "hooks", "commands", "agents")  # files and folders of ~/.claude
+DECIDED_AUTOMATION = json.loads((HERE / "tools" / "automation-decided.json").read_text())
 RULE_LISTS = ("allow", "ask", "deny", "additionalDirectories")
 
 
@@ -61,12 +71,14 @@ def frozen_files(root: pathlib.Path = HERE) -> dict:
 
 def settings_files(config: pathlib.Path, project: pathlib.Path) -> list:
     """Every settings file Claude Code reads, weakest first, by a name that does not depend on the machine's paths."""
-    return [(name, path) for name, path in (
+    files = [
         ("user/settings.json", config / "settings.json"),
         ("user/settings.local.json", config / "settings.local.json"),
         ("project/settings.json", project / ".claude" / "settings.json"),
         ("project/settings.local.json", project / ".claude" / "settings.local.json"),
-        ("managed-settings.json", pathlib.Path("/etc/claude-code/managed-settings.json"))) if path.is_file()]
+        ("managed-settings.json", MANAGED / "managed-settings.json")]
+    files += [(f"managed-settings.d/{path.name}", path) for path in sorted((MANAGED / "managed-settings.d").glob("*.json"))]
+    return [(name, path) for name, path in files if path.is_file()]
 
 
 def settings_in_effect(files: list) -> dict:
@@ -131,15 +143,51 @@ def model_settings_in_effect(files: list) -> dict:
 def agents_in_effect(config: pathlib.Path) -> dict:
     out = {}
     folder = config / "agents"
-    for path in sorted(folder.glob("*.md")) if folder.is_dir() else []:
+    for path in sorted(folder.rglob("*.md")) if folder.is_dir() else []:
         text = path.read_text(errors="replace")
         entry = {"sha256": sha(text.encode())}
         for key in ("model", "effort"):
             found = re.search(rf"^{key}:\s*(\S+)", text, re.M)
             if found:
                 entry[key] = found.group(1)
-        out[path.name] = entry
+        out[str(path.relative_to(folder))] = entry
     return out
+
+
+def instructions_in_effect(config: pathlib.Path, project: pathlib.Path) -> dict:
+    """The hash of every file that tells a session what to do, by a name that does not depend on the machine's paths."""
+    out = {}
+    places = [("user", config, name) for name in INSTRUCTIONS]
+    places += [("project", project, "CLAUDE.md"), ("project", project, "CLAUDE.local.md")]
+    places += [("project", project, f".claude/{name}") for name in INSTRUCTIONS]
+    for whose, root, name in places:
+        place = root / name
+        for path in [place] if place.is_file() else sorted(p for p in place.rglob("*") if p.is_file()):
+            out[f"{whose}/{path.relative_to(root)}"] = sha(path.read_bytes())
+    return out
+
+
+def installed_cct(path: pathlib.Path):
+    """The hash of what CCT says about its installation, without the time it was installed at."""
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_bytes())
+        data.pop("installed_at", None)
+    except (ValueError, AttributeError, TypeError):
+        return hashed(path)
+    return sha(json.dumps(data, sort_keys=True).encode())
+
+
+def version_of(claude: str) -> str:
+    try:
+        r = subprocess.run([claude, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise SystemExit(f"run_manifest: no record: {claude} --version: {type(error).__name__}")
+    text = r.stdout.strip()
+    if r.returncode or not re.match(r"\d+\.\d+", text):
+        raise SystemExit(f"run_manifest: no record: {claude} --version gave no version (exit {r.returncode}, {text[:80]!r})")
+    return text
 
 
 def hashed(path: pathlib.Path):
@@ -147,7 +195,7 @@ def hashed(path: pathlib.Path):
 
 
 def make(args) -> dict:
-    version = subprocess.run([args.claude, "--version"], capture_output=True, text=True).stdout.strip()
+    version = version_of(args.claude)
     config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
     cct = pathlib.Path(os.environ.get("CCT_HOME", "~/.cct")).expanduser()
     files = settings_files(config, pathlib.Path(args.project))
@@ -164,8 +212,8 @@ def make(args) -> dict:
         "permissions": permissions_in_effect(files),
         "model_settings": model_settings_in_effect(files),
         "agents": agents_in_effect(config),
-        "cct": {"harness.json": hashed(cct / "harness.json"), "providers.toml": hashed(cct / "providers.toml"),
-                "automation.json": hashed(pathlib.Path(args.automation)) if args.automation else None},
+        "instructions": instructions_in_effect(config, pathlib.Path(args.project)),
+        "cct": {"harness.json": installed_cct(cct / "harness.json"), "providers.toml": hashed(cct / "providers.toml")},
     }
 
 
@@ -214,6 +262,8 @@ def compare(a: dict, b: dict) -> list[str]:
     for key in ("permissions", "model_settings"):
         if any((record.get(key) or {}).get("unreadable") for record in (a, b)):
             out.append(f"{key} (unreadable)")
+    if not (a.get("claude_code") and b.get("claude_code")) and "claude_code (missing)" not in out:
+        out.append("claude_code (missing)")
     return out
 
 
@@ -251,6 +301,36 @@ def not_decided(have: dict, want: dict, at: str = "") -> list[str]:
     return out
 
 
+def unlike(want: dict, have, at: str = "") -> list[str]:
+    """The keys of `want` that `have` does not hold with the same value. The order of a list does not matter."""
+    out = []
+    for key, value in want.items():
+        there = have.get(key) if isinstance(have, dict) else None
+        if isinstance(value, dict):
+            out += unlike(value, there, f"{at}{key}.")
+        elif isinstance(value, list):
+            if not isinstance(there, list) or sorted(map(str, there)) != sorted(map(str, value)):
+                out.append(f"{at}{key}")
+        elif there != value or type(there) is not type(value):
+            out.append(f"{at}{key}")
+    return out
+
+
+def automation_wrong(path: pathlib.Path) -> list[str]:
+    """Where the driver's file is not as automation-decided.json says. In the sections that are decided whole, a key
+    nobody decided is wrong too; the test and setup commands and the branch's name are the arm's own business."""
+    try:
+        data = json.loads(path.read_bytes())
+        if not isinstance(data, dict):
+            raise ValueError(path.name)
+    except (OSError, ValueError):
+        return [f"{path.name} (unreadable)"]
+    whole = [key for key in ("phases", "build", "review", "caps") if isinstance(data.get(key), dict)]
+    return (unlike(DECIDED_AUTOMATION, data)
+            + [f"{key} (not decided)" for section in whole
+               for key in not_decided(data[section], DECIDED_AUTOMATION[section], f"{section}.")])
+
+
 def common_wrong(project: pathlib.Path) -> list[str]:
     """Where this machine is not as common-settings.json says. What a machine has beyond it, CCT's hooks for example,
     is no fault, with two exceptions: the permission lists are exactly these, and nothing else may say anything about a
@@ -258,23 +338,10 @@ def common_wrong(project: pathlib.Path) -> list[str]:
     config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
     found, unreadable = merged(settings_files(config, project))
 
-    def look(want: dict, have, at: str) -> list[str]:
-        out = []
-        for key, value in want.items():
-            there = have.get(key) if isinstance(have, dict) else None
-            if isinstance(value, dict):
-                out += look(value, there, f"{at}{key}.")
-            elif isinstance(value, list):
-                if not isinstance(there, list) or sorted(map(str, there)) != sorted(value):
-                    out.append(f"{at}{key}")
-            elif there != value or type(there) is not type(value):
-                out.append(f"{at}{key}")
-        return out
-
     if unreadable:
         return [f"{name} (unreadable)" for name in unreadable]
     want = json.loads((HERE / "tools" / "common-settings.json").read_text())
-    return (look(want, found, "")
+    return (unlike(want, found)
             + [f"{key} (not decided)" for key in not_decided(model_settings_in_effect(settings_files(config, project)), want)]
             + [f"{name} (set in the shell)" for name in sorted(os.environ) if MODEL_VARIABLE.fullmatch(name) and os.environ[name]])
 
@@ -331,10 +398,11 @@ def main(argv=None) -> int:
                  "--stand-in-model", "--cct-commit"):
         m.add_argument(flag, required=True)
     m.add_argument("--project", default=".")
-    m.add_argument("--automation", default="")
     m.add_argument("--claude", default=os.environ.get("BENCH_CLAUDE", "claude"))
     c = sub.add_parser("common")
     c.add_argument("--project", default=".")
+    d = sub.add_parser("automation")
+    d.add_argument("file"); d.add_argument("--into")
     o = sub.add_parser("observed")
     o.add_argument("--into", required=True); o.add_argument("folder")
     s = sub.add_parser("same")
@@ -355,6 +423,18 @@ def main(argv=None) -> int:
         return 0
     if args.what == "common":
         wrong = common_wrong(pathlib.Path(args.project))
+    elif args.what == "automation":
+        file = pathlib.Path(args.file)
+        wrong = automation_wrong(file)
+        if args.into:
+            path = pathlib.Path(args.into)
+            record = json.loads(path.read_text())
+            try:
+                values = json.loads(file.read_bytes())
+            except (OSError, ValueError):
+                values = None
+            record["automation"] = {"sha256": hashed(file), "values": values, "wrong": wrong}
+            path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
     else:
         a = json.loads(pathlib.Path(args.a).read_text())
         b = json.loads(pathlib.Path(args.b).read_text()) if args.b else None

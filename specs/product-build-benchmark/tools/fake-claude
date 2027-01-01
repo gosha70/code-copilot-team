@@ -11,8 +11,11 @@ It answers the way Claude Code's command line does, as far as CCT's launcher, dr
 
 Every session leaves a session file under ~/.claude/projects, and one line in $FAKE_DIR/calls.jsonl: what it was given
 (model, effort, permission mode), how many bytes of prompt arrived, their hash, and, when standard input was a file,
-the size of that file. The prompt itself is kept beside it. The model is taken where Claude Code takes it: the flag,
-the environment, the project's settings, the user's settings. THAT THE REAL ONE HONOURS THESE KEYS IS NOT SHOWN HERE.
+the size of that file. The prompt itself is kept beside it. Model and effort are taken
+in the order the documentation of Claude Code gives (model-config, read on 2027-01-01). For the model: the flag, the
+environment, the settings. For the effort: the environment, the flag, the settings, where a level for the model goes
+before the plain key of the same file, and newer models ignore the plain key in the user's file. Variables in the "env"
+block of a settings file count as environment. THAT THE REAL ONE HONOURS THESE KEYS IS NOT SHOWN HERE.
 
 The build orders follow a fixed play, so that every kind of session of the driver is called once: the first review
 finds a fault, and the build of phase 2 leaves a test failing.
@@ -43,14 +46,41 @@ def parse(argv):
     return flags, words
 
 
-def setting(key):
+def settings():
+    """The settings files that are there, strongest first, each with whether it is the user's."""
+    out = []
     for path in (pathlib.Path(".claude/settings.local.json"), pathlib.Path(".claude/settings.json"), CONFIG / "settings.json"):
         try:
-            value = json.loads(path.read_text()).get(key)
+            out.append((json.loads(path.read_text()), path.parent == CONFIG))
         except (OSError, ValueError):
             continue
-        if value:
-            return value
+    return out
+
+
+def variable(name):
+    for data, _ in settings():
+        if (data.get("env") or {}).get(name):
+            return data["env"][name]
+    return os.environ.get(name)
+
+
+def setting(key):
+    return next((data[key] for data, _ in settings() if data.get(key)), None)
+
+
+def ignores_the_plain_key(model):
+    """Opus, Sonnet and Haiku from 5.5 on and Fable from 5.2 on do not read effortLevel in the user's file."""
+    found = re.match(r"claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)", model or "")
+    return bool(found) and (int(found[2]), int(found[3] or 0)) >= ((5, 2) if found[1] == "fable" else (5, 5))
+
+
+def effort_setting(model):
+    for data, users in settings():
+        level = ((data.get("modelSettings") or {}).get(model) or {}).get("effortLevel")
+        if not level and not (users and ignores_the_plain_key(model)):
+            level = data.get("effortLevel")
+        if level:
+            return level
     return None
 
 
@@ -127,8 +157,9 @@ def main(argv):
         print(os.environ.get("FAKE_LOGIN") or json.dumps(PLAN_LOGIN))
         return 0
     flags, words = parse(argv)
-    given = {"model": flags.get("--model") or os.environ.get("ANTHROPIC_MODEL") or setting("model"),
-             "effort": flags.get("--effort") or os.environ.get("CLAUDE_CODE_EFFORT_LEVEL") or setting("effortLevel"),
+    chosen = flags.get("--model") or variable("ANTHROPIC_MODEL") or setting("model")
+    given = {"model": chosen,
+             "effort": variable("CLAUDE_CODE_EFFORT_LEVEL") or flags.get("--effort") or effort_setting(chosen),
              "permission_mode": flags.get("--permission-mode"),
              "session": flags.get("--session-id") or flags.get("--resume") or str(uuid.uuid4())}
     model = given["model"] or "no-model-was-set"

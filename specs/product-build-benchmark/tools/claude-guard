@@ -14,6 +14,12 @@
 set -uo pipefail
 here=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
 real=${BENCH_CLAUDE:?BENCH_CLAUDE must name the real claude}
+whole() { readlink -f "$1" 2>/dev/null || echo "$1"; }
+found=$(command -v "$real" 2>/dev/null)
+if [ "$(whole "${found:-$real}")" = "$(whole "$0")" ]; then   # it would start itself again and again
+  echo "claude-guard: BENCH_CLAUDE names the guard itself and not the real claude" >&2
+  exit 97
+fi
 if ! "$here/no-billing-check.sh" --launch "$@" < /dev/null; then
   echo "claude-guard: call refused, see above" >&2
   exit 97

@@ -296,12 +296,14 @@ reminders. No figure is promised before a person has marked one real product. At
      the dialogs CCT asks its questions with; the account's own connectors come along with the login; an approved plan
      leaves its arm in another mode. [One file of common settings](tools/common-settings.json) for every machine and a
      check of it answer all four. **The owner decides points 1 and 3 of [`arms.md`](arms.md).**
+   - Done: a review of all tools in depth, with its findings [worked in](reviews/2026-12-31-pr-692.md). Two rules of
+     the operator changed: every permission prompt is answered no, and plan mode is treated alike in every arm.
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
-     `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 20 points for the
-     owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
-     build agent runs on a smaller model than the main session; the driver's own limits (25 US dollars, 4 hours, 8
-     phases) must be raised.
+     `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20
+     points are decided by now; the others are open for the owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; which
+     Sonnet builds, in the main session and in CCT's build agent alike; the driver's own limits (25 US dollars, 4
+     hours, 8 phases) must be raised.
 2. **Freeze and commit, before the first attempt of the pilot:**
    - the request, the answer sheet, the stand-in's instructions, the checklist, the sheet, the scrub's rules, the
      effort rules, the report's layout, the arms' settings and scripts, and every tool;

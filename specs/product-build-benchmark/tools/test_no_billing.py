@@ -139,6 +139,54 @@ class NoBilling(unittest.TestCase):
         self.assertEqual(launch("--bare", "-p").returncode, 1)
         self.assertEqual(launch("--settings", '{"model": "claude-sonnet-5"}').returncode, 0)
 
+    def test_a_launch_in_a_subdirectory_reads_the_files_of_the_repository(self):
+        project = self.tmp / "product"; deep = project / "app" / "src"; deep.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(project)], check=True)
+        (project / ".claude").mkdir(); own = project / ".claude" / "settings.local.json"
+        launch = lambda at: subprocess.run(["bash", CHECK, "--launch", "-p"], env=self.env, capture_output=True, text=True, cwd=at)
+        own.write_text('{"apiKeyHelper": "get-key"}')
+        for at in (project, project / "app", deep):
+            self.assertIn("apiKeyHelper", launch(at).stderr, at)
+        own.write_text('{"env": {"ANTHROPIC_BASE_URL": "https://gw"}}')
+        self.assertEqual(launch(deep).returncode, 1)
+        own.write_text("{}")
+        self.assertEqual((launch(deep).returncode, launch(deep).stderr), (0, ""))
+
+    def test_a_launch_in_a_worktree_reads_the_local_file_of_the_main_checkout(self):
+        project, tree = self.tmp / "product", self.tmp / "tree"
+        git = lambda *a: subprocess.run(["git", "-C", str(project), "-c", "user.name=x", "-c", "user.email=x@example.invalid", *a], check=True, capture_output=True)
+        project.mkdir(); git("init", "-q"); git("commit", "-q", "--allow-empty", "-m", "start"); git("worktree", "add", "-q", str(tree))
+        (project / ".claude").mkdir(); (project / ".claude" / "settings.local.json").write_text('{"apiKeyHelper": "get-key"}')
+        r = subprocess.run(["bash", CHECK, "--launch", "-p"], env=self.env, capture_output=True, text=True, cwd=tree)
+        self.assertIn("apiKeyHelper", r.stderr)
+
+    def test_a_settings_file_that_moves_the_configuration_is_refused(self):
+        (self.tmp / ".claude").mkdir()
+        for name in ("CLAUDE_CONFIG_DIR", "CCT_HOME", "CCT_PROVIDER_PROFILE"):
+            (self.tmp / ".claude" / "settings.json").write_text(json.dumps({"env": {name: "/elsewhere"}}))
+            r = self.check("--launch", "-p")
+            self.assertEqual(r.returncode, 1, name)
+            self.assertIn("sets " + name, r.stderr)
+
+    def test_the_reviewer_file_cct_was_told_to_use_is_checked(self):
+        other = self.tmp / "other.toml"; other.write_text('[providers.x]\napi_key_env = "X_KEY"\n')
+        self.assertIn("other.toml", self.check("--launch", "-p", CCT_PROVIDER_PROFILE=str(other)).stderr)
+        other.write_text('[providers.claude]\ntype = "cli"\n')
+        self.assertEqual(self.check("--launch", "-p", CCT_PROVIDER_PROFILE=str(other)).returncode, 0)
+
+    def test_drop_in_files_of_managed_settings_are_read(self):
+        folder = self.tmp / "managed" / "managed-settings.d"; folder.mkdir(parents=True)
+        (folder / "10-x.json").write_text('{"apiKeyHelper": "get-key"}')
+        self.assertIn("apiKeyHelper", self.check("--launch", "-p", BENCH_MANAGED_TOO=str(folder.parent)).stderr)
+
+    def test_a_guard_in_front_of_itself_refuses_and_does_not_start_itself_again(self):
+        folder = self.tmp / "bin"; folder.mkdir(); (folder / "claude").symlink_to(GUARD)
+        for real in ("claude", str(folder / "claude"), GUARD):
+            r = subprocess.run(["bash", GUARD, "auth", "status"], env=dict(self.env, BENCH_CLAUDE=real, PATH="%s:%s" % (folder, self.env["PATH"])),
+                               capture_output=True, text=True, timeout=20)
+            self.assertEqual(r.returncode, 97, real)
+            self.assertIn("the guard itself", r.stderr)
+
     def calls(self):
         return [json.loads(l) for l in (self.tmp / "calls.jsonl").read_text().splitlines()]
 

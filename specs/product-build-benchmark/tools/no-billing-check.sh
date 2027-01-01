@@ -11,8 +11,9 @@
 # credits switched on has spent its included usage. So this check wants:
 #   1. no key, token, gateway or cloud-provider switch in the environment, for Anthropic or any other vendor. This goes
 #      by pattern (see billed_route), because `claude auth status` does not show most of these and new ones appear;
-#   2. none of these in the "env" block of a settings file the launch reads, no "apiKeyHelper" there, no --bare flag
-#      (it reads only API keys), and no reviewer in CCT's providers file that is reached with a key;
+#   2. none of these in the "env" block of a settings file the launch reads, no "apiKeyHelper" there, nothing there that
+#      moves Claude Code or CCT to another configuration, no --bare flag (it reads only API keys), and no reviewer in
+#      the providers file CCT uses that is reached with a key;
 #   3. (full check) Claude Code positively logged in to a plan: `claude auth status` must say loggedIn, authMethod
 #      "claude.ai", apiProvider "firstParty" and a subscriptionType of pro, max, team or enterprise. Anything else,
 #      a Console login among them, is refused. Only a positive answer of the parser passes: an answer that is no JSON
@@ -45,10 +46,24 @@ while IFS= read -r name; do
   if billed_route "$name" && [ -n "${!name:-}" ]; then say "$name is set: a call could leave the plan's login"; fi
 done < <(compgen -e)
 
-# every settings file this launch reads: the user's, the project's, the machine's, and any named with --settings
+# every settings file this launch reads: the user's, the project's, the machine's, and any named with --settings.
+# In a subdirectory Claude Code takes the local file from the repository's root, and in a worktree from the main
+# checkout. Every folder up to the root is looked at, which is more than it reads and never less.
 settings=("${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.local.json"
-          .claude/settings.json .claude/settings.local.json
-          /etc/claude-code/managed-settings.json "/Library/Application Support/ClaudeCode/managed-settings.json")
+          .claude/settings.json .claude/settings.local.json)
+if root=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$root" ]; then
+  at=$(pwd -P); root=$(cd "$root" && pwd -P)
+  while [ "$at" != "$root" ] && [ "$at" != / ]; do
+    at=$(dirname "$at"); settings+=("$at/.claude/settings.json" "$at/.claude/settings.local.json")
+  done
+  common=$(git rev-parse --git-common-dir 2>/dev/null) && common=$(cd "$common" 2>/dev/null && pwd -P) && [ "${common%/.git}" != "$root" ] \
+    && settings+=("${common%/.git}/.claude/settings.json" "${common%/.git}/.claude/settings.local.json")
+fi
+# BENCH_MANAGED_TOO is one more folder to look at, for the tests. It takes none away.
+for d in /etc/claude-code "/Library/Application Support/ClaudeCode" ${BENCH_MANAGED_TOO:+"$BENCH_MANAGED_TOO"}; do
+  settings+=("$d/managed-settings.json")
+  for f in "$d"/managed-settings.d/*.json; do [ -f "$f" ] && settings+=("$f"); done
+done
 inline=()
 prev=
 for a in "$@"; do
@@ -81,6 +96,8 @@ print("checked")
     last=$line
     case "$line" in
       ""|checked) ;;
+      "variable CLAUDE_CONFIG_DIR"|"variable CCT_HOME"|"variable CCT_PROVIDER_PROFILE")
+        say "$1 sets ${line#variable }: another configuration, which nobody has checked" ;;
       "variable "*) if billed_route "${line#variable }"; then say "$1 sets ${line#variable }"; fi ;;
       *) say "$1 $line" ;;
     esac
@@ -91,10 +108,12 @@ print("checked")
 for f in "${settings[@]}"; do [ -f "$f" ] && look "$f" < "$f"; done
 for j in ${inline[@]+"${inline[@]}"}; do look "the --settings text" <<<"$j"; done
 
-providers="${CCT_HOME:-$HOME/.cct}/providers.toml"
-if [ -f "$providers" ] && grep -Eq '^[[:space:]]*(api_key_env|base_url)[[:space:]]*=' "$providers"; then
-  say "$providers has a reviewer that is reached with a key or an address of its own"
-fi
+# CCT takes the providers file from CCT_PROVIDER_PROFILE if that is set
+for providers in "${CCT_HOME:-$HOME/.cct}/providers.toml" ${CCT_PROVIDER_PROFILE:+"$CCT_PROVIDER_PROFILE"}; do
+  if [ -f "$providers" ] && grep -Eq '^[[:space:]]*(api_key_env|base_url)[[:space:]]*=' "$providers"; then
+    say "$providers has a reviewer that is reached with a key or an address of its own"
+  fi
+done
 [ "$mode" = launch ] && exit $bad
 
 if ! status=$("${BENCH_CLAUDE:-claude}" auth status --json 2>/dev/null); then
