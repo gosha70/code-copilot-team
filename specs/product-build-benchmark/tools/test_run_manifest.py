@@ -146,6 +146,31 @@ class RunManifest(unittest.TestCase):
         own.write_text("[]")
         self.assertEqual(self.common(), ["project/settings.json (unreadable)"])
 
+    def test_a_setting_that_overrides_the_decided_model_or_effort_is_found(self):
+        common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())
+        user, own = self.config / "settings.json", self.project / ".claude" / "settings.local.json"
+        own.parent.mkdir()
+        for more, named in (({"modelSettings": {"claude-sonnet-5": {"effortLevel": "high"}}}, "modelSettings"),
+                            ({"maxEffortLevel": "low"}, "maxEffortLevel"), ({"alwaysThinkingEnabled": False}, "alwaysThinkingEnabled"),
+                            ({"ultracode": True}, "ultracode"), ({"fallbackModel": "claude-opus-5-6"}, "fallbackModel"),
+                            ({"env": {"ANTHROPIC_MODEL": "claude-opus-5-6"}}, "env.ANTHROPIC_MODEL"),
+                            ({"env": {"CLAUDE_CODE_EFFORT_LEVEL": "high"}}, "env.CLAUDE_CODE_EFFORT_LEVEL"),
+                            ({"env": {"MAX_THINKING_TOKENS": "1"}}, "env.MAX_THINKING_TOKENS")):
+            user.write_text(json.dumps(common)); own.write_text(json.dumps(more))             # in the project's file
+            self.assertEqual(self.common(), [named + " (not decided)"])
+            own.write_text("{}")
+            user.write_text(json.dumps(dict(common, **dict(more, env=dict(common["env"], **more.get("env", {}))))))   # in the user's
+            self.assertEqual(self.common(), [named + " (not decided)"])
+        user.write_text(json.dumps(common)); own.write_text('{"modelSettings": {}, "env": {"HOOK_STOP_BLOCK": "false"}, "hooks": {}}')
+        self.assertEqual(self.common(), [])                                                   # nothing about a model in it
+
+    def test_a_per_model_setting_that_is_decided_is_compared_inside(self):
+        decided = {"modelSettings": {"m": {"effortLevel": "medium"}}}
+        extra = run_manifest.not_decided
+        self.assertEqual(extra(decided, decided), [])
+        self.assertEqual(extra({"modelSettings": {"m": {"effortLevel": "medium", "maxEffortLevel": "low"}, "n": {"effortLevel": "high"}}}, decided),
+                         ["modelSettings.m.maxEffortLevel", "modelSettings.n"])
+
     def test_the_common_rules_are_those_of_ccts_balanced_tier(self):
         common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())["permissions"]
         tier = json.loads((run_manifest.HERE.parent.parent / "adapters/claude-code/permissions/balanced.json").read_text())["permissions"]

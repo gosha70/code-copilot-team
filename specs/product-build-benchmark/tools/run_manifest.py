@@ -43,7 +43,7 @@ FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checkl
           "report-template.md", "effort-record.md", "arms.md"]
 # By pattern and not by a list: a new version of Claude Code brings new names.
 MODEL_VARIABLE = re.compile(r"(ANTHROPIC|CLAUDE_CODE)_\w*(MODEL|EFFORT|THINKING)\w*|MAX_THINKING_TOKENS|CCT_ROUTING_LLM")
-MODEL_KEY = re.compile(r"model|effort|thinking", re.I)
+MODEL_KEY = re.compile(r"model|effort|thinking|^ultracode$", re.I)
 NOT_AN_INPUT = {"made_at", "observed_models"}
 SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions", "model_settings"}
 RULE_LISTS = ("allow", "ask", "deny", "additionalDirectories")
@@ -240,9 +240,21 @@ def merged(files: list) -> tuple[dict, list]:
     return out, unreadable
 
 
+def not_decided(have: dict, want: dict, at: str = "") -> list[str]:
+    """The keys of `have` that `want` does not name. What is empty sets nothing."""
+    out = []
+    for key, value in sorted(have.items()):
+        if key not in want:
+            out += [] if value is None or value == {} else [f"{at}{key}"]
+        elif isinstance(value, dict) and isinstance(want[key], dict):
+            out += not_decided(value, want[key], f"{at}{key}.")
+    return out
+
+
 def common_wrong(project: pathlib.Path) -> list[str]:
     """Where this machine is not as common-settings.json says. What a machine has beyond it, CCT's hooks for example,
-    is no fault, except in the permission lists: they are the same in every arm."""
+    is no fault, with two exceptions: the permission lists are exactly these, and nothing else may say anything about a
+    model, an effort or thinking, because it could override what was decided (a level for one model, for example)."""
     config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
     found, unreadable = merged(settings_files(config, project))
 
@@ -259,8 +271,11 @@ def common_wrong(project: pathlib.Path) -> list[str]:
                 out.append(f"{at}{key}")
         return out
 
-    return ([f"{name} (unreadable)" for name in unreadable]
-            or look(json.loads((HERE / "tools" / "common-settings.json").read_text()), found, "")
+    if unreadable:
+        return [f"{name} (unreadable)" for name in unreadable]
+    want = json.loads((HERE / "tools" / "common-settings.json").read_text())
+    return (look(want, found, "")
+            + [f"{key} (not decided)" for key in not_decided(model_settings_in_effect(settings_files(config, project)), want)]
             + [f"{name} (set in the shell)" for name in sorted(os.environ) if MODEL_VARIABLE.fullmatch(name) and os.environ[name]])
 
 

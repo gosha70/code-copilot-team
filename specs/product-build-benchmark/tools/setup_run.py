@@ -349,6 +349,12 @@ def rehearse(args) -> int:
               r.returncode == 1 and r.stdout.split() == ["model_settings.effortLevel", "model_settings.model"], r.stdout + r.stderr)
     r = plain.manifest("common", "--project", plain.product)
     say.check("and so is a machine that is not as decided", r.returncode == 1 and r.stdout.split() == ["model", "effortLevel"], r.stdout + r.stderr)
+    own = robust.product / ".claude" / "settings.local.json"
+    own.parent.mkdir(exist_ok=True)
+    own.write_text(json.dumps({"modelSettings": {BUILDER: {"effortLevel": "high"}}}))
+    r = robust.manifest("common", "--project", robust.product)
+    say.check("and so is a project that overrides the decided effort", r.returncode == 1 and r.stdout.strip() == "modelSettings (not decided)", r.stdout + r.stderr)
+    own.unlink()
     robust.env["ANTHROPIC_MODEL"] = "claude-other"
     r = robust.manifest("same", robust.record("other-model.json", commit), reference)
     say.check("an attempt with another default model is told apart", r.returncode == 1 and r.stdout.split() == ["model_variables.ANTHROPIC_MODEL"], r.stdout + r.stderr)
