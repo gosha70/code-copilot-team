@@ -6888,6 +6888,9 @@ compose_fix_prompt() {
         echo "  it passed (exit 0; see test_claim.command). It does not block. Do not"
         echo "  change code to satisfy it — dispose it 'disputed' citing that run,"
         echo "  unless you find a real defect behind the claim."
+        echo "- test_claim.outcome = inconclusive means the runner could NOT check the"
+        echo "  claim (see output_tail). It is no evidence that the test fails: run the"
+        echo "  test yourself, as the project runs it, before you change code for it."
         spec_files_rule review-fix
         echo "- The driver runs the project's test command after this session. A change to"
         echo "  the tests must also update every place the project pins their number or"

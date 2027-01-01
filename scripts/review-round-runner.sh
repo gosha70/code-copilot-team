@@ -1335,14 +1335,57 @@ fi
 # reviewer's claim that a page test failed against memkernel 0.6.0; the
 # test passed (6 passed) and the human bypass cost 45 minutes. A test
 # that passes marks the finding `test_claim.disputed = true`: it stays in
-# the record with the evidence but does not block. Anything else — the
-# test fails, cannot be run, or the reference is not a test file under
-# the project — leaves the finding exactly as the reviewer wrote it.
+# the record with the evidence but does not block. A test that fails, or
+# that could not be run, leaves the finding blocking; `test_claim.outcome`
+# keeps the two apart, because "No module named pytest" also exits 1 and
+# says nothing about the claim. A reference that is not a test file under
+# the project leaves the finding exactly as the reviewer wrote it.
 # CCT_REVIEW_CHECK_TEST_CLAIMS=false turns the check off.
+claim_python() {
+    # claim_python <dir of the test, relative to PROJECT_DIR>
+    # Prints a python that has pytest: the nearest .venv or venv between the
+    # test and the project's root, else python3. Prints nothing if none has it.
+    local dir="$1" env
+    while :; do
+        for env in .venv venv; do
+            [[ "$dir" == "." ]] || env="$dir/$env"
+            env="$PROJECT_DIR/$env/bin/python"
+            if [[ -x "$env" ]] && "$env" -c 'import pytest' >/dev/null 2>&1; then
+                printf '%s' "$env"
+                return 0
+            fi
+        done
+        [[ "$dir" != "." ]] || break
+        dir=$(dirname "$dir")
+    done
+    if python3 -c 'import pytest' >/dev/null 2>&1; then
+        printf 'python3'
+    fi
+}
+
+claim_pytest_dir() {
+    # claim_pytest_dir <dir of the test, relative to PROJECT_DIR>
+    # Prints the nearest directory with a pytest or Python project file, else ".".
+    local dir="$1" name
+    while [[ "$dir" != "." ]]; do
+        for name in pytest.ini pyproject.toml tox.ini setup.cfg; do
+            if [[ -f "$PROJECT_DIR/$dir/$name" ]]; then
+                printf '%s' "$dir"
+                return 0
+            fi
+        done
+        dir=$(dirname "$dir")
+    done
+    printf '.'
+}
+
 check_test_claim() {
     # check_test_claim <file> <line_hint> <description>
-    # Prints {reference, command, exit_code, disputed, output_tail} or nothing.
-    local text="$1 $2 $3" ref="" cmd=()
+    # Prints {reference, command, directory, exit_code, outcome, disputed,
+    # output_tail} or nothing. outcome: passed, failed, or inconclusive when
+    # the run says nothing about the claim (no runner, a collection or usage
+    # error, no test found, a timeout).
+    local text="$1 $2 $3" ref="" cmd=() kind="other"
     # Only a finding that CLAIMS a failure is checked. "tests/x.sh lacks a
     # case for Y" names a test and claims nothing a run could contradict;
     # neither does "has no error handling" — "error" counts only as a
@@ -1352,12 +1395,12 @@ check_test_claim() {
     # A pytest node id first: path.py::name (brackets allowed for parametrized ids).
     ref=$(printf '%s' "$text" | grep -oE '[A-Za-z0-9_./-]+\.py::[][A-Za-z0-9_:.-]+' | head -1 || true)
     if [[ -n "$ref" ]]; then
-        cmd=(python3 -m pytest -q -p no:cacheprovider "$ref")
+        kind="pytest"
     else
         ref=$(printf '%s' "$text" | grep -oE '[A-Za-z0-9_./-]*(test[A-Za-z0-9_-]*\.(py|sh|mjs)|[A-Za-z0-9_-]+\.(test|spec)\.(mjs|js))' | head -1 || true)
         [[ -n "$ref" ]] || return 0
         case "$ref" in
-            *.py) cmd=(python3 -m pytest -q -p no:cacheprovider "$ref") ;;
+            *.py) kind="pytest" ;;
             *.sh) cmd=(bash "$ref") ;;
             *)    cmd=(node --test "$ref") ;;
         esac
@@ -1372,15 +1415,50 @@ check_test_claim() {
         *) return 0 ;;
     esac
     [[ -f "$PROJECT_DIR/$path" ]] || return 0
-    local rc=0 out
-    if command -v timeout >/dev/null 2>&1; then
-        out=$(cd "$PROJECT_DIR" && timeout "${CCT_REVIEW_CLAIM_TIMEOUT_SEC:-120}" "${cmd[@]}" 2>&1) || rc=$?
-    else
-        out=$(cd "$PROJECT_DIR" && "${cmd[@]}" 2>&1) || rc=$?
+    local dirs="." dir python="" rc=0 out="" outcome="inconclusive"
+    if [[ "$kind" == "pytest" ]]; then
+        dir=$(dirname "$path")
+        python=$(claim_python "$dir")
+        if [[ -z "$python" ]]; then
+            jq -n --arg ref "$ref" \
+                '{reference: $ref, command: null, directory: null, exit_code: null,
+                  outcome: "inconclusive", disputed: false,
+                  output_tail: "not run: neither python3 nor a .venv or venv of the project has pytest"}'
+            return 0
+        fi
+        # Where the test's own project is. The root is tried only when that
+        # run settles nothing: a pass there must not hide a real failure.
+        dirs=$(claim_pytest_dir "$dir")
+        [[ "$dirs" == "." ]] || dirs="$dirs"$'\n'"."
     fi
-    jq -n --arg ref "$ref" --arg cmd "${cmd[*]}" --argjson rc "$rc" \
-        --arg tail "$(printf '%s' "$out" | tail -5)" \
-        '{reference: $ref, command: $cmd, exit_code: $rc, disputed: ($rc == 0), output_tail: $tail}'
+    local best=""
+    while IFS= read -r dir; do
+        [[ "$kind" != "pytest" ]] \
+            || cmd=("$python" -m pytest -q -p no:cacheprovider "$([[ "$dir" == "." ]] && printf '%s' "$ref" || printf '%s' "${ref#"$dir"/}")")
+        rc=0
+        if command -v timeout >/dev/null 2>&1; then
+            out=$(cd "$PROJECT_DIR/$dir" && timeout "${CCT_REVIEW_CLAIM_TIMEOUT_SEC:-120}" "${cmd[@]}" 2>&1 </dev/null) || rc=$?
+        else
+            out=$(cd "$PROJECT_DIR/$dir" && "${cmd[@]}" 2>&1 </dev/null) || rc=$?
+        fi
+        # pytest: 1 is "tests ran and some failed"; 2 to 5 ran no test to the
+        # end. Everywhere: 124 is the timeout, 126 and 127 a missing command.
+        case "$kind:$rc" in
+            *:0) outcome="passed" ;;
+            *:124|*:126|*:127) outcome="inconclusive" ;;
+            pytest:1) outcome="failed" ;;
+            pytest:*) outcome="inconclusive" ;;
+            *) outcome="failed" ;;
+        esac
+        if [[ -z "$best" || "$outcome" != "inconclusive" ]]; then
+            best=$(jq -n --arg ref "$ref" --arg cmd "${cmd[*]}" --arg dir "$dir" --argjson rc "$rc" \
+                --arg outcome "$outcome" --arg tail "$(printf '%s' "$out" | tail -5)" \
+                '{reference: $ref, command: $cmd, directory: $dir, exit_code: $rc,
+                  outcome: $outcome, disputed: ($outcome == "passed"), output_tail: $tail}')
+        fi
+        [[ "$outcome" == "inconclusive" ]] || break
+    done <<<"$dirs"
+    printf '%s\n' "$best"
 }
 
 VERDICT_OVERRIDE=""
@@ -1398,6 +1476,8 @@ if [[ "${CCT_REVIEW_CHECK_TEST_CLAIMS:-true}" != "false" && "$FINDINGS_JSON" != 
             _finding=$(jq --argjson c "$_claim" '. + {test_claim: $c}' <<<"$_finding")
             if [[ "$(jq -r '.disputed' <<<"$_claim")" == "true" ]]; then
                 echo "[review-round-runner] finding $(jq -r '.id' <<<"$_finding") claims $(jq -r '.reference' <<<"$_claim") fails; it passed when run — marked disputed, not blocking (#406)" >&2
+            elif [[ "$(jq -r '.outcome' <<<"$_claim")" == "inconclusive" ]]; then
+                echo "[review-round-runner] finding $(jq -r '.id' <<<"$_finding") claims $(jq -r '.reference' <<<"$_claim") fails; the runner could not check it (exit $(jq -r '.exit_code // "none"' <<<"$_claim")) — it still blocks, unconfirmed" >&2
             fi
         fi
         CHECKED_JSON=$(jq --argjson f "$_finding" '. + [$f]' <<<"$CHECKED_JSON")
