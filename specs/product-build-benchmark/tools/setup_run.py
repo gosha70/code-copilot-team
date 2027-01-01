@@ -389,14 +389,34 @@ def rehearse(args) -> int:
                   r.returncode == 1 and "%s: a session file without a launch" % last["session"] in r.stdout, r.stdout + r.stderr)
         say.check("%s: the model and effort the guard wrote down are the ones that arrived" % m.arm, bool(flagged) and all(a == b for a, b in flagged), flagged)
 
+    say.title("A session taken up again")
+    session = plain.fake_calls("terminal")[0]["session"]
+    before = len(plain.fake_calls())
+    resume = ["claude", "--resume", session]
+    code, out = plain.terminal(resume, "more\n")
+    say.check("a resume that does not name model, effort and mode is refused: the session would bring back its own",
+              code == 98 and "a resume names --model" in out and len(plain.fake_calls()) == before, out[-800:])
+    named = resume + ["--model", BUILDER, "--effort", EFFORT, "--permission-mode"]
+    code, out = plain.terminal(named + ["plan"], "more\n")
+    say.check("so is one in another mode than the one its session ended in",
+              code == 98 and "but its session ended in acceptEdits" in out and len(plain.fake_calls()) == before, out[-800:])
+    code, out = plain.terminal(named + ["acceptEdits"], "more\n")
+    got = plain.fake_calls()[before:]
+    say.check("one that names them, in the mode it ended in, goes on as decided", code == 0 and len(got) == 1 and
+              (got[0]["session"], got[0]["model"], got[0]["effort"], got[0]["permission_mode"]) == (session, BUILDER, EFFORT, "acceptEdits"), (code, got, out[-800:]))
+    r = plain.manifest("launches", records[plain], plain.calls, plain.home / ".claude" / "projects")
+    say.check("the guard's record of both launches of that session is whole, each held to the lines it added", r.returncode == 0, r.stdout + r.stderr)
+
     copy = plain.root / "copy-of-claude"   # what happens here must not touch the attempt's own files
     shutil.copytree(plain.home / ".claude", copy)
     (plain.root / "fake-2").mkdir()
     session = plain.fake_calls("terminal")[0]["session"]
     plain.run(TOOLS / "fake-claude", "-p", "--resume", session, "and one more thing", cwd=plain.product, CLAUDE_CONFIG_DIR=str(copy), FAKE_DIR=str(plain.root / "fake-2"))
     r = plain.manifest("launches", records[plain], plain.calls, copy / "projects")
-    say.check("a session that was taken up again past the guard is found by the time of its messages",
-              r.returncode == 1 and r.stdout.startswith(session + ": its session file has entries from a time without a launch"), r.stdout + r.stderr)
+    # Within a second of the last launch the time cannot tell it apart; the lines it wrote can.
+    say.check("a session that was taken up again past the guard is found by the time of its messages or by the lines it wrote",
+              r.returncode == 1 and r.stdout.startswith((session + ": its session file has entries from a time without a launch",
+                                                         session + ": its session file has lines written outside every launch")), r.stdout + r.stderr)
     main = next((copy / "projects").glob("*/%s.jsonl" % session))
     (main.with_suffix("") / "subagents").mkdir(parents=True)
     main.rename(main.with_suffix("") / "subagents" / "agent-1.jsonl")

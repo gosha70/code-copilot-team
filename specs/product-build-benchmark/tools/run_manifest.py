@@ -18,7 +18,9 @@
     run_manifest.py launches RECORD CALLS SESSIONS     after the attempt: the same judgement over every launch the guard
                                     wrote down, and whether that record is whole: one start and one end for each call; for
                                     each launch a message in the session's main file under SESSIONS (~/.claude/projects)
-                                    from the time it ran; and no message from a time without a launch
+                                    from the time it ran and among the lines it added there, which the guard counts at its
+                                    start and end; no message from a time without a launch, none outside the lines of every
+                                    launch; and no permission mode in a session file that its launches were not given
     run_manifest.py models A [B]    exit 0 if the models that answered in A are the ones its set-up names (and, with a
                                     second attempt of the same arm, the same ones as in B), else 1 with what is wrong
 
@@ -489,33 +491,66 @@ FLAGS_ALONE = ("-p", "--print", "--verbose")
 SESSION_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 
 
-def effective(flags: dict, files: list) -> dict:
+def effective(flags: dict, files: list, restored=None) -> dict:
     """The model, effort and permission mode a launch gets, in the order the documentation gives (model-config and
-    settings-reference, read on 2027-01-01)."""
+    settings-reference, read on 2027-01-01). `restored` is the mode a session that is taken up again ended in: in a
+    terminal Claude Code brings it back unless a flag names one (sessions, "Permission mode on resume")."""
     found, _ = merged(files)
     variables = dict(os.environ, **{k: str(v) for k, v in (found.get("env") or {}).items() if v not in ("", None)})
     model = flags.get("--model") or variables.get("ANTHROPIC_MODEL") or found.get("model")
     if model in ("opus", "sonnet", "haiku", "fable"):
         model = variables.get(f"ANTHROPIC_DEFAULT_{model.upper()}_MODEL") or model
+    terminal = not (flags.get("-p") or flags.get("--print"))
     mode = "bypassPermissions" if "--dangerously-skip-permissions" in flags else (
-        flags.get("--permission-mode") or (found.get("permissions") or {}).get("defaultMode") or "default")
+        flags.get("--permission-mode") or (restored if terminal else None)
+        or (found.get("permissions") or {}).get("defaultMode") or "default")
     return {"model": model, "permission_mode": "default" if mode == "manual" else mode,
             "effort": variables.get("CLAUDE_CODE_EFFORT_LEVEL") or flags.get("--effort") or effort_from_settings(files, model or "")}
 
 
-def role_wrong(got: dict, record: dict) -> list[str]:
-    """Is this what the builder or the reviewer of this arm runs on?"""
+def role(got: dict, record: dict):
+    """The effort and the permission modes of the role this launch's model plays in this arm, or None."""
     declared, arm = record.get("declared") or {}, record.get("arm")
     building = json.loads((HERE / "tools" / "common-settings.json").read_text())["permissions"]["defaultMode"]
     model = got.get("model") or ""
     if names_model(declared.get("builder_model") or "", model):
-        effort, modes = declared.get("builder_effort"), [building] + (["plan"] if arm == "plain-plan" else [])
-    elif arm == "cct-robust" and names_model(declared.get("reviewer_model") or "", model):
-        effort, modes = declared.get("reviewer_effort"), ["plan"]
-    else:
-        return [f"model {model or '(none)'}, which is neither the builder nor the reviewer"]
+        return declared.get("builder_effort"), [building] + (["plan"] if arm == "plain-plan" else [])
+    if arm == "cct-robust" and names_model(declared.get("reviewer_model") or "", model):
+        return declared.get("reviewer_effort"), ["plan"]
+    return None
+
+
+def role_wrong(got: dict, record: dict) -> list[str]:
+    """Is this what the builder or the reviewer of this arm runs on?"""
+    found = role(got, record)
+    if not found:
+        return [f"model {got.get('model') or '(none)'}, which is neither the builder nor the reviewer"]
+    effort, modes = found
     return ([] if got.get("effort") == effort else [f"effort {got.get('effort')} and not {effort}"]) + (
         [] if got.get("permission_mode") in modes else [f"permission mode {got.get('permission_mode')} and not {' or '.join(modes)}"])
+
+
+def lines_of(path: pathlib.Path) -> list[str]:
+    """The lines of a session file as the guard counts them: by the newline alone, which is all that ends a line of JSON
+    (str.splitlines would also break at characters JSON leaves inside a string)."""
+    text = path.read_text(errors="replace")
+    return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n") if text else []
+
+
+def ended_in(session: str):
+    """The permission mode a session's main file says it was in last, or None if no file says so or two disagree. Claude
+    Code 2.1.358 writes {"type": "permission-mode", "permissionMode": ...} lines, and the mode on the user's messages."""
+    last = set()
+    for path in (config_folder() / "projects").glob(f"*/{session}.jsonl"):
+        mode = None
+        for text in lines_of(path):
+            try:
+                value = json.loads(text).get("permissionMode")
+            except (ValueError, AttributeError):
+                continue
+            mode = value if isinstance(value, str) else mode
+        last.add(mode)
+    return last.pop() if len(last) == 1 else None
 
 
 def launch(argv: list, project: pathlib.Path, record: dict | None) -> tuple[dict, list[str]]:
@@ -542,10 +577,19 @@ def launch(argv: list, project: pathlib.Path, record: dict | None) -> tuple[dict
         flags[name] = value or True
     given = [project / g if isinstance(g, pathlib.Path) else g for g in given]
     files = settings_files(config_folder(), project, given)
-    got = effective(flags, files)
+    resumed = next((v for k, v in flags.items() if k in ("--resume", "-r") and isinstance(v, str) and SESSION_ID.fullmatch(v)), None)
+    before = ended_in(resumed) if resumed else None
+    got = effective(flags, files, before)
     if record is None:   # what is worked out above would be untrue if some of the settings were not read
         return got, [line for line in loose if line.startswith("--setting-sources")]
     wrong = common_wrong(project, flags=given) + loose + role_wrong(got, record)
+    if resumed:   # a session taken up again brings back its own model and mode, unless the flags name them
+        if not all(flags.get(name) for name in ("--model", "--effort", "--permission-mode")):
+            wrong.append("a resume names --model, --effort and --permission-mode")
+        if before is None:
+            wrong.append("the mode its session ended in is not on record")
+        elif got["permission_mode"] != before:   # plan before the customer approved, the build's mode after
+            wrong.append(f"permission mode {got['permission_mode']}, but its session ended in {before}")
     if record.get("arm") == "cct-robust" and hashed(reviewer_profile()) != (record.get("cct") or {}).get("providers.toml"):
         wrong.append("the reviewer's profile is not the recorded one")
     if hooks_in_effect(files) != record.get("hooks"):
@@ -565,23 +609,36 @@ def moment(text):
         return None
 
 
-def session_entries(folder: pathlib.Path) -> tuple[dict, dict]:
-    """When each session wrote a message: in its main file, <project>/<session>.jsonl, and in the files of its subagents,
-    <project>/<session>/subagents/... A session is named in the first only if its main file is there."""
+def session_entries(folder: pathlib.Path) -> tuple[dict, dict, dict]:
+    """When each session wrote a message: in its main file, <project>/<session>.jsonl, with the file and the number of the
+    line, and in the files of its subagents, <project>/<session>/subagents/... A session is named in the first only if
+    its main file is there. The third holds every permission mode a session's main file names."""
     main: dict = {}
     below: dict = {}
+    modes: dict = {}
     for path in sorted(folder.rglob("*.jsonl")):
         parts = path.relative_to(folder).parts
-        into = main if len(parts) <= 2 else below
-        times = into.setdefault(parts[min(1, len(parts) - 1)].removesuffix(".jsonl"), [])
-        for text in path.read_text(errors="replace").splitlines():
+        name = parts[min(1, len(parts) - 1)].removesuffix(".jsonl")
+        times = (main if len(parts) <= 2 else below).setdefault(name, [])
+        for index, text in enumerate(lines_of(path)):
             try:
                 entry = json.loads(text)
+                if len(parts) <= 2 and isinstance(entry.get("permissionMode"), str):
+                    modes.setdefault(name, set()).add(entry["permissionMode"])
                 if entry.get("type") in ("user", "assistant") and moment(entry.get("timestamp")):
-                    times.append((moment(entry["timestamp"]), entry["timestamp"]))
+                    times.append((moment(entry["timestamp"]), entry["timestamp"], str(path.relative_to(folder)), index))
             except (ValueError, AttributeError):
                 continue
-    return main, below
+    return main, below, modes
+
+
+def stretch(at_start, at_end):
+    """The lines a launch added to each main file of its session, {file: (first, past the last)}, from the counts the
+    guard wrote at its start and its end. None if either is not a count."""
+    counts = lambda value: isinstance(value, dict) and all(isinstance(n, int) and not isinstance(n, bool) for n in value.values())
+    if not (counts(at_start) and counts(at_end)):
+        return None
+    return {path: (at_start.get(path, 0), n) for path, n in at_end.items()}
 
 
 SLACK = datetime.timedelta(seconds=1)   # both clocks are the same machine's; this only covers rounding and a small correction
@@ -590,8 +647,10 @@ SLACK = datetime.timedelta(seconds=1)   # both clocks are the same machine's; th
 def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) -> list[str]:
     """Did every launch get what was decided, and is the guard's record whole? It is held against itself and against the
     session files, which Claude Code writes on its own: a launch that is missing here would be missing in the usage.
-    Each launch is judged by its own time, because a session that is taken up again goes on in the same file: every launch
-    must have left a message in the main file between its start and its end, and no message may be from another time."""
+    Each launch is judged by its own time and its own lines, because a session that is taken up again goes on in the same
+    file: every launch must have left a message in the main file between its start and its end, among the lines it added,
+    so that one message never stands for two launches; no message may be from another time or outside those lines; and the
+    file may name no permission mode that the roles of its launches do not have."""
     out, starts, ends = [], {}, {}
     try:
         lines = calls.read_text().splitlines()
@@ -610,8 +669,10 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
             for call in starts if len(ends.get(call, [])) != 1]
     out += [f"{call}: an end without a start" for call in ends if call not in starts]
     launched = {call: lines[0] for call, lines in starts.items() if lines[0].get("model_call") is not False}
-    main, below = session_entries(sessions)
-    spans: dict = {}   # session -> the times in which one of its launches ran
+    main, below, modes = session_entries(sessions)
+    spans: dict = {}      # session -> the times in which one of its launches ran
+    stretches: dict = {}  # session -> the lines of its main files its launches added; None if one launch's are not known
+    given: dict = {}      # session -> the permission modes the roles of its launches may run in
     if not launched:
         out.append("no launch is on record")
     for call, line in launched.items():
@@ -621,27 +682,42 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
             wrong = ([] if line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id") else ["not started under this run record"]) + role_wrong(line["effective"], record)
         session, begin = line.get("session"), moment(line.get("time"))
         end = moment((ends.get(call) or [{}])[0].get("time"))
+        added = stretch(line.get("transcript"), (ends.get(call) or [{}])[0].get("transcript")) if call in ends else {}
         if not begin or (call in ends and not end):
             wrong.append("when it ran is not on record")
+        if added is None:
+            wrong.append("where its session file stood is not on record")
         if not session:
             wrong.append("which session it was is not on record")
         elif session not in main:
             wrong.append(f"its session file {session} is missing")
         if session:
             spans.setdefault(session, [])
+            given.setdefault(session, set()).update((role(line.get("effective") or {}, record) or (None, []))[1])
+            if stretches.get(session, {}) is not None:
+                stretches[session] = None if added is None else stretches.get(session, []) + [(path, *lines) for path, lines in added.items()]
             if begin and end:
                 spans[session].append((begin - SLACK, end + SLACK))
-                if session in main and not any(begin - SLACK <= when <= end + SLACK for when, _ in main[session]):
+                # Fresh evidence: a message of its own time, in the lines this launch added, never one an earlier launch left.
+                if session in main and added is not None and not any(
+                        begin - SLACK <= when <= end + SLACK and first <= index < past
+                        for when, _, path, index in main[session] for file, (first, past) in added.items() if file == path):
                     wrong.append(f"it left nothing in its session file {session}")
         out += [f"{call}: {text}" for text in wrong]
     for session in sorted(set(main) | set(below)):
         if session not in spans:
             out.append(f"{session}: a session file without a launch")
             continue
-        stray = [(when, text) for when, text in main.get(session, []) + below.get(session, [])
-                 if not any(begin <= when <= end for begin, end in spans[session])]
+        stray = [entry[:2] for entry in main.get(session, []) + below.get(session, [])
+                 if not any(begin <= entry[0] <= end for begin, end in spans[session])]
+        outside = [(when, text) for when, text, path, index in main.get(session, []) if stretches.get(session) is not None
+                   and not any(path == file and first <= index < past for file, first, past in stretches[session])]
         if stray:
             out.append(f"{session}: its session file has entries from a time without a launch, the first at {min(stray)[1]}")
+        elif outside:
+            out.append(f"{session}: its session file has lines written outside every launch, the first at {min(outside)[1]}")
+        out += [f"{session}: its session file shows the permission mode {mode}, which its launches were not given"
+                for mode in sorted(modes.get(session, set()) - given[session])]
     return out
 
 

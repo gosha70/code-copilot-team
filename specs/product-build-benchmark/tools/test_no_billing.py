@@ -267,6 +267,17 @@ class NoBilling(unittest.TestCase):
         self.assertEqual(r.stdout, "ran -p --resume abc go\n")
         self.assertEqual(self.calls()[0]["session"], "abc")
 
+    def test_the_guard_writes_down_where_the_session_file_stood_at_the_start_and_the_end(self):
+        id_ = "550e8400-e29b-41d4-a716-446655440000"
+        file = self.tmp / ".claude" / "projects" / "-work" / (id_ + ".jsonl"); file.parent.mkdir(parents=True)
+        file.write_text('{"a": 1}\n{"b": 2}\n')
+        self.fake.write_text('#!/bin/sh\necho \'{"c": 3}\' >> "%s"\necho ran\n' % file)
+        subprocess.run(["bash", GUARD, "-p", "--resume", id_, "go"], env=self.env, capture_output=True, text=True, check=True)
+        start, end = self.calls()
+        self.assertEqual((start["transcript"], end["transcript"]), ({"-work/%s.jsonl" % id_: 2}, {"-work/%s.jsonl" % id_: 3}))
+        subprocess.run(["bash", GUARD, "-p", "go"], env=self.env, capture_output=True, text=True, check=True)
+        self.assertEqual(self.calls()[2]["transcript"], {})                                       # a new session has no file yet
+
     def reads_its_input(self):
         """The fake claude keeps what it was given on standard input."""
         self.fake.write_text('#!/bin/sh\ncat > "$FAKE_GOT"\necho ran\n')

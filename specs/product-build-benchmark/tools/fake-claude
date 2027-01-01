@@ -9,7 +9,7 @@ It answers the way Claude Code's command line does, as far as CCT's launcher, dr
                           order: it changes files. The answer is the JSON result, as an array with --verbose
   (no -p)                 a session in a terminal: prints "READY", takes lines until "/exit"
 
-Every session leaves a session file under ~/.claude/projects, and one line in $FAKE_DIR/calls.jsonl: what it was given
+Every session leaves a session file under ~/.claude/projects, with the permission mode in it as Claude Code writes it, and one line in $FAKE_DIR/calls.jsonl: what it was given
 (model, effort, permission mode), how many bytes of prompt arrived, their hash, and, when standard input was a file,
 the size of that file. The prompt itself is kept beside it. Model and effort are taken
 in the order the documentation of Claude Code gives (model-config, read on 2027-01-01). For the model: the flag, the
@@ -126,12 +126,22 @@ def build(prompt):
     return "Nothing to build."
 
 
-def session_file(session, model, prompt, text):
+def ended_in(session):
+    """The mode a session's file says it was in last, as Claude Code 2.1.358 writes it."""
+    mode = None
+    for path in (CONFIG / "projects").glob("*/%s.jsonl" % session):
+        for line in path.read_text().splitlines():
+            mode = json.loads(line).get("permissionMode") or mode
+    return mode
+
+
+def session_file(session, model, prompt, text, mode):
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
     folder = CONFIG / "projects" / slug
     folder.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
-    lines = [{"type": "user", "timestamp": now, "sessionId": session, "message": {"role": "user", "content": prompt}},
+    lines = [{"type": "permission-mode", "permissionMode": mode, "sessionId": session},
+             {"type": "user", "timestamp": now, "sessionId": session, "message": {"role": "user", "content": prompt}},
              {"type": "assistant", "timestamp": now, "sessionId": session,
               "message": {"role": "assistant", "id": "msg_" + uuid.uuid4().hex, "model": model,
                           "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 1, "output_tokens": 1}}}]
@@ -158,9 +168,10 @@ def main(argv):
         return 0
     flags, words = parse(argv)
     chosen = flags.get("--model") or variable("ANTHROPIC_MODEL") or setting("model")
+    resumed = flags.get("--resume") if not flags.get("--print") else None   # a terminal brings the session's own mode back
     given = {"model": chosen,
              "effort": variable("CLAUDE_CODE_EFFORT_LEVEL") or flags.get("--effort") or effort_setting(chosen),
-             "permission_mode": flags.get("--permission-mode")
+             "permission_mode": flags.get("--permission-mode") or (ended_in(resumed) if resumed else None)
              or next((d["permissions"]["defaultMode"] for d, _ in settings() if (d.get("permissions") or {}).get("defaultMode")), "default"),
              "session": flags.get("--session-id") or flags.get("--resume") or str(uuid.uuid4())}
     model = given["model"] or "no-model-was-set"
@@ -174,7 +185,7 @@ def main(argv):
             lines.append(line)
         prompt = "".join(lines)
         record(kind="terminal", prompt=prompt.encode(), terminal=os.isatty(0) and os.isatty(1), **given)
-        session_file(given["session"], model, prompt, "finished")
+        session_file(given["session"], model, prompt, "finished", given["permission_mode"])
         print("finished")
         return 0
 
@@ -192,7 +203,7 @@ def main(argv):
         print("Error: Input must be provided either through stdin or as a prompt argument when using --print", file=sys.stderr)
         return 1
     text = review() if is_review else build(prompt)
-    session_file(given["session"], model, prompt, text)
+    session_file(given["session"], model, prompt, text, given["permission_mode"])
     result = {"type": "result", "subtype": "success", "is_error": False, "session_id": given["session"], "num_turns": 1,
               "total_cost_usd": 0.0, "result": text, "modelUsage": {model: {"canonicalModel": model}}}
     if flags.get("--verbose"):

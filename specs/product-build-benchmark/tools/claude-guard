@@ -13,7 +13,8 @@
 # It writes two lines per call to $BENCH_CALLS: one BEFORE the launch (a call id, the start, the directory, the
 # command that called it, the flags without the prompt, the model, effort and permission mode it was given by flag or
 # by environment, what it gets in effect, the attempt's id, the session id) and one after (the same call id, the end,
-# the exit status). A call that is killed gets its second line from a trap; if even that is lost, the first line
+# the exit status). Both lines also say how many lines the session's main file had, so that afterwards every launch is
+# held to the lines it added itself. A call that is killed gets its second line from a trap; if even that is lost, the first line
 # still shows that the call was made and never ended. If the first line cannot be written, no model is started (exit 98).
 # A call that names no session gets a session id from the guard, so that `run_manifest.py launches` can hold the calls
 # against the session files afterwards. Nothing else is changed: standard input goes to
@@ -63,9 +64,12 @@ fi
 line() {  # $1 event, $2 exit status or empty
   [ -n "${BENCH_CALLS:-}" ] || return 0
   G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent G_MODEL_CALL=$model_call G_EFFECTIVE=$effective python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
-import datetime, json, os, re, sys
+import datetime, json, os, pathlib, re, sys
 e = os.environ
 out = {"call": e["G_CALL"], "event": e["G_EVENT"], "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+if e["G_EVENT"] != "refused" and e["G_SESSION"]:   # how far the session's main file went: what the launch adds is its own
+    projects = pathlib.Path(e.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")) / "projects"
+    out["transcript"] = {str(p.relative_to(projects)): p.read_bytes().count(b"\n") for p in sorted(projects.glob("*/%s.jsonl" % e["G_SESSION"]))}
 if e["G_EVENT"] in ("start", "refused"):
     try:   # which attempt this launch belongs to
         attempt = json.load(open(e["BENCH_RECORD"]))["attempt"]["id"]

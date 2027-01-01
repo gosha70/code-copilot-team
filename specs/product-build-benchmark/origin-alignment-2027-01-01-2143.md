@@ -1,8 +1,8 @@
 # Origin alignment check: product-build-benchmark (after the review in depth)
 
-Date: 2027-01-01 18:40 UTC
+Date: 2027-01-01 21:43 UTC
 
-Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 and `origin/2026-12-31-owner.md`.
+Supersedes the record of 2027-01-01 18:40. The same origin sources: issue 658 and `origin/2026-12-31-owner.md`.
 
 ## What changed since, against the origin
 
@@ -17,6 +17,8 @@ Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 an
 - Every launch of a model is checked before it starts, in the folder it runs in. A launch that cannot be
   written down is not made, and afterwards the record is held against the session files.
 - The sandbox for shell commands is off in every arm, as Claude Code and CCT ship it. This serves the comparison of arms.
+- A session that is taken up again keeps the stage of its plan: `plain-plan` cannot build before the customer approved
+  its plan. Every launch is held to the lines it added to its session file. Both keep the arms alike, as the owner asked.
 
 ## Mismatches
 
