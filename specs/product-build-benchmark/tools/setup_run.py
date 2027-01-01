@@ -29,7 +29,7 @@ import argparse, datetime, hashlib, json, os, pathlib, pty, select, shutil, subp
 TOOLS = pathlib.Path(__file__).resolve().parent
 BENCH = TOOLS.parent
 REPO = BENCH.parent.parent
-BUILDER, EFFORT = "claude-sonnet-5", "medium"          # the owner's decision
+BUILDER, EFFORT = "claude-sonnet-5-6", "medium"        # the owner's decision
 REVIEWER, REVIEWER_EFFORT = "claude-opus-5-6", "high"  # the owner's decision
 STAND_IN = "claude-rehearsal-stand-in"                 # a made-up name: it is chosen on the day of the freeze
 PITCH = "rehearsal"
@@ -359,18 +359,18 @@ def rehearse(args) -> int:
     r = plain.manifest("same", plain.record("other-permissions.json", commit), reference)
     say.check("an arm with other permissions is told apart", r.returncode == 1 and r.stdout.split() == ["permissions.deny"], r.stdout + r.stderr)
     changed["permissions"] = json.loads((robust.home / ".claude" / "settings.json").read_text())["permissions"]
-    changed["model"], changed["effortLevel"] = "claude-other", "high"
+    changed["model"], changed["modelSettings"][BUILDER]["effortLevel"] = "claude-other", "high"
     path.write_text(json.dumps(changed))
     r = plain.manifest("same", plain.record("other-settings.json", commit), reference)
     say.check("an arm with another model and effort in its settings is told apart",
-              r.returncode == 1 and r.stdout.split() == ["effort_from_settings." + BUILDER, "model_settings.effortLevel", "model_settings.model"], r.stdout + r.stderr)
+              r.returncode == 1 and r.stdout.split() == ["effort_from_settings." + BUILDER, "model_settings.model", "model_settings.modelSettings." + BUILDER + ".effortLevel"], r.stdout + r.stderr)
     r = plain.manifest("common", "--project", plain.product)
-    say.check("and so is a machine that is not as decided", r.returncode == 1 and r.stdout.split() == ["model", "effortLevel"], r.stdout + r.stderr)
+    say.check("and so is a machine that is not as decided", r.returncode == 1 and r.stdout.split() == ["model", "modelSettings." + BUILDER + ".effortLevel"], r.stdout + r.stderr)
     own = robust.product / ".claude" / "settings.local.json"
     own.parent.mkdir(exist_ok=True)
     own.write_text(json.dumps({"modelSettings": {BUILDER: {"effortLevel": "high"}}}))
     r = robust.manifest("common", "--project", robust.product)
-    say.check("and so is a project that overrides the decided effort", r.returncode == 1 and r.stdout.strip() == "modelSettings (not decided)", r.stdout + r.stderr)
+    say.check("and so is a project that overrides the decided effort", r.returncode == 1 and r.stdout.strip() == "modelSettings." + BUILDER + ".effortLevel", r.stdout + r.stderr)
     own.unlink()
     robust.env["ANTHROPIC_MODEL"] = "claude-other"
     r = robust.manifest("same", robust.record("other-model.json", commit), reference)

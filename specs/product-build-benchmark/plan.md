@@ -76,8 +76,8 @@ more than one way to build, so at least two of them are tested.
 The same model and effort for the main session, the same tools and permissions, the same ceilings. CCT's own agents
 name their models themselves: research, planning and review run on the larger model and building on a smaller one. So
 "the same model" does not hold inside the CCT arms. The owner decided that CCT is tested as shipped; the report
-shows tokens by model. Its agent files name aliases, and what an alias means is pinned in every arm. Whether the pin for
-building is the older or the newer Sonnet is open: point 1 of [`arms.md`](arms.md#open-points-for-the-owner).
+shows tokens by model. Its agent files name aliases, and what an alias means is pinned in every arm. Every arm builds on
+Sonnet 5.6, which is what CCT's alias for building means today.
 
 **"Light" and "robust" are not names CCT uses today.** The table says what each means here. Before the freeze, the
 exact settings of both (spec form, driver or session, reviewer, limits) are written down from CCT's documentation and
@@ -275,7 +275,8 @@ reminders. No figure is promised before a person has marked one real product. At
      apart from passes, and the operator's script branches on pass, hold and override; the effort tool gives the same result however a session file is written; every attempt is
      kept, and the first and the final hand-over are both saved; the tree saver marks an interval it could not save
      and keeps only source files.
-   - Decided: the builder is `claude-sonnet-5` at `medium`, in every arm and in the driver's sessions.
+   - Decided: the builder is `claude-sonnet-5-6` at `medium`, in every arm and in the driver's sessions. It is the
+     model CCT's build agent runs on as shipped.
    - Done: a third review, with three findings, [worked in](reviews/2026-12-31-pr-692.md): the guard hands the prompt
      on, the billing check passes only on an answer it positively recognises, and the run record compares the inputs
      and the models that answered apart.
@@ -292,23 +293,23 @@ reminders. No figure is promised before a person has marked one real product. At
    - Open, for the first real call, which the owner approves on its own: which model really answers, and that Claude
      Code follows the common settings.
    - Done: the points that waited for the Claude Code documentation are read and settled. Four would have bent the
-     comparison: the alias `sonnet` in CCT's build agent means a newer model than the builder; the mode `dontAsk` denies
+     comparison: the alias `sonnet` in CCT's build agent meant a newer model than the builder first chosen; the mode `dontAsk` denies
      the dialogs CCT asks its questions with; the account's own connectors come along with the login; an approved plan
      leaves its arm in another mode. [One file of common settings](tools/common-settings.json) for every machine and a
-     check of it answer all four. **The owner decides points 1 and 3 of [`arms.md`](arms.md).**
+     check of it answer all four. The owner decided both points it raised (1 and 3 of [`arms.md`](arms.md)).
    - Done: a review of all tools in depth, with its findings [worked in](reviews/2026-12-31-pr-692.md). Two rules of
      the operator changed: every permission prompt is answered no, and plan mode is treated alike in every arm.
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20
-     points are decided by now; the others are open for the owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; which
-     Sonnet builds, in the main session and in CCT's build agent alike; the driver's own limits (25 US dollars, 4
-     hours, 8 phases) must be raised.
+     points are decided by now; the others are open for the owner. The largest: CCT has no documented "light" way, and
+     its own rule gives this product the full one; the driver's own limits (25 US dollars, 4 hours, 8 phases) must be
+     raised.
 2. **Freeze and commit, before the first attempt of the pilot:**
    - the request, the answer sheet, the stand-in's instructions, the checklist, the sheet, the scrub's rules, the
      effort rules, the report's layout, the arms' settings and scripts, and every tool;
    - **one run record** ([`tools/run_manifest.py`](tools/run_manifest.py)) as the reference: the hashes of all of
-     these and of this plan, what is declared (`claude-sonnet-5` at `medium` for the builder, `claude-opus-5-6` at `high`
+     these and of this plan, what is declared (`claude-sonnet-5-6` at `medium` for the builder, `claude-opus-5-6` at `high`
      for the reviewer, the stand-in's model, the commit of CCT), and what is in effect on the machine.
 
    Keep this directory from every arm's machine. **Every attempt makes its own record on its own machine at its
@@ -352,4 +353,4 @@ reminders. No figure is promised before a person has marked one real product. At
 | 7 | Models inside CCT | **Decided:** CCT is tested as shipped; its agents keep their own models, and the report shows tokens by model | |
 | 8 | Who answers when an arm waits for a person | **Decided:** a model stands in for the owner, with its tokens and time kept apart ([stand-in.md](stand-in.md)). The owner reads its answers after the pilot | |
 | 9 | A plain arm with CCT's money | Not in the pilot. Decide after it, when the real spend of each arm is known | A fifth arm: `plain`, told after "finished" to go on improving until it has spent what `cct-robust` spent |
-| 10 | The 20 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 3, 4, 7, 13, 14 and 19 | Answer them one by one |
+| 10 | The 20 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 4, 7, 13, 14 and 19 | Answer them one by one |

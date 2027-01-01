@@ -31,8 +31,8 @@ The machinery of `plain` and `cct-robust` has been rehearsed with a fake Claude:
 | Machine | A fresh machine for each attempt, with an empty `~/.claude` | [plan.md](plan.md), "How many" |
 | Repository | `git init`, branch `master`, one empty first commit, no remote | The driver needs a base branch and refuses `.cct/` unless ignored: `scripts/auto-build-loop.sh:1571-1575`, `:1591`. The same start is given to every arm |
 | Claude Code | Version 2.1.358, the same build in every arm | `claude --version` |
-| Model | `claude-sonnet-5`, the full id, in every arm: the main session by `--model claude-sonnet-5`, and every other session of the machine, the robust driver's headless build and fix sessions among them, by `"model"` in the common settings. CCT's phase agents name the aliases `opus` and `sonnet`. **An alias moves:** today `sonnet` means Sonnet 5.6, so CCT's build agent would build on another model than the other arms. The common settings pin `sonnet` to the builder, `opus` to the reviewer's model and `haiku`, which Claude Code's own helper for reading web pages uses, to `claude-haiku-5-5` | The owner's decision for the builder; the pins follow from it: [open point 1](#open-points-for-the-owner). Aliases and pins: [model configuration](https://code.claude.com/docs/en/model-config). The driver passes no model (`scripts/auto-build-loop.sh:4854`), so the setting must carry it. The rehearsal showed that the file is in reach of the driver's sessions; that the real Claude Code follows it is seen first in the first call the owner approves, and after every attempt: [`run_manifest.py observed` and `models`](tools/run_manifest.py) list the models that really answered and compare them with the set-up |
-| Effort | `medium`, in every arm: the main session by `--effort medium`, every other session by `"effortLevel"` in the common settings. It is the effort of CCT's shipped build agent (`adapters/claude-code/.claude/agents/build.md:5-6`) | The owner's decision. The key is confirmed, and that the flag goes before it ([model configuration](https://code.claude.com/docs/en/model-config)). In the user's settings file it counts for `claude-sonnet-5` but is ignored for models from 5.5 on, so **a change of the builder needs another way to set the effort**. [`claude-guard`](tools/claude-guard) records the model and effort every call was given |
+| Model | `claude-sonnet-5-6`, the full id, in every arm: the main session by `--model claude-sonnet-5-6`, and every other session of the machine, the robust driver's headless build and fix sessions among them, by `"model"` in the common settings. CCT's phase agents name the aliases `opus` and `sonnet`. Today `sonnet` means the same Sonnet 5.6. **An alias moves** when a newer model comes, so the common settings pin `sonnet` to the builder, `opus` to the reviewer's model and `haiku`, which Claude Code's own helper for reading web pages uses, to `claude-haiku-5-5` | The owner's decision for the builder; the pins follow from it: [open point 1](#open-points-for-the-owner). Aliases and pins: [model configuration](https://code.claude.com/docs/en/model-config). The driver passes no model (`scripts/auto-build-loop.sh:4854`), so the setting must carry it. The rehearsal showed that the file is in reach of the driver's sessions; that the real Claude Code follows it is seen first in the first call the owner approves, and after every attempt: [`run_manifest.py observed` and `models`](tools/run_manifest.py) list the models that really answered and compare them with the set-up |
+| Effort | `medium`, in every arm: the main session by `--effort medium`, every other session by the level for `claude-sonnet-5-6` under `"modelSettings"` in the common settings. It is the effort of CCT's shipped build agent (`adapters/claude-code/.claude/agents/build.md:5-6`) | The owner's decision. The key is confirmed, and that the flag goes before it ([model configuration](https://code.claude.com/docs/en/model-config)). The plain key `effortLevel` in the user's file would be ignored for this model, so **a level for the model is set**, and the run record works out the effort the builder gets. [`claude-guard`](tools/claude-guard) records the model and effort every call was given |
 | Tools | Claude Code's built-in tools. No MCP server, no plugin. **A login with a claude.ai plan also brings the account's own connectors** (mail, calendar, files) into every session; the common settings switch them off, and with them the tool that publishes pages on claude.ai, so that the product stays in the tree | `disableClaudeAiConnectors`, `enableArtifact`: [settings reference](https://code.claude.com/docs/en/settings-reference). A fresh machine has no other MCP server |
 | Permissions | The same block on every machine, in the common settings: the `allow` and `deny` lists of CCT's `balanced` tier, with the mode `default` in the place of its `dontAsk`, and auto mode switched off | `adapters/claude-code/permissions/balanced.json:1-23`; `adapters/claude-code/docs/permissions-guide.md:16-20`. Why not `dontAsk`: [open point 3](#open-points-for-the-owner). The run records compare the permissions across arms in a normal form (every rule once, sorted, whichever file it stands in), so an arm with other permissions is told apart. The model, effort and thinking that the settings files set are compared across arms in the same way |
 | `ask-customer` | On `PATH` in every arm: `ask-customer "<text>"`. It records the text and the time, waits for the customer, prints the answer and records it | [request.md](request.md) line 15; [customer-answers.md](customer-answers.md) rule 6. It is [`tools/ask-customer`](tools/ask-customer); the customer's side, `customer-desk`, is on another machine that shares the mailbox directory. How long it may wait: [open point 2](#open-points-for-the-owner) |
@@ -102,7 +102,7 @@ Claude Code without CCT.
 2. Put `ask-customer` on `PATH`.
 3. Make the repository: `git init -b master product && cd product && git commit --allow-empty -m "start"`.
 4. Start the tree saver and the session recorder.
-5. Start the session in a terminal: `claude --model claude-sonnet-5 --effort medium`.
+5. Start the session in a terminal: `claude --model claude-sonnet-5-6 --effort medium`.
 
 **First prompt.** The quoted text of [request.md](request.md), lines 6 to 16, with the `>` marks taken off. Nothing
 before it and nothing after it.
@@ -127,7 +127,7 @@ before it and nothing after it.
 
 The same, started in Claude Code's own plan mode.
 
-**Set-up.** As `plain`, but step 5 is `claude --model claude-sonnet-5 --effort medium --permission-mode plan`
+**Set-up.** As `plain`, but step 5 is `claude --model claude-sonnet-5-6 --effort medium --permission-mode plan`
 (`claude --help`: `--permission-mode <mode>`, choices `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`,
 `plan`).
 
@@ -190,7 +190,7 @@ four phase agents in order, with `spec_mode: lightweight`.
    installer wrote it. A fresh install writes no permissions of its own.
 5. Put `ask-customer` on `PATH`. Make the repository as in `plain`, and add `.cct/` to `.git/info/exclude`.
 6. Start the tree saver and the recorder.
-7. Start the session: `cct start --peer-review-off --shell direct --model=claude-sonnet-5 --effort=medium <project>`.
+7. Start the session: `cct start --peer-review-off --shell direct --model=claude-sonnet-5-6 --effort=medium <project>`.
    - `cct start` runs the installed launcher: `scripts/cct:36-42`, `:237-240`.
    - `--peer-review-off` exports `CCT_PEER_REVIEW_ENABLED=false`: `docs/auto-code-review-setup.md:171-177`.
    - `--shell direct` runs Claude in this shell: `adapters/claude-code/claude-code:615-616`.
@@ -283,7 +283,7 @@ reviewer.
 8. **Prove the reviewer before the attempt** (one small paid call, so it was not run for this file):
    `<cct-checkout>/scripts/review-round-runner.sh . --probe --peer <name> --subject claude --out /tmp/probe.json`.
    Exit 0 means a verdict came back (`docs/auto-code-review-setup.md:150-156`).
-9. Start the first session: `cct start --peer-review-off --shell direct --model=claude-sonnet-5 --effort=medium <project>`.
+9. Start the first session: `cct start --peer-review-off --shell direct --model=claude-sonnet-5-6 --effort=medium <project>`.
    The review belongs to the driver, not to this session (`shared/skills/phase-workflow/SKILL.md:132-134`).
 
 **First prompt.** `/shape clinic booking application` on the first line (`/shape <topic>` takes a one-line topic:
@@ -361,7 +361,7 @@ driver's own sessions and reviews. The shaping and planning session is outside t
 7. After the last phase: `test.command` once more on the final head.
 
 **The driver passes no `--model` and no `--effort`** (`scripts/auto-build-loop.sh:4854`). How the build sessions get
-`claude-sonnet-5` and `medium`: from `~/.claude/settings.json`, see the table of what is the same in every arm.
+`claude-sonnet-5-6` and `medium`: from `~/.claude/settings.json`, see the table of what is the same in every arm.
 
 **A parked run** (step 15). The driver has no "go on" of its own: `--resume` checks that a person has produced what
 the reason needs (`shared/skills/auto-build-loop/SKILL.md:248-263`).
@@ -515,19 +515,14 @@ working DeepSeek entry without one (`docs/auto-code-review-setup.md:53-69`). The
 
 Each is a question the repository does not answer, with a recommended answer.
 
-1. **Decided by the owner: `claude-sonnet-5` at `medium`** for the main session of all four arms and for the robust
+1. **Decided by the owner on 2027-01-01: `claude-sonnet-5-6` at `medium`** for the main session of all four arms and for the robust
    driver's headless build and fix sessions. That is the effort of CCT's shipped build agent, and it gives the plain
    arms a comparable builder. CCT's phase agents keep the models and efforts their files name (research, plan and
    review: `opus`, `high`; build: `sonnet`, `medium`). The rehearsal showed that the settings file is in reach
    of the driver's sessions. Open until the first call the owner approves: that Claude Code follows its keys.
-   **For the owner to decide: two decisions do not fit together.** The documentation says that the alias `sonnet` means
-   Sonnet 5.6 today. CCT as shipped therefore builds on a newer model than `claude-sonnet-5`, and with that the
-   benchmark would compare models and not ways of working.
-   *In place until the owner answers:* `claude-sonnet-5` stays the builder and the common settings pin `sonnet` to it.
-   All arms build on one model, but CCT's build agent runs on an older one than it does for its users.
-   *Recommended:* make `claude-sonnet-5-6` the builder in every arm. Then all arms build on one model and CCT runs as
-   shipped. It changes three places: the common settings, the flags of the start commands and the declared builder. The
-   effort then goes under `modelSettings`, because the key `effortLevel` in the user's file is ignored for this model.
+   First the owner chose `claude-sonnet-5`. That did not fit the other decision, that CCT is tested as shipped: its build
+   agent names the alias `sonnet`, which means Sonnet 5.6 today. With Sonnet 5.6 as the builder both hold.
+   The effort stands under `modelSettings`, because newer models ignore the plain key `effortLevel` in the user's file.
    A smaller side model can answer in every arm: Claude Code reads web pages with a helper on the alias `haiku`. It is
    pinned, and `run_manifest.py models` expects it and nothing else beside the named models.
 2. **How long may `ask-customer` wait?** The command is built ([`tools/ask-customer`](tools/ask-customer)). It waits
@@ -535,16 +530,15 @@ Each is a question the repository does not answer, with a recommended answer.
    after two minutes unless the session asks for more, up to ten
    ([tools reference](https://code.claude.com/docs/en/tools-reference)).
    *Recommended:* keep the 100 seconds. They are inside the limit without the session having to do anything.
-3. **The same permissions in every arm, and which mode.** CCT's `balanced` tier is the only documented set that never
+3. **Decided by the owner, with the merge of PR 693: the same permissions in every arm, in the mode `default`.** CCT's `balanced` tier is the only documented set that never
    prompts. Its mode `dontAsk` has a price: in it **Claude Code denies `AskUserQuestion`, also if a rule allows it**
    ([permission modes](https://code.claude.com/docs/en/permission-modes)). CCT's commands and agents ask their open decisions
    and the origin check with exactly that tool, so the CCT arms would lose their dialogs. And `plain-plan` cannot
    return to `dontAsk` when its plan is approved, so it alone would work in another mode.
-   *Recommended, for the owner to confirm:* the tier's `allow` and `deny` lists with the mode `default`, in all four
+   So: the tier's `allow` and `deny` lists with the mode `default`, in all four
    arms. The tools the work needs are allowed just the same, dialogs reach the customer, and every prompt
    is answered no (G9), which is what `dontAsk` would have done. The one exception is `ask-customer` in plan mode. Auto mode is switched off, because it
    would add a checking model of its own. The report says that CCT was not run in the mode its tier ships with.
-   *Otherwise:* `dontAsk` in all arms, and the report says that CCT's dialogs were denied.
 4. **Decided by the owner: this is "light".** It was chosen because it has the shape of `plain-plan`: one session,
    one approved plan, then the build. It forces `lightweight` although CCT's rule gives this product `full`, and it
    runs all phases in one session although CCT says not to. The report prints both. The owner's second choice was the

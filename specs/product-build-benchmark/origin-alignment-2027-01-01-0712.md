@@ -1,6 +1,6 @@
 # Origin alignment check: product-build-benchmark (after the review in depth)
 
-Date: 2027-01-01 06:53 UTC
+Date: 2027-01-01 07:12 UTC
 
 Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 and `origin/2026-12-31-owner.md`.
 
@@ -10,7 +10,9 @@ Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 an
 - Two rules of the operator are stricter, so that no arm gets a permission another one is refused.
 - The tools find more: overrides of the decided settings, other instruction files, a driver's file that is not as
   decided, and more ways to a billed call. This serves the owner's rule that nothing is billed.
-- Still with the owner: which Sonnet builds, and the permission mode (points 1 and 3 of `arms.md`).
+- The owner chose Sonnet 5.6 as the builder in every arm. It is what CCT's build agent runs on as shipped, so the two
+  earlier decisions, one builder everywhere and CCT as shipped, fit together again. The owner also accepted the
+  permission mode of all arms with the merge of PR 693.
 
 ## Mismatches
 

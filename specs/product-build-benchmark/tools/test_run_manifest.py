@@ -226,7 +226,7 @@ class RunManifest(unittest.TestCase):
         for key in common:
             less = copy(); del less[key]; write(less)
             self.assertTrue(self.common() and all(line.startswith(key) for line in self.common()), key)
-        changed = copy(); changed["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = "claude-sonnet-5-6"; write(changed)
+        changed = copy(); changed["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = "claude-sonnet-5"; write(changed)
         self.assertEqual(self.common(), ["env.ANTHROPIC_DEFAULT_SONNET_MODEL"])
         changed = copy(); changed["permissions"]["allow"].append("mcp__x"); write(changed)
         self.assertEqual(self.common(), ["permissions.allow"])
@@ -234,7 +234,7 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(self.common(ANTHROPIC_MODEL="x"), ["ANTHROPIC_MODEL (set in the shell)"])
         (self.project / ".claude").mkdir(); own = self.project / ".claude" / "settings.json"
         own.write_text('{"effortLevel": "high"}')                                     # a stronger file wins
-        self.assertEqual(self.common(), ["effortLevel"])
+        self.assertEqual(self.common(), ["effortLevel (not decided)"])
         own.write_text("[]")
         self.assertEqual(self.common(), ["project/settings.json (unreadable)"])
 
@@ -242,7 +242,15 @@ class RunManifest(unittest.TestCase):
         common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())
         user, own = self.config / "settings.json", self.project / ".claude" / "settings.local.json"
         own.parent.mkdir()
-        for more, named in (({"modelSettings": {"claude-sonnet-5": {"effortLevel": "high"}}}, "modelSettings"),
+        builder = common["model"]
+        own.write_text(json.dumps({"modelSettings": {builder: {"effortLevel": "high"}}})); user.write_text(json.dumps(common))
+        self.assertEqual(self.common(), [f"modelSettings.{builder}.effortLevel"])
+        own.write_text(json.dumps({"modelSettings": {builder: {"maxEffortLevel": "low"}, "claude-x": {"effortLevel": "high"}}}))
+        self.assertEqual(self.common(), [f"modelSettings.{builder}.maxEffortLevel (not decided)", "modelSettings.claude-x (not decided)"])
+        two = json.loads(json.dumps(common)); two["modelSettings"]["claude-x"] = {"effortLevel": "high"}   # the project's block hides nothing
+        user.write_text(json.dumps(two)); own.write_text(json.dumps({"modelSettings": common["modelSettings"]}))
+        self.assertEqual(self.common(), ["modelSettings.claude-x (not decided)"])
+        for more, named in (({"effortLevel": "high"}, "effortLevel"),
                             ({"maxEffortLevel": "low"}, "maxEffortLevel"), ({"alwaysThinkingEnabled": False}, "alwaysThinkingEnabled"),
                             ({"ultracode": True}, "ultracode"), ({"fallbackModel": "claude-opus-5-6"}, "fallbackModel"),
                             ({"env": {"ANTHROPIC_MODEL": "claude-opus-5-6"}}, "env.ANTHROPIC_MODEL"),

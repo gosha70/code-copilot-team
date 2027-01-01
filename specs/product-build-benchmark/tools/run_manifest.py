@@ -124,6 +124,17 @@ def permissions_in_effect(files: list) -> dict:
     return out
 
 
+def add(into: dict, more: dict):
+    """Lay a stronger settings file over the weaker ones."""
+    for key, value in more.items():
+        if isinstance(value, dict) and isinstance(into.get(key), dict):
+            add(into[key], value)
+        elif isinstance(value, list) and isinstance(into.get(key), list):
+            into[key] = into[key] + [v for v in value if v not in into[key]]
+        else:
+            into[key] = value
+
+
 def model_settings_in_effect(files: list) -> dict:
     """What the settings files together say about model, effort and thinking. The stronger file wins, key by key."""
     out: dict = {"env": {}}
@@ -136,7 +147,7 @@ def model_settings_in_effect(files: list) -> dict:
         except (ValueError, AttributeError, TypeError):
             unreadable.append(name)
             continue
-        out.update(chosen)
+        add(out, chosen)
         out["env"].update(variables)
     if unreadable:
         out["unreadable"] = unreadable
@@ -297,14 +308,6 @@ def compare(a: dict, b: dict) -> list[str]:
 
 def merged(files: list) -> tuple[dict, list]:
     """All settings files as one: objects are merged, lists are joined, for one value the stronger file wins."""
-    def add(into: dict, more: dict):
-        for key, value in more.items():
-            if isinstance(value, dict) and isinstance(into.get(key), dict):
-                add(into[key], value)
-            elif isinstance(value, list) and isinstance(into.get(key), list):
-                into[key] = into[key] + [v for v in value if v not in into[key]]
-            else:
-                into[key] = value
     out: dict = {}
     unreadable = []
     for name, path in files:
