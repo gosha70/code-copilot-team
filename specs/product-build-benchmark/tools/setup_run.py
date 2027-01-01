@@ -30,7 +30,8 @@ TOOLS = pathlib.Path(__file__).resolve().parent
 BENCH = TOOLS.parent
 REPO = BENCH.parent.parent
 BUILDER, EFFORT = "claude-sonnet-5", "medium"          # the owner's decision
-REVIEWER, STAND_IN = "claude-rehearsal-reviewer", "claude-rehearsal-stand-in"   # made-up names: nobody has chosen yet
+REVIEWER, REVIEWER_EFFORT = "claude-opus-5-6", "high"  # the owner's decision
+STAND_IN = "claude-rehearsal-stand-in"                 # a made-up name: it is chosen on the day of the freeze
 PITCH = "rehearsal"
 NEEDED = ("bash", "git", "jq", "python3", "node", "timeout", "shasum", "sha256sum", "uuidgen", "tmux")
 
@@ -105,18 +106,20 @@ class Machine:
         return [c for c in lines_of(self.fake_dir / "calls.jsonl") if kind in (None, c["kind"])]
 
     def settings(self):
-        """The common part of every arm: the balanced permissions, the model, the effort. The rest stays as it is."""
+        """Merge common-settings.json into the machine's settings, with the command arms.md gives. The rest stays."""
         path = self.home / ".claude" / "settings.json"
-        data = json.loads(path.read_text()) if path.exists() else {}
-        data["permissions"] = json.loads((REPO / "adapters/claude-code/permissions/balanced.json").read_text())["permissions"]
-        data["model"], data["effortLevel"] = BUILDER, EFFORT
-        path.write_text(json.dumps(data, indent=2) + "\n")
+        if not path.exists():
+            path.write_text("{}\n")
+        r = self.run("jq", "-s", ".[0] * .[1]", path, TOOLS / "common-settings.json")
+        if r.returncode:
+            raise RuntimeError(r.stderr)
+        path.write_text(r.stdout)
 
     def record(self, name: str, commit: str) -> pathlib.Path:
         out = self.root / name
         r = self.run("python3", TOOLS / "run_manifest.py", "make", "--arm", self.arm, "--out", out, "--builder-model", BUILDER,
-                     "--builder-effort", EFFORT, "--reviewer-model", REVIEWER, "--stand-in-model", STAND_IN,
-                     "--cct-commit", commit, "--project", self.product)
+                     "--builder-effort", EFFORT, "--reviewer-model", REVIEWER, "--reviewer-effort", REVIEWER_EFFORT,
+                     "--stand-in-model", STAND_IN, "--cct-commit", commit, "--project", self.product)
         if r.returncode:
             raise RuntimeError(r.stderr)
         return out
@@ -233,8 +236,8 @@ def rehearse(args) -> int:
         new_repository(m)
     (robust.home / ".cct" / "providers.toml").write_text(
         '[defaults]\npeer_for.claude = "claude"\n\n[providers.claude]\ntype = "cli"\n'
-        'command = "claude -p --model %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
-        'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % REVIEWER)
+        'command = "claude -p --model %s --effort %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
+        'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % (REVIEWER, REVIEWER_EFFORT))
 
     say.title("Nothing billed")
     check = TOOLS / "no-billing-check.sh"
@@ -249,6 +252,11 @@ def rehearse(args) -> int:
     say.check("the guard stops a call with a key before it reaches claude", r.returncode == 97 and len(robust.fake_calls()) == before, r.stderr)
 
     say.title("The run records, before the attempt")
+    for m in (plain, robust):
+        r = m.manifest("common", "--project", m.product)
+        say.check("%s: the machine has the settings every arm shares" % m.arm, r.returncode == 0, r.stdout + r.stderr)
+    kept = json.loads((robust.home / ".claude" / "settings.json").read_text())
+    say.check("cct-robust: CCT's own hooks and variables are still there", bool(kept.get("hooks")) and "HOOK_STOP_BLOCK" in kept["env"], list(kept))
     reference = robust.record("reference.json", commit)
     records = {m: m.record("attempt.json", commit) for m in (plain, robust)}
     r = robust.manifest("same", records[robust], reference)
@@ -306,7 +314,8 @@ def rehearse(args) -> int:
     say.check("each review request arrived whole", bool(reviews) and all(c["bytes"] == c["stdin_file_bytes"] > 0 for c in probe + reviews), reviews)
     say.check("every build session was given the builder's model and effort by the settings file",
               bool(builds) and {(b["model"], b["effort"]) for b in builds} == {(BUILDER, EFFORT)}, builds)
-    say.check("every review was given the reviewer's model", bool(reviews) and {c["model"] for c in reviews} == {REVIEWER}, reviews)
+    say.check("every review was given the reviewer's own model and effort, and not those of the settings file",
+              bool(reviews) and {(c["model"], c["effort"]) for c in probe + reviews} == {(REVIEWER, REVIEWER_EFFORT)}, reviews)
 
     say.title("What is on record")
     for m in (plain, robust):
@@ -338,6 +347,8 @@ def rehearse(args) -> int:
     r = plain.manifest("same", plain.record("other-settings.json", commit), reference)
     say.check("an arm with another model and effort in its settings is told apart",
               r.returncode == 1 and r.stdout.split() == ["model_settings.effortLevel", "model_settings.model"], r.stdout + r.stderr)
+    r = plain.manifest("common", "--project", plain.product)
+    say.check("and so is a machine that is not as decided", r.returncode == 1 and r.stdout.split() == ["model", "effortLevel"], r.stdout + r.stderr)
     robust.env["ANTHROPIC_MODEL"] = "claude-other"
     r = robust.manifest("same", robust.record("other-model.json", commit), reference)
     say.check("an attempt with another default model is told apart", r.returncode == 1 and r.stdout.split() == ["model_variables.ANTHROPIC_MODEL"], r.stdout + r.stderr)

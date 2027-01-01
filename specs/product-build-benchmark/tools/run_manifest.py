@@ -2,7 +2,9 @@
 """The run record: what must be the same for two attempts to be shown in one table.
 
     run_manifest.py make --arm ARM --out FILE --builder-model M --builder-effort E --reviewer-model M
-                         --stand-in-model M --cct-commit SHA [--automation automation.json]
+                         --reviewer-effort E --stand-in-model M --cct-commit SHA [--automation automation.json]
+    run_manifest.py common [--project DIR]     exit 0 if this machine has the settings every arm shares
+                                    (common-settings.json), else 1 with the keys that differ
     run_manifest.py same A B        exit 0 if two records have the same inputs, else 1 with the keys that differ
     run_manifest.py observed --into FILE SESSIONS_DIR     after the attempt: the models its sessions really ran on
     run_manifest.py models A [B]    exit 0 if the models that answered in A are the ones its set-up names (and, with a
@@ -17,6 +19,7 @@ a copy would say nothing about the machine it was copied to. A record holds
     permissions these files add up to and the model, effort and thinking they set, the environment variables that
     choose a model or an effort, every agent file with the model and effort it names, CCT's own configuration, and the
     driver's automation file.
+`common` is run first. Comparing records only shows that machines are alike; this shows that they are as decided.
 `observed` adds what the session files show: every model that answered, with the number of answers.
 
 INPUTS AND RESULTS ARE CHECKED APART. `same` looks at the inputs only, everything `make` wrote, so a finished attempt
@@ -153,8 +156,8 @@ def make(args) -> dict:
         "frozen": frozen_files(),
         "claude_code": version,
         "declared": {"builder_model": args.builder_model, "builder_effort": args.builder_effort,
-                     "reviewer_model": args.reviewer_model, "stand_in_model": args.stand_in_model,
-                     "cct_commit": args.cct_commit},
+                     "reviewer_model": args.reviewer_model, "reviewer_effort": args.reviewer_effort,
+                     "stand_in_model": args.stand_in_model, "cct_commit": args.cct_commit},
         "arm": args.arm,
         "model_variables": {name: value for name, value in os.environ.items() if MODEL_VARIABLE.fullmatch(name)},
         "settings": settings_in_effect(files),
@@ -214,6 +217,60 @@ def compare(a: dict, b: dict) -> list[str]:
     return out
 
 
+def merged(files: list) -> tuple[dict, list]:
+    """All settings files as one: objects are merged, lists are joined, for one value the stronger file wins."""
+    def add(into: dict, more: dict):
+        for key, value in more.items():
+            if isinstance(value, dict) and isinstance(into.get(key), dict):
+                add(into[key], value)
+            elif isinstance(value, list) and isinstance(into.get(key), list):
+                into[key] = into[key] + [v for v in value if v not in into[key]]
+            else:
+                into[key] = value
+    out: dict = {}
+    unreadable = []
+    for name, path in files:
+        try:
+            data = json.loads(path.read_bytes())
+            if not isinstance(data, dict):
+                raise ValueError(name)
+            add(out, data)
+        except ValueError:
+            unreadable.append(name)
+    return out, unreadable
+
+
+def common_wrong(project: pathlib.Path) -> list[str]:
+    """Where this machine is not as common-settings.json says. What a machine has beyond it, CCT's hooks for example,
+    is no fault, except in the permission lists: they are the same in every arm."""
+    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
+    found, unreadable = merged(settings_files(config, project))
+
+    def look(want: dict, have, at: str) -> list[str]:
+        out = []
+        for key, value in want.items():
+            there = have.get(key) if isinstance(have, dict) else None
+            if isinstance(value, dict):
+                out += look(value, there, f"{at}{key}.")
+            elif isinstance(value, list):
+                if not isinstance(there, list) or sorted(map(str, there)) != sorted(value):
+                    out.append(f"{at}{key}")
+            elif there != value or type(there) is not type(value):
+                out.append(f"{at}{key}")
+        return out
+
+    return ([f"{name} (unreadable)" for name in unreadable]
+            or look(json.loads((HERE / "tools" / "common-settings.json").read_text()), found, "")
+            + [f"{name} (set in the shell)" for name in sorted(os.environ) if MODEL_VARIABLE.fullmatch(name) and os.environ[name]])
+
+
+def pinned(record: dict) -> dict:
+    """What the aliases mean in this set-up, as far as it says so: {"sonnet": "claude-...", ...}"""
+    variables = dict(record.get("model_variables") or {}, **((record.get("model_settings") or {}).get("env") or {}))
+    return {alias: variables[name] for alias in ("opus", "sonnet", "haiku", "fable")
+            if variables.get(name := f"ANTHROPIC_DEFAULT_{alias.upper()}_MODEL")}
+
+
 def names_model(declared: str, answered: str) -> bool:
     """Is `answered` the model `declared` names? A full id, with or without its date, or one of the aliases."""
     if declared in ("opus", "sonnet", "haiku", "fable"):
@@ -233,13 +290,20 @@ def models_wrong(record: dict, other: dict | None = None) -> list[str]:
         expected.append(declared.get("reviewer_model") or "")
     out = [f"{name} is declared and never answered" for name in expected
            if not any(names_model(name, model) for model in answered)]
+    pins = pinned(record)
     agents = {entry.get("model") for entry in (record.get("agents") or {}).values()} - {None, "inherit"}
+    agents = {pins.get(name, name) for name in agents}
+    # Claude Code's own helpers (the one that reads web pages, for example) run on the alias haiku, in every arm and only
+    # when they are needed. So the model it is pinned to may answer, and two attempts may differ in it.
+    helper = pins.get("haiku")
+    agents |= {helper} - {None}
+    lasting = lambda models: sorted(m for m in models or {} if not (helper and names_model(helper, m)))
     out += [f"{model} answered and nothing in the set-up names it" for model in sorted(answered)
             if not any(names_model(name, model) for name in [*expected, *agents])]
     if other is not None:
         if other.get("arm") != record.get("arm"):
             out.append("the two attempts are of different arms: their models are not expected to be the same")
-        elif sorted(answered) != sorted(other.get("observed_models") or {}):  # how often is the attempt's own business
+        elif lasting(answered) != lasting(other.get("observed_models")):  # how often is the attempt's own business
             out.append("the two attempts were answered by different models")
     return out
 
@@ -248,11 +312,14 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="what", required=True)
     m = sub.add_parser("make")
-    for flag in ("--arm", "--out", "--builder-model", "--builder-effort", "--reviewer-model", "--stand-in-model", "--cct-commit"):
+    for flag in ("--arm", "--out", "--builder-model", "--builder-effort", "--reviewer-model", "--reviewer-effort",
+                 "--stand-in-model", "--cct-commit"):
         m.add_argument(flag, required=True)
     m.add_argument("--project", default=".")
     m.add_argument("--automation", default="")
     m.add_argument("--claude", default=os.environ.get("BENCH_CLAUDE", "claude"))
+    c = sub.add_parser("common")
+    c.add_argument("--project", default=".")
     o = sub.add_parser("observed")
     o.add_argument("--into", required=True); o.add_argument("folder")
     s = sub.add_parser("same")
@@ -271,9 +338,12 @@ def main(argv=None) -> int:
         for model, count in sorted(record["observed_models"].items()):
             print(f"{count:6d}  {model}")
         return 0
-    a = json.loads(pathlib.Path(args.a).read_text())
-    b = json.loads(pathlib.Path(args.b).read_text()) if args.b else None
-    wrong = compare(a, b) if args.what == "same" else models_wrong(a, b)
+    if args.what == "common":
+        wrong = common_wrong(pathlib.Path(args.project))
+    else:
+        a = json.loads(pathlib.Path(args.a).read_text())
+        b = json.loads(pathlib.Path(args.b).read_text()) if args.b else None
+        wrong = compare(a, b) if args.what == "same" else models_wrong(a, b)
     for line in wrong:
         print(line)
     return 1 if wrong else 0
