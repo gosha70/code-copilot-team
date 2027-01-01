@@ -106,12 +106,14 @@ class Machine:
         return [c for c in lines_of(self.fake_dir / "calls.jsonl") if kind in (None, c["kind"])]
 
     def settings(self):
-        """The common part of every arm: the balanced permissions, the model, the effort. The rest stays as it is."""
+        """Merge common-settings.json into the machine's settings, with the command arms.md gives. The rest stays."""
         path = self.home / ".claude" / "settings.json"
-        data = json.loads(path.read_text()) if path.exists() else {}
-        data["permissions"] = json.loads((REPO / "adapters/claude-code/permissions/balanced.json").read_text())["permissions"]
-        data["model"], data["effortLevel"] = BUILDER, EFFORT
-        path.write_text(json.dumps(data, indent=2) + "\n")
+        if not path.exists():
+            path.write_text("{}\n")
+        r = self.run("jq", "-s", ".[0] * .[1]", path, TOOLS / "common-settings.json")
+        if r.returncode:
+            raise RuntimeError(r.stderr)
+        path.write_text(r.stdout)
 
     def record(self, name: str, commit: str) -> pathlib.Path:
         out = self.root / name
@@ -250,6 +252,11 @@ def rehearse(args) -> int:
     say.check("the guard stops a call with a key before it reaches claude", r.returncode == 97 and len(robust.fake_calls()) == before, r.stderr)
 
     say.title("The run records, before the attempt")
+    for m in (plain, robust):
+        r = m.manifest("common", "--project", m.product)
+        say.check("%s: the machine has the settings every arm shares" % m.arm, r.returncode == 0, r.stdout + r.stderr)
+    kept = json.loads((robust.home / ".claude" / "settings.json").read_text())
+    say.check("cct-robust: CCT's own hooks and variables are still there", bool(kept.get("hooks")) and "HOOK_STOP_BLOCK" in kept["env"], list(kept))
     reference = robust.record("reference.json", commit)
     records = {m: m.record("attempt.json", commit) for m in (plain, robust)}
     r = robust.manifest("same", records[robust], reference)
@@ -340,6 +347,8 @@ def rehearse(args) -> int:
     r = plain.manifest("same", plain.record("other-settings.json", commit), reference)
     say.check("an arm with another model and effort in its settings is told apart",
               r.returncode == 1 and r.stdout.split() == ["model_settings.effortLevel", "model_settings.model"], r.stdout + r.stderr)
+    r = plain.manifest("common", "--project", plain.product)
+    say.check("and so is a machine that is not as decided", r.returncode == 1 and r.stdout.split() == ["model", "effortLevel"], r.stdout + r.stderr)
     robust.env["ANTHROPIC_MODEL"] = "claude-other"
     r = robust.manifest("same", robust.record("other-model.json", commit), reference)
     say.check("an attempt with another default model is told apart", r.returncode == 1 and r.stdout.split() == ["model_variables.ANTHROPIC_MODEL"], r.stdout + r.stderr)

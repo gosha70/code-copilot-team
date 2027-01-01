@@ -76,7 +76,8 @@ more than one way to build, so at least two of them are tested.
 The same model and effort for the main session, the same tools and permissions, the same ceilings. CCT's own agents
 name their models themselves: research, planning and review run on the larger model and building on a smaller one. So
 "the same model" does not hold inside the CCT arms. The owner decided that CCT is tested as shipped; the report
-shows tokens by model.
+shows tokens by model. Its agent files name aliases, and what an alias means is pinned in every arm. Whether the pin for
+building is the older or the newer Sonnet is open: point 1 of [`arms.md`](arms.md#open-points-for-the-owner).
 
 **"Light" and "robust" are not names CCT uses today.** The table says what each means here. Before the freeze, the
 exact settings of both (spec form, driver or session, reviewer, limits) are written down from CCT's documentation and
@@ -265,8 +266,8 @@ reminders. No figure is promised before a person has marked one real product. At
      faults F2 and F3 and the fixed change are untried, and no person has timed a section.
    - Done: the probe kit, the scrub, the saving of trees and the effort record, each with tests. Open: check the effort
      rules against a hand-sorted sample; choose the secret scanner and the audit tools and fix their versions.
-   - Done: [`ask-customer` and the customer's side](tools/ask-customer), with tests. Open: Claude Code's time limit
-     for one command, which decides how long the command may wait before it says "not answered yet".
+   - Done: [`ask-customer` and the customer's side](tools/ask-customer), with tests. Its wait of
+     100 seconds is inside Claude Code's limit for one command, two minutes.
    - Done: two reviews of this plan, by a separate Claude session and by [DeepSeek](reviews/2026-12-31-deepseek.md).
      What each found and what was done about it is in that file and in this plan's history.
    - Done: a second review, of PR 692, with six findings. Worked in: the no-billing check and the guard in front of
@@ -288,8 +289,13 @@ reminders. No figure is promised before a person has marked one real product. At
    - Done: the owner's real login is recognised as a plan's, and the owner saw that usage credits are off
      ([arms.md](arms.md#the-set-up-run-without-spend)). Open: the same check on every attempt's own machine, on its
      day. A computer in daily use and a Claude Code cloud session are refused.
-   - Open, for the first real call, which the owner approves on its own: which model really answers, that Claude
-     Code takes model and effort from the settings file, and whether a smaller side model shows up in the session files.
+   - Open, for the first real call, which the owner approves on its own: which model really answers, and that Claude
+     Code follows the common settings.
+   - Done: the points that waited for the Claude Code documentation are read and settled. Four would have bent the
+     comparison: the alias `sonnet` in CCT's build agent means a newer model than the builder; the mode `dontAsk` denies
+     the dialogs CCT asks its questions with; the account's own connectors come along with the login; an approved plan
+     leaves its arm in another mode. [One file of common settings](tools/common-settings.json) for every machine and a
+     check of it answer all four. **The owner decides points 1 and 3 of [`arms.md`](arms.md).**
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 20 points for the
@@ -344,4 +350,4 @@ reminders. No figure is promised before a person has marked one real product. At
 | 7 | Models inside CCT | **Decided:** CCT is tested as shipped; its agents keep their own models, and the report shows tokens by model | |
 | 8 | Who answers when an arm waits for a person | **Decided:** a model stands in for the owner, with its tokens and time kept apart ([stand-in.md](stand-in.md)). The owner reads its answers after the pilot | |
 | 9 | A plain arm with CCT's money | Not in the pilot. Decide after it, when the real spend of each arm is known | A fifth arm: `plain`, told after "finished" to go on improving until it has spent what `cct-robust` spent |
-| 10 | The 20 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 4, 7, 13, 14 and 19 | Answer them one by one |
+| 10 | The 20 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 3, 4, 7, 13, 14 and 19 | Answer them one by one |

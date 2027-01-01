@@ -98,6 +98,59 @@ class RunManifest(unittest.TestCase):
         (self.config / "agents" / "plan.md").write_text("---\nmodel: opus\n---\n")
         self.assertEqual(wrong(self.answered("claude-sonnet-5", "claude-opus-5", arm="cct-light")), [])
 
+    PINS = {"ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5", "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"}
+
+    def test_an_alias_means_the_model_it_is_pinned_to(self):
+        wrong = run_manifest.models_wrong
+        (self.config / "settings.json").write_text(json.dumps({"env": self.PINS}))   # the build agent's file says "sonnet"
+        self.assertEqual(wrong(self.answered("claude-sonnet-5", arm="cct-light")), [])
+        self.assertEqual(wrong(self.answered("claude-sonnet-5", "claude-sonnet-5-6", arm="cct-light")),
+                         ["claude-sonnet-5-6 answered and nothing in the set-up names it"])
+
+    def test_the_small_model_of_claude_codes_own_helpers_is_expected_if_it_is_pinned(self):
+        wrong = run_manifest.models_wrong
+        self.assertEqual(len(wrong(self.answered("claude-sonnet-5", "claude-haiku-5-5"))), 1)
+        (self.config / "settings.json").write_text(json.dumps({"env": self.PINS}))
+        with_helper, without = self.answered("claude-sonnet-5", "claude-haiku-5-5"), self.answered("claude-sonnet-5")
+        self.assertEqual(wrong(with_helper), [])
+        self.assertEqual(wrong(with_helper, without), [])          # one attempt read a web page, the other did not
+        self.assertEqual(len(wrong(self.answered("claude-sonnet-5", "claude-haiku-4-5"))), 1)
+        self.assertEqual(len(wrong(self.answered("claude-sonnet-5", "claude-opus-5-6"))), 1)   # plain has no use for it
+
+    def common(self, **env):
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
+        with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), **env), clear=True):
+            return run_manifest.common_wrong(self.project)
+
+    def test_a_machine_is_checked_against_the_common_settings(self):
+        common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())
+        write = lambda data: (self.config / "settings.json").write_text(json.dumps(data))
+        copy = lambda: json.loads(json.dumps(common))
+        write(common)
+        self.assertEqual(self.common(), [])
+        write(dict(copy(), hooks={"Stop": []}, env=dict(common["env"], HOOK_STOP_BLOCK="false")))   # CCT's own settings stay
+        self.assertEqual(self.common(), [])
+        for key in common:
+            less = copy(); del less[key]; write(less)
+            self.assertTrue(self.common() and all(line.startswith(key) for line in self.common()), key)
+        changed = copy(); changed["env"]["ANTHROPIC_DEFAULT_SONNET_MODEL"] = "claude-sonnet-5-6"; write(changed)
+        self.assertEqual(self.common(), ["env.ANTHROPIC_DEFAULT_SONNET_MODEL"])
+        changed = copy(); changed["permissions"]["allow"].append("mcp__x"); write(changed)
+        self.assertEqual(self.common(), ["permissions.allow"])
+        write(common)
+        self.assertEqual(self.common(ANTHROPIC_MODEL="x"), ["ANTHROPIC_MODEL (set in the shell)"])
+        (self.project / ".claude").mkdir(); own = self.project / ".claude" / "settings.json"
+        own.write_text('{"effortLevel": "high"}')                                     # a stronger file wins
+        self.assertEqual(self.common(), ["effortLevel"])
+        own.write_text("[]")
+        self.assertEqual(self.common(), ["project/settings.json (unreadable)"])
+
+    def test_the_common_rules_are_those_of_ccts_balanced_tier(self):
+        common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())["permissions"]
+        tier = json.loads((run_manifest.HERE.parent.parent / "adapters/claude-code/permissions/balanced.json").read_text())["permissions"]
+        self.assertEqual((common["allow"], common["deny"]), (tier["allow"], tier["deny"]))
+
     def test_two_attempts_of_one_arm_must_be_answered_by_the_same_models(self):
         a = self.answered("claude-sonnet-5", "r", arm="cct-robust")
         self.assertEqual(run_manifest.models_wrong(a, dict(a, observed_models={"claude-sonnet-5": 90, "r": 1})), [])

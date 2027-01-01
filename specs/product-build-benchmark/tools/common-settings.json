@@ -1,0 +1,18 @@
+{
+  "model": "claude-sonnet-5",
+  "effortLevel": "medium",
+  "env": {
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-5",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-5-6",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-haiku-5-5"
+  },
+  "disableClaudeAiConnectors": true,
+  "enableArtifact": false,
+  "permissions": {
+    "defaultMode": "default",
+    "disableAutoMode": "disable",
+    "allow": ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebSearch", "WebFetch"],
+    "deny": ["Read(./.env)", "Read(./.env.local)", "Read(./.env.production)", "Bash(rm -rf:*)", "Bash(sudo:*)",
+             "Bash(git push --force:*)", "Bash(git reset --hard:*)"]
+  }
+}
