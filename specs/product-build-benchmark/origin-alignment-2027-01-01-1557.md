@@ -1,6 +1,6 @@
 # Origin alignment check: product-build-benchmark (after the review in depth)
 
-Date: 2027-01-01 15:20 UTC
+Date: 2027-01-01 15:57 UTC
 
 Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 and `origin/2026-12-31-owner.md`.
 
@@ -13,8 +13,9 @@ Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 an
 - The owner chose Sonnet 5.6 as the builder in every arm. It is what CCT's build agent runs on as shipped, so the two
   earlier decisions, one builder everywhere and CCT as shipped, fit together again.
 - Every arm builds in the permission mode CCT's driver starts its sessions in, `acceptEdits`, and no longer in `default`.
-  The arms are alike and the driver is as shipped. The owner is asked to confirm it.
-- Every launch of a model is checked before it starts, in the folder it runs in.
+  The arms are alike and the driver is as shipped. The owner confirmed it on 2027-01-01.
+- Every launch of a model is checked before it starts, in the folder it runs in. A launch that cannot be
+  written down is not made, and afterwards the record is held against the session files.
 
 ## Mismatches
 

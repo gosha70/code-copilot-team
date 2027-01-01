@@ -13,8 +13,9 @@
 # command that called it, the flags without the prompt, the model, effort and permission mode it was given by flag or
 # by environment, what it gets in effect, the session id) and one after (the same call id, the end,
 # the exit status). A call that is killed gets its second line from a trap; if even that is lost, the first line
-# still shows that the call was made and never ended. A headless call (-p) that names no session gets a session id
-# from the guard, so that the call can be matched to its session file. Nothing else is changed: standard input goes to
+# still shows that the call was made and never ended. If the first line cannot be written, no model is started (exit 98).
+# A call that names no session gets a session id from the guard, so that `run_manifest.py launches` can hold the calls
+# against the session files afterwards. Nothing else is changed: standard input goes to
 # claude whole, because CCT's driver and its command-line reviewer pass their prompts that way.
 set -uo pipefail
 here=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
@@ -51,20 +52,23 @@ for a in "$@"; do
   prev=$a
 done
 extra=()
-if [ "$headless" = 1 ] && [ "$named" = 0 ]; then
+# A session in a terminal gets an id too; a command such as `claude mcp` does not take one.
+takes_id=0
+if [ "$model_call" = 1 ]; then case "${1:--}" in -*) takes_id=1 ;; esac; fi
+if [ "$named" = 0 ] && { [ "$takes_id" = 1 ] || [ "$headless" = 1 ]; }; then
   session=$(python3 -c 'import uuid; print(uuid.uuid4())')
   extra=(--session-id "$session")
 fi
 line() {  # $1 event, $2 exit status or empty
   [ -n "${BENCH_CALLS:-}" ] || return 0
   G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent G_MODEL_CALL=$model_call G_EFFECTIVE=$effective python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
-import datetime, json, os, sys
+import datetime, json, os, re, sys
 e = os.environ
 out = {"call": e["G_CALL"], "event": e["G_EVENT"], "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 if e["G_EVENT"] in ("start", "refused"):
-    out.update(cwd=os.getcwd(), called_by=e["G_PARENT"], session=e["G_SESSION"] or None,
+    out.update(cwd=os.getcwd(), called_by=re.sub(r"([\w-]+)=\S+", r"\1=...", e["G_PARENT"]), session=e["G_SESSION"] or None,
                model_call=e["G_MODEL_CALL"] == "1", checked=e.get("BENCH_RECORD", "none") != "none", effective=json.loads(e["G_EFFECTIVE"] or "null"),
-               flags=[a for a in sys.argv[1:] if a.startswith("-")])
+               flags=[a.split("=", 1)[0] for a in sys.argv[1:] if re.match(r"--?[A-Za-z]", a) and not re.search(r"\s", a.split("=", 1)[0])])
     argv = sys.argv[1:]
     for name in ("model", "effort", "permission-mode"):  # the values that decide what ran, never the prompt
         value = None
@@ -88,9 +92,21 @@ if [ "$refused" = 1 ]; then
   echo "claude-guard: launch refused, see above" >&2
   exit 98
 fi
-line start ""
+# No model is started that is not on record: the line must have arrived in a file that stays, always the same one.
+written() {
+  case "${BENCH_CALLS:-}" in /*) ;; *) return 1 ;; esac
+  if [ -e "$BENCH_CALLS" ] && [ ! -f "$BENCH_CALLS" ]; then return 1; fi
+  line start "" && grep -qF "$call" "$BENCH_CALLS"
+}
+if ! written 2>/dev/null && [ "$model_call" = 1 ]; then
+  echo "claude-guard: launch refused: its start could not be written down; BENCH_CALLS must be the full path of a file this can write to" >&2
+  exit 98
+fi
 done_=0
-finish() { [ "$done_" = 1 ] && return; done_=1; line "$1" "$2"; }
+finish() {
+  [ "$done_" = 1 ] && return; done_=1
+  line "$1" "$2" || echo "claude-guard: THE END OF THIS CALL COULD NOT BE WRITTEN DOWN ($call)" >&2
+}
 trap 'kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; finish killed ""; exit 143' TERM INT HUP
 # "<&0" is needed: a background command of a script reads /dev/null unless its input is redirected explicitly.
 "$real" ${extra[@]+"${extra[@]}"} "$@" <&0 &

@@ -160,6 +160,51 @@ class RunManifest(unittest.TestCase):
         own.write_text('{"permissions": {"allow": ["mcp__x"]}}')
         self.assertEqual(self.launch(*self.DRIVER, at=clone)[1], ["permissions.allow"])
 
+    def test_the_whole_permission_block_counts_at_a_launch(self):
+        common = self.machine()
+        folder = self.project / ".claude"; folder.mkdir(); own = folder / "settings.local.json"
+        for block, named in (({"ask": ["Bash(make test)"]}, "permissions.ask (not decided)"), ({"deny": ["Bash(make test)"]}, "permissions.deny"),
+                             ({"additionalDirectories": ["/"]}, "permissions.additionalDirectories (not decided)"),
+                             ({"denyInsteadOfPrompting": True}, "permissions.denyInsteadOfPrompting (not decided)")):
+            own.write_text(json.dumps({"permissions": block}))
+            self.assertEqual(self.launch(*self.DRIVER)[1], [named])
+            self.assertEqual(self.common(), [named])
+        own.write_text('{"permissions": {"ask": []}}')                                # says nothing
+        self.assertEqual(self.launch(*self.DRIVER)[1], [])
+
+    def test_other_settings_that_decide_what_a_session_may_do_are_as_recorded(self):
+        common = self.machine()
+        hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "exit 2"}]}]}
+        (self.config / "settings.json").write_text(json.dumps(dict(common, hooks=hooks)))    # CCT's own, there at the start
+        record = self.record()
+        self.assertEqual(self.launch(*self.DRIVER, record=record)[1], [])
+        (self.project / ".claude").mkdir(); own = self.project / ".claude" / "settings.json"
+        for more in ({"sandbox": {"enabled": True}}, {"disableAllHooks": True}, {"hooks": {"Stop": []}}):
+            own.write_text(json.dumps(more))
+            self.assertEqual(self.launch(*self.DRIVER, record=record)[1], [f"{next(iter(more))} (not as recorded)"])
+
+    def test_a_flag_nobody_decided_is_refused(self):
+        self.machine()
+        for flag in (["--setting-sources", "user"], ["--setting-sources=user"], ["--disallowedTools", "Bash"], ["--add-dir=/"], ["--tools", "Read"],
+                     ["--no-session-persistence"], ["--continue"], ["-c"], ["--fork-session"], ["--settings", "{}"], ["--mcp-config=x.json"]):
+            self.assertEqual(self.launch(*self.DRIVER, *flag)[1], [flag[0].partition("=")[0] + " (not decided)"], flag)
+        id_ = "550e8400-e29b-41d4-a716-446655440000"
+        for flag in (["--resume", id_], ["--resume=" + id_], ["--session-id", id_], ["what -p is"], ["--", "--add-dir"]):
+            self.assertEqual(self.launch(*self.DRIVER, *flag)[1], [], flag)
+        for flag in (["--resume"], ["--resume", "a name"]):
+            self.assertEqual(self.launch(*self.DRIVER, *flag)[1], ["--resume without the id of a session"], flag)
+        self.assertEqual(self.launch("mcp", "list")[1], ["a command or a prompt before the flags (not decided)"])
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.config)}):
+            self.assertEqual(run_manifest.launch(["-p", "--setting-sources", "user"], self.project, None)[1], ["--setting-sources (not decided)"])
+
+    def test_a_credential_in_a_cct_variable_is_named_and_not_copied(self):
+        secret = "sk-made-up-123"
+        one = self.record(CCT_SA_JUDGE_API_KEY=secret, CCT_SOMETHING_NEW="x", CCT_REVIEW_TIMEOUT_SEC="60")
+        self.assertNotIn(secret, json.dumps(one))
+        self.assertEqual(one["cct"]["variables"], {"CCT_SA_JUDGE_API_KEY": "(set, value not recorded)", "CCT_SOMETHING_NEW": "(set, value not recorded)", "CCT_REVIEW_TIMEOUT_SEC": "60"})
+        self.assertEqual(run_manifest.compare(one, json.loads(json.dumps(one))),                    # equal is not known
+                         ["cct.variables.CCT_SA_JUDGE_API_KEY (value not recorded)", "cct.variables.CCT_SOMETHING_NEW (value not recorded)"])
+
     def test_another_reviewer_profile_than_the_recorded_one_is_found_at_the_launch(self):
         self.machine()
         (self.tmp / "cct").mkdir(); (self.tmp / "cct" / "providers.toml").write_text(self.PROFILE % 600)
@@ -172,18 +217,38 @@ class RunManifest(unittest.TestCase):
         self.machine()
         good, record, calls = self.launch(*self.DRIVER)[0], self.tmp / "r.json", self.tmp / "calls.jsonl"
         data = self.record(); data["declared"].update(builder_model="claude-sonnet-5-6", reviewer_model="claude-opus-5-6"); record.write_text(json.dumps(data))
-        def check(*starts):
-            calls.write_text("".join(json.dumps(s) + "\n" for s in starts))
-            return run_manifest.launches_wrong(data, calls)
-        start = lambda effective, **more: dict({"event": "start", "call": "c1", "model_call": True, "effective": effective, "checked": True}, **more)
+        sessions = self.tmp / "projects"; (sessions / "-work").mkdir(parents=True); (sessions / "-work" / "s1.jsonl").write_text("")
+        def check(*lines, end=True):
+            """The lines as given; every call that starts gets its end, unless the test says otherwise."""
+            done = [{"event": "end", "call": c, "exit": 0} for c in {s["call"] for s in lines if s["event"] == "start"}] if end else []
+            calls.write_text("".join(json.dumps(s) + "\n" for s in [*lines, *done]))
+            return run_manifest.launches_wrong(data, calls, sessions)
+        start = lambda effective, **more: dict({"event": "start", "call": "c1", "model_call": True, "effective": effective, "checked": True, "session": "s1"}, **more)
         self.assertEqual(check(start(good)), [])
-        self.assertEqual(check(start(good), start(None, model_call=False), {"event": "end", "call": "c1"}), [])   # claude --version
+        self.assertEqual(check(start(good), start(None, model_call=False, call="c0", session=None)), [])   # claude --version
         self.assertEqual(check(start(good), start(dict(good, effort="low"), call="c2")), ["c2: effort low and not medium"])
-        self.assertEqual(check(start(good), {"event": "start", "call": "c3"}), ["c3: what it ran on is not on record"])
+        self.assertEqual(check(start(good), start(None, call="c3")), ["c3: what it ran on is not on record"])
         self.assertEqual(check(start(good, checked=False)), ["c1: started without the run record"])
-        self.assertEqual(check(), ["no launch is on record"])
-        self.assertEqual(run_manifest.main(["launches", str(record), str(calls)]), 1)
-        check(start(good)); self.assertEqual(run_manifest.main(["launches", str(record), str(calls)]), 0)
+        self.assertEqual(check(), ["no launch is on record", "s1: a session file without a launch"])
+        self.assertEqual(run_manifest.main(["launches", str(record), str(calls), str(sessions)]), 1)
+        check(start(good)); self.assertEqual(run_manifest.main(["launches", str(record), str(calls), str(sessions)]), 0)
+        # the record itself has to be whole: every start has one end, every session file a launch and the other way round
+        one, end = start(good), {"event": "end", "call": "c1", "exit": 0}
+        self.assertEqual(check(one, end=False), ["c1: no end is on record"])
+        self.assertEqual(check(one, end, end), ["c1: more than one end is on record"])
+        self.assertEqual(check(one, one), ["c1: more than one start is on record"])
+        self.assertEqual(check(one, {"event": "killed", "call": "c1"}, end=False), [])
+        self.assertEqual(check(one, {"event": "end", "call": "c9"}), ["c9: an end without a start"])
+        self.assertEqual(check(one, {"event": "refused", "call": "c9"}), [])                       # nothing ran
+        self.assertEqual(check(one, start(good, call="c2", session="s2")), ["c2: its session file s2 is missing"])
+        self.assertEqual(check(one, start(good, call="c2", session=None)), ["c2: which session it was is not on record"])
+        (sessions / "-clone" / "s7" / "subagents").mkdir(parents=True); (sessions / "-clone" / "s7" / "subagents" / "agent-1.jsonl").write_text("")
+        (sessions / "-clone" / "s7.jsonl").write_text("")                                          # the unrecorded second session
+        self.assertEqual(check(one), ["s7: a session file without a launch"])
+        self.assertEqual(check(one, start(good, call="c2", session="s7")), [])
+        check(one); calls.write_text(calls.read_text() + '{"event": "sta')
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions)[0], "line 3 of the guard's record is unreadable")
+        self.assertEqual(run_manifest.launches_wrong(data, self.tmp / "none.jsonl", sessions)[0], "the guard's record cannot be read")
 
     def test_drop_in_files_of_managed_settings_are_read(self):
         folder = self.tmp / "managed"; (folder / "managed-settings.d").mkdir(parents=True)

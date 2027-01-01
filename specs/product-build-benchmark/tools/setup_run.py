@@ -328,7 +328,16 @@ def rehearse(args) -> int:
         refused = [c["effective"]["effort"] for c in lines_of(robust.calls) if c["event"] == "refused"]
         say.check("a build at another effort, set in the clone alone, is refused, and the driver parks (exit 4)",
                   r.returncode == 4 and refused == ["low"] and len(robust.fake_calls("build")) == before, (r.returncode, refused, r.stdout[-800:] + r.stderr[-800:]))
+        driver = ("claude", "-p", "--output-format", "json", "--verbose", "--permission-mode", "acceptEdits", "--max-turns", "1")
+        own.write_text(json.dumps({"permissions": {"ask": ["Bash(make test)"]}}))
+        r = robust.run(*driver, cwd=clones[0])
+        say.check("so is one for which the clone alone has another permission rule, by the driver's command line",
+                  r.returncode == 98 and "permissions.ask" in r.stderr and len(robust.fake_calls("build")) == before, r.stderr)
         own.unlink()
+        r = robust.run(*driver, "--setting-sources", "user", cwd=clones[0])
+        say.check("and one with a flag nobody decided", r.returncode == 98 and len(robust.fake_calls("build")) == before, r.stderr)
+        r = robust.run(*driver, cwd=clones[0], BENCH_CALLS=str(robust.root / "not-there" / "calls.jsonl"))
+        say.check("and one whose start cannot be written down", r.returncode == 98 and len(robust.fake_calls("build")) == before, r.stderr)
         robust.run("git", "commit", "-q", "-am", "the hill chart as the parked driver left it", cwd=clones[0])   # CCT asks for a clean tree
         r = robust.run("cct", "build", PITCH, "--resume", cwd=robust.product)
         (robust.root / "driver-2.log").write_text(r.stdout + r.stderr)
@@ -359,18 +368,23 @@ def rehearse(args) -> int:
         started = {c["call"]: c for c in calls if c["event"] == "start"}
         ended = [c for c in calls if c["event"] == "end"]
         say.check("%s: every call has a start and an end" % m.arm, bool(started) and sorted(started) == sorted(c["call"] for c in ended))
-        headless = {c["session"] for c in m.fake_calls() if c["kind"] != "terminal"}
-        files = {p.stem for p in (m.home / ".claude" / "projects").rglob("*.jsonl")}
+        sessions = m.home / ".claude" / "projects"
+        ran, files = {c["session"] for c in m.fake_calls()}, {p.stem for p in sessions.rglob("*.jsonl")}
         say.check("%s: no session ran past the guard, and each has its session file" % m.arm,
-                  headless <= {c["session"] for c in started.values()} and {c["session"] for c in m.fake_calls()} <= files, headless)
+                  ran == files == {c["session"] for c in started.values() if c["model_call"]}, ran)
 
         got = {c["session"]: c for c in m.fake_calls()}
-        got[None] = m.fake_calls("terminal")[0]   # the guard gives a session in a terminal no id, and there is one
         flagged = [(c[key], got.get(c["session"], {}).get(key)) for c in started.values() for key in ("model", "effort") if c[key]]
         arrived = [(c["effective"], {k: got.get(c["session"], {}).get(k) for k in c["effective"]}) for c in started.values() if c["model_call"]]
         say.check("%s: what the guard worked out for each launch is what arrived" % m.arm, bool(arrived) and all(a == b for a, b in arrived), arrived)
-        r = m.manifest("launches", records[m], m.calls)
-        say.check("%s: every launch got what the run record declares" % m.arm, r.returncode == 0, r.stdout + r.stderr)
+        r = m.manifest("launches", records[m], m.calls, sessions)
+        say.check("%s: every launch got what the run record declares, and the guard's record is whole" % m.arm, r.returncode == 0, r.stdout + r.stderr)
+        short = m.root / "short-calls.jsonl"   # the same record without its last session
+        last = [c for c in started.values() if c["model_call"]][-1]
+        short.write_text("".join(json.dumps(c) + "\n" for c in calls if c["call"] != last["call"]))
+        r = m.manifest("launches", records[m], short, sessions)
+        say.check("%s: a record that lacks one launch is found by its session file" % m.arm,
+                  r.returncode == 1 and "%s: a session file without a launch" % last["session"] in r.stdout, r.stdout + r.stderr)
         say.check("%s: the model and effort the guard wrote down are the ones that arrived" % m.arm, bool(flagged) and all(a == b for a, b in flagged), flagged)
 
     say.title("The run records, after the attempt")

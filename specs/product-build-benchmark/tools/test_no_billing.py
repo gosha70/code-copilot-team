@@ -232,6 +232,23 @@ class NoBilling(unittest.TestCase):
         self.assertEqual(run("-p", "--permission-mode", "default").returncode, 98)
         self.assertEqual(run(*build).returncode, 0)
 
+    def test_the_guard_starts_no_model_it_cannot_write_down(self):
+        ran = self.tmp / "ran"
+        real = self.tmp / "counts"; real.write_text('#!/bin/sh\necho x >> "%s"\necho hi\n' % ran); real.chmod(0o755)
+        for calls in ("", str(self.tmp / "no-folder" / "calls.jsonl"), str(self.tmp), "calls.jsonl", "/dev/null", "/dev/full"):
+            run = lambda *a: subprocess.run(["bash", GUARD, *a], env=dict(self.env, BENCH_CLAUDE=str(real), BENCH_CALLS=calls), capture_output=True, text=True, cwd=self.tmp)
+            r = run("-p", "hello")
+            self.assertEqual((r.returncode, r.stdout, ran.exists()), (98, "", False), calls)
+            self.assertIn("BENCH_CALLS", r.stderr)
+        self.assertEqual(run("--version").returncode, 0)
+
+    def test_the_guard_writes_no_value_of_a_flag_but_the_three(self):
+        secret = "sk-made-up-123"
+        subprocess.run(["bash", "-c", 'X_KEY=%s bash "$0" -p --append-system-prompt=%s; true' % (secret, secret), GUARD], env=self.env, cwd=self.tmp, capture_output=True)
+        text = (self.tmp / "calls.jsonl").read_text()
+        self.assertIn('"--append-system-prompt"', text)
+        self.assertNotIn(secret, text)
+
     def test_the_guard_starts_no_model_without_a_record_but_answers_questions_about_itself(self):
         for value in ("", str(self.tmp / "not-there.json")):
             run = lambda *a: subprocess.run(["bash", GUARD, *a], env=dict(self.env, BENCH_RECORD=value), capture_output=True, text=True, cwd=self.tmp)
