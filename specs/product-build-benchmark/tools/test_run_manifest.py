@@ -13,10 +13,11 @@ class RunManifest(unittest.TestCase):
         (self.config / "settings.json").write_text('{"permissions": {"allow": ["Bash"]}}')
         (self.config / "agents" / "build.md").write_text("---\nmodel: sonnet\neffort: medium\n---\nbuild\n")
         self.project = self.tmp / "product"; self.project.mkdir()
+        self.builder = "claude-sonnet-5"
         self.claude = self.tmp / "claude-bin"; self.claude.write_text("#!/bin/sh\necho '2.1.358 (Claude Code)'\n"); self.claude.chmod(0o755)
 
     def record(self, arm="cct-robust", **env):
-        args = argparse.Namespace(arm=arm, builder_model="claude-sonnet-5", builder_effort="medium", reviewer_model="r", reviewer_effort="high",
+        args = argparse.Namespace(arm=arm, builder_model=self.builder, builder_effort="medium", reviewer_model="r", reviewer_effort="high",
                                   stand_in_model="s", cct_commit="c", project=str(self.project), claude=str(self.claude))
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
         with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
@@ -255,6 +256,42 @@ class RunManifest(unittest.TestCase):
         user.write_text(json.dumps(common)); own.write_text('{"modelSettings": {}, "env": {"HOOK_STOP_BLOCK": "false"}, "hooks": {}}')
         self.assertEqual(self.common(), [])                                                   # nothing about a model in it
 
+    def test_the_effort_a_model_really_gets_depends_on_the_file_it_stands_in(self):
+        user, own = self.config / "settings.json", self.project / ".claude" / "settings.json"
+        own.parent.mkdir()
+        def gets(model, users, projects=None):
+            user.write_text(json.dumps(users)); own.write_text(json.dumps(projects or {}))
+            return run_manifest.effort_from_settings(run_manifest.settings_files(self.config, self.project), model)
+        plain = {"effortLevel": "medium"}
+        for old in ("claude-sonnet-5", "claude-sonnet-5-20260901", "claude-opus-5", "claude-fable-5-1"):
+            self.assertEqual(gets(old, plain), "medium", old)
+        for new in ("claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "claude-fable-5-2", "claude-sonnet-6"):
+            self.assertIsNone(gets(new, plain), new)                         # ignored in the user's file
+            self.assertEqual(gets(new, {}, plain), "medium", new)            # followed in the project's
+            self.assertEqual(gets(new, {"modelSettings": {new: plain}}), "medium", new)
+        self.assertEqual(gets("claude-sonnet-5", {"effortLevel": "low", "modelSettings": {"claude-sonnet-5": plain}}), "medium")
+        self.assertEqual(gets("claude-sonnet-5", {"modelSettings": {"claude-sonnet-5": plain}}, {"effortLevel": "high"}), "high")
+
+    def test_two_arms_with_the_same_key_in_another_file_are_told_apart(self):
+        user, own = self.config / "settings.json", self.project / ".claude" / "settings.json"
+        own.parent.mkdir()
+        self.builder = "claude-sonnet-5-6"
+        user.write_text('{"effortLevel": "medium"}'); own.write_text("{}"); first = self.record(arm="plain")
+        user.write_text("{}"); own.write_text('{"effortLevel": "medium"}'); other = self.record()
+        self.assertEqual(run_manifest.compare(first, other), ["effort_from_settings.claude-sonnet-5-6"])
+
+    def test_a_decided_effort_that_the_builder_ignores_is_found(self):
+        common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())
+        folder = self.tmp / "bench"; (folder / "tools").mkdir(parents=True)
+        def check(decided):
+            (folder / "tools" / "common-settings.json").write_text(json.dumps(decided))
+            (self.config / "settings.json").write_text(json.dumps(decided))
+            with mock.patch.object(run_manifest, "HERE", folder):
+                return self.common()
+        new = {k: v for k, v in dict(common, model="claude-sonnet-5-6").items() if k not in ("effortLevel", "modelSettings")}
+        self.assertEqual(check(dict(new, effortLevel="medium")), ["claude-sonnet-5-6 gets no effort from these settings"])
+        self.assertEqual(check(dict(new, modelSettings={"claude-sonnet-5-6": {"effortLevel": "medium"}})), [])
+
     def test_a_per_model_setting_that_is_decided_is_compared_inside(self):
         decided = {"modelSettings": {"m": {"effortLevel": "medium"}}}
         extra = run_manifest.not_decided
@@ -308,8 +345,8 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(compare(), [])
         self.assertEqual(compare(env={}), [])                                        # this variable chooses no model
         self.assertEqual(compare(model="claude-opus-5"), ["model_settings.model"])
-        self.assertEqual(compare(effortLevel="high"), ["model_settings.effortLevel"])
-        self.assertEqual(compare(effortLevel=None), ["model_settings.effortLevel"])
+        self.assertEqual(compare(effortLevel="high"), ["effort_from_settings.claude-sonnet-5", "model_settings.effortLevel"])
+        self.assertEqual(compare(effortLevel=None), ["effort_from_settings.claude-sonnet-5", "model_settings.effortLevel"])
         self.assertEqual(compare(alwaysThinkingEnabled=True), ["model_settings.alwaysThinkingEnabled"])
         self.assertEqual(compare(fallbackModel="claude-opus-5"), ["model_settings.fallbackModel"])
         for name in ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "MAX_THINKING_TOKENS"):

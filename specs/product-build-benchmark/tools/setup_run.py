@@ -340,6 +340,11 @@ def rehearse(args) -> int:
         say.check("%s: no session ran past the guard, and each has its session file" % m.arm,
                   headless <= {c["session"] for c in started.values()} and {c["session"] for c in m.fake_calls()} <= files, headless)
 
+        got = {c["session"]: c for c in m.fake_calls()}
+        got[None] = m.fake_calls("terminal")[0]   # the guard gives a session in a terminal no id, and there is one
+        flagged = [(c[key], got.get(c["session"], {}).get(key)) for c in started.values() for key in ("model", "effort") if c[key]]
+        say.check("%s: the model and effort the guard wrote down are the ones that arrived" % m.arm, bool(flagged) and all(a == b for a, b in flagged), flagged)
+
     say.title("The run records, after the attempt")
     for m in (plain, robust):
         r = m.manifest("observed", "--into", records[m], m.home / ".claude" / "projects")
@@ -358,7 +363,7 @@ def rehearse(args) -> int:
     path.write_text(json.dumps(changed))
     r = plain.manifest("same", plain.record("other-settings.json", commit), reference)
     say.check("an arm with another model and effort in its settings is told apart",
-              r.returncode == 1 and r.stdout.split() == ["model_settings.effortLevel", "model_settings.model"], r.stdout + r.stderr)
+              r.returncode == 1 and r.stdout.split() == ["effort_from_settings." + BUILDER, "model_settings.effortLevel", "model_settings.model"], r.stdout + r.stderr)
     r = plain.manifest("common", "--project", plain.product)
     say.check("and so is a machine that is not as decided", r.returncode == 1 and r.stdout.split() == ["model", "effortLevel"], r.stdout + r.stderr)
     own = robust.product / ".claude" / "settings.local.json"

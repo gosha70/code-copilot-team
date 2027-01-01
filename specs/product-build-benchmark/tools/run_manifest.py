@@ -35,11 +35,13 @@ An attempt is pooled only if both pass.
 
 `same` compares every input for two attempts of one arm. For two different arms it compares what all arms share: the
 frozen files, the version of Claude Code, the declared models and effort, the model variables of the environment, and
-two things out of the settings files. The files themselves differ between arms (CCT's has hooks), so these two are
+three things out of the settings files. The files themselves differ between arms (CCT's has hooks), so these are
 taken out and compared in a normal form:
   - the permissions: the rules of all files together, sorted, each once, and the mode that wins;
   - the model settings: every key about a model, an effort or thinking, and every variable of the `env` block that
-    chooses one, with the value that wins. Every session but the main one gets its model and effort from here.
+    chooses one, with the value that wins. Every session but the main one gets its model and effort from here;
+  - the effort the builder gets from them. The value alone does not say it: newer models ignore `effortLevel` in the
+    user's file and follow it in a project's.
 A shared input that is missing from either record, or one that could not be read, counts as a difference.
 """
 from __future__ import annotations
@@ -52,7 +54,8 @@ FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checkl
 MODEL_VARIABLE = re.compile(r"(ANTHROPIC|CLAUDE_CODE)_\w*(MODEL|EFFORT|THINKING)\w*|MAX_THINKING_TOKENS|CCT_ROUTING_LLM")
 MODEL_KEY = re.compile(r"model|effort|thinking|^ultracode$", re.I)
 NOT_AN_INPUT = {"made_at", "observed_models", "automation"}
-SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions", "model_settings"}
+SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions", "model_settings",
+                      "effort_from_settings"}
 MANAGED = pathlib.Path("/etc/claude-code")
 INSTRUCTIONS = ("CLAUDE.md", "rules", "skills", "hooks", "commands", "agents")  # files and folders of ~/.claude
 DECIDED_AUTOMATION = json.loads((HERE / "tools" / "automation-decided.json").read_text())
@@ -140,6 +143,30 @@ def model_settings_in_effect(files: list) -> dict:
     return out
 
 
+def ignores_the_plain_key(model: str) -> bool:
+    """Opus, Sonnet and Haiku from 5.5 on and Fable from 5.2 on ignore `effortLevel` in the user's settings file
+    (documentation of Claude Code, model-config, read on 2027-01-01)."""
+    found = re.match(r"claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)", model)
+    return bool(found) and (int(found[2]), int(found[3] or 0)) >= ((5, 2) if found[1] == "fable" else (5, 5))
+
+
+def effort_from_settings(files: list, model: str):
+    """The effort `model` gets from the settings files, None if they give it none. The strongest file that says
+    something for this model decides, and in one file a level for the model goes before the plain key. A variable
+    (CLAUDE_CODE_EFFORT_LEVEL) would go before all of this; it is compared on its own."""
+    for name, path in reversed(files):
+        try:
+            data = json.loads(path.read_bytes())
+            level = ((data.get("modelSettings") or {}).get(model) or {}).get("effortLevel")
+            if not level and not (name.startswith("user/") and ignores_the_plain_key(model)):
+                level = data.get("effortLevel")
+        except (ValueError, AttributeError, TypeError):
+            continue  # named as unreadable by model_settings_in_effect
+        if level:
+            return level
+    return None
+
+
 def agents_in_effect(config: pathlib.Path) -> dict:
     out = {}
     folder = config / "agents"
@@ -211,6 +238,7 @@ def make(args) -> dict:
         "settings": settings_in_effect(files),
         "permissions": permissions_in_effect(files),
         "model_settings": model_settings_in_effect(files),
+        "effort_from_settings": {args.builder_model: effort_from_settings(files, args.builder_model)},
         "agents": agents_in_effect(config),
         "instructions": instructions_in_effect(config, pathlib.Path(args.project)),
         "cct": {"harness.json": installed_cct(cct / "harness.json"), "providers.toml": hashed(cct / "providers.toml")},
@@ -341,9 +369,18 @@ def common_wrong(project: pathlib.Path) -> list[str]:
     if unreadable:
         return [f"{name} (unreadable)" for name in unreadable]
     want = json.loads((HERE / "tools" / "common-settings.json").read_text())
-    return (unlike(want, found)
-            + [f"{key} (not decided)" for key in not_decided(model_settings_in_effect(settings_files(config, project)), want)]
-            + [f"{name} (set in the shell)" for name in sorted(os.environ) if MODEL_VARIABLE.fullmatch(name) and os.environ[name]])
+    wrong = (unlike(want, found)
+             + [f"{key} (not decided)" for key in not_decided(model_settings_in_effect(settings_files(config, project)), want)]
+             + [f"{name} (set in the shell)" for name in sorted(os.environ) if MODEL_VARIABLE.fullmatch(name) and os.environ[name]])
+    # Is the decided effort one the builder follows? Read as if common-settings.json were the user's file, which it becomes.
+    model = want["model"]
+    decided = effort_from_settings([("user/common", HERE / "tools" / "common-settings.json")], model)
+    effort = effort_from_settings(settings_files(config, project), model)
+    if not decided:
+        wrong.append(f"{model} gets no effort from these settings")
+    elif effort != decided and not wrong:  # else the line above already names the cause
+        wrong.append(f"{model} gets the effort {effort} and not {decided}")
+    return wrong
 
 
 def pinned(record: dict) -> dict:

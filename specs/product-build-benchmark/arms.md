@@ -68,9 +68,13 @@ attempt: comparing records shows only that machines are alike.
 - **G9. A permission prompt of Claude Code.** The operator answers **no**, in every arm, and notes it. Ordinary work
   with the allowed tools does not prompt, so a prompt is always for something the common list cannot approve, and
   the headless sessions of `cct-robust` have nobody who could say yes. No prompt goes to the customer. **One
-  exception, in every arm:** while a session is in plan mode, a prompt for `ask-customer` and nothing else beside it is
-  answered yes, for this once. In plan mode Claude Code asks for every command that does more than read, also for an
-  allowed one, and without this a planning session could not reach the customer.
+  exception, in every arm:** while a session is in plan mode, the operator answers "Yes", never "Yes, and don't ask
+  again", if the whole command has one of these two forms:
+  `ask-customer "<text>"` or `ask-customer --wait <number>`. Nothing stands before it and nothing after the closing
+  quote or the number: no second command, no pipe, no redirection. The text has no `$(` and no backtick in it, because
+  the shell would run what they hold. Any other form is answered no, also if it only wraps the same call; the session
+  then asks in the chat, and G1 brings the text to the customer just the same. In plan mode Claude Code asks for every
+  command that does more than read, also for an allowed one; this is why the exception is needed.
 - **G10. Plan mode.** Only `plain-plan` starts in it. If a session of any arm asks to enter it, the operator answers no.
   Wherever Claude Code shows a plan of its own for approval, the plan goes to the customer (G1), and the operator
   approves it with **"Yes, manually approve edits"** and never with the first option, whatever G2 says. That choice
@@ -143,7 +147,7 @@ The same, started in Claude Code's own plan mode.
 **Recorded.** As `plain`. The plan text and the customer's answer are in the `ask-customer` log too.
 
 While it plans, the session may read and call `ask-customer`. With auto mode switched off, Claude Code asks before every
-command that does more than read; rule G9 says yes to `ask-customer` and no to the rest.
+command that does more than read; rule G9 says yes to two forms of `ask-customer` and no to the rest.
 
 ## Arm `cct-light`
 
