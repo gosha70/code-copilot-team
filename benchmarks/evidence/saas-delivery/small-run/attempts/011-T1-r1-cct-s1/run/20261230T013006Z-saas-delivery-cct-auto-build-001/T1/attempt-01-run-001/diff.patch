@@ -1,0 +1,2399 @@
+diff -urN -x .venv a/backend/app/api/routes/items.py b/backend/app/api/routes/items.py
+--- a/backend/app/api/routes/items.py	2026-12-29 20:30:06
++++ b/backend/app/api/routes/items.py	2026-12-29 20:34:42
+@@ -1,45 +1,89 @@
+ import uuid
+-from typing import Any
++from typing import Annotated, Any, Literal
+ 
+-from fastapi import APIRouter, HTTPException
+-from sqlmodel import col, func, select
++from fastapi import APIRouter, HTTPException, Query
++from sqlalchemy import ColumnElement, false
++from sqlmodel import col, func, or_, select
+ 
+ from app.api.deps import CurrentUser, SessionDep
+-from app.models import Item, ItemCreate, ItemPublic, ItemsPublic, ItemUpdate, Message
++from app.models import (
++    Item,
++    ItemCreate,
++    ItemPublic,
++    ItemsPublic,
++    ItemUpdate,
++    Message,
++    User,
++)
+ 
+ router = APIRouter(prefix="/items", tags=["items"])
+ 
++ItemSortField = Literal["created_at", "title"]
++SortOrder = Literal["asc", "desc"]
+ 
++SEARCH_MAX_LENGTH = 100
++PAGE_LIMIT_MAX = 100
++# PostgreSQL reads OFFSET as a bigint; a larger number is an error there.
++SQL_OFFSET_MAX = 2**63 - 1
++# PostgreSQL text cannot hold this character, so no item can contain it.
++NUL_CHARACTER = "\x00"
++
++
++def _list_conditions(
++    current_user: User, search: str | None
++) -> list[ColumnElement[bool]]:
++    """Return the filters for the items the user may see that match the search."""
++    conditions: list[ColumnElement[bool]] = []
++    if not current_user.is_superuser:
++        conditions.append(col(Item.owner_id) == current_user.id)
++    if not search:
++        return conditions
++    if NUL_CHARACTER in search:
++        conditions.append(false())
++        return conditions
++    conditions.append(
++        or_(
++            col(Item.title).icontains(search, autoescape=True),
++            col(Item.description).icontains(search, autoescape=True),
++        )
++    )
++    return conditions
++
++
++def _list_ordering(
++    sort_by: ItemSortField, sort_order: SortOrder
++) -> list[ColumnElement[Any]]:
++    """Return the sort keys; the id makes the order total, so pages are stable."""
++    created_at = col(Item.created_at)
++    sort_key = func.lower(col(Item.title)) if sort_by == "title" else created_at
++    primary = sort_key.asc() if sort_order == "asc" else sort_key.desc()
++    return [primary, created_at.desc(), col(Item.id).asc()]
++
++
+ @router.get("/", response_model=ItemsPublic)
+ def read_items(
+-    session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
++    session: SessionDep,
++    current_user: CurrentUser,
++    search: Annotated[str | None, Query(max_length=SEARCH_MAX_LENGTH)] = None,
++    sort_by: ItemSortField = "created_at",
++    sort_order: SortOrder = "desc",
++    skip: Annotated[int, Query(ge=0)] = 0,
++    limit: Annotated[int, Query(ge=1, le=PAGE_LIMIT_MAX)] = PAGE_LIMIT_MAX,
+ ) -> Any:
+     """
+     Retrieve items.
+     """
+-
+-    if current_user.is_superuser:
+-        count_statement = select(func.count()).select_from(Item)
+-        count = session.exec(count_statement).one()
+-        statement = (
+-            select(Item).order_by(col(Item.created_at).desc()).offset(skip).limit(limit)
+-        )
+-        items = session.exec(statement).all()
+-    else:
+-        count_statement = (
+-            select(func.count())
+-            .select_from(Item)
+-            .where(Item.owner_id == current_user.id)
+-        )
+-        count = session.exec(count_statement).one()
+-        statement = (
+-            select(Item)
+-            .where(Item.owner_id == current_user.id)
+-            .order_by(col(Item.created_at).desc())
+-            .offset(skip)
+-            .limit(limit)
+-        )
+-        items = session.exec(statement).all()
++    conditions = _list_conditions(current_user, search)
++    count = session.exec(
++        select(func.count()).select_from(Item).where(*conditions)
++    ).one()
++    items = session.exec(
++        select(Item)
++        .where(*conditions)
++        .order_by(*_list_ordering(sort_by, sort_order))
++        .offset(min(skip, SQL_OFFSET_MAX))
++        .limit(limit)
++    ).all()
+ 
+     items_public = [ItemPublic.model_validate(item) for item in items]
+     return ItemsPublic(data=items_public, count=count)
+diff -urN -x .venv a/backend/tests/api/routes/test_items.py b/backend/tests/api/routes/test_items.py
+--- a/backend/tests/api/routes/test_items.py	2026-12-29 20:30:06
++++ b/backend/tests/api/routes/test_items.py	2026-12-29 20:34:42
+@@ -1,12 +1,21 @@
+ import uuid
++from datetime import UTC, datetime, timedelta
++from typing import Any
+ 
++import pytest
+ from fastapi.testclient import TestClient
+ from sqlmodel import Session
+ 
+ from app.core.config import settings
++from app.models import Item, User
+ from tests.utils.item import create_random_item
++from tests.utils.user import authentication_token_from_email, create_random_user
++from tests.utils.utils import random_lower_string
+ 
++ITEMS_URL = f"{settings.API_V1_STR}/items/"
++OLDEST_CREATED_AT = datetime(2026, 1, 1, tzinfo=UTC)
+ 
++
+ def test_create_item(
+     client: TestClient, superuser_token_headers: dict[str, str]
+ ) -> None:
+@@ -162,3 +171,334 @@
+     assert response.status_code == 403
+     content = response.json()
+     assert content["detail"] == "Not enough permissions"
++
++
++def _create_user_with_headers(
++    client: TestClient, db: Session
++) -> tuple[User, dict[str, str]]:
++    """Return a new user, who owns no items yet, and the headers to sign in."""
++    user = create_random_user(db)
++    headers = authentication_token_from_email(client=client, email=user.email, db=db)
++    return user, headers
++
++
++def _add_item(
++    db: Session,
++    owner: User,
++    title: str,
++    *,
++    description: str | None = None,
++    created_at: datetime | None = OLDEST_CREATED_AT,
++) -> None:
++    db.add(
++        Item(
++            title=title,
++            description=description,
++            created_at=created_at,
++            owner_id=owner.id,
++        )
++    )
++    db.commit()
++
++
++def _add_items_oldest_first(db: Session, owner: User, titles: list[str]) -> None:
++    for age_rank, title in enumerate(titles):
++        created_at = OLDEST_CREATED_AT + timedelta(minutes=age_rank)
++        _add_item(db, owner, title, created_at=created_at)
++
++
++def _list_items(
++    client: TestClient, headers: dict[str, str], **params: str | int
++) -> dict[str, Any]:
++    response = client.get(ITEMS_URL, headers=headers, params=params)
++    assert response.status_code == 200, response.text
++    content: dict[str, Any] = response.json()
++    return content
++
++
++def _titles(content: dict[str, Any]) -> list[str]:
++    return [item["title"] for item in content["data"]]
++
++
++@pytest.mark.parametrize(
++    ("search", "expected_titles"),
++    [
++        ("RED", ["Bored cat", "Red chair"]),
++        ("oak", ["Table"]),
++        ("a", ["Bored cat", "Table", "Red chair"]),
++        ("missing", []),
++    ],
++)
++def test_read_items_search_ignores_case_in_title_and_description(
++    client: TestClient, db: Session, search: str, expected_titles: list[str]
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(db, user, ["Red chair"])
++    _add_item(
++        db,
++        user,
++        "Table",
++        description="Solid OAK",
++        created_at=OLDEST_CREATED_AT + timedelta(hours=1),
++    )
++    _add_item(db, user, "Bored cat", created_at=OLDEST_CREATED_AT + timedelta(hours=2))
++
++    content = _list_items(client, headers, search=search)
++
++    assert _titles(content) == expected_titles
++    assert content["count"] == len(expected_titles)
++
++
++@pytest.mark.parametrize("search", ["redchair", "red chair", "chairred", "chair red"])
++def test_read_items_search_does_not_match_across_fields(
++    client: TestClient, db: Session, search: str
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_item(db, user, "red", description="chair")
++
++    content = _list_items(client, headers, search=search)
++
++    assert content == {"data": [], "count": 0}
++
++
++def test_read_items_search_ignores_case_outside_ascii(
++    client: TestClient, db: Session
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(db, user, ["Äpfel", "Apfel"])
++
++    content = _list_items(client, headers, search="äpf")
++
++    assert _titles(content) == ["Äpfel"]
++    assert content["count"] == 1
++
++
++@pytest.mark.parametrize(
++    ("search", "matching_title", "other_title"),
++    [
++        ("100%", "100% wool", "100 wool"),
++        ("a_b", "a_b", "axb"),
++        ("\\", "back\\slash", "backslash"),
++        ("/", "either/or", "either or"),
++    ],
++)
++def test_read_items_search_is_literal(
++    client: TestClient,
++    db: Session,
++    search: str,
++    matching_title: str,
++    other_title: str,
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(db, user, [matching_title, other_title])
++
++    content = _list_items(client, headers, search=search)
++
++    assert _titles(content) == [matching_title]
++    assert content["count"] == 1
++
++
++@pytest.mark.parametrize(
++    ("search", "expected_titles"), [(" wool", ["100 wool"]), ("wool ", [])]
++)
++def test_read_items_search_keeps_outer_spaces(
++    client: TestClient, db: Session, search: str, expected_titles: list[str]
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_item(db, user, "100 wool")
++
++    content = _list_items(client, headers, search=search)
++
++    assert _titles(content) == expected_titles
++    assert content["count"] == len(expected_titles)
++
++
++def test_read_items_empty_search_is_no_search(client: TestClient, db: Session) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(db, user, ["first", "second"])
++
++    content = _list_items(client, headers, search="")
++
++    assert _titles(content) == ["second", "first"]
++    assert content == _list_items(client, headers)
++
++
++def test_read_items_search_with_nul_character_finds_nothing(
++    client: TestClient, db: Session
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_item(db, user, "first")
++
++    content = _list_items(client, headers, search="\x00")
++
++    assert content == {"data": [], "count": 0}
++
++
++def test_read_items_default_order_and_its_reverse(
++    client: TestClient, db: Session
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(db, user, ["oldest", "middle"])
++    _add_item(db, user, "undated", created_at=None)
++    _add_item(db, user, "newest", created_at=OLDEST_CREATED_AT + timedelta(days=1))
++
++    newest_first = _list_items(client, headers)
++    oldest_first = _list_items(client, headers, sort_order="asc")
++
++    assert _titles(newest_first) == ["undated", "newest", "middle", "oldest"]
++    assert newest_first["count"] == 4
++    assert oldest_first["data"] == newest_first["data"][::-1]
++
++
++@pytest.mark.parametrize(
++    ("sort_order", "expected_titles"),
++    [
++        ("asc", ["Apple", "APPLE", "apple", "Banana", "cherry"]),
++        ("desc", ["cherry", "Banana", "Apple", "APPLE", "apple"]),
++    ],
++)
++def test_read_items_sort_by_title(
++    client: TestClient, db: Session, sort_order: str, expected_titles: list[str]
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(db, user, ["cherry", "apple", "APPLE", "Banana", "Apple"])
++
++    content = _list_items(client, headers, sort_by="title", sort_order=sort_order)
++
++    assert _titles(content) == expected_titles
++
++
++def test_read_items_pages_are_stable_for_equal_creation_times(
++    client: TestClient, db: Session
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    for number in range(7):
++        _add_item(db, user, f"match {number}")
++    _add_item(db, user, "other")
++
++    whole = _list_items(client, headers, search="match")
++    pages = [
++        _list_items(client, headers, search="match", skip=skip, limit=3)
++        for skip in (0, 3, 6)
++    ]
++
++    whole_ids = [item["id"] for item in whole["data"]]
++    assert len(whole_ids) == 7
++    assert whole_ids == sorted(whole_ids)
++    assert [item for page in pages for item in page["data"]] == whole["data"]
++    assert [page["count"] for page in pages] == [7, 7, 7]
++
++
++def test_read_items_pages_of_a_search_sorted_by_title(
++    client: TestClient, db: Session
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(
++        db, user, ["match b", "match A", "other", "MATCH a", "match c"]
++    )
++
++    whole = _list_items(client, headers, search="match", sort_by="title")
++    pages = [
++        _list_items(
++            client, headers, search="match", sort_by="title", skip=skip, limit=1
++        )
++        for skip in range(4)
++    ]
++
++    assert _titles(whole) == ["match c", "match b", "MATCH a", "match A"]
++    assert [item for page in pages for item in page["data"]] == whole["data"]
++
++
++@pytest.mark.parametrize(
++    ("name", "value"),
++    [
++        ("limit", 0),
++        ("limit", 101),
++        ("skip", -1),
++        ("search", "x" * 101),
++        ("sort_by", "id"),
++        ("sort_by", ""),
++        ("sort_order", "DESC"),
++        ("sort_order", ""),
++    ],
++)
++def test_read_items_rejects_bad_value(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    name: str,
++    value: str | int,
++) -> None:
++    response = client.get(
++        ITEMS_URL, headers=normal_user_token_headers, params={name: value}
++    )
++    assert response.status_code == 422
++    assert response.json()["detail"][0]["loc"] == ["query", name]
++
++
++@pytest.mark.parametrize(
++    ("name", "value"),
++    [("limit", 1), ("limit", 100), ("skip", 0), ("search", "x" * 100)],
++)
++def test_read_items_accepts_value_at_limit(
++    client: TestClient, db: Session, name: str, value: str | int
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_item(db, user, "x" * 100)
++
++    content = _list_items(client, headers, **{name: value})
++
++    assert _titles(content) == ["x" * 100]
++    assert content["count"] == 1
++
++
++def test_read_items_default_limit(client: TestClient, db: Session) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    db.add_all(Item(title=f"item {n}", owner_id=user.id) for n in range(101))
++    db.commit()
++
++    content = _list_items(client, headers)
++
++    assert len(content["data"]) == 100
++    assert content["count"] == 101
++
++
++@pytest.mark.parametrize("skip", [2, 2**63 - 1, 2**63, 10**30])
++def test_read_items_skip_past_the_end(
++    client: TestClient, db: Session, skip: int
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    _add_items_oldest_first(db, user, ["first", "second"])
++
++    content = _list_items(client, headers, skip=skip)
++
++    assert content == {"data": [], "count": 2}
++
++
++def test_read_items_search_respects_ownership(
++    client: TestClient, superuser_token_headers: dict[str, str], db: Session
++) -> None:
++    user, headers = _create_user_with_headers(client, db)
++    other_user = create_random_user(db)
++    marker = random_lower_string()
++    # The marker is in the description too, so either match could leak an item.
++    _add_item(db, user, f"own {marker}", description=marker)
++    _add_item(
++        db,
++        other_user,
++        f"foreign {marker}",
++        description=marker,
++        created_at=OLDEST_CREATED_AT + timedelta(minutes=1),
++    )
++
++    own = _list_items(client, headers, search=marker)
++    everything = _list_items(client, superuser_token_headers, search=marker)
++
++    assert _titles(own) == [f"own {marker}"]
++    assert own["count"] == 1
++    assert _titles(everything) == [f"foreign {marker}", f"own {marker}"]
++    assert everything["count"] == 2
++
++
++def test_read_items_search_needs_a_token(client: TestClient) -> None:
++    response = client.get(ITEMS_URL, params={"search": "first"})
++    assert response.status_code == 401
+diff -urN -x .venv a/frontend/openapi.json b/frontend/openapi.json
+--- a/frontend/openapi.json	1969-12-31 19:00:00
++++ b/frontend/openapi.json	2026-12-29 20:34:51
+@@ -0,0 +1,1192 @@
++{
++  "openapi": "3.1.0",
++  "info": { "title": "Full Stack FastAPI Project", "version": "0.1.0" },
++  "paths": {
++    "/api/v1/login/access-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Login Access Token",
++        "description": "OAuth2 compatible token login, get an access token for future requests",
++        "operationId": "login-login_access_token",
++        "requestBody": {
++          "content": {
++            "application/x-www-form-urlencoded": {
++              "schema": {
++                "$ref": "#/components/schemas/Body_login-login_access_token"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Token" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/login/test-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Test Token",
++        "description": "Test access token",
++        "operationId": "login-test_token",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/password-recovery/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password",
++        "description": "Password Recovery",
++        "operationId": "login-recover_password",
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/reset-password/": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Reset Password",
++        "description": "Reset password",
++        "operationId": "login-reset_password",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/NewPassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/password-recovery-html-content/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password Html Content",
++        "description": "HTML Content for Password Recovery",
++        "operationId": "login-recover_password_html_content",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": { "text/html": { "schema": { "type": "string" } } }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read Users",
++        "description": "Retrieve users.",
++        "operationId": "users-read_users",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 0, "title": "Skip" }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 100, "title": "Limit" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UsersPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["users"],
++        "summary": "Create User",
++        "description": "Create new user.",
++        "operationId": "users-create_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/me": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User Me",
++        "description": "Get current user.",
++        "operationId": "users-read_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User Me",
++        "description": "Delete own user.",
++        "operationId": "users-delete_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User Me",
++        "description": "Update own user.",
++        "operationId": "users-update_user_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdateMe" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/me/password": {
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update Password Me",
++        "description": "Update own password.",
++        "operationId": "users-update_password_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UpdatePassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/signup": {
++      "post": {
++        "tags": ["users"],
++        "summary": "Register User",
++        "description": "Create new user without the need to be logged in.",
++        "operationId": "users-register_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserRegister" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/{user_id}": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User By Id",
++        "description": "Get a specific user by id.",
++        "operationId": "users-read_user_by_id",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User",
++        "description": "Update a user.",
++        "operationId": "users-update_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User",
++        "description": "Delete a user.",
++        "operationId": "users-delete_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/test-email/": {
++      "post": {
++        "tags": ["utils"],
++        "summary": "Test Email",
++        "description": "Test emails.",
++        "operationId": "utils-test_email",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email_to",
++            "in": "query",
++            "required": true,
++            "schema": {
++              "type": "string",
++              "format": "email",
++              "title": "Email To"
++            }
++          }
++        ],
++        "responses": {
++          "201": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/health-check/": {
++      "get": {
++        "tags": ["utils"],
++        "summary": "Health Check",
++        "operationId": "utils-health_check",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "boolean",
++                  "title": "Response Utils-Health Check"
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Items",
++        "description": "Retrieve items.",
++        "operationId": "items-read_items",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "search",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "anyOf": [
++                { "type": "string", "maxLength": 100 },
++                { "type": "null" }
++              ],
++              "title": "Search"
++            }
++          },
++          {
++            "name": "sort_by",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "enum": ["created_at", "title"],
++              "type": "string",
++              "default": "created_at",
++              "title": "Sort By"
++            }
++          },
++          {
++            "name": "sort_order",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "enum": ["asc", "desc"],
++              "type": "string",
++              "default": "desc",
++              "title": "Sort Order"
++            }
++          },
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "type": "integer",
++              "minimum": 0,
++              "default": 0,
++              "title": "Skip"
++            }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": {
++              "type": "integer",
++              "maximum": 100,
++              "minimum": 1,
++              "default": 100,
++              "title": "Limit"
++            }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemsPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["items"],
++        "summary": "Create Item",
++        "description": "Create new item.",
++        "operationId": "items-create_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/{id}": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Item",
++        "description": "Get item by ID.",
++        "operationId": "items-read_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "put": {
++        "tags": ["items"],
++        "summary": "Update Item",
++        "description": "Update an item.",
++        "operationId": "items-update_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["items"],
++        "summary": "Delete Item",
++        "description": "Delete an item.",
++        "operationId": "items-delete_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/private/users/": {
++      "post": {
++        "tags": ["private"],
++        "summary": "Create User",
++        "description": "Create a new user.",
++        "operationId": "private-create_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/PrivateUserCreate" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    }
++  },
++  "components": {
++    "schemas": {
++      "Body_login-login_access_token": {
++        "properties": {
++          "grant_type": {
++            "anyOf": [
++              { "type": "string", "pattern": "^password$" },
++              { "type": "null" }
++            ],
++            "title": "Grant Type"
++          },
++          "username": { "type": "string", "title": "Username" },
++          "password": {
++            "type": "string",
++            "format": "password",
++            "title": "Password"
++          },
++          "scope": { "type": "string", "title": "Scope", "default": "" },
++          "client_id": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "title": "Client Id"
++          },
++          "client_secret": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "format": "password",
++            "title": "Client Secret"
++          }
++        },
++        "type": "object",
++        "required": ["username", "password"],
++        "title": "Body_login-login_access_token"
++      },
++      "HTTPValidationError": {
++        "properties": {
++          "detail": {
++            "items": { "$ref": "#/components/schemas/ValidationError" },
++            "type": "array",
++            "title": "Detail"
++          }
++        },
++        "type": "object",
++        "title": "HTTPValidationError"
++      },
++      "ItemCreate": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          }
++        },
++        "type": "object",
++        "required": ["title"],
++        "title": "ItemCreate"
++      },
++      "ItemPublic": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "owner_id": {
++            "type": "string",
++            "format": "uuid",
++            "title": "Owner Id"
++          },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["title", "id", "owner_id"],
++        "title": "ItemPublic"
++      },
++      "ItemUpdate": {
++        "properties": {
++          "title": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "minLength": 1 },
++              { "type": "null" }
++            ],
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          }
++        },
++        "type": "object",
++        "title": "ItemUpdate"
++      },
++      "ItemsPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/ItemPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "ItemsPublic"
++      },
++      "Message": {
++        "properties": { "message": { "type": "string", "title": "Message" } },
++        "type": "object",
++        "required": ["message"],
++        "title": "Message"
++      },
++      "NewPassword": {
++        "properties": {
++          "token": { "type": "string", "title": "Token" },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["token", "new_password"],
++        "title": "NewPassword"
++      },
++      "PrivateUserCreate": {
++        "properties": {
++          "email": { "type": "string", "title": "Email" },
++          "password": { "type": "string", "title": "Password" },
++          "full_name": { "type": "string", "title": "Full Name" },
++          "is_verified": {
++            "type": "boolean",
++            "title": "Is Verified",
++            "default": false
++          }
++        },
++        "type": "object",
++        "required": ["email", "password", "full_name"],
++        "title": "PrivateUserCreate"
++      },
++      "Token": {
++        "properties": {
++          "access_token": { "type": "string", "title": "Access Token" },
++          "token_type": {
++            "type": "string",
++            "title": "Token Type",
++            "default": "bearer"
++          }
++        },
++        "type": "object",
++        "required": ["access_token"],
++        "title": "Token"
++      },
++      "UpdatePassword": {
++        "properties": {
++          "current_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Current Password"
++          },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["current_password", "new_password"],
++        "title": "UpdatePassword"
++      },
++      "UserCreate": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserCreate"
++      },
++      "UserPublic": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["email", "id"],
++        "title": "UserPublic"
++      },
++      "UserRegister": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserRegister"
++      },
++      "UserUpdate": {
++        "properties": {
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          },
++          "is_active": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Active"
++          },
++          "is_superuser": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Superuser"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "anyOf": [
++              { "type": "string", "maxLength": 128, "minLength": 8 },
++              { "type": "null" }
++            ],
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdate"
++      },
++      "UserUpdateMe": {
++        "properties": {
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdateMe"
++      },
++      "UsersPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/UserPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "UsersPublic"
++      },
++      "ValidationError": {
++        "properties": {
++          "loc": {
++            "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] },
++            "type": "array",
++            "title": "Location"
++          },
++          "msg": { "type": "string", "title": "Message" },
++          "type": { "type": "string", "title": "Error Type" },
++          "input": { "title": "Input" },
++          "ctx": { "type": "object", "title": "Context" }
++        },
++        "type": "object",
++        "required": ["loc", "msg", "type"],
++        "title": "ValidationError"
++      }
++    },
++    "securitySchemes": {
++      "OAuth2PasswordBearer": {
++        "type": "oauth2",
++        "flows": {
++          "password": { "scopes": {}, "tokenUrl": "/api/v1/login/access-token" }
++        }
++      }
++    }
++  }
++}
+diff -urN -x .venv a/frontend/src/client/types.gen.ts b/frontend/src/client/types.gen.ts
+--- a/frontend/src/client/types.gen.ts	2026-12-29 20:30:06
++++ b/frontend/src/client/types.gen.ts	2026-12-29 20:34:51
+@@ -777,6 +777,18 @@
+     path?: never;
+     query?: {
+         /**
++         * Search
++         */
++        search?: string | null;
++        /**
++         * Sort By
++         */
++        sort_by?: 'created_at' | 'title';
++        /**
++         * Sort Order
++         */
++        sort_order?: 'asc' | 'desc';
++        /**
+          * Skip
+          */
+         skip?: number;
+diff -urN -x .venv a/specs/requested-feature/automation-summary.md b/specs/requested-feature/automation-summary.md
+--- a/specs/requested-feature/automation-summary.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/automation-summary.md	2026-12-29 20:36:06
+@@ -0,0 +1,56 @@
++
++### Phase 1 complete — US1: Search, sort and page the item list (2026-12-30T01:35:52Z)
++Review: PASS (see specs/requested-feature/collaboration/build-review-phase-1.md).
++Tasks: every file the task rows name was changed.
++
++## Run complete (2026-12-30T01:36:06Z)
++Profile: advisory — nothing was pushed. Branch: feature/requested-feature.
++Review artifacts: specs/requested-feature/collaboration/.
++
++<!-- run-report:start -->
++## Run report
++
++Rendered from the run ledger `.cct/auto-build/requested-feature/`.
++
++### Outcome
++
++- Outcome: landed (status: done)
++- Profile: advisory; branch: `feature/requested-feature`
++- Pull request: none
++
++### Phases
++
++| Phase | Status | Review | Fix sessions | Cost | Elapsed |
++|---|---|---|---|---|---|
++| 1. US1: Search, sort and page the item list | done | PASS, 1 round(s) | 0 | $0.4195 | 1m |
++
++Elapsed time includes time spent stopped.
++
++### Cost
++
++- Total: $0.4195 of a $11.9300 cap
++- Metered: $0.4195; estimated: $0.0000
++- Outside phases (probe, landing gates): $0.0000
++
++### Verification
++
++No requirement has a verifier in this run.
++
++### Escalations
++
++None.
++
++### Guidance
++
++- Notes still in the inbox, unread: 0
++
++### For a person to do
++
++- Review branch `feature/requested-feature`; this profile opened no pull request
++
++### Evidence
++
++- [build-review-phase-1.md](collaboration/build-review-phase-1.md)
++- [build-review.md](collaboration/build-review.md)
++- On the machine that ran it, in `.cct/auto-build/requested-feature/`: `state.json`, `events.jsonl`, `phases.tsv`, `phase-1`
++<!-- run-report:end -->
+diff -urN -x .venv a/specs/requested-feature/automation.json b/specs/requested-feature/automation.json
+--- a/specs/requested-feature/automation.json	1969-12-31 19:00:00
++++ b/specs/requested-feature/automation.json	2026-12-29 20:33:54
+@@ -0,0 +1,62 @@
++{
++  "schema_version": 2,
++  "profile": "advisory",
++  "branch": {
++    "name": "feature/requested-feature",
++    "base": "main",
++    "remote": "origin"
++  },
++  "phases": {
++    "source": "tasks.md",
++    "milestone_every": 0,
++    "max_phases": 8
++  },
++  "build": {
++    "max_turns": 80,
++    "permission_mode": "acceptEdits",
++    "max_fix_sessions_per_phase": 3
++  },
++  "test": {
++    "command": "bash /home/bench/session/before-tests.sh .git .cct node_modules .venv __pycache__ .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov test-results playwright-report blob-report; bash -c 'docker compose up -d --wait db mailpit && cd backend && uv run bash scripts/prestart.sh && uv run bash scripts/tests-start.sh'",
++    "timeout_sec": 1200
++  },
++  "review": {
++    "reviewers": [
++      {
++        "provider": "deepseek",
++        "specialization": "correctness",
++        "scope": "both",
++        "gating": true
++      }
++    ],
++    "max_rounds": 5,
++    "loop_timeout_sec": 900,
++    "diff_max_lines": 4000
++  },
++  "caps": {
++    "wall_clock_sec": 17778,
++    "cost_usd": 11.93
++  },
++  "unattended": {
++    "on_review_breaker": "terminate",
++    "on_stale_finding": "terminate",
++    "on_origin_gate": "terminate",
++    "budget": {
++      "meter_all_invocations": true,
++      "estimate_unmetered": true,
++      "estimate_usd_per_invocation": 2.0
++    }
++  },
++  "notify": {
++    "command": ""
++  },
++  "pr": {
++    "closes": [],
++    "title": ""
++  },
++  "merge": {
++    "enabled": false,
++    "require_branch_protection": true,
++    "method": "squash"
++  }
++}
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review-phase-1.md b/specs/requested-feature/collaboration/build-review-phase-1.md
+--- a/specs/requested-feature/collaboration/build-review-phase-1.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review-phase-1.md	2026-12-29 20:35:52
+@@ -0,0 +1,36 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 1
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 1
++**Verdict**: PASS
++
++## Summary
++
++The implementation covers all three tasks of US1: the route changes in `items.py` add search, sort, and pagination with validation, the tests cover the 18 cases from the plan's test table, and the generated client types were updated. The code is generally correct and well-structured, with careful handling of edge cases (NUL characters, LIKE escaping, offset overflow, stable ordering). A few correctness and design concerns remain around the `created_at` NULL ordering assumption and the `skip` clamping behavior.
++
++## Findings
++
++- [warning] f-1a99225a: The tiebreaker `created_at.desc()` is used regardless of `sort_order`, and the test `test_read_items_default_order_and_its_reverse` asserts that `oldest_first["data"] == newest_first["data"][::-1]`. This only holds because the primary key is also `created_at` in the default case; when `sort_by="title"` and two items share a title, reversing `sort_order` will not produce an exact reverse of the page order because the `created_at.desc()` tiebreaker stays fixed. This is a subtle inconsistency in the ordering contract that could surprise API consumers expecting `asc`/`desc` to be exact inverses. (backend/app/api/routes/items.py)
++- [warning] f-0ba4ab5c: Clamping `skip` to `SQL_OFFSET_MAX` silently changes the semantics of an out-of-range `skip`: a caller passing `skip=2**63` gets results as if they passed `skip=2**63-1` rather than an error or empty page. The test `test_read_items_skip_past_the_end` passes only because the table has 2 rows, so both clamped and unclamped offsets return empty. For a large table this would return the last page instead of an empty result, which is incorrect. (backend/app/api/routes/items.py)
++- [note] f-d20ead02: The NUL-character guard returns `false()` so the query matches nothing. This is correct for PostgreSQL, but the comment says "PostgreSQL text cannot hold this character" — if the project ever runs on SQLite (as tests may), the behavior differs. The test passes on the current DB, but the assumption is DB-specific. (backend/app/api/routes/items.py)
++- [note] f-1deddd27: The test asserts `"äpf"` matches `"Äpfel"` but not `"Apfel"`. This relies on the database's collation/`lower()` behavior for non-ASCII, which can vary between PostgreSQL locales. The test is correct on the current setup but may be brittle across environments. (backend/tests/api/routes/test_items.py)
++- [note] f-5f0c7aab: The sort fields and orders are hardcoded as `Literal` types. This is fine for the current scope, but adding a new sortable field requires editing the route signature and regenerating the client. Acceptable for now; noting for future extensibility. (backend/app/api/routes/items.py)
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review.md b/specs/requested-feature/collaboration/build-review.md
+--- a/specs/requested-feature/collaboration/build-review.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review.md	2026-12-29 20:35:52
+@@ -0,0 +1,36 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 1
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 1
++**Verdict**: PASS
++
++## Summary
++
++The implementation covers all three tasks of US1: the route changes in `items.py` add search, sort, and pagination with validation, the tests cover the 18 cases from the plan's test table, and the generated client types were updated. The code is generally correct and well-structured, with careful handling of edge cases (NUL characters, LIKE escaping, offset overflow, stable ordering). A few correctness and design concerns remain around the `created_at` NULL ordering assumption and the `skip` clamping behavior.
++
++## Findings
++
++- [warning] f-1a99225a: The tiebreaker `created_at.desc()` is used regardless of `sort_order`, and the test `test_read_items_default_order_and_its_reverse` asserts that `oldest_first["data"] == newest_first["data"][::-1]`. This only holds because the primary key is also `created_at` in the default case; when `sort_by="title"` and two items share a title, reversing `sort_order` will not produce an exact reverse of the page order because the `created_at.desc()` tiebreaker stays fixed. This is a subtle inconsistency in the ordering contract that could surprise API consumers expecting `asc`/`desc` to be exact inverses. (backend/app/api/routes/items.py)
++- [warning] f-0ba4ab5c: Clamping `skip` to `SQL_OFFSET_MAX` silently changes the semantics of an out-of-range `skip`: a caller passing `skip=2**63` gets results as if they passed `skip=2**63-1` rather than an error or empty page. The test `test_read_items_skip_past_the_end` passes only because the table has 2 rows, so both clamped and unclamped offsets return empty. For a large table this would return the last page instead of an empty result, which is incorrect. (backend/app/api/routes/items.py)
++- [note] f-d20ead02: The NUL-character guard returns `false()` so the query matches nothing. This is correct for PostgreSQL, but the comment says "PostgreSQL text cannot hold this character" — if the project ever runs on SQLite (as tests may), the behavior differs. The test passes on the current DB, but the assumption is DB-specific. (backend/app/api/routes/items.py)
++- [note] f-1deddd27: The test asserts `"äpf"` matches `"Äpfel"` but not `"Apfel"`. This relies on the database's collation/`lower()` behavior for non-ASCII, which can vary between PostgreSQL locales. The test is correct on the current setup but may be brittle across environments. (backend/tests/api/routes/test_items.py)
++- [note] f-5f0c7aab: The sort fields and orders are hardcoded as `Literal` types. This is fine for the current scope, but adding a new sortable field requires editing the route signature and regenerating the client. Acceptable for now; noting for future extensibility. (backend/app/api/routes/items.py)
+diff -urN -x .venv a/specs/requested-feature/origin/brief.md b/specs/requested-feature/origin/brief.md
+--- a/specs/requested-feature/origin/brief.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/origin/brief.md	2026-12-29 20:30:13
+@@ -0,0 +1,47 @@
++# Find items in a long list
++
++Some of our customers now have several hundred items. `GET /api/v1/items/`
++gives them back newest first, one page at a time, and that is all it does. To
++find one item, the teams that use our API load every page and search on their
++own side. We want the API to do this for them.
++
++This is a change to `GET /api/v1/items/` only. The web pages will use it in a
++later piece of work and stay as they are for now.
++
++## Requirements
++
++- **R1. Search.** There is a new optional query parameter `search`. With it,
++  the list holds only the items whose title or description contains that text.
++  Upper and lower case make no difference. The text is taken literally: a
++  search for `100%` finds the items that contain `100%`, and a search for `a_b`
++  the items that contain `a_b`. An empty `search` is the same as none.
++- **R2. Sorting.** There are two new optional query parameters. `sort_by` is
++  `created_at` or `title`, `sort_order` is `asc` or `desc`. When left out they
++  are `created_at` and `desc`, which is the order of today. Titles are compared
++  without regard to upper and lower case. Items whose titles are equal in that
++  comparison come newest first, whichever the direction.
++- **R3. Paging.** `skip` and `limit` work on the list as it is after searching
++  and sorting.
++- **R4. Limits and bad values.** `limit` can be 1 to 100 and is 100 when left
++  out. `skip` can be 0 or more and is 0 when left out. `search` can be up to 100
++  characters long. A value outside these limits, and a `sort_by` or
++  `sort_order` that is not one of the values of R2, is answered with status 422.
++- **R5. Count.** `count` in the answer is the number of all items that match the
++  search, whatever page was asked for.
++- **R6. Access.** Who may see which items does not change: a user finds and
++  counts only their own items, an administrator the items of all users.
++
++Everything else stays as it is, here and in the other endpoints: the shape of
++the answer, who may call them, and what a request without the new parameters
++returns.
++
++## Tests
++
++The backend tests run as in the project's own CI, from the project's root:
++
++```bash
++docker compose up -d --wait db mailpit
++cd backend
++uv run bash scripts/prestart.sh
++uv run bash scripts/tests-start.sh
++```
+diff -urN -x .venv a/specs/requested-feature/origin-alignment-2026-12-29-2033.md b/specs/requested-feature/origin-alignment-2026-12-29-2033.md
+--- a/specs/requested-feature/origin-alignment-2026-12-29-2033.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/origin-alignment-2026-12-29-2033.md	2026-12-29 20:33:45
+@@ -0,0 +1,42 @@
++# Origin alignment check — requested-feature
++
++Origin: specs/requested-feature/origin/brief.md
++
++Origin claim:
++> Some of our customers now have several hundred items. `GET /api/v1/items/`
++> gives them back newest first, one page at a time, and that is all it does.
++> To find one item, the teams that use our API load every page and search on
++> their own side. We want the API to do this for them. This is a change to
++> `GET /api/v1/items/` only. The web pages will use it in a later piece of
++> work and stay as they are for now.
++
++Working claim:
++> `GET /api/v1/items/` gains an optional `search` (literal, without regard to
++> case, in title or description), `sort_by` and `sort_order` (creation time or
++> title, equal titles newest first), and checked limits on `skip`, `limit` and
++> `search` that answer 422. Paging applies after searching and sorting, `count`
++> is the number of all matching items the caller may see, and access rules, the
++> shape of the answer and the default result stay. It is built in one phase: the
++> route file, its tests and the regenerated API client.
++
++Requirement mapping:
++  - R1 Search: FR-001 to FR-005
++  - R2 Sorting: FR-006, FR-007
++  - R3 Paging: FR-008
++  - R4 Limits and bad values: FR-009, FR-010
++  - R5 Count: FR-011
++  - R6 Access: FR-012
++  - "Everything else stays as it is": FR-013
++  - Tests as in CI: tasks.md, checkpoint US1
++
++Checked and not counted as mismatches:
++  - The generated client `frontend/src/client/types.gen.ts` changes, because the
++    project's own pre-commit check regenerates it. No web page changes.
++  - A NUL character in `search` and a very large `skip` are not named in the
++    brief. Both are inside its limits, so the spec answers them with status 200.
++
++Mismatches:
++  - none
++
++Verdict: aligned
++Confidence: high
+diff -urN -x .venv a/specs/requested-feature/plan.md b/specs/requested-feature/plan.md
+--- a/specs/requested-feature/plan.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/plan.md	2026-12-29 20:33:54
+@@ -0,0 +1,256 @@
++---
++spec_mode: full
++feature_id: requested-feature
++risk_category: feature
++justification: "A public API contract gains three parameters and two limits; the brief asks for spec_mode full."
++status: approved
++date: 2026-12-29
++collaboration_mode: single
++origin:
++  transcripts:
++    - specs/requested-feature/origin/brief.md
++  origin_claim: |
++    Some of our customers now have several hundred items. `GET /api/v1/items/`
++    gives them back newest first, one page at a time, and that is all it does.
++    To find one item, the teams that use our API load every page and search on
++    their own side. We want the API to do this for them. This is a change to
++    `GET /api/v1/items/` only. The web pages will use it in a later piece of
++    work and stay as they are for now.
++---
++
++# Implementation Plan: Find items in a long list
++
++**Branch**: `feature/requested-feature`
++**Input**: specs/requested-feature/spec.md
++
++## Summary
++
++`GET /api/v1/items/` gains a literal, case-insensitive `search`, sorting by creation time or title, and checked limits on its parameters. API clients can then find an item with one request instead of loading every page. A request without the new parameters returns what it returns today. The work is one phase: one route file, its tests and the regenerated API client.
++
++## Technical Context
++
++**Language/Version**: Python 3.14
++**Primary Dependencies**: FastAPI, SQLModel/SQLAlchemy 2, psycopg 3, PostgreSQL 18 (`en_US.utf8`), all already in use
++**Testing**: pytest against the real database; `backend/tests/api/routes/test_items.py`
++**Constraints**: the shape of the answer, access rules and default behaviour stay; CI needs total coverage of at least 90%
++
++The design below was tried in a scratch copy of the repository, outside the project. The whole suite passed with draft tests for the cases in the test table, `mypy`, `ty` and `ruff` were clean, and the frontend still type-checked against the regenerated client. The project itself holds none of that code.
++
++## Constitution Check
++
++| Rule file | Concern | Status |
++|-----------|---------|--------|
++| `coding-standards.md` | No magic values; configuration before constants | OK: the limits are named constants. The brief fixes them as part of the API contract, so they are not operator settings |
++| `safety.md` | Inputs validated, no SQL built from strings | OK: FastAPI validates, SQLAlchemy binds the search text as a parameter |
++| `copilot-conventions.md` | Smallest complete change | OK: one route file, no new module, dependency or migration |
++
++## Architecture Decisions
++
++Nobody was available to answer questions, so each open decision is settled here with its proposed default.
++
++### ADR-1: Match with `icontains(search, autoescape=True)`
++
++**Context**: R1 wants a literal match without regard to case. A bare `ilike(f"%{search}%")` treats `%`, `_` and `\` as patterns.
++**Decision**: Use SQLAlchemy's `icontains` with `autoescape=True` on title and description, joined with OR. It renders as `ILIKE ... ESCAPE '/'` and escapes `%`, `_` and `/` itself. The search text is not trimmed.
++**Consequences**: Case is folded letter by letter by the database locale: `ä` matches `Ä`, but Greek final `ς` does not match `Σ`. That is accepted.
++
++### ADR-2: Sort titles by `lower(title)`, with fixed tie-breakers
++
++**Context**: Equal titles must come newest first in both directions, and pages must not overlap.
++**Decision**: Order by the chosen key, then `created_at DESC`, then `id ASC`. Only the first key follows `sort_order`. Leave the placement of empty `created_at` values at the PostgreSQL default, which today's list uses: first in `desc`, last in `asc`. Do not add `NULLS LAST`.
++**Consequences**: Items with exactly the same creation time have no defined order today and get a fixed one. Different titles follow the database's language order, in which punctuation and spaces weigh little.
++
++### ADR-3: Two inputs that would otherwise give status 500
++
++**Context**: In the trial, `search=%00` and any `skip` of 2^63 or more made the database driver raise an error. R4 allows both: the first is within 100 characters, the second is "0 or more".
++**Decision**: A search with a NUL character matches nothing. `skip` is capped at 2^63 - 1 when the query is built, not rejected.
++**Consequences**: One branch and one `min()`. Answering 422 would be as short, but would refuse values the brief allows.
++
++### ADR-4: Validate in the signature, with `Literal` for the two choices
++
++**Context**: Bad values need status 422.
++**Decision**: Use `Query(...)` limits and `Literal` types. Values are case-sensitive, so `DESC` gives 422, and so does an empty `sort_by` or `sort_order`.
++**Consequences**: The limits and choices show up in the OpenAPI document. Callers that send `limit=0` or `limit` over 100 today will get 422, as R4 asks. The web page sends `skip=0` and `limit=100`, so it is not affected.
++
++### ADR-5: Regenerate the frontend API client in the same phase
++
++**Context**: The pre-commit hook `generate-frontend-sdk` runs on any change under `backend/app`, and CI runs it too. Without the refresh that check changes files.
++**Decision**: Run `scripts/generate-client.sh` and keep its result. Do not edit the client by hand.
++**Consequences**: `types.gen.ts` gains three optional query fields. No page or component changes.
++
++### ADR-6: No index
++
++**Context**: A "contains" search cannot use an ordinary index.
++**Decision**: Accept a scan. The stated size is several hundred items per customer.
++**Consequences**: If the whole table grows very large, a `pg_trgm` index and an index on `owner_id` are the next step, as separate work.
++
++## Project Structure
++
++```
++backend/app/api/routes/items.py           — parameters, filters and ordering of read_items
++backend/tests/api/routes/test_items.py    — new tests, appended; existing ones unedited
++frontend/src/client/types.gen.ts          — regenerated by scripts/generate-client.sh
++```
++
++## Design
++
++In `backend/app/api/routes/items.py`, change the imports and `read_items`, and add the constants and two private helpers. The count and the page use the same `conditions` list, so they cannot disagree. The rest of the file stays.
++
++```python
++import uuid
++from typing import Annotated, Any, Literal
++
++from fastapi import APIRouter, HTTPException, Query
++from sqlalchemy import ColumnElement, false
++from sqlmodel import col, func, or_, select
++
++from app.api.deps import CurrentUser, SessionDep
++from app.models import (
++    Item,
++    ItemCreate,
++    ItemPublic,
++    ItemsPublic,
++    ItemUpdate,
++    Message,
++    User,
++)
++
++router = APIRouter(prefix="/items", tags=["items"])
++
++ItemSortField = Literal["created_at", "title"]
++SortOrder = Literal["asc", "desc"]
++
++SEARCH_MAX_LENGTH = 100
++PAGE_LIMIT_MAX = 100
++# PostgreSQL reads OFFSET as a bigint; a larger number is an error there.
++SQL_OFFSET_MAX = 2**63 - 1
++# PostgreSQL text cannot hold this character, so no item can contain it.
++NUL_CHARACTER = "\x00"
++
++
++def _list_conditions(
++    current_user: User, search: str | None
++) -> list[ColumnElement[bool]]:
++    """Return the filters for the items the user may see that match the search."""
++    conditions: list[ColumnElement[bool]] = []
++    if not current_user.is_superuser:
++        conditions.append(col(Item.owner_id) == current_user.id)
++    if not search:
++        return conditions
++    if NUL_CHARACTER in search:
++        conditions.append(false())
++        return conditions
++    conditions.append(
++        or_(
++            col(Item.title).icontains(search, autoescape=True),
++            col(Item.description).icontains(search, autoescape=True),
++        )
++    )
++    return conditions
++
++
++def _list_ordering(
++    sort_by: ItemSortField, sort_order: SortOrder
++) -> list[ColumnElement[Any]]:
++    """Return the sort keys; the id makes the order total, so pages are stable."""
++    created_at = col(Item.created_at)
++    sort_key = func.lower(col(Item.title)) if sort_by == "title" else created_at
++    primary = sort_key.asc() if sort_order == "asc" else sort_key.desc()
++    return [primary, created_at.desc(), col(Item.id).asc()]
++
++
++@router.get("/", response_model=ItemsPublic)
++def read_items(
++    session: SessionDep,
++    current_user: CurrentUser,
++    search: Annotated[str | None, Query(max_length=SEARCH_MAX_LENGTH)] = None,
++    sort_by: ItemSortField = "created_at",
++    sort_order: SortOrder = "desc",
++    skip: Annotated[int, Query(ge=0)] = 0,
++    limit: Annotated[int, Query(ge=1, le=PAGE_LIMIT_MAX)] = PAGE_LIMIT_MAX,
++) -> Any:
++    """
++    Retrieve items.
++    """
++    conditions = _list_conditions(current_user, search)
++    count = session.exec(
++        select(func.count()).select_from(Item).where(*conditions)
++    ).one()
++    items = session.exec(
++        select(Item)
++        .where(*conditions)
++        .order_by(*_list_ordering(sort_by, sort_order))
++        .offset(min(skip, SQL_OFFSET_MAX))
++        .limit(limit)
++    ).all()
++
++    items_public = [ItemPublic.model_validate(item) for item in items]
++    return ItemsPublic(data=items_public, count=count)
++```
++
++## Test Strategy
++
++Append to `backend/tests/api/routes/test_items.py`.
++
++**Isolation**: the tests share one database, and items of other tests stay in it.
++
++- Give each test its own user with `create_random_user`, and get that user's headers with `authentication_token_from_email(client=client, email=user.email, db=db)`. Then exact lists and counts can be asserted.
++- An administrator sees the items of every test, so put a `random_lower_string()` marker in the items and search for it.
++- Set `created_at` explicitly by building `Item(...)` directly; `crud.create_item` cannot set it.
++
++| # | Case | Expected | FR |
++|---|------|----------|----|
++| 1 | Search in another case than the title; in another case than the description; no match | the matching items, `count` equal to their number | 001, 002, 011 |
++| 2 | Text that only appears when title and description are joined | no item | 001 |
++| 3 | `äpf` with an item `Äpfel` | found | 002 |
++| 4 | `100%` with `100% wool` and `100 wool`; `a_b` with `a_b` and `axb`; `\`; `/` | only the literal match | 003 |
++| 5 | `" wool"` and `"wool "` with `100 wool` | found; not found | 003 |
++| 6 | `search=` empty | same as without it | 004 |
++| 7 | `search` is a NUL character | 200, no item, `count` 0 | 005 |
++| 8 | No new parameters, with one item whose `created_at` is `None` | that item, then newest first | 006, 013 |
++| 9 | `sort_order=asc` alone | the exact reverse of case 8 | 006 |
++| 10 | `sort_by=title`, both directions, with `apple`, `Apple`, `APPLE` of different ages between other titles | sorted without regard to case; equal titles newest first both times | 007 |
++| 11 | Pages of 3 over 7 matching items with the same `created_at`, plus one that does not match | joined pages equal the whole list, `count` 7 on each | 008, 011 |
++| 12 | Pages of 1 over a search with `sort_by=title` | same items and order as the unpaged request | 008 |
++| 13 | `limit` 0 and 101, `skip` -1, `search` of 101 characters, `sort_by` `id` and empty, `sort_order` `DESC` and empty | 422 | 009 |
++| 14 | `limit` 1 and 100, `skip` 0, `search` of 100 characters | 200 | 009 |
++| 15 | 101 items and no `limit` | 100 items, `count` 101 | 009, 011 |
++| 16 | `skip` of 10^30 | 200, no item, full `count` | 010 |
++| 17 | Two users with the same marker: one user, then the administrator, searches for it | own item and count only; all items and their count | 012 |
++| 18 | No token, with a search | 401 | 013 |
++
++## Scope
++
++### Task 1: Search, sorting and limits in the list endpoint
++
++**Files**: `backend/app/api/routes/items.py`
++**Acceptance criteria**:
++- [ ] FR-001 to FR-013 hold
++- [ ] `mypy`, `ty` and `ruff` are clean
++
++### Task 2: Tests
++
++**Files**: `backend/tests/api/routes/test_items.py`
++**Acceptance criteria**:
++- [ ] All 18 cases of the test table are covered and pass
++- [ ] Existing tests are unedited and pass
++
++### Task 3: API client
++
++**Files**: `frontend/src/client/types.gen.ts`
++**Acceptance criteria**:
++- [ ] Generated by the script; `search`, `sort_by` and `sort_order` are optional query fields
++- [ ] No other file under `frontend/` changes
++
++## Constraints / What NOT to Build
++
++- No change to pages or components under `frontend/src`: later work
++- No migration, index, extension or dependency: not needed at the stated size
++- No shared paging or sorting helper, and no new limits on `GET /api/v1/users/`: only the items list is in scope
++- No entry in `release-notes.md`: its entries name merged pull requests
++
++## File Ownership (Non-Overlapping)
++
++| Owner | Files |
++|-------|-------|
++| build | `backend/app/api/routes/items.py`, `backend/tests/api/routes/test_items.py`, `frontend/src/client/types.gen.ts` |
+diff -urN -x .venv a/specs/requested-feature/spec.md b/specs/requested-feature/spec.md
+--- a/specs/requested-feature/spec.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/spec.md	2026-12-29 20:33:32
+@@ -0,0 +1,91 @@
++---
++spec_mode: full
++feature_id: requested-feature
++risk_category: feature
++status: draft
++date: 2026-12-29
++---
++
++# Spec: Find items in a long list
++
++Origin: `specs/requested-feature/origin/brief.md`. R1 to R6 below are the brief's requirement numbers.
++
++## User Scenarios
++
++The feature is one change to one endpoint, so it is one user story, built in one phase.
++
++### US1: Search, sort and page the item list (Priority: HIGH)
++
++**Search (R1, R5)**
++
++**Given** a user who owns items titled `100% wool` and `100 wool`
++**When** they call `GET /api/v1/items/?search=100%25` (the text `100%`)
++**Then** `data` holds only `100% wool` and `count` is 1
++
++**Sort (R2)**
++
++**Given** a user who owns, from oldest to newest, `apple`, `Banana`, `APPLE`
++**When** they ask for `sort_by=title` with `sort_order=asc`, then with `sort_order=desc`
++**Then** they get `APPLE, apple, Banana`, then `Banana, APPLE, apple`: the equal titles come newest first both times
++
++**Page (R3, R5)**
++
++**Given** 7 items that match a search and some that do not
++**When** the user reads the search with `limit=3` and `skip` 0, 3 and 6
++**Then** the three pages joined are the whole sorted result, with no item twice or missing, and `count` is 7 on every page
++
++**Bad value (R4)**
++
++**Given** a signed-in user
++**When** they send `limit=101`, `skip=-1`, a `search` of 101 characters, `sort_by=id` or `sort_order=DESC`
++**Then** the answer is status 422
++
++**Access (R6)**
++
++**Given** two users who each own an item that matches the same search
++**When** one of them searches, and then an administrator does
++**Then** the user finds and counts only their own item, and the administrator finds and counts both
++
++**No new parameters**
++
++**Given** an existing client that sends none of the new parameters
++**When** it calls the endpoint with `skip` and `limit` inside the limits of R4
++**Then** it gets what it gets today: the same items, newest first, in the same shape
++
++## Requirements
++
++- **FR-001** (R1): `GET /api/v1/items/` MUST accept an optional `search` and then return only items whose title contains the text or whose description contains it. An item without a description is matched on its title alone.
++- **FR-002** (R1): Matching MUST ignore upper and lower case, also for letters outside ASCII (`äpf` finds `Äpfel`).
++- **FR-003** (R1): The search text MUST be taken literally. `%`, `_`, `\` and `/` have no special meaning, and leading and trailing spaces count as part of the text.
++- **FR-004** (R1): An empty `search` MUST behave the same as no `search`.
++- **FR-005** (R1): A `search` that holds the NUL character (`%00`) and is within the length limit MUST be answered with status 200, an empty `data` and `count` 0. No stored item can contain it.
++- **FR-006** (R2): The endpoint MUST accept `sort_by` (`created_at` or `title`, default `created_at`) and `sort_order` (`asc` or `desc`, default `desc`).
++- **FR-007** (R2): Titles MUST be compared without regard to case. Items whose titles are equal in that comparison MUST come newest first in both directions.
++- **FR-008** (R3): `skip` and `limit` MUST apply after searching and sorting. The order MUST be total, so that pages of unchanged data neither repeat nor lose an item, even when titles and creation times are equal.
++- **FR-009** (R4): `limit` MUST be 1 to 100 (default 100), `skip` 0 or more (default 0), and `search` at most 100 characters. A value outside these limits, or a `sort_by` or `sort_order` that is not a value of FR-006, an empty one included, MUST be answered with status 422.
++- **FR-010** (R4): Any whole number of 0 or more MUST be accepted for `skip`. One past the end of the list, however large, gives status 200, an empty `data` and the full `count`.
++- **FR-011** (R5): `count` MUST be the number of all items that match the search and that the caller may see, whatever `skip` and `limit` are.
++- **FR-012** (R6): A user MUST find and count only their own items; an administrator, the items of all users.
++- **FR-013**: The endpoint MUST NOT change the shape of its answer, who may call it, or what a request without the new parameters returns, apart from the limits of FR-009. The other endpoints MUST NOT change.
++
++## Constraints / What NOT to Build
++
++- No change to the web pages: the brief leaves them to later work. The generated API client is refreshed, because the project's pre-commit check regenerates it (plan ADR-5).
++- No database migration, index or extension: a user has several hundred items, which a scan handles.
++- No fuzzy, word-based, accent-insensitive or ranked search: R1 asks for "contains that text".
++- No search in other fields, and no search or sorting on other endpoints.
++- No new dependency and no shared query or paging helper for other routes.
++
++## Key Entities
++
++- **Item**: `title` (1 to 255 characters), `description` (optional, up to 255), `created_at` (may be empty on rows from before the column was added), `owner_id`.
++- **ItemsPublic**: the answer, `data` (a page of items) and `count`. Its shape stays as it is.
++- **Matching items**: the items the caller may see, narrowed by `search`. `data` is a page of them and `count` is their number.
++- **Newest first**: `created_at` descending, as the list is ordered today. Items with an empty `created_at` come first in it, as they do today.
++
++## Success Criteria
++
++1. Each scenario of US1 is shown by an automated test in `backend/tests/api/routes/test_items.py`.
++2. Each of FR-001 to FR-012 is covered by a case in the plan's test table. FR-013 is covered by the default-order case and by the existing tests, which pass unedited.
++3. The backend suite passes as in CI, with total coverage of at least 90%.
++4. `mypy`, `ty` and `ruff` report no error, and regenerating the API client leaves no further change.
+diff -urN -x .venv a/specs/requested-feature/tasks.md b/specs/requested-feature/tasks.md
+--- a/specs/requested-feature/tasks.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/tasks.md	2026-12-29 20:33:54
+@@ -0,0 +1,38 @@
++# Tasks: Find items in a long list
++
++One build phase. The change is a single endpoint in one file, and a split would have two phases edit the same function. Design, test table and decisions are in `plan.md`; requirements are in `spec.md`.
++
++## US1: Search, sort and page the item list
++
++| # | [P] | Task | File(s) | Owner | Done |
++|---|-----|------|---------|-------|------|
++| 1 | | Add `search`, `sort_by` and `sort_order`, the limits on `skip` and `limit`, and the two private helpers, as in the plan's Design section. Covers FR-001 to FR-013. | `backend/app/api/routes/items.py` | build | [ ] |
++| 2 | | Append tests for all 18 cases of the plan's test table, following its isolation notes. Leave the existing tests unedited. | `backend/tests/api/routes/test_items.py` | build | [ ] |
++| 3 | | From the project root run `bun ci`, then `bash scripts/generate-client.sh`. Keep the result and do not edit it by hand. | `frontend/src/client/types.gen.ts` | build | [ ] |
++
++**Checkpoint US1** — run from the project root:
++
++```bash
++docker compose up -d --wait db mailpit
++cd backend
++uv run bash scripts/prestart.sh
++uv run bash scripts/tests-start.sh
++uv run coverage report --fail-under=90
++uv run bash scripts/lint.sh
++uv run ruff check tests
++uv run ruff format tests --check
++cd ../frontend
++bunx tsc -p tsconfig.build.json --noEmit
++cd ..
++git status --short
++```
++
++- [ ] All backend tests pass, old and new, and coverage is at least 90%
++- [ ] `mypy`, `ty`, `ruff` and `tsc` report no error
++- [ ] Outside `specs/`, only the three files of the table have changed
++
++## Final Verification
++
++- [ ] The checkpoint above passes on the finished change
++- [ ] Each requirement FR-001 to FR-013 has a passing test
++- [ ] The plan's "What NOT to Build" list is respected

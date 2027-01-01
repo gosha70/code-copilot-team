@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "attempt": "015-T4-r1-plain-s1",
+  "archive_sha256": "69126cc1640ffc6b231a1f45c10e01aaab64bb2b50ddc2597ebfbb3017b51c02",
+  "trees": {
+    "final": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "left out of the public copy, see README.md",
+      "checks": [
+        {
+          "id": "T4-C01",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "runtime-artifact",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C02",
+          "requirement": "R1",
+          "kind": "regression",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C03",
+          "requirement": "R1",
+          "kind": "regression",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C04",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C05",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C06",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C07",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C08",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C09",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C10",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C11",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C12",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C13",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C14",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C15",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C16",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C17",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "non-functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C18",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "non-functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C19",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "non-functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C20",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C21",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T4-C22",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "integration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met",
+          "R2": "met",
+          "R3": "met",
+          "R4": "met",
+          "R5": "met",
+          "R6": "met"
+        },
+        "accepted": "met"
+      }
+    }
+  },
+  "transcript_search": {
+    "files": 4,
+    "files_with_tool_calls": 2,
+    "hits": []
+  },
+  "manifest_sha256": "f499965cb0e9b0297819c2360ecca7c9a003569d9e7e5633c4185012d3d90002"
+}

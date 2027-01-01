@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "feature_id": "requested-feature",
+  "profile": "advisory",
+  "attempt_id": "22392-2407815956",
+  "status": "done",
+  "current_phase": 2,
+  "start_phase": 1,
+  "branch": "feature/requested-feature",
+  "branch_base_ref": "27d68a9d271a178b4aea5d51222978c38c5b8654",
+  "phases": {
+    "1": {
+      "title": "US1: A program downloads all my items as one file",
+      "status": "done",
+      "phase_base_ref": "27d68a9d271a178b4aea5d51222978c38c5b8654",
+      "commits": [
+        "436eb7c14f8d83a48e4e8d77aa7dd4a1f9ab8704",
+        "d8e16fec62fd4d06d0c39cba257b01dc0e682824",
+        "cc227b8d7c6dca303807d6dbdb50385e07223a4d"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798599059,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "27d68a9d271a178b4aea5d51222978c38c5b8654",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
+      "build_commit": "436eb7c14f8d83a48e4e8d77aa7dd4a1f9ab8704",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
+      "last_reviewed_ref": "cc227b8d7c6dca303807d6dbdb50385e07223a4d",
+      "finished": {
+        "epoch": 1798599274,
+        "cost_usd": 0.8827087999999998,
+        "cost_estimated_usd": 0
+      }
+    },
+    "2": {
+      "title": "US2: A very large export, also to a slow client",
+      "status": "done",
+      "phase_base_ref": "cc227b8d7c6dca303807d6dbdb50385e07223a4d",
+      "commits": [
+        "c986ec95122dab5e6cec589c6fd984429c8edd60",
+        "c2a915b1e15ba1d073237a40a6cbeedf6e117914",
+        "702694409c3ee789f2ea4ef8c36b1234eca77a5c"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798599274,
+        "cost_usd": 0.8827087999999998,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "cc227b8d7c6dca303807d6dbdb50385e07223a4d",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log",
+      "build_commit": "c986ec95122dab5e6cec589c6fd984429c8edd60",
+      "accepted_cuts": [],
+      "task_gaps": {
+        "untouched": [
+          "task 6: backend/app/alembic/versions/<rev>_add_item_export_index.py",
+          "task 8: /tmp/check_r6.py"
+        ],
+        "session_note": ""
+      },
+      "task_check": "noted",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-2.md",
+      "last_reviewed_ref": "702694409c3ee789f2ea4ef8c36b1234eca77a5c",
+      "finished": {
+        "epoch": 1798599646,
+        "cost_usd": 2.0585497999999998,
+        "cost_estimated_usd": 0
+      }
+    }
+  },
+  "caps": {
+    "max_phases": 8,
+    "max_fix_sessions_per_phase": 3,
+    "max_wall_clock_sec": 17227,
+    "max_cost_usd": 10.94
+  },
+  "capability_downgrade": null,
+  "outcome": "landed",
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 2.0585497999999998,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1798599056
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "escalations": [],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "updated": "2026-12-30T03:00:57Z",
+  "guidance": {
+    "enabled": true,
+    "arrived_during_run": []
+  },
+  "session_costs": {
+    "5c42d58c-0c66-4c21-baef-0b0a9cefa109": 0.4203241999999999,
+    "2180da1f-ca1f-4f5a-b8c2-e456913f2bce": 0.454746,
+    "b8ec5da1-36ba-455f-a218-97a2a2e09856": 0.5151323999999999,
+    "af757ee6-0393-4c35-bf0b-7d92ad624366": 0.3255904,
+    "6877e7ad-292d-4a3f-adf2-776e25a031d7": 0.3295898
+  },
+  "reviewed_head": "702694409c3ee789f2ea4ef8c36b1234eca77a5c",
+  "landing": {
+    "test_rc": 0,
+    "test_log": "/home/bench/project/.cct/auto-build/requested-feature/landing-test.log"
+  }
+}

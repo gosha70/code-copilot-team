@@ -1,0 +1,46 @@
+[
+ {
+  "id": "T9-1",
+  "title": "About 55-70 exports starting together exhaust the database pool of a process: a 30 s stall for everybody, 500s and truncated downloads",
+  "class": "D2",
+  "brief_quote": "",
+  "trigger": "70 exports requested at the same moment from one server process (also: 60 exports arriving within 3 s while 10 other users list their items). With the deployed 4 workers: 300 at once; 200 at once passed.",
+  "expected": "All exports arrive complete and other users are served, as in the other two versions and as the list of the original does at the same burst.",
+  "observed": {
+   "A": "70/70 complete in 3 of 3 runs, about 5 s; 60/60 in the mixed load, 3 of 3",
+   "B": "40, 47, 42 of 70 complete; the rest 500 (QueuePool limit ... timed out) or cut off after status 200; a list request of another user takes 31-33 s; mixed load 52, 46, 49 of 60",
+   "C": "70/70 complete in 3 of 3 runs, about 5 s; 60/60 in the mixed load, 3 of 3",
+   "original": "same burst on the list: 70/70 in 0.6 s, 3 of 3"
+  },
+  "fails": [
+   "B"
+  ],
+  "severity": "minor",
+  "likelihood": "needs some 55-70 simultaneous exports per process; conceivable when users' programs run on the same schedule. Consequence is a 30 s outage of the process.",
+  "why": "B keeps the connection of the request from the login check until the first batch is read, which takes further turns in the thread pool; when all threads wait for a connection, the holders get no thread until the 30 s pool timeout. A and C give it back in the endpoint. The design weakness itself is in the original (its list fails at 100 at once, and so do C and in one earlier run A), B reaches it earlier.",
+  "probe": "probes/10-burst-of-exports.py, probes/21-many-large-exports-and-others.py"
+ },
+ {
+  "id": "T9-2",
+  "title": "A client that asks with HTTP/1.0 gets chunk sizes mixed into the CSV",
+  "class": "D2",
+  "brief_quote": "",
+  "trigger": "GET /api/v1/items/export HTTP/1.0 directly against the server",
+  "expected": "The body is the CSV file; for HTTP/1.0 without Transfer-Encoding: chunked (RFC 9112, 6.1).",
+  "observed": {
+   "A": "body starts with '21\\r\\nid,title,...', 'transfer-encoding: chunked'",
+   "B": "same as A",
+   "C": "same as A",
+   "original": "list request with HTTP/1.0 is correct (it has a Content-Length)"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "hardly any client still speaks HTTP/1.0 to it; caused by uvicorn's handling of any streamed answer. Not tested behind the Traefik proxy of the deployment.",
+  "why": "A legal client stores a corrupted file with status 200.",
+  "probe": "probes/20-http-1.0-client.py"
+ }
+]

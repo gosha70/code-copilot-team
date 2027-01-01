@@ -59,6 +59,9 @@ editing its source, never the page.
 - [Session Analytics — user cookbook](session-analytics-cookbook.md) — Session Analytics reads the transcripts your AI coding assistant leaves on disk (Claude Code, Aider, Pi), stores them in a local database, and opens a Studio where you can see what happened in your sessions, find what to fix in your harness, and measure whether the numbers can be trusted
 - [Session Analytics](../scripts/session_analytics/README.md) — Copilot session analytics & process-mining pipeline (issue #63) — the **Claude Code analyzer**, mirroring the architecture of the upstream kiro-analyzer (which already covers Kiro)
 - [Benchmark Harness](../benchmarks/README.md) — Benchmark-agnostic runner for evaluating AI copilots and LLMs on coding tasks under reproducible isolation, with deterministic scoring and SDD-aware run records
+- [SaaS delivery benchmark: one-page summary](saas-delivery-benchmark-summary.md) — One small comparison of Code Copilot Team (CCT) with a plain coding agent, for engineering leaders: six small SaaS tasks, one attempt each, in December 2026
+- [SaaS delivery benchmark: the small run](saas-delivery-benchmark.md) — What a plain coding agent and Code Copilot Team (CCT) each delivered on the same small SaaS tasks, in one run made in December 2026 with one attempt per task
+- [Compare CCT with a plain agent on your own work](saas-delivery-benchmark-partner-guide.md) — A guide for an engineering lead who wants to see, on a few pieces of the team's own work, what Code Copilot Team (CCT) adds and what it costs
 - [Knowledge Layer](../knowledge/README.md) — A durable, structured knowledge layer for `code-copilot-team`, designed to be read and maintained by both humans and AI agents, and to outlive any single session
 - [CCT Capability Compatibility Matrix](../shared/capabilities/COMPATIBILITY.md) — generated from its sources; edit the source, not the page
 

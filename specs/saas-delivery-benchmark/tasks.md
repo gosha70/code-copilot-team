@@ -99,6 +99,8 @@ At most 50 US dollars for all benchmark runs together.
 
 Done when: the owner has a report in which every attempt is listed.
 
+Done on 2026-12-30, with the documents of US6: 19 attempts, six complete tasks.
+
 ## Not run now: the pilot of the larger experiment
 
 Gate before it: US1 to US3 merged; D1 to D7 decided; the key and its spend

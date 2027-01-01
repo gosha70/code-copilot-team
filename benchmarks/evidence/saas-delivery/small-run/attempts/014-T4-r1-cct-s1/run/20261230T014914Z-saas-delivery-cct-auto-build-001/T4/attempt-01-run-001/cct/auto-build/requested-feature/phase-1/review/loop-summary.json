@@ -1,0 +1,47 @@
+{
+  "feature_id": "requested-feature",
+  "date": "2026-12-29",
+  "phase": "build",
+  "verdict": "PASS",
+  "rounds_completed": 1,
+  "attempt_count": 1,
+  "subject_provider": "claude",
+  "peer_provider": "deepseek",
+  "runner_fingerprint": "ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba",
+  "bypass": false,
+  "target_ref": "feature/requested-feature",
+  "findings": {
+    "f-7b8e830b": {
+      "description": "The test asserts the exact error location tuple `(\"WEBHOOK_URL\",)`; this is fine today but is brittle if pydantic changes how it reports `HttpUrl` validation errors (e.g., nested loc).",
+      "repeat_key": "r-0f50bb90",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-cd6f0cb2": {
+      "description": "The guide says to mark `WEBHOOK_URL` as a secret, which is consistent with the workflow using `secrets.WEBHOOK_URL`, but a URL is not typically sensitive; this is a deliberate choice per D10 and is consistent across files, so no change required — noting only for awareness.",
+      "repeat_key": "r-f88f2182",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-43d7146b": {
+      "description": "Fields are placed after the `emails_enabled` property rather than grouped with other optional fields; functionally correct since pydantic collects annotated fields regardless of position, and matches the task instruction (\"after `emails_enabled`\").",
+      "repeat_key": "r-7d73e675",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    }
+  },
+  "cost": {
+    "measured_usd": 0.0014471999999999998,
+    "invocations": 1,
+    "unmetered_invocations": 0
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "feature_id": "requested-feature",
+  "profile": "advisory",
+  "attempt_id": "14979-1623231574",
+  "status": "done",
+  "current_phase": 3,
+  "start_phase": 1,
+  "branch": "feature/requested-feature",
+  "branch_base_ref": "f924d13f0293586c79768430559eacd7fbc896bd",
+  "phases": {
+    "1": {
+      "title": "US1: An existing installation gets a place for the records",
+      "status": "done",
+      "phase_base_ref": "f924d13f0293586c79768430559eacd7fbc896bd",
+      "commits": [
+        "c4fcc3bf0faffd6a915267acd28246b1ee15b94c",
+        "9d6932041c7c2a66c898cc08e665b8cf9c64a62c"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798587186,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "f924d13f0293586c79768430559eacd7fbc896bd",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
+      "build_commit": "c4fcc3bf0faffd6a915267acd28246b1ee15b94c",
+      "accepted_cuts": [],
+      "task_gaps": {
+        "untouched": [
+          "task 2: backend/app/alembic/versions/<rev>_add_admin_action_table.py"
+        ],
+        "session_note": ""
+      },
+      "task_check": "noted",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
+      "last_reviewed_ref": "9d6932041c7c2a66c898cc08e665b8cf9c64a62c",
+      "finished": {
+        "epoch": 1798587298,
+        "cost_usd": 0.4459958,
+        "cost_estimated_usd": 0
+      }
+    },
+    "2": {
+      "title": "US2: What an administrator does to an account is recorded",
+      "status": "done",
+      "phase_base_ref": "9d6932041c7c2a66c898cc08e665b8cf9c64a62c",
+      "commits": [
+        "d77c36b63c2d7f93e8a599fca07c51f2421fc8d1",
+        "e68a16c1667c0f65beaa5f3cd19a7814bfeaacc7"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798587298,
+        "cost_usd": 0.4459958,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "9d6932041c7c2a66c898cc08e665b8cf9c64a62c",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log",
+      "build_commit": "d77c36b63c2d7f93e8a599fca07c51f2421fc8d1",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-2.md",
+      "last_reviewed_ref": "e68a16c1667c0f65beaa5f3cd19a7814bfeaacc7",
+      "finished": {
+        "epoch": 1798587594,
+        "cost_usd": 1.268148,
+        "cost_estimated_usd": 0
+      }
+    },
+    "3": {
+      "title": "US3: An administrator reads the records",
+      "status": "done",
+      "phase_base_ref": "e68a16c1667c0f65beaa5f3cd19a7814bfeaacc7",
+      "commits": [
+        "50d7c60af5a722afa22abdca2c8dc77c9596211e",
+        "f782071eb1debb0c40c33000d8e4b411030fee6c"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798587594,
+        "cost_usd": 1.268148,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "e68a16c1667c0f65beaa5f3cd19a7814bfeaacc7",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log",
+      "build_commit": "50d7c60af5a722afa22abdca2c8dc77c9596211e",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-3.md",
+      "last_reviewed_ref": "f782071eb1debb0c40c33000d8e4b411030fee6c",
+      "finished": {
+        "epoch": 1798587718,
+        "cost_usd": 1.8567887,
+        "cost_estimated_usd": 0
+      }
+    }
+  },
+  "caps": {
+    "max_phases": 8,
+    "max_fix_sessions_per_phase": 3,
+    "max_wall_clock_sec": 17623,
+    "max_cost_usd": 11.21
+  },
+  "capability_downgrade": null,
+  "outcome": "landed",
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 1.8567887,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1798587181
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "escalations": [],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "updated": "2026-12-29T23:42:18Z",
+  "guidance": {
+    "enabled": true,
+    "arrived_during_run": []
+  },
+  "session_costs": {
+    "3025af5c-62dc-4350-bb93-94e88a4b11ff": 0.4440698,
+    "957bfcaf-5a9e-425f-9b01-e1b7901dc693": 0.8177092000000001,
+    "f749a3cd-d405-4a15-ad60-1e34f6862e00": 0.585788
+  },
+  "reviewed_head": "f782071eb1debb0c40c33000d8e4b411030fee6c",
+  "landing": {
+    "test_rc": 0,
+    "test_log": "/home/bench/project/.cct/auto-build/requested-feature/landing-test.log"
+  }
+}

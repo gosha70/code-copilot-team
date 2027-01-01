@@ -33,7 +33,13 @@
       "scripts/benchmark_runner",
       "specs/saas-delivery-benchmark",
       "CHANGELOG.md",
-      "docs/repo-structure.md"
+      "docs/repo-structure.md",
+      "docs/README.md",
+      "docs/saas-delivery-benchmark.md",
+      "docs/saas-delivery-benchmark-summary.md",
+      "docs/saas-delivery-benchmark-partner-guide.md",
+      "llms.txt",
+      "scripts/session_analytics/config_data/learn-sections.json"
     ],
     "automation": {
       "phases": {"milestone_every": 0},

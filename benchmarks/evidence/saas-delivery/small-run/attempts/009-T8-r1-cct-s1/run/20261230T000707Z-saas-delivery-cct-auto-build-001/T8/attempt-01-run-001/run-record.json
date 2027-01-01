@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T8",
+  "backend_id": "cct-auto-build",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-30T00:07:07Z",
+  "finished_at": "2026-12-30T00:27:41Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "f096932e35271b0aed747ad2d643824cfb4bbbc03852c73614511ecd7f094a7a"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "cct-auto-build",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "landed",
+        "quota_refused": false,
+        "cost_usd": 3.7173203000000004,
+        "seconds": 1178.1250612083822,
+        "sessions": [
+          {
+            "role": "plan",
+            "model": "claude-opus-5-6",
+            "seconds": 489.97549837455153,
+            "input": 26,
+            "output": 32765,
+            "cache_read": 1495293,
+            "cache_write": 149002
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 132.704,
+            "input": 12,
+            "output": 4533,
+            "cache_read": 254388,
+            "cache_write": 43382
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 155.182,
+            "input": 12,
+            "output": 12285,
+            "cache_read": 277103,
+            "cache_write": 62392
+          },
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 228.056,
+            "input": 22,
+            "output": 10489,
+            "cache_read": 612776,
+            "cache_write": 61446
+          },
+          {
+            "role": "fix",
+            "model": "claude-opus-5-6",
+            "seconds": 56.951,
+            "input": 16,
+            "output": 4996,
+            "cache_read": 357347,
+            "cache_write": 45126
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 7.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 9.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 5.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          },
+          {
+            "role": "review",
+            "model": "deepseek-flash",
+            "seconds": 8.0,
+            "input": null,
+            "output": null,
+            "cache_read": null,
+            "cache_write": null
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "round": 2,
+  "verdict": "PASS",
+  "reviewer_provider": "deepseek",
+  "invocation_cost_usd": 0.004248599999999999,
+  "findings": [
+    {
+      "id": "f-75700d62",
+      "severity": "warning",
+      "category": "correctness",
+      "file": "backend/app/webhooks.py",
+      "line_hint": "in `_deliver`, the `isinstance(result, str)` branch",
+      "description": "`_try_once` returns `type(error).__name__` as a string, and `_deliver` treats any `str` as a retryable failure. That is correct for the errors `_try_once` actually catches (`TimeoutError`, `httpx.TransportError`), but the contract is implicit: if `_try_once` ever returns a string for a non-retryable condition (or a future error type is added to the `except`), the loop will retry it silently. The builder's dispute on f-ad6ca6f7 is accepted — no other `HTTPError` subclass can escape `_try_once` today — but the return type `int ",
+      "suggested_fix": " str` conflates \"status\" and \"error kind\" and makes the retry decision depend on the type of the return value rather than on an explicit flag.|Return a small result object (e.g. `NamedTuple(status: int | None, error: str | None)`) or a `(retryable, failure)` tuple so `_deliver` decides retryability explicitly rather than by `isinstance`.",
+      "first_seen_round": 2,
+      "disposition": null
+    },
+    {
+      "id": "f-7ef54f3c",
+      "severity": "warning",
+      "category": "testing",
+      "file": "backend/tests/test_webhooks.py",
+      "line_hint": "`test_waiting_events_do_not_open_connections`",
+      "description": "The test asserts grouping (`len(set(ids[:3])) == 1` and `len(set(ids[3:])) == 1`) but does not assert that the first event's three tries all precede the second event's first try in `received_at` order. The builder's dispute is accepted for the current receiver (it records under a lock before answering, and the semaphore serializes the two events), so the list order is sound today; however, the assertion would still pass if the semaphore were removed and the two events happened to interleave as A,A,A,B,B,B by scheduling luck. Adding a timestamp-ordering assertion makes the test actually pin the semaphore.",
+      "suggested_fix": "Assert `max(r.received_at for r in requests[:3]) <= min(r.received_at for r in requests[3:])` in addition to the id grouping.",
+      "first_seen_round": 2,
+      "disposition": null
+    },
+    {
+      "id": "f-be0b14b3",
+      "severity": "note",
+      "category": "correctness",
+      "file": "backend/app/webhooks.py",
+      "line_hint": "`_deliver` loop, `tries` counting",
+      "description": "The Round 1 fix (initializing `tries = 0` and `failure = None` before the loop) is correct and handles `MAX_TRIES = 0` cleanly. One small readability point: `tries` is incremented before `_try_once`, so on the `break` path for a 4xx the logged count is the attempt that broke, which is right, but the variable name `tries` reads as \"completed tries\" while it is \"attempts started\". A comment or rename to `attempts` would remove the ambiguity.",
+      "suggested_fix": "Rename `tries` to `attempts` or add a one-line comment that it counts attempts started, not completed.",
+      "first_seen_round": 2,
+      "disposition": null
+    },
+    {
+      "id": "f-1535a308",
+      "severity": "note",
+      "category": "testing",
+      "file": "backend/tests/utils/webhook.py",
+      "line_hint": "`_Handler.do_POST`, `self.headers[\"Content-Length\"]`",
+      "description": "The builder's dispute on f-f6ad82c8 is accepted: the sender always sends a bytes body, so `Content-Length` is always set, and a `KeyError` failing the test is a better signal than silently recording an empty body. No action needed; noting for the record that this is a deliberate choice.",
+      "suggested_fix": "None.",
+      "first_seen_round": 2,
+      "disposition": null
+    },
+    {
+      "id": "f-421fb304",
+      "severity": "note",
+      "category": "design",
+      "file": "backend/app/webhooks.py",
+      "line_hint": "`_get_client` comment",
+      "description": "The Round 1 fix (comment stating only `_deliver` calls it, always in the sender's one loop) is adequate for the current single-loop design. If a second loop is ever introduced, the comment will be the only guard; a `assert threading.current_thread().name == \"webhook-sender\"` or similar would make the invariant enforced rather than documented.",
+      "suggested_fix": "Optional: add a cheap runtime assertion in `_get_client` that it is called from the sender thread, or leave as documented.",
+      "first_seen_round": 2,
+      "disposition": null
+    }
+  ],
+  "raw_output": "### Summary\nThe Round 1 fixes are in place and the implementation covers all tasks in the US2 group (7–12): the module, the receiver utility, the fixtures, and the full test matrix. The remaining issues are minor: a couple of test-robustness gaps and one small correctness edge in the retry loop's error classification. Nothing blocks the phase.\n\n### Findings\nFINDING|warning|correctness|backend/app/webhooks.py|in `_deliver`, the `isinstance(result, str)` branch|`_try_once` returns `type(error).__name__` as a string, and `_deliver` treats any `str` as a retryable failure. That is correct for the errors `_try_once` actually catches (`TimeoutError`, `httpx.TransportError`), but the contract is implicit: if `_try_once` ever returns a string for a non-retryable condition (or a future error type is added to the `except`), the loop will retry it silently. The builder's dispute on f-ad6ca6f7 is accepted — no other `HTTPError` subclass can escape `_try_once` today — but the return type `int | str` conflates \"status\" and \"error kind\" and makes the retry decision depend on the type of the return value rather than on an explicit flag.|Return a small result object (e.g. `NamedTuple(status: int | None, error: str | None)`) or a `(retryable, failure)` tuple so `_deliver` decides retryability explicitly rather than by `isinstance`.\nFINDING|warning|testing|backend/tests/test_webhooks.py|`test_waiting_events_do_not_open_connections`|The test asserts grouping (`len(set(ids[:3])) == 1` and `len(set(ids[3:])) == 1`) but does not assert that the first event's three tries all precede the second event's first try in `received_at` order. The builder's dispute is accepted for the current receiver (it records under a lock before answering, and the semaphore serializes the two events), so the list order is sound today; however, the assertion would still pass if the semaphore were removed and the two events happened to interleave as A,A,A,B,B,B by scheduling luck. Adding a timestamp-ordering assertion makes the test actually pin the semaphore.|Assert `max(r.received_at for r in requests[:3]) <= min(r.received_at for r in requests[3:])` in addition to the id grouping.\nFINDING|note|correctness|backend/app/webhooks.py|`_deliver` loop, `tries` counting|The Round 1 fix (initializing `tries = 0` and `failure = None` before the loop) is correct and handles `MAX_TRIES = 0` cleanly. One small readability point: `tries` is incremented before `_try_once`, so on the `break` path for a 4xx the logged count is the attempt that broke, which is right, but the variable name `tries` reads as \"completed tries\" while it is \"attempts started\". A comment or rename to `attempts` would remove the ambiguity.|Rename `tries` to `attempts` or add a one-line comment that it counts attempts started, not completed.\nFINDING|note|testing|backend/tests/utils/webhook.py|`_Handler.do_POST`, `self.headers[\"Content-Length\"]`|The builder's dispute on f-f6ad82c8 is accepted: the sender always sends a bytes body, so `Content-Length` is always set, and a `KeyError` failing the test is a better signal than silently recording an empty body. No action needed; noting for the record that this is a deliberate choice.|None.\nFINDING|note|design|backend/app/webhooks.py|`_get_client` comment|The Round 1 fix (comment stating only `_deliver` calls it, always in the sender's one loop) is adequate for the current single-loop design. If a second loop is ever introduced, the comment will be the only guard; a `assert threading.current_thread().name == \"webhook-sender\"` or similar would make the invariant enforced rather than documented.|Optional: add a cheap runtime assertion in `_get_client` that it is called from the sender thread, or leave as documented.\n\n### Verdict\nPASS"
+}

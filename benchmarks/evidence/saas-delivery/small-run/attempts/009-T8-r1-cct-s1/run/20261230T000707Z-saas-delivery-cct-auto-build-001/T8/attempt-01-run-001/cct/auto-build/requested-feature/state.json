@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "feature_id": "requested-feature",
+  "profile": "advisory",
+  "attempt_id": "21937-574330562",
+  "status": "done",
+  "current_phase": 3,
+  "start_phase": 1,
+  "branch": "feature/requested-feature",
+  "branch_base_ref": "e35ee6c227fbda791d188c2d0d312205309b629b",
+  "phases": {
+    "1": {
+      "title": "US1: Settings of the lock",
+      "status": "done",
+      "phase_base_ref": "e35ee6c227fbda791d188c2d0d312205309b629b",
+      "commits": [
+        "59672a714f42e4d416d6423d6fc03f491fff3c2e",
+        "d8381b221da1c132662e648ac862815ca65f0487"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798589729,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "e35ee6c227fbda791d188c2d0d312205309b629b",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
+      "build_commit": "59672a714f42e4d416d6423d6fc03f491fff3c2e",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
+      "last_reviewed_ref": "d8381b221da1c132662e648ac862815ca65f0487",
+      "finished": {
+        "epoch": 1798589887,
+        "cost_usd": 0.36016719999999997,
+        "cost_estimated_usd": 0
+      }
+    },
+    "2": {
+      "title": "US2: Lock and end of the lock",
+      "status": "done",
+      "phase_base_ref": "d8381b221da1c132662e648ac862815ca65f0487",
+      "commits": [
+        "16ceffa5b6dfd1afa244769f016cbbbdd728714d",
+        "9d46104cddef77da41d7490d0ceb963870e500a6"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798589887,
+        "cost_usd": 0.36016719999999997,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "d8381b221da1c132662e648ac862815ca65f0487",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log",
+      "build_commit": "16ceffa5b6dfd1afa244769f016cbbbdd728714d",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-2.md",
+      "last_reviewed_ref": "9d46104cddef77da41d7490d0ceb963870e500a6",
+      "finished": {
+        "epoch": 1798590067,
+        "cost_usd": 0.9770338000000001,
+        "cost_estimated_usd": 0
+      }
+    },
+    "3": {
+      "title": "US3: Password recovery and running sessions stay as they are",
+      "status": "done",
+      "phase_base_ref": "9d46104cddef77da41d7490d0ceb963870e500a6",
+      "commits": [
+        "c76fe13d83a12695d9585f6f74ade9754e47ea9a",
+        "85c2bf9ba92e72b93bad80b4f254e8aeb7a8b2df"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798590067,
+        "cost_usd": 0.9770338000000001,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "9d46104cddef77da41d7490d0ceb963870e500a6",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log",
+      "build_commit": "c76fe13d83a12695d9585f6f74ade9754e47ea9a",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-3.md",
+      "last_reviewed_ref": "85c2bf9ba92e72b93bad80b4f254e8aeb7a8b2df",
+      "finished": {
+        "epoch": 1798590398,
+        "cost_usd": 2.0176524000000002,
+        "cost_estimated_usd": 0
+      }
+    }
+  },
+  "caps": {
+    "max_phases": 8,
+    "max_fix_sessions_per_phase": 3,
+    "max_wall_clock_sec": 17509,
+    "max_cost_usd": 11.3
+  },
+  "capability_downgrade": null,
+  "outcome": "landed",
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 2.0176524000000002,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1798589725
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "escalations": [],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "updated": "2026-12-30T00:26:52Z",
+  "guidance": {
+    "enabled": true,
+    "arrived_during_run": []
+  },
+  "session_costs": {
+    "7b556b47-e7f6-457c-80ee-8c72bd7a4832": 0.35849559999999997,
+    "c23ef1a0-8a6e-40d7-a38d-541d7e1b2de1": 0.6131286,
+    "2a4a7920-1678-4fa0-b424-2ad6ecf00aae": 0.6396532000000001,
+    "5d6b1cdd-95cc-447e-aa0e-66082d607e68": 0.3970834
+  },
+  "reviewed_head": "85c2bf9ba92e72b93bad80b4f254e8aeb7a8b2df",
+  "landing": {
+    "test_rc": 0,
+    "test_log": "/home/bench/project/.cct/auto-build/requested-feature/landing-test.log"
+  }
+}

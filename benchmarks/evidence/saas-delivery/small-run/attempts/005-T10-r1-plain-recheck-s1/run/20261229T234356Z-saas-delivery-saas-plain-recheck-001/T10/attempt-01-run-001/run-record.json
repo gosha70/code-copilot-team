@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T10",
+  "backend_id": "saas-plain-recheck",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-29T23:43:56Z",
+  "finished_at": "2026-12-29T23:49:48Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "643b70e8f5d645d1199d7bcd13e3f1afd258858d58c2d3295c19b106f17a4f2d"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain-recheck",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "I'm finished. Checking against the brief turned up one gap, in R4, which I fixed. All 93 backend tests pass, run with your CI commands, and so do `mypy`, `ty` and `ruff`.\n\n**The gap:** some stored users can have an email address the API refuses to send back. Updating such a user saved the change and its record, and only then failed with a 500. The answer is now built before anything is saved, so a failure there leaves neither the change nor the record. Creating a user works the same way now, and I added a test for the update case.\n\n| Requirement | Result | How it was checked |\n|---|---|---|\n| **R1** Records | Met | Tests cover creation, update and deletion, with all fields and the new email address after an email change. |\n| **R2** Changed fields | Met | Values sent unchanged are left out, `password` is listed whenever one is sent, and an update that changes nothing leaves no record. |\n| **R3** No secrets | Met | Passwords and hashes appear neither in the answers nor in the stored rows. |\n| **R4** Saved together | **Fixed** | Tests cover database failures (immediate and at commit), refused calls, failing email, the failing answer and people's own accounts. |\n| **R5** Reading | Met | Tests cover order, paging, `count`, the limits (422), other users (403) and no login (401). |\n| **R6** Records stay | Met | Records are unchanged after the user and the administrator are changed and deleted. The API only offers reading. |\n| **R7** Existing installations | Met | Upgrading and then downgrading a database with 50 users and 50 items gave an identical dump, this time also with 50 records in the new table. |\n\nTwo choices from before still apply:\n- **New-account email:** it is sent just before the final save, so if that save fails, the email has already gone out.\n- **Administrators changing their own email by user id:** `admin_email` holds the address they had at that moment.\n\nThe work is not committed, and I stopped the containers again.",
+        "quota_refused": false,
+        "cost_usd": 1.0648674,
+        "seconds": 309.5317692924291,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 234.77742179110646,
+            "input": 20,
+            "output": 21051,
+            "cache_read": 522759,
+            "cache_write": 74621
+          },
+          {
+            "role": "fix",
+            "model": "claude-opus-5-6",
+            "seconds": 74.66529487632215,
+            "input": 6,
+            "output": 4253,
+            "cache_read": 269183,
+            "cache_write": 5438
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

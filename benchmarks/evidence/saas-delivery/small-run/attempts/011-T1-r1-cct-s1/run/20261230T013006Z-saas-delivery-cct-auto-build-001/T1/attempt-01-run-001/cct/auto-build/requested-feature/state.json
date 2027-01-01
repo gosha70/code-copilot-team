@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "feature_id": "requested-feature",
+  "profile": "advisory",
+  "attempt_id": "16308-2830127225",
+  "status": "done",
+  "current_phase": 1,
+  "start_phase": 1,
+  "branch": "feature/requested-feature",
+  "branch_base_ref": "ddf5e725ec0a2701e24c7e249550030767a69574",
+  "phases": {
+    "1": {
+      "title": "US1: Search, sort and page the item list",
+      "status": "done",
+      "phase_base_ref": "ddf5e725ec0a2701e24c7e249550030767a69574",
+      "commits": [
+        "575250ec40380bac1b3d58defca825be10273e09",
+        "1e16381c9ccb67f5842f5c49f3f45e43146dd345"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798594437,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "ddf5e725ec0a2701e24c7e249550030767a69574",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
+      "build_commit": "575250ec40380bac1b3d58defca825be10273e09",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
+      "last_reviewed_ref": "1e16381c9ccb67f5842f5c49f3f45e43146dd345",
+      "finished": {
+        "epoch": 1798594552,
+        "cost_usd": 0.4194733,
+        "cost_estimated_usd": 0
+      }
+    }
+  },
+  "caps": {
+    "max_phases": 8,
+    "max_fix_sessions_per_phase": 3,
+    "max_wall_clock_sec": 17778,
+    "max_cost_usd": 11.93
+  },
+  "capability_downgrade": null,
+  "outcome": "landed",
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 0.4194733,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1798594435
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "escalations": [],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "updated": "2026-12-30T01:36:06Z",
+  "guidance": {
+    "enabled": true,
+    "arrived_during_run": []
+  },
+  "session_costs": {
+    "bbe7126f-c303-4275-b376-e1c031148a98": 0.4166434
+  },
+  "reviewed_head": "1e16381c9ccb67f5842f5c49f3f45e43146dd345",
+  "landing": {
+    "test_rc": 0,
+    "test_log": "/home/bench/project/.cct/auto-build/requested-feature/landing-test.log"
+  }
+}

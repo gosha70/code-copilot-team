@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T4",
+  "backend_id": "saas-plain",
+  "run_id": "run-001",
+  "attempt": 1,
+  "scores": {
+    "tests_passed": true,
+    "lint_passed": null,
+    "typecheck_passed": null,
+    "required_files_present": true,
+    "timeout": false,
+    "human_interventions": 0
+  },
+  "derived": {
+    "elapsed_seconds": 288.467,
+    "files_changed": 11,
+    "lines_added": 472,
+    "lines_removed": 0,
+    "failed_commands": 0
+  },
+  "result": "pass"
+}

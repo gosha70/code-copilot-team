@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "feature_id": "requested-feature",
+  "profile": "advisory",
+  "attempt_id": "15730-311599587",
+  "status": "parked",
+  "current_phase": 3,
+  "start_phase": 1,
+  "branch": "feature/requested-feature",
+  "branch_base_ref": "3c3cdb7bc8e7abc365567834b7be29b531e7de2d",
+  "phases": {
+    "1": {
+      "title": "US1: The operator turns the webhook on or leaves it off",
+      "status": "done",
+      "phase_base_ref": "3c3cdb7bc8e7abc365567834b7be29b531e7de2d",
+      "commits": [
+        "84a79e6953bd4a64c3fed09d733aed87420b6e1c",
+        "cc7bbbc7d02d37ce4516efd577c1bd6a404a05d0"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798595813,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "3c3cdb7bc8e7abc365567834b7be29b531e7de2d",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
+      "build_commit": "84a79e6953bd4a64c3fed09d733aed87420b6e1c",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
+      "last_reviewed_ref": "cc7bbbc7d02d37ce4516efd577c1bd6a404a05d0",
+      "finished": {
+        "epoch": 1798595984,
+        "cost_usd": 0.5479326,
+        "cost_estimated_usd": 0
+      }
+    },
+    "2": {
+      "title": "US2: The receiver gets signed events, and failures are retried or logged",
+      "status": "done",
+      "phase_base_ref": "cc7bbbc7d02d37ce4516efd577c1bd6a404a05d0",
+      "commits": [
+        "1de5416ce2a30c79fa72da76c561d89d08f8f9da",
+        "be6de224014f1ca66d1f37aa972bd578f6ad1fe9",
+        "4e23f31f15d82cab21d5132c789bb3f53d428b9d"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798595984,
+        "cost_usd": 0.5479326,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "cc7bbbc7d02d37ce4516efd577c1bd6a404a05d0",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log",
+      "build_commit": "1de5416ce2a30c79fa72da76c561d89d08f8f9da",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-2.md",
+      "last_reviewed_ref": "4e23f31f15d82cab21d5132c789bb3f53d428b9d",
+      "finished": {
+        "epoch": 1798596510,
+        "cost_usd": 1.9178296000000001,
+        "cost_estimated_usd": 0
+      }
+    },
+    "3": {
+      "title": "US3: Item changes through the API send events and never wait for the receiver",
+      "status": "building",
+      "phase_base_ref": "4e23f31f15d82cab21d5132c789bb3f53d428b9d",
+      "commits": [],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798596511,
+        "cost_usd": 1.9178296000000001,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "4e23f31f15d82cab21d5132c789bb3f53d428b9d",
+      "test_rc": 1,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log"
+    }
+  },
+  "caps": {
+    "max_phases": 8,
+    "max_fix_sessions_per_phase": 3,
+    "max_wall_clock_sec": 17555,
+    "max_cost_usd": 11.2
+  },
+  "capability_downgrade": null,
+  "outcome": null,
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 2.9697042000000002,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1798595808
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "escalations": [
+    "esc-1"
+  ],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "updated": "2026-12-30T02:22:27Z",
+  "guidance": {
+    "enabled": true,
+    "arrived_during_run": []
+  },
+  "session_costs": {
+    "d6775c4c-8cd5-47a7-86cc-87d7b7262b48": 0.5464854,
+    "e1c3efe3-4790-44c0-934d-e2ef4ad94d06": 0.9446924000000001,
+    "26bde7d5-5aa1-453f-a073-3435218f9112": 0.4166372,
+    "385f9a67-ac95-426d-9f9f-db3fc3e3d765": 1.0518746
+  },
+  "reviewed_head": "4e23f31f15d82cab21d5132c789bb3f53d428b9d"
+}

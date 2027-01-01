@@ -1,0 +1,110 @@
+{
+  "feature_id": "requested-feature",
+  "date": "2026-12-29",
+  "phase": "build",
+  "verdict": "PASS",
+  "rounds_completed": 2,
+  "attempt_count": 1,
+  "subject_provider": "claude",
+  "peer_provider": "deepseek",
+  "runner_fingerprint": "ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba",
+  "bypass": false,
+  "target_ref": "feature/requested-feature",
+  "findings": {
+    "f-34f96f78": {
+      "description": "The `send_email.assert_called_once()` and `send_email.call_args` assertions sit outside the `with patch(\"app.api.routes.login.send_email\") as send_email:` block. Once the context manager exits, the name `send_email` is rebound to the original function, so `assert_called_once()` raises `AttributeError` (or, if the patch target were a MagicMock already, would assert against the wrong object). The test cannot pass as written, and even if it did, it would not be checking the mock that was active during the request.",
+      "repeat_key": "r-3f31afe5",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-d3e9d6f1": {
+      "description": "Task 12 requires that after `reset-password/` on a locked account, \"the new password still gets 429 and `locked_until` is unchanged\". The test calls `_assert_locked(client, account)` (which only checks the lock state via a failed login, not the new password specifically) and then jumps straight to `_move_back` + `_assert_good_login`. It never asserts that a login with the *new* password is rejected with 429 during the lock, so the core FR-015 claim (\"the new password still gets 429\") is untested.",
+      "repeat_key": "r-db86a83f",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-3cd5b954": {
+      "description": "Task 12's second half says \"with four failures, a reset leaves the count, so the next wrong password locks\". The test uses `MAX_FAILED_ATTEMPTS - 1` failures, resets, then does `_assert_failed_logins(client, account, count=1)` and `_assert_locked`. This is correct only if `MAX_FAILED_ATTEMPTS == 5`; if the setting is changed, the test silently stops exercising the \"four failures\" scenario the task describes. It also relies on `_assert_failed_logins` not resetting the count, which is fine, but the intent is obscured.",
+      "repeat_key": "r-a067b188",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-3e2c2e6b": {
+      "description": "The test checks `r.json().keys().isdisjoint({\"failed_login_at\", \"locked_until\"})`, which correctly verifies FR-017 (fields absent from the response). However, it does not assert that the token was obtained *before* the lock in a way that would fail if the lock invalidated tokens — it does obtain headers first, so the ordering is right. No change needed; noting for completeness that FR-016 is covered.",
+      "repeat_key": "r-8c36ef2c",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-cb9d9288": {
+      "description": "The helper asserts `r.json() == {\"message\": \"Password updated successfully\"}`. This couples the test to the exact response body of the reset endpoint; if the message is ever localized or reworded, US3 tests break for a reason unrelated to lockout behavior. Acceptable, but worth a comment noting the coupling is intentional (it also guards against a silent 200 with a different body).",
+      "repeat_key": "r-92bba8bd",
+      "first_seen_round": 1,
+      "rounds_seen": [
+        1
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-b56d4659": {
+      "description": "The builder's dispute of f-34f96f78 is correct — exiting `patch(...) as send_email` restores the module attribute but leaves the local name bound to the MagicMock, so the assertions after the block check the mock that was active during the requests. No change needed; noting that the assertions are correctly placed for readability (they could equally sit inside the block).",
+      "repeat_key": "r-d8fa8868",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-ac639b55": {
+      "description": "The builder's dispute of f-d3e9d6f1 is correct: `_reset_password` returns `replace(account, password=new_password)`, and `_assert_locked` logs in with both `WRONG_PASSWORD` and `account.password`, asserting 429 for each — so the new password is explicitly asserted to get 429 during the lock, and the subsequent `_get_lockout_state` equality check covers `locked_until` unchanged. FR-015 is fully covered.",
+      "repeat_key": "r-e4fafecb",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-8b55bbac": {
+      "description": "The builder's dispute of f-3cd5b954 is correct: `MAX_FAILED_ATTEMPTS` is a module constant in this test file and the autouse `lockout_settings` fixture pins the application setting to it, so the \"four failures\" scenario is stable regardless of application defaults. The test also asserts the stored count before the reset, making the intent explicit.",
+      "repeat_key": "r-c69f2677",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-c445d9b4": {
+      "description": "FR-016 and FR-017 are covered: the token is obtained before the lock, `/users/me` returns 200 during the lock, and the response keys are disjoint from `failed_login_at`/`locked_until`. Matches task 13.",
+      "repeat_key": "r-4a8e389b",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    },
+    "f-53be7e2d": {
+      "description": "As noted in Round 1 (f-cb9d9288), this couples the helper to the exact response body. Acceptable and consistent with the file's style; the builder's decision to keep it is reasonable.",
+      "repeat_key": "r-8c7d2e6c",
+      "first_seen_round": 2,
+      "rounds_seen": [
+        2
+      ],
+      "consecutive_fixed": 0
+    }
+  },
+  "cost": {
+    "measured_usd": 0.0038819999999999996,
+    "invocations": 2,
+    "unmetered_invocations": 0
+  }
+}

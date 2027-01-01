@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T9",
+  "backend_id": "saas-plain",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-30T03:02:28Z",
+  "finished_at": "2026-12-30T03:06:48Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "de970850c6ec61dd3e24a2cafa8b050309241158f2274d62944bffac8d4023a8"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "`GET /api/v1/items/export` now gives a signed-in user all their own items as `items.csv`, as described in R1\u2013R6. All 68 backend tests pass, 10 of them new, and the linters are clean. Nothing is committed.\n\n**How it works**\n- **Reading in pages:** the export reads 1,000 items at a time and sends each page before it reads the next. No database connection is held between pages, so slow or stalled downloads don't block other requests.\n- **Order:** newest first. Items created at the same moment are ordered by id, so none are skipped or repeated between pages.\n- **Items without a date:** `created_at` can be empty in the database. Those items come first, as in the list, and have an empty field in the file.\n\n**Test on a running server**\n\nI used a temporary database with 400,000 items, which made a 231 MB file:\n\n| Check | Result |\n|---|---|\n| Items read when a client stops after the first records | about 7,000 of 400,000 (under 2%) |\n| 20 stalled downloads at the same time | another request still answered in 0.02 s |\n| Server memory | 119 MB idle, 225 MB at the highest reading |\n| Full download | 7 seconds; ids, texts and order the same as in the database |\n\n**Things to know**\n- **New migration:** I added an index on the items table (owner, creation time, id), because otherwise every page would scan and sort the whole table. Creating it briefly blocks writes to that table, so on a very large table run it at a quiet time.\n- **Changes during a download:** the file is not a snapshot of a single moment. An item edited or deleted while the download runs may appear in its new state or be missing.\n- **Frontend client:** I regenerated the API client in `frontend/src/client`, as the project's pre-commit hook does. The web pages are unchanged.\n\nThe endpoint is in `backend/app/api/routes/items.py`.",
+        "quota_refused": false,
+        "cost_usd": 0.7229124000000001,
+        "seconds": 241.0715453736484,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 241.07123978994787,
+            "input": 20,
+            "output": 15405,
+            "cache_read": 499662,
+            "cache_write": 62960
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

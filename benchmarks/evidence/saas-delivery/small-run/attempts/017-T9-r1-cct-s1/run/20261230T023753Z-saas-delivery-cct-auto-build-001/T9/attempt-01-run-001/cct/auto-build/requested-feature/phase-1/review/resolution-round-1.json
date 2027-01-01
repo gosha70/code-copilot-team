@@ -1,0 +1,47 @@
+{
+  "round": 1,
+  "resolutions": [
+    {
+      "finding_id": "f-8a5c1abe",
+      "disposition": "disputed",
+      "detail": "No defect. The undated query filters on created_at IS NULL, so created_at is the same for every row it sorts and only id DESC decides the order. NULLs-first or NULLs-last cannot matter inside that set, on any database, so the `id <` cursor always agrees with the order. Checked on the project's PostgreSQL 18 with 50,000 undated rows: NULLS FIRST, NULLS LAST and plain id DESC give the same sequence. A tuple cursor would be wrong here, because a comparison with NULL is never true (ADR-2). That undated items lead the file comes from running their query first, not from NULL sorting. The suggested ORDER BY id DESC alone would do harm once phase US2 adds the index (owner_id, created_at, id): EXPLAIN shows the present query as a backward index scan that stops at the limit, and the suggested one as a bitmap scan plus sort of all remaining undated rows for every batch. The tests already run on PostgreSQL, the only database the project uses, with batch sizes 1, 2, 3, 4, 8 and 9 over missing and equal dates.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-d435c20f",
+      "disposition": "fixed",
+      "detail": "Added the suggested assertion to test_export_all_items_in_order: the ids of the undated records must be in descending order, computed in Python and not by the database. With the id order reversed in both the export and the expected query, the test now fails at this assertion. The comparison with the query stays, as tasks.md requires it. The assertion that undated records come first also stays: FR-007 demands that order, so a failure on a database that sorts otherwise would be right. The attached test_claim is no test failure: that python3 has no pytest. In the project's environment (uv run pytest) all 12 tests of the file pass.",
+      "commit_ref": "d8e16fec62fd4d06d0c39cba257b01dc0e682824"
+    },
+    {
+      "finding_id": "f-c0cae282",
+      "disposition": "not-applicable",
+      "detail": "ADR-1 explicitly decides this: use the session of the request and call session.close() after every query, because a second session would leave the connection taken by the authentication checked out for the whole download. A closed SQLAlchemy Session can be used again, and the second close() by get_db has no effect. The comment in _read_batch gives the reason for the close.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-2204b208",
+      "disposition": "not-applicable",
+      "detail": "The finding states that there is no issue and asks for no change.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-2f167fb2",
+      "disposition": "not-applicable",
+      "detail": "Checked: read_items orders by created_at descending, as the export does. It has no tie-break by id, but this test creates each item in its own commit with a timestamp of microsecond precision, so equal dates are not expected. FR-007 and tasks.md require the same order as the list, so a set comparison would weaken the test. Equal dates are covered by test_export_all_items_in_order.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-4994ae25",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the route and asks for no change.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-2fe84d25",
+      "disposition": "not-applicable",
+      "detail": "Checked: get_current_user in app/api/deps.py answers 403 for an invalid token and 400 for an inactive user, and FR-009 requires exactly these answers from the export. No change requested.",
+      "commit_ref": ""
+    }
+  ]
+}

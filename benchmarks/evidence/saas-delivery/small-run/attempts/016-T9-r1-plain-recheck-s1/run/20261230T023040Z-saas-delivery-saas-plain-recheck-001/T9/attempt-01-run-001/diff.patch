@@ -1,0 +1,1606 @@
+diff -urN -x .venv a/backend/app/alembic/versions/b7c3f0a4d2e1_add_item_export_index.py b/backend/app/alembic/versions/b7c3f0a4d2e1_add_item_export_index.py
+--- a/backend/app/alembic/versions/b7c3f0a4d2e1_add_item_export_index.py	1969-12-31 19:00:00
++++ b/backend/app/alembic/versions/b7c3f0a4d2e1_add_item_export_index.py	2026-12-29 21:32:12
+@@ -0,0 +1,23 @@
++"""Add index on owner_id, created_at and id to Item
++
++Revision ID: b7c3f0a4d2e1
++Revises: fe56fa70289e
++Create Date: 2026-12-29 10:00:00.000000
++
++"""
++from alembic import op
++
++
++# revision identifiers, used by Alembic.
++revision = 'b7c3f0a4d2e1'
++down_revision = 'fe56fa70289e'
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    op.create_index('ix_item_owner_id_created_at_id', 'item', ['owner_id', 'created_at', 'id'], unique=False)
++
++
++def downgrade():
++    op.drop_index('ix_item_owner_id_created_at_id', table_name='item')
+diff -urN -x .venv a/backend/app/api/routes/items.py b/backend/app/api/routes/items.py
+--- a/backend/app/api/routes/items.py	2026-12-29 21:30:40
++++ b/backend/app/api/routes/items.py	2026-12-29 21:32:12
+@@ -1,9 +1,14 @@
++import csv
++import io
+ import uuid
++from collections.abc import Generator
+ from typing import Any
+ 
+ from fastapi import APIRouter, HTTPException
+-from sqlmodel import col, func, select
++from fastapi.responses import StreamingResponse
++from sqlmodel import Session, col, func, select
+ 
++from app import crud
+ from app.api.deps import CurrentUser, SessionDep
+ from app.models import Item, ItemCreate, ItemPublic, ItemsPublic, ItemUpdate, Message
+ 
+@@ -43,6 +48,52 @@
+ 
+     items_public = [ItemPublic.model_validate(item) for item in items]
+     return ItemsPublic(data=items_public, count=count)
++
++
++def _generate_items_csv(session: Session, owner_id: uuid.UUID) -> Generator[str]:
++    buffer = io.StringIO(newline="")
++    writer = csv.writer(buffer)
++    writer.writerow(["id", "title", "description", "created_at"])
++    yield buffer.getvalue()
++
++    for items in crud.iter_item_pages(session=session, owner_id=owner_id):
++        buffer = io.StringIO(newline="")
++        writer = csv.writer(buffer)
++        writer.writerows(
++            (
++                item.id,
++                item.title,
++                item.description,
++                item.created_at.isoformat() if item.created_at else None,
++            )
++            for item in items
++        )
++        yield buffer.getvalue()
++
++
++# Must be declared before "/{id}", which would match this path too
++@router.get(
++    "/export",
++    response_class=StreamingResponse,
++    responses={
++        200: {
++            "description": "The items as a CSV file",
++            "content": {"text/csv": {"schema": {"type": "string"}}},
++        }
++    },
++)
++def export_items(session: SessionDep, current_user: CurrentUser) -> StreamingResponse:
++    """
++    Download all items owned by the current user as a CSV file, newest first.
++    """
++    owner_id = current_user.id
++    # Give the connection back to the pool, the download can take a long time
++    session.close()
++    return StreamingResponse(
++        _generate_items_csv(session, owner_id),
++        media_type="text/csv",
++        headers={"Content-Disposition": 'attachment; filename="items.csv"'},
++    )
+ 
+ 
+ @router.get("/{id}", response_model=ItemPublic)
+diff -urN -x .venv a/backend/app/crud.py b/backend/app/crud.py
+--- a/backend/app/crud.py	2026-12-29 21:30:40
++++ b/backend/app/crud.py	2026-12-29 21:32:12
+@@ -1,7 +1,8 @@
+ import uuid
++from collections.abc import Generator, Sequence
+ from typing import Any
+ 
+-from sqlmodel import Session, select
++from sqlmodel import Session, col, select, tuple_
+ 
+ from app.core.security import get_password_hash, verify_password
+ from app.models import Item, ItemCreate, User, UserCreate, UserUpdate
+@@ -66,3 +67,43 @@
+     session.commit()
+     session.refresh(db_item)
+     return db_item
++
++
++def iter_item_pages(
++    *, session: Session, owner_id: uuid.UUID, page_size: int = 1000
++) -> Generator[Sequence[Item]]:
++    """
++    Read all items of a user, newest first, one page at a time.
++
++    The session is closed before each page is handed out, so a slow consumer
++    keeps neither a pooled connection nor a transaction open. For the same reason
++    every page continues after the last item of the page before it, instead of
++    using a database cursor or an offset.
++    """
++    created_at, id_ = col(Item.created_at), col(Item.id)
++    statement = (
++        select(Item)
++        .where(Item.owner_id == owner_id)
++        .order_by(created_at.desc(), id_.desc())
++        .limit(page_size)
++    )
++
++    # Items without a creation date come first in the descending order of
++    # PostgreSQL. They need their own condition, as NULL can't be compared.
++    undated = statement.where(created_at.is_(None))
++    page_statement = undated
++    while page := session.exec(page_statement).all():
++        session.close()
++        yield page
++        page_statement = undated.where(id_ < page[-1].id)
++
++    dated = statement.where(created_at.is_not(None))
++    page_statement = dated
++    while page := session.exec(page_statement).all():
++        session.close()
++        yield page
++        last = page[-1]
++        page_statement = dated.where(
++            tuple_(created_at, id_) < (last.created_at, last.id)
++        )
++    session.close()
+diff -urN -x .venv a/backend/app/models.py b/backend/app/models.py
+--- a/backend/app/models.py	2026-12-29 21:30:41
++++ b/backend/app/models.py	2026-12-29 21:32:12
+@@ -2,7 +2,7 @@
+ from datetime import UTC, datetime
+ 
+ from pydantic import EmailStr
+-from sqlmodel import Field, Relationship, SQLModel
++from sqlmodel import Field, Index, Relationship, SQLModel
+ 
+ 
+ def get_datetime_utc() -> datetime:
+@@ -85,6 +85,11 @@
+ 
+ # Database model, database table inferred from class name
+ class Item(ItemBase, table=True):
++    # Lets the export read a user's items newest first, page by page
++    __table_args__ = (
++        Index("ix_item_owner_id_created_at_id", "owner_id", "created_at", "id"),
++    )
++
+     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+     created_at: datetime | None = Field(default_factory=get_datetime_utc)
+     owner_id: uuid.UUID = Field(
+diff -urN -x .venv a/backend/tests/api/routes/test_items.py b/backend/tests/api/routes/test_items.py
+--- a/backend/tests/api/routes/test_items.py	2026-12-29 21:30:41
++++ b/backend/tests/api/routes/test_items.py	2026-12-29 21:33:19
+@@ -1,12 +1,42 @@
++import csv
++import io
+ import uuid
++from datetime import UTC, datetime, timedelta
+ 
++import pytest
+ from fastapi.testclient import TestClient
+-from sqlmodel import Session
++from sqlmodel import Session, col, delete, null
+ 
++from app import crud
+ from app.core.config import settings
++from app.core.db import engine
++from app.models import Item, User, UserCreate
+ from tests.utils.item import create_random_item
++from tests.utils.user import user_authentication_headers
++from tests.utils.utils import random_email, random_lower_string
+ 
++EXPORT_URL = f"{settings.API_V1_STR}/items/export"
++EXPORT_HEADER = ["id", "title", "description", "created_at"]
+ 
++
++def create_user_with_headers(
++    client: TestClient, db: Session, *, is_superuser: bool = False
++) -> tuple[User, dict[str, str]]:
++    email, password = random_email(), random_lower_string()
++    user = crud.create_user(
++        session=db,
++        user_create=UserCreate(
++            email=email, password=password, is_superuser=is_superuser
++        ),
++    )
++    headers = user_authentication_headers(client=client, email=email, password=password)
++    return user, headers
++
++
++def read_csv(content: bytes) -> list[list[str]]:
++    return list(csv.reader(io.StringIO(content.decode("utf-8"), newline="")))
++
++
+ def test_create_item(
+     client: TestClient, superuser_token_headers: dict[str, str]
+ ) -> None:
+@@ -162,3 +192,144 @@
+     assert response.status_code == 403
+     content = response.json()
+     assert content["detail"] == "Not enough permissions"
++
++
++def test_export_items(client: TestClient, db: Session) -> None:
++    user, headers = create_user_with_headers(client, db)
++    create_random_item(db)  # Owned by somebody else
++    now = datetime.now(UTC)
++    for days in (2, 0, 1):
++        db.add(
++            Item(
++                title=f"{days} days old",
++                description=None if days else "new",
++                created_at=now - timedelta(days=days),
++                owner_id=user.id,
++            )
++        )
++    db.commit()
++
++    response = client.get(EXPORT_URL, headers=headers)
++    assert response.status_code == 200
++    assert response.headers["content-type"] == "text/csv; charset=utf-8"
++    assert response.headers["content-disposition"] == 'attachment; filename="items.csv"'
++    assert response.content.startswith(b"id,title,description,created_at\r\n")
++
++    rows = read_csv(response.content)[1:]
++    assert [row[1] for row in rows] == ["0 days old", "1 days old", "2 days old"]
++    assert [row[2] for row in rows] == ["new", "", ""]
++    listed = client.get(f"{settings.API_V1_STR}/items/", headers=headers).json()["data"]
++    assert [row[0] for row in rows] == [item["id"] for item in listed]
++    for row, item in zip(rows, listed, strict=True):
++        created_at = datetime.fromisoformat(row[3])
++        assert created_at.utcoffset() is not None
++        assert created_at == datetime.fromisoformat(item["created_at"])
++
++
++def test_export_items_empty(client: TestClient, db: Session) -> None:
++    _, headers = create_user_with_headers(client, db)
++    response = client.get(EXPORT_URL, headers=headers)
++    assert response.status_code == 200
++    assert response.content == b"id,title,description,created_at\r\n"
++
++
++def test_export_items_keeps_any_text(client: TestClient, db: Session) -> None:
++    user, headers = create_user_with_headers(client, db)
++    texts = [
++        "a,b;c\td",
++        'say "hi"',
++        '"',
++        "line\nbreak",
++        "line\r\nbreak",
++        "carriage\rreturn",
++        "\n",
++        " spaces ",
++        "=1+1",
++        "+1",
++        "-1",
++        "@SUM(A1)",
++        "Grüße, 日本語 עברית 🎉",
++        "\ufeffmark",
++        "a\u2028b\x85c\x0bd",
++        "back\\slash",
++    ]
++    for text in texts:
++        db.add(Item(title=text, description=text, owner_id=user.id))
++    db.commit()
++
++    response = client.get(EXPORT_URL, headers=headers)
++    rows = read_csv(response.content)
++    assert rows[0] == EXPORT_HEADER
++    assert sorted(row[1] for row in rows[1:]) == sorted(texts)
++    assert all(row[1] == row[2] for row in rows[1:])
++
++
++def test_export_items_superuser_gets_only_own_items(
++    client: TestClient, db: Session
++) -> None:
++    user, headers = create_user_with_headers(client, db, is_superuser=True)
++    create_random_item(db)
++    db.add(Item(title="mine", owner_id=user.id))
++    db.commit()
++
++    rows = read_csv(client.get(EXPORT_URL, headers=headers).content)
++    assert [row[1] for row in rows[1:]] == ["mine"]
++
++
++def test_export_items_without_login(client: TestClient) -> None:
++    assert client.get(EXPORT_URL).status_code == 401
++
++
++def test_export_items_many(client: TestClient, db: Session) -> None:
++    """More than one page, also with equal and with missing creation dates."""
++    user, headers = create_user_with_headers(client, db)
++    now = datetime.now(UTC)
++    items = [
++        Item(
++            title=str(n),
++            # A plain None would be replaced by the default of the column
++            created_at=null() if n % 2 else now - timedelta(seconds=n // 1500),
++            owner_id=user.id,
++        )
++        for n in range(5000)
++    ]
++    db.add_all(items)
++    db.commit()
++
++    rows = read_csv(client.get(EXPORT_URL, headers=headers).content)[1:]
++    assert len(rows) == 5000
++    assert {row[1] for row in rows} == {str(n) for n in range(5000)}
++    # The list has the items without a creation date first
++    assert [row[3] for row in rows[:2500]] == [""] * 2500
++    dates = [datetime.fromisoformat(row[3]) for row in rows[2500:]]
++    assert dates == sorted(dates, reverse=True)
++
++
++@pytest.mark.parametrize("dated", [True, False])
++def test_iter_item_pages_is_lazy(client: TestClient, db: Session, dated: bool) -> None:
++    user, _ = create_user_with_headers(client, db)
++    created_at = datetime.now(UTC) if dated else null()
++    for n in range(4):
++        db.add(Item(title=str(n), created_at=created_at, owner_id=user.id))
++    db.commit()
++    owner_id = user.id
++    db.commit()
++
++    checked_out = engine.pool.checkedout()  # type: ignore[attr-defined]
++    with Session(engine) as session:
++        pages = crud.iter_item_pages(session=session, owner_id=owner_id, page_size=2)
++        seen = next(pages)
++        assert len(seen) == 2
++        assert all((item.created_at is not None) == dated for item in seen)
++        # No connection is held while the consumer works on a page
++        assert engine.pool.checkedout() == checked_out  # type: ignore[attr-defined]
++
++        # What has not been handed out yet has not been read either
++        db.exec(
++            delete(Item).where(
++                col(Item.owner_id) == owner_id,
++                col(Item.id).not_in([item.id for item in seen]),
++            )
++        )
++        db.commit()
++        assert list(pages) == []
+diff -urN -x .venv a/frontend/openapi.json b/frontend/openapi.json
+--- a/frontend/openapi.json	1969-12-31 19:00:00
++++ b/frontend/openapi.json	2026-12-29 21:32:53
+@@ -0,0 +1,1162 @@
++{
++  "openapi": "3.1.0",
++  "info": { "title": "Full Stack FastAPI Project", "version": "0.1.0" },
++  "paths": {
++    "/api/v1/login/access-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Login Access Token",
++        "description": "OAuth2 compatible token login, get an access token for future requests",
++        "operationId": "login-login_access_token",
++        "requestBody": {
++          "content": {
++            "application/x-www-form-urlencoded": {
++              "schema": {
++                "$ref": "#/components/schemas/Body_login-login_access_token"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Token" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/login/test-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Test Token",
++        "description": "Test access token",
++        "operationId": "login-test_token",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/password-recovery/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password",
++        "description": "Password Recovery",
++        "operationId": "login-recover_password",
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/reset-password/": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Reset Password",
++        "description": "Reset password",
++        "operationId": "login-reset_password",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/NewPassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/password-recovery-html-content/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password Html Content",
++        "description": "HTML Content for Password Recovery",
++        "operationId": "login-recover_password_html_content",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": { "text/html": { "schema": { "type": "string" } } }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read Users",
++        "description": "Retrieve users.",
++        "operationId": "users-read_users",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 0, "title": "Skip" }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 100, "title": "Limit" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UsersPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["users"],
++        "summary": "Create User",
++        "description": "Create new user.",
++        "operationId": "users-create_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/me": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User Me",
++        "description": "Get current user.",
++        "operationId": "users-read_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User Me",
++        "description": "Delete own user.",
++        "operationId": "users-delete_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User Me",
++        "description": "Update own user.",
++        "operationId": "users-update_user_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdateMe" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/me/password": {
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update Password Me",
++        "description": "Update own password.",
++        "operationId": "users-update_password_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UpdatePassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/signup": {
++      "post": {
++        "tags": ["users"],
++        "summary": "Register User",
++        "description": "Create new user without the need to be logged in.",
++        "operationId": "users-register_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserRegister" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/{user_id}": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User By Id",
++        "description": "Get a specific user by id.",
++        "operationId": "users-read_user_by_id",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User",
++        "description": "Update a user.",
++        "operationId": "users-update_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User",
++        "description": "Delete a user.",
++        "operationId": "users-delete_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/test-email/": {
++      "post": {
++        "tags": ["utils"],
++        "summary": "Test Email",
++        "description": "Test emails.",
++        "operationId": "utils-test_email",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email_to",
++            "in": "query",
++            "required": true,
++            "schema": {
++              "type": "string",
++              "format": "email",
++              "title": "Email To"
++            }
++          }
++        ],
++        "responses": {
++          "201": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/health-check/": {
++      "get": {
++        "tags": ["utils"],
++        "summary": "Health Check",
++        "operationId": "utils-health_check",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "boolean",
++                  "title": "Response Utils-Health Check"
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Items",
++        "description": "Retrieve items.",
++        "operationId": "items-read_items",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 0, "title": "Skip" }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 100, "title": "Limit" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemsPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["items"],
++        "summary": "Create Item",
++        "description": "Create new item.",
++        "operationId": "items-create_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/export": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Export Items",
++        "description": "Download all items owned by the current user as a CSV file, newest first.",
++        "operationId": "items-export_items",
++        "responses": {
++          "200": {
++            "description": "The items as a CSV file",
++            "content": { "text/csv": { "schema": { "type": "string" } } }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/items/{id}": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Item",
++        "description": "Get item by ID.",
++        "operationId": "items-read_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "put": {
++        "tags": ["items"],
++        "summary": "Update Item",
++        "description": "Update an item.",
++        "operationId": "items-update_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["items"],
++        "summary": "Delete Item",
++        "description": "Delete an item.",
++        "operationId": "items-delete_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/private/users/": {
++      "post": {
++        "tags": ["private"],
++        "summary": "Create User",
++        "description": "Create a new user.",
++        "operationId": "private-create_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/PrivateUserCreate" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    }
++  },
++  "components": {
++    "schemas": {
++      "Body_login-login_access_token": {
++        "properties": {
++          "grant_type": {
++            "anyOf": [
++              { "type": "string", "pattern": "^password$" },
++              { "type": "null" }
++            ],
++            "title": "Grant Type"
++          },
++          "username": { "type": "string", "title": "Username" },
++          "password": {
++            "type": "string",
++            "format": "password",
++            "title": "Password"
++          },
++          "scope": { "type": "string", "title": "Scope", "default": "" },
++          "client_id": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "title": "Client Id"
++          },
++          "client_secret": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "format": "password",
++            "title": "Client Secret"
++          }
++        },
++        "type": "object",
++        "required": ["username", "password"],
++        "title": "Body_login-login_access_token"
++      },
++      "HTTPValidationError": {
++        "properties": {
++          "detail": {
++            "items": { "$ref": "#/components/schemas/ValidationError" },
++            "type": "array",
++            "title": "Detail"
++          }
++        },
++        "type": "object",
++        "title": "HTTPValidationError"
++      },
++      "ItemCreate": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          }
++        },
++        "type": "object",
++        "required": ["title"],
++        "title": "ItemCreate"
++      },
++      "ItemPublic": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "owner_id": {
++            "type": "string",
++            "format": "uuid",
++            "title": "Owner Id"
++          },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["title", "id", "owner_id"],
++        "title": "ItemPublic"
++      },
++      "ItemUpdate": {
++        "properties": {
++          "title": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "minLength": 1 },
++              { "type": "null" }
++            ],
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          }
++        },
++        "type": "object",
++        "title": "ItemUpdate"
++      },
++      "ItemsPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/ItemPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "ItemsPublic"
++      },
++      "Message": {
++        "properties": { "message": { "type": "string", "title": "Message" } },
++        "type": "object",
++        "required": ["message"],
++        "title": "Message"
++      },
++      "NewPassword": {
++        "properties": {
++          "token": { "type": "string", "title": "Token" },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["token", "new_password"],
++        "title": "NewPassword"
++      },
++      "PrivateUserCreate": {
++        "properties": {
++          "email": { "type": "string", "title": "Email" },
++          "password": { "type": "string", "title": "Password" },
++          "full_name": { "type": "string", "title": "Full Name" },
++          "is_verified": {
++            "type": "boolean",
++            "title": "Is Verified",
++            "default": false
++          }
++        },
++        "type": "object",
++        "required": ["email", "password", "full_name"],
++        "title": "PrivateUserCreate"
++      },
++      "Token": {
++        "properties": {
++          "access_token": { "type": "string", "title": "Access Token" },
++          "token_type": {
++            "type": "string",
++            "title": "Token Type",
++            "default": "bearer"
++          }
++        },
++        "type": "object",
++        "required": ["access_token"],
++        "title": "Token"
++      },
++      "UpdatePassword": {
++        "properties": {
++          "current_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Current Password"
++          },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["current_password", "new_password"],
++        "title": "UpdatePassword"
++      },
++      "UserCreate": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserCreate"
++      },
++      "UserPublic": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["email", "id"],
++        "title": "UserPublic"
++      },
++      "UserRegister": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserRegister"
++      },
++      "UserUpdate": {
++        "properties": {
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          },
++          "is_active": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Active"
++          },
++          "is_superuser": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Superuser"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "anyOf": [
++              { "type": "string", "maxLength": 128, "minLength": 8 },
++              { "type": "null" }
++            ],
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdate"
++      },
++      "UserUpdateMe": {
++        "properties": {
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdateMe"
++      },
++      "UsersPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/UserPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "UsersPublic"
++      },
++      "ValidationError": {
++        "properties": {
++          "loc": {
++            "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] },
++            "type": "array",
++            "title": "Location"
++          },
++          "msg": { "type": "string", "title": "Message" },
++          "type": { "type": "string", "title": "Error Type" },
++          "input": { "title": "Input" },
++          "ctx": { "type": "object", "title": "Context" }
++        },
++        "type": "object",
++        "required": ["loc", "msg", "type"],
++        "title": "ValidationError"
++      }
++    },
++    "securitySchemes": {
++      "OAuth2PasswordBearer": {
++        "type": "oauth2",
++        "flows": {
++          "password": { "scopes": {}, "tokenUrl": "/api/v1/login/access-token" }
++        }
++      }
++    }
++  }
++}
+diff -urN -x .venv a/frontend/src/client/index.ts b/frontend/src/client/index.ts
+--- a/frontend/src/client/index.ts	2026-12-29 21:30:41
++++ b/frontend/src/client/index.ts	2026-12-29 21:32:53
+@@ -1,4 +1,4 @@
+ // This file is auto-generated by @hey-api/openapi-ts
+ 
+ export { ItemsService, LoginService, type Options, PrivateService, UsersService, UtilsService } from './sdk.gen';
+-export type { Body_login_login_access_token, ClientOptions, HTTPValidationError, ItemCreate, ItemPublic, itemsCreateItemData, itemsCreateItemError, itemsCreateItemErrors, itemsCreateItemResponse, itemsCreateItemResponses, itemsDeleteItemData, itemsDeleteItemError, itemsDeleteItemErrors, itemsDeleteItemResponse, itemsDeleteItemResponses, ItemsPublic, itemsReadItemData, itemsReadItemError, itemsReadItemErrors, itemsReadItemResponse, itemsReadItemResponses, itemsReadItemsData, itemsReadItemsError, itemsReadItemsErrors, itemsReadItemsResponse, itemsReadItemsResponses, itemsUpdateItemData, itemsUpdateItemError, itemsUpdateItemErrors, itemsUpdateItemResponse, itemsUpdateItemResponses, ItemUpdate, loginLoginAccessTokenData, loginLoginAccessTokenError, loginLoginAccessTokenErrors, loginLoginAccessTokenResponse, loginLoginAccessTokenResponses, loginRecoverPasswordData, loginRecoverPasswordError, loginRecoverPasswordErrors, loginRecoverPasswordHtmlContentData, loginRecoverPasswordHtmlContentError, loginRecoverPasswordHtmlContentErrors, loginRecoverPasswordHtmlContentResponse, loginRecoverPasswordHtmlContentResponses, loginRecoverPasswordResponse, loginRecoverPasswordResponses, loginResetPasswordData, loginResetPasswordError, loginResetPasswordErrors, loginResetPasswordResponse, loginResetPasswordResponses, loginTestTokenData, loginTestTokenResponse, loginTestTokenResponses, Message, NewPassword, privateCreateUserData, privateCreateUserError, privateCreateUserErrors, privateCreateUserResponse, privateCreateUserResponses, PrivateUserCreate, Token, UpdatePassword, UserCreate, UserPublic, UserRegister, usersCreateUserData, usersCreateUserError, usersCreateUserErrors, usersCreateUserResponse, usersCreateUserResponses, usersDeleteUserData, usersDeleteUserError, usersDeleteUserErrors, usersDeleteUserMeData, usersDeleteUserMeResponse, usersDeleteUserMeResponses, usersDeleteUserResponse, usersDeleteUserResponses, UsersPublic, usersReadUserByIdData, usersReadUserByIdError, usersReadUserByIdErrors, usersReadUserByIdResponse, usersReadUserByIdResponses, usersReadUserMeData, usersReadUserMeResponse, usersReadUserMeResponses, usersReadUsersData, usersReadUsersError, usersReadUsersErrors, usersReadUsersResponse, usersReadUsersResponses, usersRegisterUserData, usersRegisterUserError, usersRegisterUserErrors, usersRegisterUserResponse, usersRegisterUserResponses, usersUpdatePasswordMeData, usersUpdatePasswordMeError, usersUpdatePasswordMeErrors, usersUpdatePasswordMeResponse, usersUpdatePasswordMeResponses, usersUpdateUserData, usersUpdateUserError, usersUpdateUserErrors, usersUpdateUserMeData, usersUpdateUserMeError, usersUpdateUserMeErrors, usersUpdateUserMeResponse, usersUpdateUserMeResponses, usersUpdateUserResponse, usersUpdateUserResponses, UserUpdate, UserUpdateMe, utilsHealthCheckData, utilsHealthCheckResponse, utilsHealthCheckResponses, utilsTestEmailData, utilsTestEmailError, utilsTestEmailErrors, utilsTestEmailResponse, utilsTestEmailResponses, ValidationError } from './types.gen';
++export type { Body_login_login_access_token, ClientOptions, HTTPValidationError, ItemCreate, ItemPublic, itemsCreateItemData, itemsCreateItemError, itemsCreateItemErrors, itemsCreateItemResponse, itemsCreateItemResponses, itemsDeleteItemData, itemsDeleteItemError, itemsDeleteItemErrors, itemsDeleteItemResponse, itemsDeleteItemResponses, itemsExportItemsData, itemsExportItemsResponse, itemsExportItemsResponses, ItemsPublic, itemsReadItemData, itemsReadItemError, itemsReadItemErrors, itemsReadItemResponse, itemsReadItemResponses, itemsReadItemsData, itemsReadItemsError, itemsReadItemsErrors, itemsReadItemsResponse, itemsReadItemsResponses, itemsUpdateItemData, itemsUpdateItemError, itemsUpdateItemErrors, itemsUpdateItemResponse, itemsUpdateItemResponses, ItemUpdate, loginLoginAccessTokenData, loginLoginAccessTokenError, loginLoginAccessTokenErrors, loginLoginAccessTokenResponse, loginLoginAccessTokenResponses, loginRecoverPasswordData, loginRecoverPasswordError, loginRecoverPasswordErrors, loginRecoverPasswordHtmlContentData, loginRecoverPasswordHtmlContentError, loginRecoverPasswordHtmlContentErrors, loginRecoverPasswordHtmlContentResponse, loginRecoverPasswordHtmlContentResponses, loginRecoverPasswordResponse, loginRecoverPasswordResponses, loginResetPasswordData, loginResetPasswordError, loginResetPasswordErrors, loginResetPasswordResponse, loginResetPasswordResponses, loginTestTokenData, loginTestTokenResponse, loginTestTokenResponses, Message, NewPassword, privateCreateUserData, privateCreateUserError, privateCreateUserErrors, privateCreateUserResponse, privateCreateUserResponses, PrivateUserCreate, Token, UpdatePassword, UserCreate, UserPublic, UserRegister, usersCreateUserData, usersCreateUserError, usersCreateUserErrors, usersCreateUserResponse, usersCreateUserResponses, usersDeleteUserData, usersDeleteUserError, usersDeleteUserErrors, usersDeleteUserMeData, usersDeleteUserMeResponse, usersDeleteUserMeResponses, usersDeleteUserResponse, usersDeleteUserResponses, UsersPublic, usersReadUserByIdData, usersReadUserByIdError, usersReadUserByIdErrors, usersReadUserByIdResponse, usersReadUserByIdResponses, usersReadUserMeData, usersReadUserMeResponse, usersReadUserMeResponses, usersReadUsersData, usersReadUsersError, usersReadUsersErrors, usersReadUsersResponse, usersReadUsersResponses, usersRegisterUserData, usersRegisterUserError, usersRegisterUserErrors, usersRegisterUserResponse, usersRegisterUserResponses, usersUpdatePasswordMeData, usersUpdatePasswordMeError, usersUpdatePasswordMeErrors, usersUpdatePasswordMeResponse, usersUpdatePasswordMeResponses, usersUpdateUserData, usersUpdateUserError, usersUpdateUserErrors, usersUpdateUserMeData, usersUpdateUserMeError, usersUpdateUserMeErrors, usersUpdateUserMeResponse, usersUpdateUserMeResponses, usersUpdateUserResponse, usersUpdateUserResponses, UserUpdate, UserUpdateMe, utilsHealthCheckData, utilsHealthCheckResponse, utilsHealthCheckResponses, utilsTestEmailData, utilsTestEmailError, utilsTestEmailErrors, utilsTestEmailResponse, utilsTestEmailResponses, ValidationError } from './types.gen';
+diff -urN -x .venv a/frontend/src/client/sdk.gen.ts b/frontend/src/client/sdk.gen.ts
+--- a/frontend/src/client/sdk.gen.ts	2026-12-29 21:30:41
++++ b/frontend/src/client/sdk.gen.ts	2026-12-29 21:32:53
+@@ -2,7 +2,7 @@
+ 
+ import { type Client, type Options as Options2, type TDataShape, urlSearchParamsBodySerializer } from './client';
+ import { client } from './client.gen';
+-import type { itemsCreateItemData, itemsCreateItemErrors, itemsCreateItemResponses, itemsDeleteItemData, itemsDeleteItemErrors, itemsDeleteItemResponses, itemsReadItemData, itemsReadItemErrors, itemsReadItemResponses, itemsReadItemsData, itemsReadItemsErrors, itemsReadItemsResponses, itemsUpdateItemData, itemsUpdateItemErrors, itemsUpdateItemResponses, loginLoginAccessTokenData, loginLoginAccessTokenErrors, loginLoginAccessTokenResponses, loginRecoverPasswordData, loginRecoverPasswordErrors, loginRecoverPasswordHtmlContentData, loginRecoverPasswordHtmlContentErrors, loginRecoverPasswordHtmlContentResponses, loginRecoverPasswordResponses, loginResetPasswordData, loginResetPasswordErrors, loginResetPasswordResponses, loginTestTokenData, loginTestTokenResponses, privateCreateUserData, privateCreateUserErrors, privateCreateUserResponses, usersCreateUserData, usersCreateUserErrors, usersCreateUserResponses, usersDeleteUserData, usersDeleteUserErrors, usersDeleteUserMeData, usersDeleteUserMeResponses, usersDeleteUserResponses, usersReadUserByIdData, usersReadUserByIdErrors, usersReadUserByIdResponses, usersReadUserMeData, usersReadUserMeResponses, usersReadUsersData, usersReadUsersErrors, usersReadUsersResponses, usersRegisterUserData, usersRegisterUserErrors, usersRegisterUserResponses, usersUpdatePasswordMeData, usersUpdatePasswordMeErrors, usersUpdatePasswordMeResponses, usersUpdateUserData, usersUpdateUserErrors, usersUpdateUserMeData, usersUpdateUserMeErrors, usersUpdateUserMeResponses, usersUpdateUserResponses, utilsHealthCheckData, utilsHealthCheckResponses, utilsTestEmailData, utilsTestEmailErrors, utilsTestEmailResponses } from './types.gen';
++import type { itemsCreateItemData, itemsCreateItemErrors, itemsCreateItemResponses, itemsDeleteItemData, itemsDeleteItemErrors, itemsDeleteItemResponses, itemsExportItemsData, itemsExportItemsResponses, itemsReadItemData, itemsReadItemErrors, itemsReadItemResponses, itemsReadItemsData, itemsReadItemsErrors, itemsReadItemsResponses, itemsUpdateItemData, itemsUpdateItemErrors, itemsUpdateItemResponses, loginLoginAccessTokenData, loginLoginAccessTokenErrors, loginLoginAccessTokenResponses, loginRecoverPasswordData, loginRecoverPasswordErrors, loginRecoverPasswordHtmlContentData, loginRecoverPasswordHtmlContentErrors, loginRecoverPasswordHtmlContentResponses, loginRecoverPasswordResponses, loginResetPasswordData, loginResetPasswordErrors, loginResetPasswordResponses, loginTestTokenData, loginTestTokenResponses, privateCreateUserData, privateCreateUserErrors, privateCreateUserResponses, usersCreateUserData, usersCreateUserErrors, usersCreateUserResponses, usersDeleteUserData, usersDeleteUserErrors, usersDeleteUserMeData, usersDeleteUserMeResponses, usersDeleteUserResponses, usersReadUserByIdData, usersReadUserByIdErrors, usersReadUserByIdResponses, usersReadUserMeData, usersReadUserMeResponses, usersReadUsersData, usersReadUsersErrors, usersReadUsersResponses, usersRegisterUserData, usersRegisterUserErrors, usersRegisterUserResponses, usersUpdatePasswordMeData, usersUpdatePasswordMeErrors, usersUpdatePasswordMeResponses, usersUpdateUserData, usersUpdateUserErrors, usersUpdateUserMeData, usersUpdateUserMeErrors, usersUpdateUserMeResponses, usersUpdateUserResponses, utilsHealthCheckData, utilsHealthCheckResponses, utilsTestEmailData, utilsTestEmailErrors, utilsTestEmailResponses } from './types.gen';
+ 
+ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
+     /**
+@@ -314,6 +314,20 @@
+                 'Content-Type': 'application/json',
+                 ...options.headers
+             }
++        });
++    }
++    
++    /**
++     * Export Items
++     *
++     * Download all items owned by the current user as a CSV file, newest first.
++     */
++    public static exportItems<ThrowOnError extends boolean = true>(options?: Options<itemsExportItemsData, ThrowOnError>) {
++        return (options?.client ?? client).get<itemsExportItemsResponses, unknown, ThrowOnError>({
++            responseType: 'text',
++            security: [{ scheme: 'bearer', type: 'http' }],
++            url: '/api/v1/items/export',
++            ...options
+         });
+     }
+     
+diff -urN -x .venv a/frontend/src/client/types.gen.ts b/frontend/src/client/types.gen.ts
+--- a/frontend/src/client/types.gen.ts	2026-12-29 21:30:41
++++ b/frontend/src/client/types.gen.ts	2026-12-29 21:32:53
+@@ -831,6 +831,22 @@
+ 
+ export type itemsCreateItemResponse = itemsCreateItemResponses[keyof itemsCreateItemResponses];
+ 
++export type itemsExportItemsData = {
++    body?: never;
++    path?: never;
++    query?: never;
++    url: '/api/v1/items/export';
++};
++
++export type itemsExportItemsResponses = {
++    /**
++     * The items as a CSV file
++     */
++    200: string;
++};
++
++export type itemsExportItemsResponse = itemsExportItemsResponses[keyof itemsExportItemsResponses];
++
+ export type itemsDeleteItemData = {
+     body?: never;
+     path: {

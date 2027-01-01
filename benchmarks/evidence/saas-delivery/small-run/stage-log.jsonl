@@ -1,0 +1,4 @@
+{"ts": "2026-12-29T23:01:16Z", "actor": "operator", "event": "started", "attempt": null, "detail": "c41c3e0b1143e5cfa9673f8d054caf8fc3ce8dba", "published": "c41c3e0b1143e5cfa9673f8d054caf8fc3ce8dba", "manifest_sha256": "f499965cb0e9b0297819c2360ecca7c9a003569d9e7e5633c4185012d3d90002"}
+{"ts": "2026-12-30T00:27:55Z", "actor": "runner", "event": "paused", "attempt": null, "detail": "budget"}
+{"ts": "2026-12-30T01:27:03Z", "actor": "operator", "event": "resumed", "attempt": null, "detail": "The owner saw costs, times and records at the planned pause, no results, and goes on.", "after_attempts": 9}
+{"ts": "2026-12-30T03:21:46Z", "actor": "runner", "event": "ended", "attempt": null, "detail": "the stage's budget is used"}

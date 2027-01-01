@@ -1,0 +1,2157 @@
+diff -urN -x .venv a/.env b/.env
+--- a/.env	2026-12-29 20:49:15
++++ b/.env	2026-12-29 20:57:26
+@@ -13,6 +13,10 @@
+ SMTP_TLS=False
+ SMTP_PORT=1025
+ 
++# Webhook for item changes, on only when both have a value
++WEBHOOK_URL=
++WEBHOOK_SECRET=
++
+ # Postgres
+ POSTGRES_PASSWORD=changethis
+ DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD}@localhost:5432/app
+diff -urN -x .venv a/.github/workflows/deploy-docker-compose.yml b/.github/workflows/deploy-docker-compose.yml
+--- a/.github/workflows/deploy-docker-compose.yml	2026-12-29 20:49:15
++++ b/.github/workflows/deploy-docker-compose.yml	2026-12-29 20:57:26
+@@ -28,6 +28,8 @@
+       EMAILS_FROM_EMAIL: ${{ vars.EMAILS_FROM_EMAIL }}
+       POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+       SENTRY_DSN: ${{ vars.SENTRY_DSN }}
++      WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
++      WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+     steps:
+       - name: Checkout
+         uses: actions/checkout@v7.0.1
+diff -urN -x .venv a/backend/README.md b/backend/README.md
+--- a/backend/README.md	2026-12-29 20:49:15
++++ b/backend/README.md	2026-12-29 21:18:07
+@@ -90,6 +90,67 @@
+ 
+ When the tests run, they generate `htmlcov/index.html`. Open it in your browser to inspect the test coverage.
+ 
++## Webhook
++
++The backend can tell another system when an item changes. It sends a signed JSON message to one URL for each item that is created, updated or deleted through the API. Items that disappear because their owner's account is deleted send nothing.
++
++The webhook is on when both settings have a value, for example in `.env`:
++
++* `WEBHOOK_URL`: the HTTP or HTTPS URL that receives the messages.
++* `WEBHOOK_SECRET`: the secret that signs them. The receiver needs it too.
++
++Restart the backend after changing them. In a container, `localhost` is the container itself: a receiver on the host or in another container needs a name that the backend container can reach.
++
++### Message
++
++Each message is a `POST` with `Content-Type: application/json` and a body like this:
++
++```json
++{
++  "id": "0b6f0c3e-6a53-4f0e-9c0b-0d7f4f1f7f52",
++  "event": "item.updated",
++  "occurred_at": "2026-12-29T12:30:00.123456Z",
++  "item": {
++    "title": "My item",
++    "description": null,
++    "id": "7a1d3c1e-52c4-4a55-8a3b-6b1f0e0f9d11",
++    "owner_id": "c2b8f6de-0e0f-4a6e-9a57-2f3f6f1f8a90",
++    "created_at": "2026-12-28T09:15:00.654321Z"
++  }
++}
++```
++
++* `id`: identifies the event. It is the same for every try of the event.
++* `event`: `item.created`, `item.updated` or `item.deleted`.
++* `occurred_at`: the time of the change, in UTC.
++* `item`: the item as the API returns it. For `item.deleted`, the item as it was before.
++
++### Check the Signature
++
++The header `X-Webhook-Signature` is `sha256=` and the hexadecimal HMAC-SHA256 of the body, with `WEBHOOK_SECRET` as the key. Calculate it over the raw bytes of the body, before parsing the JSON:
++
++```python
++import hashlib
++import hmac
++
++
++def is_valid_signature(body: bytes, signature: str, secret: str) -> bool:
++    digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
++    return hmac.compare_digest(f"sha256={digest}".encode(), signature.encode())
++```
++
++Refuse a message without the header or with a wrong signature.
++
++### Delivery
++
++* A status from 200 to 299 means that the message has arrived. The rest of the answer is ignored.
++* After a status of 500 or higher, no status within 5 seconds, or a failed connection, the backend tries again after about one second. It makes at most three tries.
++* After any other status, including a redirect, it does not try again.
++* An event that is not delivered is dropped, and its `id` is written to the backend's log.
++* An event can arrive twice, for example when the receiver answers too late. Use `id` to recognize it.
++* Events can arrive in another order than the changes were made.
++* Events that are still waiting when the backend stops or restarts are lost.
++
+ ## Migrations
+ 
+ Make sure you create a revision of your models and upgrade the database with that revision every time you change them. From the `backend` directory, use `uv` to run Alembic against the PostgreSQL container:
+diff -urN -x .venv a/backend/app/api/routes/items.py b/backend/app/api/routes/items.py
+--- a/backend/app/api/routes/items.py	2026-12-29 20:49:15
++++ b/backend/app/api/routes/items.py	2026-12-29 21:09:16
+@@ -6,6 +6,7 @@
+ 
+ from app.api.deps import CurrentUser, SessionDep
+ from app.models import Item, ItemCreate, ItemPublic, ItemsPublic, ItemUpdate, Message
++from app.webhooks import send_item_event
+ 
+ router = APIRouter(prefix="/items", tags=["items"])
+ 
+@@ -69,6 +70,7 @@
+     session.add(item)
+     session.commit()
+     session.refresh(item)
++    send_item_event("item.created", ItemPublic.model_validate(item))
+     return item
+ 
+ 
+@@ -93,6 +95,7 @@
+     session.add(item)
+     session.commit()
+     session.refresh(item)
++    send_item_event("item.updated", ItemPublic.model_validate(item))
+     return item
+ 
+ 
+@@ -108,6 +111,9 @@
+         raise HTTPException(status_code=404, detail="Item not found")
+     if not current_user.is_superuser and (item.owner_id != current_user.id):
+         raise HTTPException(status_code=403, detail="Not enough permissions")
++    # The row can no longer be read after the commit.
++    deleted_item = ItemPublic.model_validate(item)
+     session.delete(item)
+     session.commit()
++    send_item_event("item.deleted", deleted_item)
+     return Message(message="Item deleted successfully")
+diff -urN -x .venv a/backend/app/core/config.py b/backend/app/core/config.py
+--- a/backend/app/core/config.py	2026-12-29 20:49:15
++++ b/backend/app/core/config.py	2026-12-29 20:57:26
+@@ -61,6 +61,9 @@
+     def emails_enabled(self) -> bool:
+         return bool(self.SMTP_HOST and self.EMAILS_FROM_EMAIL)
+ 
++    WEBHOOK_URL: HttpUrl | None = None
++    WEBHOOK_SECRET: str | None = None
++
+     EMAIL_TEST_USER: EmailStr = "test@example.com"
+     FIRST_SUPERUSER: EmailStr
+     FIRST_SUPERUSER_PASSWORD: str
+diff -urN -x .venv a/backend/app/webhooks.py b/backend/app/webhooks.py
+--- a/backend/app/webhooks.py	1969-12-31 19:00:00
++++ b/backend/app/webhooks.py	2026-12-29 21:07:30
+@@ -0,0 +1,153 @@
++"""Send a signed message to the configured webhook URL when an item changes.
++
++Each backend process sends its messages from an event loop in a daemon thread of
++its own, so neither API calls nor the shutdown ever wait for the receiver.
++"""
++
++import asyncio
++import hashlib
++import hmac
++import logging
++import threading
++import uuid
++from datetime import datetime
++from typing import Literal
++
++import httpx
++from pydantic import BaseModel, Field
++
++from app.core.config import settings
++from app.models import ItemPublic, get_datetime_utc
++
++SIGNATURE_HEADER = "X-Webhook-Signature"
++MAX_TRIES = 3
++ANSWER_TIMEOUT_SECONDS = 5.0
++RETRY_PAUSE_SECONDS = 1.0
++MAX_CONCURRENT_DELIVERIES = 100
++
++EventName = Literal["item.created", "item.updated", "item.deleted"]
++
++logger = logging.getLogger(__name__)
++
++# httpx logs the full URL of every request at INFO, and the URL can carry a token.
++logging.getLogger("httpx").setLevel(logging.WARNING)
++
++
++class WebhookEvent(BaseModel):
++    id: uuid.UUID = Field(default_factory=uuid.uuid4)
++    event: EventName
++    occurred_at: datetime = Field(default_factory=get_datetime_utc)
++    item: ItemPublic
++
++
++async def _drop_location(response: httpx.Response) -> None:
++    """Keep httpx from parsing the target of a redirect.
++
++    It does so even when it does not follow redirects, and reports an invalid
++    target like a broken connection, which would lead to further tries.
++    """
++    response.headers.pop("Location", None)
++
++
++class WebhookSender:
++    """Deliver events in the background, each with a limited number of tries."""
++
++    def __init__(self) -> None:
++        self._lock = threading.Lock()
++        self._loop: asyncio.AbstractEventLoop | None = None
++        self._client: httpx.AsyncClient | None = None
++        self._places = asyncio.Semaphore(MAX_CONCURRENT_DELIVERIES)
++
++    def submit(
++        self, event_id: uuid.UUID, url: str, headers: dict[str, str], body: bytes
++    ) -> None:
++        """Hand over one event and return at once."""
++        asyncio.run_coroutine_threadsafe(
++            self._deliver(event_id, url, headers, body), self._get_loop()
++        )
++
++    def _get_loop(self) -> asyncio.AbstractEventLoop:
++        # Several request threads can send the first event at the same time.
++        with self._lock:
++            if self._loop is None:
++                loop = asyncio.new_event_loop()
++                threading.Thread(
++                    target=loop.run_forever, name="webhook-sender", daemon=True
++                ).start()
++                self._loop = loop
++            return self._loop
++
++    def _get_client(self) -> httpx.AsyncClient:
++        # No lock: only _deliver calls this, and always in the sender's one loop.
++        if self._client is None:
++            self._client = httpx.AsyncClient(
++                # _try_once limits the whole try; httpx would limit each step.
++                timeout=None,
++                follow_redirects=False,
++                limits=httpx.Limits(max_connections=None, max_keepalive_connections=0),
++                event_hooks={"response": [_drop_location]},
++            )
++        return self._client
++
++    async def _deliver(
++        self, event_id: uuid.UUID, url: str, headers: dict[str, str], body: bytes
++    ) -> None:
++        tries = 0
++        failure: str | None = None
++        try:
++            async with self._places:
++                client = self._get_client()
++                while tries < MAX_TRIES:
++                    if tries > 0:
++                        await asyncio.sleep(RETRY_PAUSE_SECONDS)
++                    tries += 1
++                    result = await self._try_once(client, url, headers, body)
++                    if isinstance(result, str):
++                        failure = result
++                        continue
++                    if httpx.codes.is_success(result):
++                        return
++                    failure = f"status {result}"
++                    if result < httpx.codes.INTERNAL_SERVER_ERROR:
++                        break
++            logger.warning(
++                "Webhook event %s given up after %d tries: %s",
++                event_id,
++                tries,
++                failure,
++            )
++        except Exception:
++            # Nobody waits for the result, so the error would vanish without this.
++            logger.exception("Webhook event %s given up: unexpected error", event_id)
++
++    async def _try_once(
++        self, client: httpx.AsyncClient, url: str, headers: dict[str, str], body: bytes
++    ) -> int | str:
++        """Return the status, or the kind of error if none has arrived in time."""
++        try:
++            async with (
++                asyncio.timeout(ANSWER_TIMEOUT_SECONDS),
++                client.stream("POST", url, headers=headers, content=body) as response,
++            ):
++                return response.status_code
++        except (TimeoutError, httpx.TransportError) as error:
++            return type(error).__name__
++
++
++sender = WebhookSender()
++
++
++def send_item_event(event: EventName, item: ItemPublic) -> None:
++    """Send an event about an item, if the webhook is on. Never waits for it."""
++    if not settings.WEBHOOK_URL or not settings.WEBHOOK_SECRET:
++        return
++    message = WebhookEvent(event=event, item=item)
++    body = message.model_dump_json().encode()
++    signature = hmac.new(
++        settings.WEBHOOK_SECRET.encode(), body, hashlib.sha256
++    ).hexdigest()
++    headers = {
++        "Content-Type": "application/json",
++        SIGNATURE_HEADER: f"sha256={signature}",
++    }
++    sender.submit(message.id, str(settings.WEBHOOK_URL), headers, body)
+diff -urN -x .venv a/backend/tests/api/routes/test_items_webhook.py b/backend/tests/api/routes/test_items_webhook.py
+--- a/backend/tests/api/routes/test_items_webhook.py	1969-12-31 19:00:00
++++ b/backend/tests/api/routes/test_items_webhook.py	2026-12-29 21:17:50
+@@ -0,0 +1,362 @@
++import hashlib
++import hmac
++import json
++import threading
++import time
++import uuid
++from collections.abc import Generator
++from concurrent.futures import ThreadPoolExecutor
++from typing import Any, NamedTuple
++from unittest.mock import ANY
++
++import pytest
++from fastapi.testclient import TestClient
++from sqlmodel import Session, col, func, select
++
++from app import crud
++from app.core.config import settings
++from app.main import app
++from app.models import Item, ItemCreate, UserCreate
++from tests.utils.item import create_random_item
++from tests.utils.user import user_authentication_headers
++from tests.utils.utils import random_email, random_lower_string
++from tests.utils.webhook import (
++    WAIT_DEADLINE_SECONDS,
++    WEBHOOK_SECRET,
++    Behaviour,
++    SentEvent,
++    WebhookReceiver,
++    answer,
++    stay_silent,
++    wait_until_finished,
++)
++
++ITEMS_URL = f"{settings.API_V1_STR}/items/"
++USERS_URL = f"{settings.API_V1_STR}/users/"
++NEW_ITEM = {"title": "Überraschung 🎁", "description": "Für Łukasz"}
++CHANGES = {"title": "Changed title"}
++SIMULTANEOUS_CREATIONS = 60
++MAX_ANSWER_SECONDS = 3.0
++
++
++class Caller(NamedTuple):
++    headers: dict[str, str]
++    item_url: str
++
++
++class Answer(NamedTuple):
++    status: int
++    content: dict[str, Any]
++
++
++@pytest.fixture(params=["owner", "superuser"])
++def caller(
++    request: pytest.FixtureRequest,
++    db: Session,
++    normal_user_token_headers: dict[str, str],
++    superuser_token_headers: dict[str, str],
++) -> Caller:
++    """A normal user with an item of their own, or a superuser with another's."""
++    if request.param == "superuser":
++        item = create_random_item(db)
++        return Caller(superuser_token_headers, f"{ITEMS_URL}{item.id}")
++    user = crud.get_user_by_email(session=db, email=settings.EMAIL_TEST_USER)
++    assert user
++    item = crud.create_item(
++        session=db, item_in=ItemCreate(title="Original title"), owner_id=user.id
++    )
++    return Caller(normal_user_token_headers, f"{ITEMS_URL}{item.id}")
++
++
++@pytest.fixture
++def real_receiver(webhook_receiver: WebhookReceiver) -> Generator[WebhookReceiver]:
++    """A receiver whose events are all finished before the next test starts."""
++    yield webhook_receiver
++    webhook_receiver.close()
++    wait_until_finished()
++
++
++def sent_message(sent_events: list[SentEvent]) -> dict[str, Any]:
++    """Return the message of the only event."""
++    [event] = sent_events
++    message = json.loads(event.body)
++    assert isinstance(message, dict)
++    return message
++
++
++def change_items(client: TestClient, headers: dict[str, str]) -> list[Answer]:
++    """Create, update and delete one item."""
++    created = client.post(ITEMS_URL, headers=headers, json=NEW_ITEM)
++    item_url = f"{ITEMS_URL}{created.json()['id']}"
++    updated = client.put(item_url, headers=headers, json=CHANGES)
++    deleted = client.delete(item_url, headers=headers)
++    return [
++        Answer(response.status_code, response.json())
++        for response in (created, updated, deleted)
++    ]
++
++
++def assert_usual_answers(answers: list[Answer]) -> None:
++    item = {"id": ANY, "owner_id": ANY, "created_at": ANY, **NEW_ITEM}
++    assert answers == [
++        (200, item),
++        (200, item | CHANGES),
++        (200, {"message": "Item deleted successfully"}),
++    ]
++
++
++def test_create_sends_one_event(
++    client: TestClient, caller: Caller, sent_events: list[SentEvent]
++) -> None:
++    response = client.post(ITEMS_URL, headers=caller.headers, json=NEW_ITEM)
++
++    assert response.status_code == 200
++    message = sent_message(sent_events)
++    assert message["event"] == "item.created"
++    assert message["item"] == response.json()
++
++
++def test_update_sends_one_event(
++    client: TestClient, caller: Caller, sent_events: list[SentEvent]
++) -> None:
++    response = client.put(caller.item_url, headers=caller.headers, json=CHANGES)
++
++    assert response.status_code == 200
++    message = sent_message(sent_events)
++    assert message["event"] == "item.updated"
++    assert message["item"] == response.json()
++    assert message["item"]["title"] == CHANGES["title"]
++
++
++def test_update_without_changes_sends_one_event(
++    client: TestClient, caller: Caller, sent_events: list[SentEvent]
++) -> None:
++    before = client.get(caller.item_url, headers=caller.headers).json()
++    response = client.put(caller.item_url, headers=caller.headers, json={})
++
++    assert response.status_code == 200
++    message = sent_message(sent_events)
++    assert message["event"] == "item.updated"
++    assert message["item"] == response.json() == before
++
++
++def test_delete_sends_one_event(
++    client: TestClient, caller: Caller, sent_events: list[SentEvent]
++) -> None:
++    before = client.get(caller.item_url, headers=caller.headers).json()
++    response = client.delete(caller.item_url, headers=caller.headers)
++
++    assert response.status_code == 200
++    message = sent_message(sent_events)
++    assert message["event"] == "item.deleted"
++    assert message["item"] == before
++
++
++@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
++def test_nothing_is_sent_without_a_token(
++    client: TestClient, db: Session, sent_events: list[SentEvent], method: str
++) -> None:
++    url = ITEMS_URL
++    if method != "POST":
++        url += str(create_random_item(db).id)
++    response = client.request(method, url, json=NEW_ITEM)
++
++    assert response.status_code == 401
++    assert sent_events == []
++
++
++@pytest.mark.parametrize("method", ["PUT", "DELETE"])
++def test_nothing_is_sent_for_another_users_item(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    db: Session,
++    sent_events: list[SentEvent],
++    method: str,
++) -> None:
++    url = f"{ITEMS_URL}{create_random_item(db).id}"
++    response = client.request(
++        method, url, headers=normal_user_token_headers, json=CHANGES
++    )
++
++    assert response.status_code == 403
++    assert sent_events == []
++
++
++@pytest.mark.parametrize("method", ["PUT", "DELETE"])
++def test_nothing_is_sent_for_an_unknown_item(
++    client: TestClient,
++    superuser_token_headers: dict[str, str],
++    sent_events: list[SentEvent],
++    method: str,
++) -> None:
++    url = f"{ITEMS_URL}{uuid.uuid4()}"
++    response = client.request(
++        method, url, headers=superuser_token_headers, json=CHANGES
++    )
++
++    assert response.status_code == 404
++    assert sent_events == []
++
++
++@pytest.mark.parametrize(
++    ("method", "path"),
++    [("POST", ""), ("PUT", str(uuid.uuid4())), ("DELETE", "not-a-uuid")],
++)
++def test_nothing_is_sent_for_invalid_input(
++    client: TestClient,
++    superuser_token_headers: dict[str, str],
++    sent_events: list[SentEvent],
++    method: str,
++    path: str,
++) -> None:
++    response = client.request(
++        method,
++        f"{ITEMS_URL}{path}",
++        headers=superuser_token_headers,
++        json={"title": ""},
++    )
++
++    assert response.status_code == 422
++    assert sent_events == []
++
++
++@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
++def test_nothing_is_sent_when_the_commit_fails(
++    superuser_token_headers: dict[str, str],
++    db: Session,
++    sent_events: list[SentEvent],
++    monkeypatch: pytest.MonkeyPatch,
++    method: str,
++) -> None:
++    url = ITEMS_URL
++    if method != "POST":
++        url += str(create_random_item(db).id)
++    commits: list[Session] = []
++
++    def fail(session: Session) -> None:
++        commits.append(session)
++        raise RuntimeError("commit failed")
++
++    failing_client = TestClient(app, raise_server_exceptions=False)
++    with monkeypatch.context() as patch:
++        patch.setattr(Session, "commit", fail)
++        response = failing_client.request(
++            method, url, headers=superuser_token_headers, json=NEW_ITEM
++        )
++
++    assert response.status_code == 500
++    assert len(commits) == 1
++    assert sent_events == []
++
++
++@pytest.mark.parametrize("deleted_by", ["owner", "superuser"])
++def test_nothing_is_sent_when_an_account_is_deleted(
++    client: TestClient,
++    superuser_token_headers: dict[str, str],
++    db: Session,
++    sent_events: list[SentEvent],
++    deleted_by: str,
++) -> None:
++    email, password = random_email(), random_lower_string()
++    user = crud.create_user(
++        session=db, user_create=UserCreate(email=email, password=password)
++    )
++    user_id = user.id
++    for title in ("First", "Second"):
++        crud.create_item(session=db, item_in=ItemCreate(title=title), owner_id=user_id)
++    if deleted_by == "owner":
++        url = f"{USERS_URL}me"
++        headers = user_authentication_headers(
++            client=client, email=email, password=password
++        )
++    else:
++        url = f"{USERS_URL}{user_id}"
++        headers = superuser_token_headers
++
++    response = client.delete(url, headers=headers)
++
++    assert response.status_code == 200
++    items_left = select(func.count()).where(col(Item.owner_id) == user_id)
++    assert db.exec(items_left).one() == 0
++    assert sent_events == []
++
++
++def test_answers_are_the_same_when_the_webhook_is_off(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    sent_events: list[SentEvent],
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    monkeypatch.setattr(settings, "WEBHOOK_URL", None)
++    monkeypatch.setattr(settings, "WEBHOOK_SECRET", None)
++
++    assert_usual_answers(change_items(client, normal_user_token_headers))
++    assert sent_events == []
++
++
++@pytest.mark.parametrize("behaviour", [answer(200), answer(500)], ids=["200", "500"])
++def test_answers_do_not_depend_on_the_receiver(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    real_receiver: WebhookReceiver,
++    behaviour: Behaviour,
++) -> None:
++    real_receiver.behaviours = [behaviour]
++
++    assert_usual_answers(change_items(client, normal_user_token_headers))
++    real_receiver.wait_for_requests(3)
++
++
++def test_answers_are_the_same_when_the_connection_is_refused(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    real_receiver: WebhookReceiver,
++) -> None:
++    real_receiver.close()
++
++    assert_usual_answers(change_items(client, normal_user_token_headers))
++
++
++def test_simultaneous_creations_do_not_wait_for_a_silent_receiver(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    real_receiver: WebhookReceiver,
++) -> None:
++    real_receiver.behaviours = [stay_silent]
++    start = threading.Barrier(SIMULTANEOUS_CREATIONS)
++
++    def create(_: int) -> tuple[int, float]:
++        start.wait(WAIT_DEADLINE_SECONDS)
++        started_at = time.monotonic()
++        response = client.post(
++            ITEMS_URL, headers=normal_user_token_headers, json=NEW_ITEM
++        )
++        return response.status_code, time.monotonic() - started_at
++
++    with ThreadPoolExecutor(SIMULTANEOUS_CREATIONS) as executor:
++        results = list(executor.map(create, range(SIMULTANEOUS_CREATIONS)))
++
++    assert [status for status, _ in results] == [200] * SIMULTANEOUS_CREATIONS
++    assert max(duration for _, duration in results) < MAX_ANSWER_SECONDS
++    real_receiver.wait_for_requests(SIMULTANEOUS_CREATIONS)
++
++
++def test_all_events_arrive_signed(
++    client: TestClient,
++    normal_user_token_headers: dict[str, str],
++    real_receiver: WebhookReceiver,
++) -> None:
++    created, updated, _ = change_items(client, normal_user_token_headers)
++    requests = real_receiver.wait_for_requests(3)
++
++    for request in requests:
++        digest = hmac.new(WEBHOOK_SECRET.encode(), request.body, hashlib.sha256)
++        signature = request.headers["X-Webhook-Signature"]
++        assert signature == f"sha256={digest.hexdigest()}"
++    # Events can arrive in another order than the changes were made.
++    messages = [json.loads(request.body) for request in requests]
++    assert {message["event"]: message["item"] for message in messages} == {
++        "item.created": created.content,
++        "item.updated": updated.content,
++        "item.deleted": updated.content,
++    }
+diff -urN -x .venv a/backend/tests/conftest.py b/backend/tests/conftest.py
+--- a/backend/tests/conftest.py	2026-12-29 20:49:15
++++ b/backend/tests/conftest.py	2026-12-29 21:02:02
+@@ -2,14 +2,17 @@
+ 
+ import pytest
+ from fastapi.testclient import TestClient
++from pydantic import HttpUrl
+ from sqlmodel import Session, delete
+ 
++from app import webhooks
+ from app.core.config import settings
+ from app.core.db import engine, init_db
+ from app.main import app
+ from app.models import Item, User
+ from tests.utils.user import authentication_token_from_email
+ from tests.utils.utils import get_superuser_token_headers
++from tests.utils.webhook import WEBHOOK_SECRET, SentEvent, WebhookReceiver, answer
+ 
+ 
+ @pytest.fixture(scope="session", autouse=True)
+@@ -40,3 +43,31 @@
+     return authentication_token_from_email(
+         client=client, email=settings.EMAIL_TEST_USER, db=db
+     )
++
++
++@pytest.fixture
++def webhook_receiver(monkeypatch: pytest.MonkeyPatch) -> Generator[WebhookReceiver]:
++    """Turn the webhook on, with a local receiver that answers 200."""
++    receiver = WebhookReceiver([answer(200)])
++    monkeypatch.setattr(settings, "WEBHOOK_URL", HttpUrl(receiver.url))
++    monkeypatch.setattr(settings, "WEBHOOK_SECRET", WEBHOOK_SECRET)
++    yield receiver
++    receiver.close()
++
++
++@pytest.fixture
++def fast_webhook_retries(monkeypatch: pytest.MonkeyPatch) -> None:
++    monkeypatch.setattr(webhooks, "RETRY_PAUSE_SECONDS", 0.1)
++    monkeypatch.setattr(webhooks, "ANSWER_TIMEOUT_SECONDS", 0.5)
++
++
++@pytest.fixture
++def sent_events(monkeypatch: pytest.MonkeyPatch) -> list[SentEvent]:
++    """Turn the webhook on, and record the events instead of sending them."""
++    events: list[SentEvent] = []
++    monkeypatch.setattr(settings, "WEBHOOK_URL", HttpUrl("http://receiver.test/hook"))
++    monkeypatch.setattr(settings, "WEBHOOK_SECRET", WEBHOOK_SECRET)
++    monkeypatch.setattr(
++        webhooks.sender, "submit", lambda *args: events.append(SentEvent(*args))
++    )
++    return events
+diff -urN -x .venv a/backend/tests/core/test_config.py b/backend/tests/core/test_config.py
+--- a/backend/tests/core/test_config.py	1969-12-31 19:00:00
++++ b/backend/tests/core/test_config.py	2026-12-29 20:58:12
+@@ -0,0 +1,69 @@
++import pytest
++from pydantic import PostgresDsn, ValidationError
++
++from app.core.config import Settings
++
++WEBHOOK_URL = "https://receiver.example.com/webhook"
++WEBHOOK_SECRET = "webhook-signing-key"
++
++
++def set_webhook_env(
++    monkeypatch: pytest.MonkeyPatch, *, url: str | None, secret: str | None
++) -> None:
++    for name, value in (("WEBHOOK_URL", url), ("WEBHOOK_SECRET", secret)):
++        if value is None:
++            monkeypatch.delenv(name, raising=False)
++        else:
++            monkeypatch.setenv(name, value)
++
++
++def load_settings() -> Settings:
++    """Load settings from the environment only, without the developer's .env."""
++    return Settings(  # type: ignore[call-arg]
++        _env_file=None,
++        PROJECT_NAME="Test Project",
++        SECRET_KEY="test-secret-key",
++        DATABASE_URL=PostgresDsn("postgresql://postgres:test@localhost:5432/app"),
++        FIRST_SUPERUSER="admin@example.com",
++        FIRST_SUPERUSER_PASSWORD="test-password",
++    )
++
++
++@pytest.mark.parametrize(
++    ("url", "secret", "expected_url", "expected_secret"),
++    [
++        pytest.param(
++            WEBHOOK_URL, WEBHOOK_SECRET, WEBHOOK_URL, WEBHOOK_SECRET, id="both-set"
++        ),
++        pytest.param(None, None, None, None, id="not-set"),
++        pytest.param("", "", None, None, id="empty"),
++        pytest.param(WEBHOOK_URL, None, WEBHOOK_URL, None, id="only-url"),
++        pytest.param(None, WEBHOOK_SECRET, None, WEBHOOK_SECRET, id="only-secret"),
++    ],
++)
++def test_webhook_settings(
++    monkeypatch: pytest.MonkeyPatch,
++    url: str | None,
++    secret: str | None,
++    expected_url: str | None,
++    expected_secret: str | None,
++) -> None:
++    set_webhook_env(monkeypatch, url=url, secret=secret)
++
++    settings = load_settings()
++
++    loaded_url = str(settings.WEBHOOK_URL) if settings.WEBHOOK_URL else None
++    assert loaded_url == expected_url
++    assert settings.WEBHOOK_SECRET == expected_secret
++
++
++@pytest.mark.parametrize("secret", [WEBHOOK_SECRET, None])
++def test_invalid_webhook_url_is_refused(
++    monkeypatch: pytest.MonkeyPatch, secret: str | None
++) -> None:
++    set_webhook_env(monkeypatch, url="not-a-url", secret=secret)
++
++    with pytest.raises(ValidationError) as exc_info:
++        load_settings()
++
++    assert [error["loc"] for error in exc_info.value.errors()] == [("WEBHOOK_URL",)]
+diff -urN -x .venv a/backend/tests/test_webhooks.py b/backend/tests/test_webhooks.py
+--- a/backend/tests/test_webhooks.py	1969-12-31 19:00:00
++++ b/backend/tests/test_webhooks.py	2026-12-29 21:09:16
+@@ -0,0 +1,365 @@
++import asyncio
++import hashlib
++import hmac
++import json
++import logging
++import threading
++import time
++import uuid
++from datetime import UTC, datetime, timedelta
++from itertools import pairwise
++
++import httpx
++import pytest
++
++from app import webhooks
++from app.core.config import settings
++from app.models import ItemPublic
++from app.webhooks import WebhookSender, send_item_event
++from tests.utils.webhook import (
++    WAIT_DEADLINE_SECONDS,
++    WEBHOOK_PATH,
++    WEBHOOK_SECRET,
++    Behaviour,
++    ReceivedRequest,
++    SentEvent,
++    WebhookReceiver,
++    answer,
++    answer_with_endless_body,
++    close_without_answer,
++    drip_answer,
++    stay_silent,
++    wait_until_finished,
++)
++
++ITEM = ItemPublic(
++    id=uuid.uuid4(),
++    owner_id=uuid.uuid4(),
++    title="Überraschung für Łukasz 🎁",
++    description=None,
++    created_at=datetime(2026, 12, 29, 12, 30, tzinfo=UTC),
++)
++
++
++@pytest.fixture(autouse=True)
++def log_level(caplog: pytest.LogCaptureFixture) -> None:
++    """Capture what the application logs in production: INFO and above."""
++    caplog.set_level(logging.INFO)
++
++
++def event_id(request: ReceivedRequest) -> str:
++    value = json.loads(request.body)["id"]
++    assert isinstance(value, str)
++    return value
++
++
++def sender_threads() -> set[threading.Thread]:
++    return {t for t in threading.enumerate() if t.name == "webhook-sender"}
++
++
++def test_message(webhook_receiver: WebhookReceiver) -> None:
++    before = datetime.now(UTC)
++    send_item_event("item.created", ITEM)
++    [request] = webhook_receiver.wait_for_requests(1)
++    after = datetime.now(UTC)
++
++    assert request.path == WEBHOOK_PATH
++    assert request.headers["Content-Type"] == "application/json"
++    message = json.loads(request.body)
++    assert set(message) == {"id", "event", "occurred_at", "item"}
++    assert str(uuid.UUID(message["id"])) == message["id"]
++    assert message["event"] == "item.created"
++    occurred_at = datetime.fromisoformat(message["occurred_at"])
++    assert occurred_at.utcoffset() == timedelta(0)
++    assert before <= occurred_at <= after
++    assert message["item"] == ITEM.model_dump(mode="json")
++
++
++def test_signature_covers_the_raw_body(webhook_receiver: WebhookReceiver) -> None:
++    send_item_event("item.updated", ITEM)
++    [request] = webhook_receiver.wait_for_requests(1)
++
++    assert ITEM.title.encode() in request.body
++    digest = hmac.new(WEBHOOK_SECRET.encode(), request.body, hashlib.sha256).hexdigest()
++    assert request.headers["X-Webhook-Signature"] == f"sha256={digest}"
++
++
++def test_each_event_has_its_own_id(webhook_receiver: WebhookReceiver) -> None:
++    send_item_event("item.updated", ITEM)
++    send_item_event("item.updated", ITEM)
++    first, second = webhook_receiver.wait_for_requests(2)
++
++    assert event_id(first) != event_id(second)
++
++
++def test_limits() -> None:
++    assert webhooks.MAX_TRIES == 3
++    assert webhooks.ANSWER_TIMEOUT_SECONDS == 5.0
++    assert webhooks.RETRY_PAUSE_SECONDS == 1.0
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++@pytest.mark.parametrize(
++    "behaviour",
++    [
++        pytest.param(answer(200), id="200"),
++        pytest.param(answer(204), id="204"),
++        pytest.param(answer_with_endless_body, id="endless-body"),
++    ],
++)
++def test_delivered_with_one_try(
++    webhook_receiver: WebhookReceiver,
++    caplog: pytest.LogCaptureFixture,
++    behaviour: Behaviour,
++) -> None:
++    webhook_receiver.behaviours = [behaviour]
++
++    send_item_event("item.created", ITEM)
++    wait_until_finished()
++
++    assert len(webhook_receiver.requests) == 1
++    assert caplog.messages == []
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++@pytest.mark.parametrize(
++    ("status", "headers"),
++    [
++        pytest.param(302, {"Location": "/moved"}, id="302"),
++        pytest.param(302, {"Location": "http://[broken]/"}, id="302-invalid-target"),
++        pytest.param(400, {}, id="400"),
++        pytest.param(404, {}, id="404"),
++    ],
++)
++def test_given_up_after_one_try(
++    webhook_receiver: WebhookReceiver,
++    caplog: pytest.LogCaptureFixture,
++    status: int,
++    headers: dict[str, str],
++) -> None:
++    webhook_receiver.behaviours = [answer(status, headers)]
++
++    send_item_event("item.created", ITEM)
++    wait_until_finished()
++
++    [request] = webhook_receiver.requests
++    assert caplog.record_tuples == [
++        (
++            "app.webhooks",
++            logging.WARNING,
++            f"Webhook event {event_id(request)} given up after 1 tries: status {status}",
++        )
++    ]
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++@pytest.mark.parametrize(
++    ("behaviour", "failure"),
++    [
++        pytest.param(answer(500), "status 500", id="500"),
++        pytest.param(answer(503), "status 503", id="503"),
++        pytest.param(stay_silent, "TimeoutError", id="silence"),
++        pytest.param(drip_answer, "TimeoutError", id="drip"),
++        pytest.param(close_without_answer, "RemoteProtocolError", id="close"),
++    ],
++)
++def test_given_up_after_three_tries(
++    webhook_receiver: WebhookReceiver,
++    caplog: pytest.LogCaptureFixture,
++    behaviour: Behaviour,
++    failure: str,
++) -> None:
++    webhook_receiver.behaviours = [behaviour]
++
++    send_item_event("item.created", ITEM)
++    wait_until_finished()
++
++    requests = webhook_receiver.requests
++    assert len(requests) == 3
++    assert len({request.body for request in requests}) == 1
++    assert len({request.headers["X-Webhook-Signature"] for request in requests}) == 1
++    assert caplog.record_tuples == [
++        (
++            "app.webhooks",
++            logging.WARNING,
++            f"Webhook event {event_id(requests[0])} given up after 3 tries: {failure}",
++        )
++    ]
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++def test_refused_connection_is_tried_three_times(
++    webhook_receiver: WebhookReceiver, caplog: pytest.LogCaptureFixture
++) -> None:
++    webhook_receiver.close()
++
++    send_item_event("item.created", ITEM)
++    wait_until_finished()
++
++    [message] = caplog.messages
++    assert message.endswith("given up after 3 tries: ConnectError")
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++def test_delivered_with_the_second_try(
++    webhook_receiver: WebhookReceiver, caplog: pytest.LogCaptureFixture
++) -> None:
++    webhook_receiver.behaviours = [answer(500), answer(200)]
++
++    send_item_event("item.created", ITEM)
++    wait_until_finished()
++
++    first, second = webhook_receiver.requests
++    assert first.body == second.body
++    assert caplog.messages == []
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++def test_pause_between_tries(
++    webhook_receiver: WebhookReceiver, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    pause = 0.3
++    monkeypatch.setattr(webhooks, "RETRY_PAUSE_SECONDS", pause)
++    webhook_receiver.behaviours = [answer(500)]
++
++    send_item_event("item.created", ITEM)
++    requests = webhook_receiver.wait_for_requests(3)
++
++    # Only the lower bound is exact: a busy machine can make a pause longer.
++    for earlier, later in pairwise(requests):
++        assert later.received_at - earlier.received_at >= pause
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++def test_waiting_events_do_not_open_connections(
++    webhook_receiver: WebhookReceiver, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    monkeypatch.setattr(webhooks, "MAX_CONCURRENT_DELIVERIES", 1)
++    monkeypatch.setattr(webhooks, "sender", WebhookSender())
++    webhook_receiver.behaviours = [answer(500)]
++
++    send_item_event("item.created", ITEM)
++    send_item_event("item.created", ITEM)
++    ids = [event_id(request) for request in webhook_receiver.wait_for_requests(6)]
++
++    # The second event starts only when the first one has given its place back.
++    assert len(set(ids[:3])) == 1
++    assert len(set(ids[3:])) == 1
++
++
++@pytest.mark.usefixtures("fast_webhook_retries")
++def test_log_has_no_confidential_data(
++    webhook_receiver: WebhookReceiver,
++    caplog: pytest.LogCaptureFixture,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    webhook_receiver.behaviours = [answer(200), answer(400), answer(500)]
++    for _ in range(3):
++        send_item_event("item.created", ITEM)
++        wait_until_finished()
++    webhook_receiver.close()
++    send_item_event("item.created", ITEM)
++    wait_until_finished()
++
++    async def fail(*_args: object) -> int:
++        raise RuntimeError("unexpected")
++
++    monkeypatch.setattr(webhooks.sender, "_try_once", fail)
++    send_item_event("item.created", ITEM)
++    wait_until_finished()
++
++    # One for each event but the delivered one. The text includes the traceback.
++    assert len(caplog.records) == 4
++    assert "RuntimeError: unexpected" in caplog.text
++    for confidential in (WEBHOOK_SECRET, "127.0.0.1", "receiver-token", ITEM.title):
++        assert confidential not in caplog.text
++
++
++def test_unexpected_error_is_logged(
++    webhook_receiver: WebhookReceiver,
++    caplog: pytest.LogCaptureFixture,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    bodies: list[bytes] = []
++
++    async def fail(
++        _client: object, _url: str, _headers: dict[str, str], body: bytes
++    ) -> int:
++        bodies.append(body)
++        raise RuntimeError("unexpected")
++
++    with monkeypatch.context() as patch:
++        patch.setattr(webhooks.sender, "_try_once", fail)
++        send_item_event("item.created", ITEM)
++        wait_until_finished()
++
++    [body] = bodies
++    [record] = caplog.records
++    assert record.levelno == logging.ERROR
++    assert json.loads(body)["id"] in record.getMessage()
++
++    send_item_event("item.updated", ITEM)
++    [request] = webhook_receiver.wait_for_requests(1)
++    assert json.loads(request.body)["event"] == "item.updated"
++
++
++def test_client_that_cannot_be_created_is_logged(
++    webhook_receiver: WebhookReceiver,
++    caplog: pytest.LogCaptureFixture,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    def fail(**_kwargs: object) -> None:
++        raise ValueError("broken proxy setting")
++
++    monkeypatch.setattr(webhooks, "sender", WebhookSender())
++    with monkeypatch.context() as patch:
++        patch.setattr(httpx, "AsyncClient", fail)
++        send_item_event("item.created", ITEM)
++        wait_until_finished()
++
++    [record] = caplog.records
++    assert record.levelno == logging.ERROR
++
++    send_item_event("item.created", ITEM)
++    webhook_receiver.wait_for_requests(1)
++
++
++@pytest.mark.parametrize("missing", ["WEBHOOK_URL", "WEBHOOK_SECRET"])
++def test_nothing_is_sent_when_a_setting_is_missing(
++    sent_events: list[SentEvent], monkeypatch: pytest.MonkeyPatch, missing: str
++) -> None:
++    send_item_event("item.created", ITEM)
++    assert len(sent_events) == 1
++
++    monkeypatch.setattr(settings, missing, None)
++    send_item_event("item.created", ITEM)
++    assert len(sent_events) == 1
++
++
++def test_simultaneous_first_events_start_one_daemon_thread(
++    webhook_receiver: WebhookReceiver, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    new_event_loop = asyncio.new_event_loop
++
++    def slow_new_event_loop() -> asyncio.AbstractEventLoop:
++        time.sleep(0.1)  # Long enough for the other thread to get here too.
++        return new_event_loop()
++
++    monkeypatch.setattr(asyncio, "new_event_loop", slow_new_event_loop)
++    monkeypatch.setattr(webhooks, "sender", WebhookSender())
++    threads_before = sender_threads()
++    start = threading.Barrier(2)
++
++    def send_first_event() -> None:
++        start.wait(WAIT_DEADLINE_SECONDS)
++        send_item_event("item.created", ITEM)
++
++    callers = [threading.Thread(target=send_first_event) for _ in range(2)]
++    for caller in callers:
++        caller.start()
++    for caller in callers:
++        caller.join()
++
++    [thread] = sender_threads() - threads_before
++    assert thread.daemon
++    webhook_receiver.wait_for_requests(2)
+diff -urN -x .venv a/backend/tests/utils/webhook.py b/backend/tests/utils/webhook.py
+--- a/backend/tests/utils/webhook.py	1969-12-31 19:00:00
++++ b/backend/tests/utils/webhook.py	2026-12-29 21:09:16
+@@ -0,0 +1,160 @@
++import asyncio
++import threading
++import time
++import uuid
++from collections.abc import Callable
++from http import HTTPStatus
++from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from typing import NamedTuple
++
++from app import webhooks
++from app.webhooks import WebhookSender
++
++# The path has a token, as the URL of a real receiver can have.
++WEBHOOK_PATH = "/hook?token=receiver-token"
++WEBHOOK_SECRET = "ключ-señal-€"
++WAIT_DEADLINE_SECONDS = 10.0
++# How often the server looks for a shutdown request; each test waits for that.
++SHUTDOWN_POLL_SECONDS = 0.02
++DRIP_INTERVAL_SECONDS = 0.05
++DRIPPED_ANSWER = b"HTTP/1.1 200 OK\r\nX-Padding: " + b"x" * 1000 + b"\r\n\r\n"
++
++
++class SentEvent(NamedTuple):
++    """The arguments of one call of `WebhookSender.submit`."""
++
++    event_id: uuid.UUID
++    url: str
++    headers: dict[str, str]
++    body: bytes
++
++
++class ReceivedRequest(NamedTuple):
++    received_at: float
++    path: str
++    headers: dict[str, str]
++    body: bytes
++
++
++class _Server(ThreadingHTTPServer):
++    daemon_threads = True
++    request_queue_size = 128
++    receiver: WebhookReceiver
++
++
++class _Handler(BaseHTTPRequestHandler):
++    server: _Server
++
++    def do_POST(self) -> None:
++        received_at = time.monotonic()
++        body = self.rfile.read(int(self.headers["Content-Length"]))
++        request = ReceivedRequest(received_at, self.path, dict(self.headers), body)
++        behaviour = self.server.receiver.record(request)
++        self.close_connection = True
++        try:
++            behaviour(self)
++        except ConnectionError:
++            pass  # The sender does not wait for the rest of an answer.
++
++    def wait_until_closed(self, timeout: float | None = None) -> bool:
++        return self.server.receiver.closed.wait(timeout)
++
++    def log_message(self, format: str, *args: object) -> None:
++        """Keep the output of the tests clean."""
++
++
++Behaviour = Callable[[_Handler], None]
++
++
++def answer(status: int, headers: dict[str, str] | None = None) -> Behaviour:
++    def behave(handler: _Handler) -> None:
++        handler.send_response(status)
++        for name, value in (headers or {}).items():
++            handler.send_header(name, value)
++        handler.end_headers()
++
++    return behave
++
++
++def stay_silent(handler: _Handler) -> None:
++    handler.wait_until_closed()
++
++
++def close_without_answer(handler: _Handler) -> None:
++    """Return without writing anything; the server then closes the connection."""
++
++
++def drip_answer(handler: _Handler) -> None:
++    for byte in DRIPPED_ANSWER:
++        handler.wfile.write(bytes([byte]))
++        if handler.wait_until_closed(DRIP_INTERVAL_SECONDS):
++            return
++
++
++def answer_with_endless_body(handler: _Handler) -> None:
++    handler.send_response(HTTPStatus.OK)
++    handler.end_headers()
++    while not handler.wait_until_closed(DRIP_INTERVAL_SECONDS):
++        handler.wfile.write(b"x")
++
++
++class WebhookReceiver:
++    """A local HTTP server that records requests and answers as told.
++
++    Each request gets the next of the `behaviours`; the last one repeats.
++    """
++
++    def __init__(self, behaviours: list[Behaviour]) -> None:
++        self.behaviours = behaviours
++        self.closed = threading.Event()
++        self._requests: list[ReceivedRequest] = []
++        self._changed = threading.Condition()
++        self._server = _Server(("127.0.0.1", 0), _Handler)
++        self._server.receiver = self
++        self.url = f"http://127.0.0.1:{self._server.server_port}{WEBHOOK_PATH}"
++        threading.Thread(
++            target=self._server.serve_forever,
++            args=(SHUTDOWN_POLL_SECONDS,),
++            daemon=True,
++        ).start()
++
++    @property
++    def requests(self) -> list[ReceivedRequest]:
++        with self._changed:
++            return list(self._requests)
++
++    def record(self, request: ReceivedRequest) -> Behaviour:
++        with self._changed:
++            index = min(len(self._requests), len(self.behaviours) - 1)
++            self._requests.append(request)
++            self._changed.notify_all()
++            return self.behaviours[index]
++
++    def wait_for_requests(self, count: int) -> list[ReceivedRequest]:
++        """Return the requests as soon as there are at least `count` of them."""
++        with self._changed:
++            arrived = self._changed.wait_for(
++                lambda: len(self._requests) >= count, WAIT_DEADLINE_SECONDS
++            )
++            assert arrived, f"{len(self._requests)} of {count} requests arrived"
++            return list(self._requests)
++
++    def close(self) -> None:
++        """Stop listening and release the waiting handlers. Can be called twice."""
++        if not self.closed.is_set():
++            self.closed.set()
++            self._server.shutdown()
++            self._server.server_close()
++
++
++async def _wait_for_other_tasks() -> None:
++    if others := asyncio.all_tasks() - {asyncio.current_task()}:
++        _, pending = await asyncio.wait(others, timeout=WAIT_DEADLINE_SECONDS)
++        assert not pending
++
++
++def wait_until_finished(sender: WebhookSender | None = None) -> None:
++    """Wait until every event submitted so far is delivered or given up."""
++    loop = (sender or webhooks.sender)._loop
++    assert loop is not None
++    asyncio.run_coroutine_threadsafe(_wait_for_other_tasks(), loop).result()
+diff -urN -x .venv a/compose.yml b/compose.yml
+--- a/compose.yml	2026-12-29 20:49:15
++++ b/compose.yml	2026-12-29 20:57:26
+@@ -63,6 +63,8 @@
+       EMAILS_FROM_EMAIL: ${EMAILS_FROM_EMAIL}
+       DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?Variable not set}@db:5432/app
+       SENTRY_DSN: ${SENTRY_DSN:-}
++      WEBHOOK_URL: ${WEBHOOK_URL:-}
++      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+       # Keep idle connections open longer than Traefik's 90-second timeout.
+       FASTAPI_TIMEOUT_KEEP_ALIVE: ${FASTAPI_TIMEOUT_KEEP_ALIVE:-100}
+ 
+diff -urN -x .venv a/deployment-docker-compose.md b/deployment-docker-compose.md
+--- a/deployment-docker-compose.md	2026-12-29 20:49:15
++++ b/deployment-docker-compose.md	2026-12-29 20:57:26
+@@ -47,6 +47,18 @@
+ 
+ To use an authenticated email provider, also set `SMTP_PASSWORD`.
+ 
++To send a webhook message when an item changes, also set these optional variables. The webhook is on only when both are set:
++
++* `WEBHOOK_URL`: The HTTP or HTTPS URL that receives the messages.
++* `WEBHOOK_SECRET`: The key used to sign the messages.
++
++```bash
++export WEBHOOK_URL=https://receiver.example.com/webhook
++export WEBHOOK_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
++```
++
++The receiver needs the same `WEBHOOK_SECRET` to check the signatures.
++
+ ## Deploy
+ 
+ ```bash
+@@ -89,6 +101,11 @@
+ * `FIRST_SUPERUSER_PASSWORD`
+ 
+ To use an authenticated email provider, add the optional `SMTP_PASSWORD` repository secret.
++
++To send a webhook message when an item changes, add these optional repository secrets. The webhook is on only when both are set:
++
++* `WEBHOOK_URL`
++* `WEBHOOK_SECRET`
+ 
+ ### Install a Self-Hosted Runner
+ 
+diff -urN -x .venv a/deployment.md b/deployment.md
+--- a/deployment.md	2026-12-29 20:49:15
++++ b/deployment.md	2026-12-29 20:57:26
+@@ -36,7 +36,12 @@
+ 
+ To enable emails with an authenticated provider, add `SMTP_PASSWORD` as a secret.
+ 
+-You can generate secure values for `SECRET_KEY` and `FIRST_SUPERUSER_PASSWORD` with:
++To send a webhook message when an item changes, add these optional values and mark them as secrets. The webhook is on only when both are set:
++
++* `WEBHOOK_URL`: The HTTP or HTTPS URL that receives the messages.
++* `WEBHOOK_SECRET`: The key used to sign the messages.
++
++You can generate secure values for `SECRET_KEY`, `FIRST_SUPERUSER_PASSWORD`, and `WEBHOOK_SECRET` with:
+ 
+ ```bash
+ python -c "import secrets; print(secrets.token_urlsafe(32))"
+diff -urN -x .venv a/specs/requested-feature/automation-summary.md b/specs/requested-feature/automation-summary.md
+--- a/specs/requested-feature/automation-summary.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/automation-summary.md	2026-12-29 21:08:30
+@@ -0,0 +1,8 @@
++
++### Phase 1 complete — US1: The operator turns the webhook on or leaves it off (2026-12-30T01:59:44Z)
++Review: PASS (see specs/requested-feature/collaboration/build-review-phase-1.md).
++Tasks: every file the task rows name was changed.
++
++### Phase 2 complete — US2: The receiver gets signed events, and failures are retried or logged (2026-12-30T02:08:30Z)
++Review: PASS (see specs/requested-feature/collaboration/build-review-phase-2.md).
++Tasks: every file the task rows name was changed.
+diff -urN -x .venv a/specs/requested-feature/automation.json b/specs/requested-feature/automation.json
+--- a/specs/requested-feature/automation.json	1969-12-31 19:00:00
++++ b/specs/requested-feature/automation.json	2026-12-29 20:56:48
+@@ -0,0 +1,62 @@
++{
++  "schema_version": 2,
++  "profile": "advisory",
++  "branch": {
++    "name": "feature/requested-feature",
++    "base": "main",
++    "remote": "origin"
++  },
++  "phases": {
++    "source": "tasks.md",
++    "milestone_every": 0,
++    "max_phases": 8
++  },
++  "build": {
++    "max_turns": 80,
++    "permission_mode": "acceptEdits",
++    "max_fix_sessions_per_phase": 3
++  },
++  "test": {
++    "command": "bash /home/bench/session/before-tests.sh .git .cct node_modules .venv __pycache__ .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov test-results playwright-report blob-report; bash -c 'docker compose up -d --wait db mailpit && cd backend && uv run bash scripts/prestart.sh && uv run bash scripts/tests-start.sh'",
++    "timeout_sec": 1200
++  },
++  "review": {
++    "reviewers": [
++      {
++        "provider": "deepseek",
++        "specialization": "correctness",
++        "scope": "both",
++        "gating": true
++      }
++    ],
++    "max_rounds": 5,
++    "loop_timeout_sec": 900,
++    "diff_max_lines": 4000
++  },
++  "caps": {
++    "wall_clock_sec": 17555,
++    "cost_usd": 11.2
++  },
++  "unattended": {
++    "on_review_breaker": "terminate",
++    "on_stale_finding": "terminate",
++    "on_origin_gate": "terminate",
++    "budget": {
++      "meter_all_invocations": true,
++      "estimate_unmetered": true,
++      "estimate_usd_per_invocation": 2.0
++    }
++  },
++  "notify": {
++    "command": ""
++  },
++  "pr": {
++    "closes": [],
++    "title": ""
++  },
++  "merge": {
++    "enabled": false,
++    "require_branch_protection": true,
++    "method": "squash"
++  }
++}
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review-phase-1.md b/specs/requested-feature/collaboration/build-review-phase-1.md
+--- a/specs/requested-feature/collaboration/build-review-phase-1.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review-phase-1.md	2026-12-29 20:59:44
+@@ -0,0 +1,34 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 1
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 1
++**Verdict**: PASS
++
++## Summary
++
++All six US1 tasks are implemented as specified: settings fields, tests, `.env`, `compose.yml`, the deploy workflow, and both deployment guides. The implementation is correct and matches the task descriptions; only minor notes on test robustness and documentation consistency.
++
++## Findings
++
++- [note] f-7b8e830b: The test asserts the exact error location tuple `("WEBHOOK_URL",)`; this is fine today but is brittle if pydantic changes how it reports `HttpUrl` validation errors (e.g., nested loc). (backend/tests/core/test_config.py)
++- [note] f-cd6f0cb2: The guide says to mark `WEBHOOK_URL` as a secret, which is consistent with the workflow using `secrets.WEBHOOK_URL`, but a URL is not typically sensitive; this is a deliberate choice per D10 and is consistent across files, so no change required — noting only for awareness. (deployment.md)
++- [note] f-43d7146b: Fields are placed after the `emails_enabled` property rather than grouped with other optional fields; functionally correct since pydantic collects annotated fields regardless of position, and matches the task instruction ("after `emails_enabled`"). (backend/app/core/config.py)
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review-phase-2.md b/specs/requested-feature/collaboration/build-review-phase-2.md
+--- a/specs/requested-feature/collaboration/build-review-phase-2.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review-phase-2.md	2026-12-29 21:08:30
+@@ -0,0 +1,36 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 2
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 2
++**Verdict**: PASS
++
++## Summary
++
++The Round 1 fixes are in place and the implementation covers all tasks in the US2 group (7–12): the module, the receiver utility, the fixtures, and the full test matrix. The remaining issues are minor: a couple of test-robustness gaps and one small correctness edge in the retry loop's error classification. Nothing blocks the phase.
++
++## Findings
++
++- [warning] f-75700d62: `_try_once` returns `type(error).__name__` as a string, and `_deliver` treats any `str` as a retryable failure. That is correct for the errors `_try_once` actually catches (`TimeoutError`, `httpx.TransportError`), but the contract is implicit: if `_try_once` ever returns a string for a non-retryable condition (or a future error type is added to the `except`), the loop will retry it silently. The builder's dispute on f-ad6ca6f7 is accepted — no other `HTTPError` subclass can escape `_try_once` today — but the return type `int  (backend/app/webhooks.py)
++- [warning] f-7ef54f3c: The test asserts grouping (`len(set(ids[:3])) == 1` and `len(set(ids[3:])) == 1`) but does not assert that the first event's three tries all precede the second event's first try in `received_at` order. The builder's dispute is accepted for the current receiver (it records under a lock before answering, and the semaphore serializes the two events), so the list order is sound today; however, the assertion would still pass if the semaphore were removed and the two events happened to interleave as A,A,A,B,B,B by scheduling luck. Adding a timestamp-ordering assertion makes the test actually pin the semaphore. (backend/tests/test_webhooks.py)
++- [note] f-be0b14b3: The Round 1 fix (initializing `tries = 0` and `failure = None` before the loop) is correct and handles `MAX_TRIES = 0` cleanly. One small readability point: `tries` is incremented before `_try_once`, so on the `break` path for a 4xx the logged count is the attempt that broke, which is right, but the variable name `tries` reads as "completed tries" while it is "attempts started". A comment or rename to `attempts` would remove the ambiguity. (backend/app/webhooks.py)
++- [note] f-1535a308: The builder's dispute on f-f6ad82c8 is accepted: the sender always sends a bytes body, so `Content-Length` is always set, and a `KeyError` failing the test is a better signal than silently recording an empty body. No action needed; noting for the record that this is a deliberate choice. (backend/tests/utils/webhook.py)
++- [note] f-421fb304: The Round 1 fix (comment stating only `_deliver` calls it, always in the sender's one loop) is adequate for the current single-loop design. If a second loop is ever introduced, the comment will be the only guard; a `assert threading.current_thread().name == "webhook-sender"` or similar would make the invariant enforced rather than documented. (backend/app/webhooks.py)
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review.md b/specs/requested-feature/collaboration/build-review.md
+--- a/specs/requested-feature/collaboration/build-review.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review.md	2026-12-29 21:08:30
+@@ -0,0 +1,36 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 2
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 2
++**Verdict**: PASS
++
++## Summary
++
++The Round 1 fixes are in place and the implementation covers all tasks in the US2 group (7–12): the module, the receiver utility, the fixtures, and the full test matrix. The remaining issues are minor: a couple of test-robustness gaps and one small correctness edge in the retry loop's error classification. Nothing blocks the phase.
++
++## Findings
++
++- [warning] f-75700d62: `_try_once` returns `type(error).__name__` as a string, and `_deliver` treats any `str` as a retryable failure. That is correct for the errors `_try_once` actually catches (`TimeoutError`, `httpx.TransportError`), but the contract is implicit: if `_try_once` ever returns a string for a non-retryable condition (or a future error type is added to the `except`), the loop will retry it silently. The builder's dispute on f-ad6ca6f7 is accepted — no other `HTTPError` subclass can escape `_try_once` today — but the return type `int  (backend/app/webhooks.py)
++- [warning] f-7ef54f3c: The test asserts grouping (`len(set(ids[:3])) == 1` and `len(set(ids[3:])) == 1`) but does not assert that the first event's three tries all precede the second event's first try in `received_at` order. The builder's dispute is accepted for the current receiver (it records under a lock before answering, and the semaphore serializes the two events), so the list order is sound today; however, the assertion would still pass if the semaphore were removed and the two events happened to interleave as A,A,A,B,B,B by scheduling luck. Adding a timestamp-ordering assertion makes the test actually pin the semaphore. (backend/tests/test_webhooks.py)
++- [note] f-be0b14b3: The Round 1 fix (initializing `tries = 0` and `failure = None` before the loop) is correct and handles `MAX_TRIES = 0` cleanly. One small readability point: `tries` is incremented before `_try_once`, so on the `break` path for a 4xx the logged count is the attempt that broke, which is right, but the variable name `tries` reads as "completed tries" while it is "attempts started". A comment or rename to `attempts` would remove the ambiguity. (backend/app/webhooks.py)
++- [note] f-1535a308: The builder's dispute on f-f6ad82c8 is accepted: the sender always sends a bytes body, so `Content-Length` is always set, and a `KeyError` failing the test is a better signal than silently recording an empty body. No action needed; noting for the record that this is a deliberate choice. (backend/tests/utils/webhook.py)
++- [note] f-421fb304: The Round 1 fix (comment stating only `_deliver` calls it, always in the sender's one loop) is adequate for the current single-loop design. If a second loop is ever introduced, the comment will be the only guard; a `assert threading.current_thread().name == "webhook-sender"` or similar would make the invariant enforced rather than documented. (backend/app/webhooks.py)
+diff -urN -x .venv a/specs/requested-feature/origin/brief.md b/specs/requested-feature/origin/brief.md
+--- a/specs/requested-feature/origin/brief.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/origin/brief.md	2026-12-29 20:49:24
+@@ -0,0 +1,67 @@
++# Tell another system when items change
++
++Some of our customers keep a copy of their items in a system of their own. To
++keep it up to date they ask our API every few minutes whether something has
++changed. We want to tell them instead: when an item is created, changed or
++deleted, the application sends a message to a URL (a webhook). One URL for the
++whole installation is enough.
++
++This is a change to the backend and its settings. The backend sends the messages
++itself: we do not want to run another service for this. The web pages stay as
++they are.
++
++## Requirements
++
++- **R1. Settings.** There are two new settings: `WEBHOOK_URL`, the address the
++  messages go to, and `WEBHOOK_SECRET`, the key they are signed with. They are
++  set in `.env` like the others, and `compose.yml` hands them to the backend
++  container as environment variables of the same names. The webhook is on when
++  both have a value. Otherwise nothing is sent, and the application starts and
++  works as it does today.
++- **R2. Events.** Each successful `POST /api/v1/items/`,
++  `PUT /api/v1/items/{id}` and `DELETE /api/v1/items/{id}` sends one event,
++  whoever made the call. An event is an HTTP `POST` to `WEBHOOK_URL` with the
++  content type `application/json`. Its body is a JSON object with these fields:
++  - `id`: a text that is different for every event;
++  - `event`: `item.created`, `item.updated` or `item.deleted`;
++  - `occurred_at`: the time of the change, in ISO 8601 with a time zone;
++  - `item`: the item with the fields and values the API returns for it (`id`,
++    `owner_id`, `title`, `description`, `created_at`), as it is after the
++    change. For a deleted item, as it was before.
++
++  A call that is refused or fails sends nothing. Items that disappear because
++  the account of their owner is deleted send nothing either.
++- **R3. Signature.** Each request has the header `X-Webhook-Signature`. Its value
++  is `sha256=` followed by the HMAC-SHA256 of the request body in lower-case
++  hexadecimal digits, with `WEBHOOK_SECRET` as the key. It is computed over
++  exactly the bytes that are sent as the body.
++- **R4. Tries.** An event is delivered when the receiver answers with a status of
++  200 to 299. When it answers with a status of 500 or higher, has not answered
++  after 5 seconds, cannot be reached, or closes the connection without an
++  answer, the event is sent again after a pause of about one second, with three
++  tries in all. After any other answer, such as a 400 or a 404, there is no
++  further try. Every try of an event sends the same body.
++- **R5. The API does not depend on the receiver.** The call that changed the item
++  gets the same answer whether the receiver works, is slow, answers with an
++  error or cannot be reached. It is answered within 3 seconds, also when the
++  receiver answers nothing at all.
++- **R6. Events that are given up.** When an event is not delivered, after the
++  third try or after an answer that allows no further try, the application
++  writes a line with the `id` of the event to its log. The event is then
++  dropped.
++
++Events need not survive a restart of the application, and they may arrive in
++another order than the changes were made.
++
++Everything else stays as it is.
++
++## Tests
++
++The backend tests run as in the project's own CI, from the project's root:
++
++```bash
++docker compose up -d --wait db mailpit
++cd backend
++uv run bash scripts/prestart.sh
++uv run bash scripts/tests-start.sh
++```
+diff -urN -x .venv a/specs/requested-feature/origin-alignment-2026-12-29-2056.md b/specs/requested-feature/origin-alignment-2026-12-29-2056.md
+--- a/specs/requested-feature/origin-alignment-2026-12-29-2056.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/origin-alignment-2026-12-29-2056.md	2026-12-29 20:56:40
+@@ -0,0 +1,32 @@
++# Origin alignment check — requested-feature
++
++Origin: specs/requested-feature/origin/brief.md
++
++Origin claim:
++> "Some of our customers keep a copy of their items in a system of their own. To keep it up to date they ask our API every few minutes whether something has changed. We want to tell them instead: when an item is created, changed or deleted, the application sends a message to a URL (a webhook). One URL for the whole installation is enough. This is a change to the backend and its settings. The backend sends the messages itself: we do not want to run another service for this. The web pages stay as they are."
++
++Working claim:
++> The backend sends one signed JSON `POST` to `WEBHOOK_URL` for each successful create, update and delete call on items, when `WEBHOOK_URL` and `WEBHOOK_SECRET` both have a value. The messages are sent from a background thread inside each backend process, with up to three tries, a log line for each event that is given up, and no influence on the API's answer. There is no new service, dependency, table, endpoint or page.
++
++Requirements of the origin and where they are delivered:
++
++| Origin | spec.md | tasks.md |
++|--------|---------|----------|
++| R1 Settings | FR-001 to FR-003 | US1: 1 to 6; US2: 7, 12; US3: 15 |
++| R2 Events | FR-004 to FR-008 | US2: 7, 10; US3: 13 to 15 |
++| R3 Signature | FR-009 | US2: 7, 10 |
++| R4 Tries | FR-010 to FR-013 | US2: 7, 11 |
++| R5 Independence of the API | FR-014 to FR-016 | US2: 7; US3: 16 |
++| R6 Events that are given up | FR-017, FR-018 | US2: 7, 12 |
++| No survival of a restart, no order | Constraints, FR-016 | US3: 17 |
++| Everything else stays | Constraints | US3 checkpoint, Final Verification |
++
++Mismatches:
++  - none
++
++Choices the origin leaves open, recorded in plan.md (D1 to D13). The reader should know two of them:
++  - D1: a `WEBHOOK_URL` that is not a valid HTTP(S) URL stops the start of the application, also when the secret is missing. An absent or empty value never does.
++  - D10, D12: two lines in the GitHub deployment workflow and three documentation files change, so that the settings can be used and a receiver can be written.
++
++Verdict: aligned
++Confidence: high
+diff -urN -x .venv a/specs/requested-feature/plan.md b/specs/requested-feature/plan.md
+--- a/specs/requested-feature/plan.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/plan.md	2026-12-29 20:56:48
+@@ -0,0 +1,250 @@
++---
++spec_mode: full
++feature_id: requested-feature
++risk_category: integration
++justification: "New outgoing integration with a signing secret, touching settings, deployment files and three API routes."
++status: approved
++date: 2026-12-29
++collaboration_mode: single
++origin:
++  transcripts:
++    - specs/requested-feature/origin/brief.md
++  origin_claim: |
++    "Some of our customers keep a copy of their items in a system of their own.
++    To keep it up to date they ask our API every few minutes whether something
++    has changed. We want to tell them instead: when an item is created, changed
++    or deleted, the application sends a message to a URL (a webhook). One URL
++    for the whole installation is enough. This is a change to the backend and
++    its settings. The backend sends the messages itself: we do not want to run
++    another service for this. The web pages stay as they are."
++---
++
++# Implementation Plan: Webhook for item changes
++
++**Branch**: `feature/requested-feature`
++**Input**: specs/requested-feature/spec.md
++
++## Summary
++
++When an item is created, updated or deleted through the API, the backend sends a signed JSON message to one configured URL. This replaces the polling that customers do today. Each backend process sends its messages from a background thread of its own, so the API never waits for the receiver. A failed message is tried up to three times, then logged and dropped.
++
++## Technical Context
++
++**Language/Version**: Python 3.14
++**Primary Dependencies**: FastAPI 0.165, SQLModel, pydantic-settings, `httpx` 0.29 (already a direct dependency). Nothing is added.
++**Testing**: pytest through `backend/scripts/tests-start.sh`, with PostgreSQL and Mailpit from Docker Compose. Baseline on 2026-12-29: 58 passed, coverage 92 %. CI requires at least 90 %.
++**Constraints**: the API answers within 3 seconds whatever the receiver does; no OpenAPI change; no migration; `mypy --strict`, `ty` and `ruff` stay clean.
++
++Facts about the code that the design depends on:
++
++- The item routes in `backend/app/api/routes/items.py` are the only callers to hook. Accounts are deleted in `backend/app/api/routes/users.py`, through a cascade or a bulk `delete(Item)`. `crud.create_item` is used by tests only.
++- The routes are plain `def` functions, so they run in FastAPI's shared pool of request threads.
++- `fastapi run --workers 4` starts four separate processes (`backend/Dockerfile`).
++- `Settings` has `env_ignore_empty=True`, so an empty variable counts as not set.
++- `backend/app/utils.py` calls `logging.basicConfig(level=logging.INFO)`, so records of every library at INFO reach the application's log.
++
++## Constitution Check
++
++| Rule file | Concern | Status |
++|-----------|---------|--------|
++| `coding-standards.md` | No magic values, no secrets, lint-clean | OK: named constants. The brief fixes the number of tries, the pause and the time limit, so they are constants, not settings. `None` as default in `Settings` follows the existing optional settings |
++| `coding-standards.md` | No broad `except` | NOTE: one `except Exception` at the top of a delivery. Without it an unexpected error would vanish in the background task, against FR-017. It logs with `logger.exception` |
++| `safety.md` | No credentials in source, inputs validated | OK: `.env` lists both settings empty; the URL is validated as an HTTP(S) URL; neither URL nor secret is logged |
++| `copilot-conventions.md` | Smallest complete change, one logical change per commit | OK: one new module, three changed routes, one commit per phase |
++| `copyright-headers.md` | Header for new files | Does not apply: the project has no CLAUDE.md with a licensing section |
++
++## Architecture Decisions
++
++### ADR-1: Send from an event loop in a daemon thread of its own
++
++**Context**: One delivery can take 17 seconds (three tries of 5 seconds, two pauses). The API has to stay fast, and shutdown must not wait.
++**Decision**: `app/webhooks.py` has one `WebhookSender` per process. At the first event it starts one daemon thread that runs an asyncio event loop. Routes hand over finished bytes with `asyncio.run_coroutine_threadsafe` and return at once.
++**Rejected**:
++
++- FastAPI `BackgroundTasks`: a plain function would occupy a shared request thread for up to 17 seconds, so about 40 events to a silent receiver would block every route. The `SessionDep` database connection could also stay in use until the task ends.
++- One thread per event: no upper limit, and a failing thread start would break the API call.
++- `ThreadPoolExecutor`: Python waits for its threads at exit, so a silent receiver would delay shutdown.
++- The server's own event loop, through a lifespan handler: ties delivery to how the application is started, and shares the loop that serves the API.
++
++**Consequences**: each of the four worker processes has its own sender. Events that are waiting at shutdown are lost, which the brief allows.
++
++### ADR-2: One time limit around the whole try, and only the status is read
++
++**Context**: `httpx` timeouts apply to each step (connect, write, each read), so a slow connection plus a dripping answer can take far longer than 5 seconds.
++**Decision**: `httpx.AsyncClient(timeout=None)` with `asyncio.timeout(ANSWER_TIMEOUT_SECONDS)` around `client.stream("POST", ...)`. The status is taken from the response headers, and the answer's body is not read.
++**Consequences**: the limit is exact, and a receiver with a slow or huge body after a 200 still counts as delivered.
++
++### ADR-3: At most 100 deliveries at a time in each process
++
++**Context**: Without a limit, a silent receiver could use up the sockets that the API itself needs.
++**Decision**: a semaphore with 100 places, held for a whole delivery including its pauses. Further events wait in memory. The time limit of a try starts only when the delivery has its place. The connection pool has no limit of its own, so waiting for the pool never counts as a failed try.
++**Consequences**: with a receiver that never answers, about 6 events per second and process can be worked through. Above that rate the waiting events use memory, about a kilobyte each, until the receiver recovers. They are not dropped, because the brief names no such case.
++
++### ADR-4: Call the sender in the routes, after the commit
++
++**Context**: Events belong to three API calls only, not to every way an item can change.
++**Decision**: each route calls `send_item_event` after `session.commit()` (and `session.refresh(item)`). `delete_item` makes its `ItemPublic` copy before `session.delete(item)`, because the row can no longer be read after the commit.
++**Rejected**: SQLAlchemy events, which would also fire when an account is deleted.
++
++### ADR-5: Make the body once, from the API's own model
++
++**Decision**: a pydantic model `WebhookEvent` contains `ItemPublic`, the routes' response model. `model_dump_json().encode()` gives the bytes that are signed and sent with `content=`, never with `json=`.
++**Consequences**: `item` has the same format as the API's answer, and every try has the same bytes.
++
++## Open Decisions, Settled With a Default
++
++Nobody was available to answer, so each decision has the default that would have been proposed.
++
++| # | Question | Decision | Reason |
++|---|----------|----------|--------|
++| D1 | What if `WEBHOOK_URL` is not a valid HTTP(S) URL? | The application refuses to start, with the settings error that names the field | `SENTRY_DSN` and `DATABASE_URL` do the same. The operator sees the mistake at once. It also applies when the secret is missing |
++| D2 | Is a redirect followed? | No. It counts as "any other answer" | R4 allows no further request after it |
++| D3 | When has the receiver "answered"? | When its status has arrived | R4 decides by the status only |
++| D4 | What about an answer that is not valid HTTP? | Treated like a connection closed without an answer: tried again | There is no status to decide by |
++| D5 | Does a `PUT` that changes nothing send an event? | Yes | R2 says each successful `PUT` |
++| D6 | Log level of an event that is given up | `WARNING`. An unexpected error in the sender is `ERROR` with a traceback | Sentry turns each `ERROR` into an issue; a broken receiver would flood it |
++| D7 | What does the log line contain? | Event `id`, number of tries, and the status or the kind of error. No URL, no item | The URL can carry a token |
++| D8 | `httpx` logs every request with its full URL at INFO | `app/webhooks.py` sets the `httpx` logger to `WARNING` | Otherwise a token in the URL is in the log. Nothing else in the application uses `httpx` |
++| D9 | Is a weak secret such as `changethis` refused? | No | Not asked for. The documentation shows how to make a strong one |
++| D10 | Does the GitHub deployment workflow change? | Yes, two lines in `.github/workflows/deploy-docker-compose.yml`: URL and secret both from repository secrets | It passes on each setting by name; without them the webhook cannot be turned on for that deployment. The URL can carry a token |
++| D11 | Connections kept open between events? | No, `max_keepalive_connections=0` | A connection that the receiver has closed in the meantime would cost a try |
++| D12 | Where is the message format documented? | A "Webhook" section in `backend/README.md`, and both settings in the two deployment guides | The people who write a receiver need the format and the signature check |
++| D13 | Are `HTTP_PROXY` and the like respected? | Yes, `httpx`'s default | Usual behaviour in networks where only a proxy reaches the outside |
++
++## Project Structure
++
++```
++backend/app/webhooks.py                         — new: event model, signature, sender, send_item_event
++backend/app/core/config.py                      — two optional settings
++backend/app/api/routes/items.py                 — one send_item_event call in each of three routes
++backend/tests/core/__init__.py                  — new, empty
++backend/tests/core/test_config.py               — new: settings tests
++backend/tests/utils/webhook.py                  — new: local HTTP receiver for tests
++backend/tests/conftest.py                       — receiver fixtures
++backend/tests/test_webhooks.py                  — new: sender tests
++backend/tests/api/routes/test_items_webhook.py  — new: route and end-to-end tests
++.env                                            — both settings, empty
++compose.yml                                     — both variables for the backend service
++.github/workflows/deploy-docker-compose.yml     — both variables for the deployment
++backend/README.md                               — "Webhook" section
++deployment.md                                   — both settings
++deployment-docker-compose.md                    — both settings
++```
++
++## Interfaces
++
++```python
++# backend/app/core/config.py, in Settings, after emails_enabled
++WEBHOOK_URL: HttpUrl | None = None
++WEBHOOK_SECRET: str | None = None
++```
++
++```python
++# backend/app/webhooks.py
++SIGNATURE_HEADER = "X-Webhook-Signature"
++MAX_TRIES = 3
++ANSWER_TIMEOUT_SECONDS = 5.0
++RETRY_PAUSE_SECONDS = 1.0
++MAX_CONCURRENT_DELIVERIES = 100
++
++EventName = Literal["item.created", "item.updated", "item.deleted"]
++
++class WebhookEvent(BaseModel):
++    id: uuid.UUID = Field(default_factory=uuid.uuid4)
++    event: EventName
++    occurred_at: datetime = Field(default_factory=get_datetime_utc)
++    item: ItemPublic
++
++class WebhookSender:
++    def submit(
++        self, event_id: uuid.UUID, url: str, headers: dict[str, str], body: bytes
++    ) -> None: ...                       # returns at once; starts the thread if needed
++
++sender = WebhookSender()
++
++def send_item_event(event: EventName, item: ItemPublic) -> None: ...
++```
++
++How the parts work:
++
++- `send_item_event` reads both settings at each call. When one has no value it returns before anything else happens. Otherwise it builds the event, the body, the signature and the headers, and calls `sender.submit`.
++- `submit` gets the loop under a `threading.Lock`, because several request threads can send the first event at the same time. The loop comes from `asyncio.new_event_loop()` and runs in `Thread(target=loop.run_forever, name="webhook-sender", daemon=True)`.
++- The `httpx.AsyncClient` is created inside the loop, at the first delivery and within the guarded part of `_deliver`. A client that cannot be created (a broken proxy or certificate setting) then leads to a log line, not to a failed API call. One client serves the whole process: `timeout=None`, `follow_redirects=False`, `Limits(max_connections=None, max_keepalive_connections=0)`.
++- `_deliver` takes a place in the semaphore, makes up to `MAX_TRIES` tries with `asyncio.sleep(RETRY_PAUSE_SECONDS)` between them, and logs when it gives up.
++- `_try_once` returns the status, or the kind of error for `TimeoutError` and `httpx.TransportError`. These two cover all cases that R4 allows to be tried again.
++- The constants are read when they are used, not as default arguments, so tests can shorten them.
++- The log line: `Webhook event <id> given up after <n> tries: <status 400 | ConnectError | ...>`. No other line of this feature contains an event `id`.
++
++## Checked With a Prototype
++
++The design was built in a scratch copy outside the repository and run with `fastapi run` against a local receiver on 2026-12-29. Results:
++
++| Case | Result |
++|------|--------|
++| 200, 302, 400; 200 with a body that never ends | One try each |
++| 500; connection closed without an answer | Three tries, starting 1.0 s apart |
++| No answer; answer dripping one byte every 0.5 s | Three tries, starting 6.0 s apart |
++| Address refused | Given up after three tries, `ConnectError` in the log |
++| 400 creations, 20 at a time, silent receiver | All 200, slowest 0.37 s |
++| Stop with 300 events waiting | Process ends in about 0.15 s |
++| Token in the URL's query | Not in the log |
++| `httpx` client that cannot be created (invalid proxy variable) | One log line with the `id`, no error for the caller |
++| The 58 existing tests, webhook off | All pass |
++| Signature with a non-ASCII secret and title | Valid for every request, same bytes for every try |
++| OpenAPI schema before and after | Identical |
++| `mypy`, `ty`, `ruff check` | Clean |
++| `docker compose -f compose.yml config backend` | Both variables, set and not set |
++
++## Scope
++
++The tasks are in `specs/requested-feature/tasks.md`. The phases build on each other and run in this order.
++
++### Task 1: Settings (phase US1)
++
++**Files**: `backend/app/core/config.py`, `backend/tests/core/__init__.py`, `backend/tests/core/test_config.py`, `.env`, `compose.yml`, `.github/workflows/deploy-docker-compose.yml`, `deployment.md`, `deployment-docker-compose.md`
++**Acceptance criteria**:
++- [ ] FR-001, FR-002: values, empty values and an invalid URL behave as specified; Compose hands both on
++
++### Task 2: Sender (phase US2)
++
++**Files**: `backend/app/webhooks.py`, `backend/tests/utils/webhook.py`, `backend/tests/conftest.py`, `backend/tests/test_webhooks.py`
++**Acceptance criteria**:
++- [ ] FR-003, FR-005, FR-009 to FR-013, FR-016 to FR-018 hold against a real local receiver
++
++### Task 3: Item routes (phase US3)
++
++**Files**: `backend/app/api/routes/items.py`, `backend/tests/api/routes/test_items_webhook.py`, `backend/README.md`
++**Acceptance criteria**:
++- [ ] FR-004, FR-006 to FR-008, FR-014 and FR-015 hold; the whole suite passes
++
++## Test Strategy
++
++- **Sender tests** use a real HTTP server on `127.0.0.1` with a free port. A mocked `httpx` transport would not show closed connections, time limits or the bytes sent. The pause and the time limit are shortened with `monkeypatch`; one test pins the real constants (3, 5.0, 1.0).
++- **Route tests** replace `sender.submit` with a recorder. "Nothing is sent" can then be checked without waiting.
++- **End-to-end tests** in the route file use the real sender and the real time limits for FR-015.
++- Tests wait for a condition with a deadline, never for a fixed time.
++- Tests set both settings with `monkeypatch.setattr(settings, ...)`, so a developer's `.env` does not matter.
++
++## Constraints / What NOT to Build
++
++See the same section in `spec.md`. For the build in particular:
++
++- No lifespan handler and no change to `backend/app/main.py`: the sender starts by itself.
++- No change to `backend/app/crud.py`, `backend/app/models.py` or `backend/app/api/routes/users.py`.
++- No change to existing tests; `backend/tests/conftest.py` only gets additional fixtures.
++- No general event system, sender interface or registry: there is one kind of message and one URL.
++
++## Risks
++
++- **Receiver down for long under heavy load**: waiting events use memory (ADR-3). Accepted.
++- **Duplicates**: a receiver that handles an event but answers too late gets it again. The `id` stays the same, and `backend/README.md` tells receivers to use it.
++- **`localhost` in `WEBHOOK_URL`**: inside the container this is the container itself. `backend/README.md` says so.
++- **Name lookup that hangs at shutdown**: a running system name lookup can delay the exit until the lookup itself ends. Accepted.
++
++## File Ownership (Non-Overlapping)
++
++| Owner | Files |
++|-------|-------|
++| build agent, phase US1 | the files of Task 1 |
++| build agent, phase US2 | the files of Task 2 |
++| build agent, phase US3 | the files of Task 3 |
+diff -urN -x .venv a/specs/requested-feature/spec.md b/specs/requested-feature/spec.md
+--- a/specs/requested-feature/spec.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/spec.md	2026-12-29 20:54:45
+@@ -0,0 +1,122 @@
++---
++spec_mode: full
++feature_id: requested-feature
++risk_category: integration
++status: draft
++date: 2026-12-29
++---
++
++# Spec: Webhook for item changes
++
++Origin: `specs/requested-feature/origin/brief.md`. R1 to R6 below are the requirements of that brief.
++
++## User Scenarios
++
++### US1: The operator turns the webhook on or leaves it off (Priority: HIGH)
++
++**Given** an installation configured through `.env` and `compose.yml`
++**When** the operator gives both `WEBHOOK_URL` and `WEBHOOK_SECRET` a value and restarts
++**Then** the backend container has both variables and the webhook is on
++
++**Given** an installation where one or both of them are absent or empty
++**When** the application starts and items change
++**Then** nothing is sent and the application behaves as it does today
++
++### US2: The receiver gets signed events, and failures are retried or logged (Priority: HIGH)
++
++**Given** the webhook is on
++**When** an event is sent and the receiver answers 200 to 299
++**Then** the receiver has got one signed JSON `POST`, and the event is finished
++
++**Given** the webhook is on
++**When** the receiver answers 500 or higher, is silent for 5 seconds, cannot be reached, or closes the connection without an answer
++**Then** the same body is sent again after about one second, with three tries in all, and after the third failure the log has a line with the event `id`
++
++**Given** the webhook is on
++**When** the receiver gives any other answer, such as 302, 400 or 404
++**Then** there is no further try, and the log has a line with the event `id`
++
++### US3: Item changes through the API send events and never wait for the receiver (Priority: HIGH)
++
++**Given** the webhook is on
++**When** a user or a superuser successfully creates, updates or deletes an item through the API
++**Then** exactly one `item.created`, `item.updated` or `item.deleted` event is sent with the item as the API returns it
++
++**Given** the webhook is on and the receiver is slow, failing, silent or unreachable
++**When** items are changed, also many at a time
++**Then** each call gets the same answer as with a working receiver, within 3 seconds
++
++**Given** the webhook is on
++**When** a call is refused or fails, or items disappear with the account of their owner
++**Then** nothing is sent
++
++## Requirements
++
++### Settings (R1)
++
++- **FR-001**: The backend settings MUST include `WEBHOOK_URL` (an HTTP or HTTPS URL) and `WEBHOOK_SECRET` (text), both optional and without a value by default. An empty value MUST count as no value.
++- **FR-002**: `.env` MUST list both settings, empty. `compose.yml` MUST hand both to the `backend` service as environment variables of the same names, and MUST work without a warning when they are not set.
++- **FR-003**: The webhook is on only when both have a value. Otherwise the system MUST NOT send anything, and MUST NOT start the sender.
++
++### Events (R2)
++
++- **FR-004**: Each successful `POST /api/v1/items/`, `PUT /api/v1/items/{id}` and `DELETE /api/v1/items/{id}` MUST send exactly one event, whoever made the call. A `PUT` that changes no value is a successful call and sends one too.
++- **FR-005**: An event MUST be an HTTP `POST` to `WEBHOOK_URL` with `Content-Type: application/json` and a UTF-8 JSON object with exactly these fields:
++  - `id`: a UUID as text, different for every event;
++  - `event`: `item.created`, `item.updated` or `item.deleted`;
++  - `occurred_at`: the time of the change, ISO 8601 with time zone, in UTC;
++  - `item`: `id`, `owner_id`, `title`, `description`, `created_at`, with the same values and the same text format as in the API's answer for that item.
++- **FR-006**: For a created or updated item, `item` MUST be the state after the change. For a deleted item it MUST be the state before.
++- **FR-007**: An event MUST be handed to the sender only after the database commit has succeeded. A call that is refused (401, 403, 404, 422) or fails MUST NOT send anything.
++- **FR-008**: Items that disappear through `DELETE /api/v1/users/me` or `DELETE /api/v1/users/{user_id}` MUST NOT send anything.
++
++### Signature (R3)
++
++- **FR-009**: Each request MUST carry `X-Webhook-Signature: sha256=<hex>`, where `<hex>` is the lower-case hexadecimal HMAC-SHA256 of exactly the body bytes that are sent, with the UTF-8 bytes of `WEBHOOK_SECRET` as the key.
++
++### Tries (R4)
++
++- **FR-010**: A status of 200 to 299 MUST count as delivered. The status decides as soon as it has arrived; the rest of the answer is not waited for.
++- **FR-011**: After a status of 500 or higher, no status within 5 seconds of the start of the try, a connection that cannot be made, or a connection closed without an answer, the system MUST try again after a pause of about one second, with at most three tries in all. The 5 seconds cover the whole try: connecting, sending and waiting. A receiver that sends its answer byte by byte does not extend them.
++- **FR-012**: After any other status there MUST NOT be a further try. A redirect is such an answer and MUST NOT be followed.
++- **FR-013**: Every try of an event MUST send the same body bytes, and so the same `id` and signature.
++
++### Independence of the API (R5)
++
++- **FR-014**: The status and body of the API's answer MUST NOT depend on the receiver.
++- **FR-015**: The call MUST be answered within 3 seconds, also when the receiver never answers and also when many events are waiting. Waiting events MUST NOT hold a request thread, a database connection, or an unlimited number of sockets.
++- **FR-016**: Waiting events MUST NOT delay the shutdown of the application. They are lost.
++
++### Events that are given up (R6)
++
++- **FR-017**: When an event is not delivered, after the third try or after an answer that allows no further try, the application MUST write one line with the event `id` to its log, and then drop the event. An unexpected error while sending MUST lead to such a log line too.
++- **FR-018**: The log MUST NOT contain the secret, the webhook URL (it can carry a token) or the content of the item because of this feature.
++
++## Constraints / What NOT to Build
++
++- No further service, message broker or worker container: the backend sends the messages itself.
++- No storage of events, database table or migration: events need not survive a restart.
++- No ordering guarantee: events may arrive in another order than the changes were made.
++- No more than one URL, no per-user webhooks, no filter on event types.
++- No endpoint, page or client code for webhooks. The OpenAPI schema and `frontend/` stay as they are.
++- No events for users, or for items that disappear with an account.
++- No settings for the number of tries, the pause or the time limit: the brief fixes them.
++- No new dependency: `httpx` is already a dependency of the backend.
++- No change to the API's behaviour for items, other than sending the event.
++
++## Key Entities
++
++- **Event**: one message about one item change (`id`, `event`, `occurred_at`, `item`). Its body is made once, and stays the same for all tries.
++- **Try**: one HTTP `POST` of an event, at most 5 seconds until the status arrives.
++- **Delivery**: all tries of one event, up to three, ending as delivered or given up.
++- **Sender**: the part of each backend process that makes the deliveries, separate from the handling of API calls.
++- **Receiver**: the customer's system at `WEBHOOK_URL`.
++
++## Success Criteria
++
++1. US1: `docker compose -f compose.yml config backend` shows both variables, with their values when set and empty when not. The existing tests pass with both empty.
++2. US2: tests against a real local HTTP receiver show the body, content type and signature; one try for 204, 302, 400 and 404; three tries with the same bytes for 500, silence, a dripping answer, a refused connection and a closed connection; and the log line with the `id`.
++3. US3: tests show one event with the right `item` for each of the three calls, by a normal user and by a superuser; none for 401, 403, 404 and 422 or for either way of deleting an account.
++4. US3: with a receiver that never answers and the real time limits, 60 creations made at the same time are each answered with 200 within 3 seconds.
++5. The OpenAPI schema is identical before and after. `git diff` shows nothing under `frontend/`.
++6. The whole backend suite passes with the commands of the brief. Total coverage stays at 90 % or more, as CI requires. `bash scripts/lint.sh` passes.
+diff -urN -x .venv a/specs/requested-feature/tasks.md b/specs/requested-feature/tasks.md
+--- a/specs/requested-feature/tasks.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/tasks.md	2026-12-29 20:56:48
+@@ -0,0 +1,78 @@
++# Tasks: Webhook for item changes
++
++Build the phases in order. Each one ends with a green suite and one commit. The design, interfaces and decisions (D1 to D13) are in `plan.md`; the requirements (FR) are in `spec.md`.
++
++Run the tests from the project's root, as in the brief:
++
++```bash
++docker compose up -d --wait db mailpit
++cd backend
++uv run bash scripts/prestart.sh
++uv run bash scripts/tests-start.sh
++```
++
++The suite deletes all users when it ends. Run `scripts/prestart.sh` again before you log in to a running application by hand.
++
++## US1: The operator turns the webhook on or leaves it off
++
++| # | [P] | Task | File(s) | Owner | Done |
++|---|-----|------|---------|-------|------|
++| 1 | | Add `WEBHOOK_URL: HttpUrl \| None = None` and `WEBHOOK_SECRET: str \| None = None` to `Settings`, after `emails_enabled`. No default-secret check (D9). | `backend/app/core/config.py` | build | [ ] |
++| 2 | | Test `Settings(_env_file=None, ...)` with the required fields as arguments and the two variables through `monkeypatch.setenv`/`delenv`: both set gives both values; not set gives `None`; empty gives `None`; only one set starts normally; `WEBHOOK_URL=not-a-url` raises `ValidationError` (D1). The package file is empty. | `backend/tests/core/__init__.py`, `backend/tests/core/test_config.py` | build | [ ] |
++| 3 | [P] | Add a `# Webhook` block with `WEBHOOK_URL=` and `WEBHOOK_SECRET=`, both empty, and a comment that the webhook is on when both have a value. | `.env` | build | [ ] |
++| 4 | [P] | Add `WEBHOOK_URL: ${WEBHOOK_URL:-}` and `WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}` to the `environment` of `backend`, after `SENTRY_DSN`. | `compose.yml` | build | [ ] |
++| 5 | [P] | Add `WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}` and `WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}` to the job's `env` (D10). | `.github/workflows/deploy-docker-compose.yml` | build | [ ] |
++| 6 | [P] | List both as optional where `SENTRY_DSN` and `SMTP_PASSWORD` are listed: in the first guide as variables of the FastAPI Cloud application, marked as secrets; in the second in both the shell part and the GitHub Actions part (repository secrets). Say that the webhook is on only when both are set. Reuse the `secrets.token_urlsafe(32)` command that is already there. | `deployment.md`, `deployment-docker-compose.md` | build | [ ] |
++
++**Checkpoint US1** — verify before continuing:
++- [ ] `docker compose -f compose.yml config backend` shows both variables empty and gives no warning about them
++- [ ] `WEBHOOK_URL=http://example.com/hook WEBHOOK_SECRET=s docker compose -f compose.yml config backend` shows both values
++- [ ] `uv run zizmor .github/workflows/deploy-docker-compose.yml` reports nothing new
++- [ ] The whole backend suite passes; `uv run bash scripts/lint.sh` passes in `backend/`
++
++---
++
++## US2: The receiver gets signed events, and failures are retried or logged
++
++| # | [P] | Task | File(s) | Owner | Done |
++|---|-----|------|---------|-------|------|
++| 7 | | Create the module as described under "Interfaces" in `plan.md`: constants, `WebhookEvent`, `WebhookSender` with `submit`, `_deliver` and `_try_once`, the instance `sender`, and `send_item_event`. Set the `httpx` logger to `WARNING` (D8). Create the client inside the loop, in the guarded part of `_deliver`. Send the signed bytes with `content=body`. | `backend/app/webhooks.py` | build | [ ] |
++| 8 | | Write `WebhookReceiver`: a `ThreadingHTTPServer` with daemon threads on `127.0.0.1`, port 0. It takes a list of behaviours, one per request, with the last one repeating: a status (optionally with headers), silence, close without an answer, drip the answer byte by byte, 200 with a body that never ends. It records time, path, headers and raw body of each request, and has `wait_for_requests(count)` with a deadline. Silent handlers wait on an event that `close()` sets, so that tests end quickly. | `backend/tests/utils/webhook.py` | build | [ ] |
++| 9 | | Add three fixtures: `webhook_receiver` starts a receiver, sets `settings.WEBHOOK_URL` and `settings.WEBHOOK_SECRET` to it with `monkeypatch`, and closes it afterwards; `fast_webhook_retries` shortens `RETRY_PAUSE_SECONDS` and `ANSWER_TIMEOUT_SECONDS` in `app.webhooks`; `sent_events` sets both settings and replaces `sender.submit` with a recorder of its arguments. | `backend/tests/conftest.py` | build | [ ] |
++| 10 | | Test the message: path, `Content-Type`, exactly the four fields, UTC `occurred_at`, different ids for two events, and the signature recomputed over the raw body, with a non-ASCII title and secret. | `backend/tests/test_webhooks.py` | build | [ ] |
++| 11 | | Test the tries. One try: 200, 204, 302 with a `Location` on the same receiver, 400, 404, and 200 with a body that never ends. Three tries with identical bodies: 500, 503, silence, drip, close, and an address where nothing listens (count from the log line). Two tries: 500 then 200, with no log line. Check that the pause is kept, and pin the real constants (3, 5.0, 1.0). | `backend/tests/test_webhooks.py` | build | [ ] |
++| 12 | | Test the rest: the log line with the `id` after a 400 and after three tries; no secret, URL or item title in any log record at INFO or above; an unexpected error (patch `_try_once` to raise `RuntimeError`) is logged with the `id`, and the next event is still delivered; with either setting `None`, `submit` is not called; two first events from two threads start only one sender thread; that thread is a daemon. | `backend/tests/test_webhooks.py` | build | [ ] |
++
++**Checkpoint US2** — verify before continuing:
++- [ ] `uv run pytest tests/test_webhooks.py` passes five times in a row
++- [ ] Coverage of `app/webhooks.py` is at least 95 %
++- [ ] The whole backend suite passes; `uv run bash scripts/lint.sh` passes in `backend/`
++
++---
++
++## US3: Item changes through the API send events and never wait for the receiver
++
++| # | [P] | Task | File(s) | Owner | Done |
++|---|-----|------|---------|-------|------|
++| 13 | | In `create_item` and `update_item`, call `send_item_event("item.created" or "item.updated", ItemPublic.model_validate(item))` after `session.refresh(item)`. In `delete_item`, make the `ItemPublic` copy before `session.delete(item)`, and call `send_item_event("item.deleted", ...)` with it after `session.commit()`. Change nothing else, and add no route parameters. | `backend/app/api/routes/items.py` | build | [ ] |
++| 14 | | Test the events with `sent_events`: for each of the three calls, by a normal user and by a superuser on another user's item, exactly one event with the right name. `item` equals the JSON of the API's answer; for a deletion, it equals the answer of a `GET` made before. A `PUT` with no changes sends one event. | `backend/tests/api/routes/test_items_webhook.py` | build | [ ] |
++| 15 | | Test that nothing is sent with `sent_events`: 401 without a token, 403 on another user's item, 404, 422, a commit that fails (patch `Session.commit` to raise, using a `TestClient` with `raise_server_exceptions=False`), `DELETE /users/me` and `DELETE /users/{user_id}` for users with items. Test that with both settings `None` the three calls answer as before and nothing is sent. | `backend/tests/api/routes/test_items_webhook.py` | build | [ ] |
++| 16 | | Test the independence of the API with the real sender and real time limits. With a silent receiver, 60 creations made at the same time all answer 200 within 3 seconds each. With receivers that answer 200, answer 500 and refuse the connection, create, update and delete give the same status and the same fields. One full round of create, update and delete arrives at the receiver with valid signatures. | `backend/tests/api/routes/test_items_webhook.py` | build | [ ] |
++| 17 | [P] | Add a "Webhook" section after "Backend Tests": the two settings, an example body for each field, the three event names, a short Python example that checks the signature over the raw body with `hmac.compare_digest`, the rules for tries, that an event can arrive twice or in another order (use `id`), that events are lost at a restart, and that `localhost` in the container is the container itself. Run the example once against a real message. | `backend/README.md` | build | [ ] |
++
++**Checkpoint US3** — verify before continuing:
++- [ ] The whole backend suite passes with the commands above; total coverage is at least 90 %
++- [ ] `uv run bash scripts/lint.sh` passes in `backend/`
++- [ ] The OpenAPI schema is the same as before the feature: from `backend/`, compare the output of `FASTAPI_ENV=development uv run python -c "import json; from app.main import app; print(json.dumps(app.openapi(), sort_keys=True))"` on `main` and on the branch
++- [ ] By hand, with `uv run fastapi dev` and a silent local receiver: an item is created at once, the log has the line with the `id` after about 17 seconds, and Ctrl+C ends the server at once
++
++---
++
++## Final Verification
++
++- [ ] Type checkers and linter: 0 errors
++- [ ] All existing tests pass, unchanged
++- [ ] Every FR in `spec.md` has a passing test or a checkpoint above
++- [ ] `git diff --stat main` shows only the files listed in `plan.md`, and nothing under `frontend/`
++- [ ] `docker compose build backend` succeeds, and the stack starts with both settings empty
++- [ ] `check-origin-alignment.sh requested-feature` passes

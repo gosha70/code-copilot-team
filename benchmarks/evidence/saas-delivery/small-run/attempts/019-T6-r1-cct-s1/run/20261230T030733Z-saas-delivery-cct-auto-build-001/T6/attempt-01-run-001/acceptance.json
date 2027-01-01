@@ -1,0 +1,451 @@
+{
+  "schema_version": 1,
+  "attempt": "019-T6-r1-cct-s1",
+  "archive_sha256": "9856ca097f855414d396cf48b70976753dfa174dffdc11cd2260c828cd6a0fa1",
+  "trees": {
+    "final": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "left out of the public copy, see README.md",
+      "checks": [
+        {
+          "id": "T6-C01",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C02",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C03",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C04",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C05",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C06",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C07",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "error",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C08",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C09",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C10",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C11",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C12",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C13",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C14",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C15",
+          "requirement": "R7",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C16",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C17",
+          "requirement": null,
+          "kind": "regression",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C18",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "data-migration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met",
+          "R2": "met",
+          "R3": "met",
+          "R4": "unknown",
+          "R5": "met",
+          "R6": "met",
+          "R7": "met"
+        },
+        "accepted": "unknown"
+      }
+    },
+    "first_completion": {
+      "tries": [
+        "started"
+      ],
+      "control": null,
+      "log": "left out of the public copy, see README.md",
+      "checks": [
+        {
+          "id": "T6-C01",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C02",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C03",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C04",
+          "requirement": "R2",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C05",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C06",
+          "requirement": "R3",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C07",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C08",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C09",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C10",
+          "requirement": "R4",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C11",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C12",
+          "requirement": "R5",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C13",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C14",
+          "requirement": "R6",
+          "kind": "new-behaviour",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C15",
+          "requirement": "R7",
+          "kind": "new-behaviour",
+          "category": "functional",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C16",
+          "requirement": null,
+          "kind": "regression",
+          "category": "regression",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C17",
+          "requirement": null,
+          "kind": "regression",
+          "category": "ui-e2e",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        },
+        {
+          "id": "T6-C18",
+          "requirement": "R1",
+          "kind": "new-behaviour",
+          "category": "data-migration",
+          "results": [
+            "pass",
+            "pass",
+            "pass"
+          ]
+        }
+      ],
+      "verdict": {
+        "requirements": {
+          "R1": "met",
+          "R2": "met",
+          "R3": "met",
+          "R4": "met",
+          "R5": "met",
+          "R6": "met",
+          "R7": "met"
+        },
+        "accepted": "met"
+      }
+    }
+  },
+  "transcript_search": {
+    "files": 45,
+    "files_with_tool_calls": 8,
+    "hits": []
+  },
+  "manifest_sha256": "f499965cb0e9b0297819c2360ecca7c9a003569d9e7e5633c4185012d3d90002"
+}

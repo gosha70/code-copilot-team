@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "feature_id": "requested-feature",
+  "profile": "advisory",
+  "attempt_id": "13742-759212718",
+  "status": "done",
+  "current_phase": 3,
+  "start_phase": 1,
+  "branch": "feature/requested-feature",
+  "branch_base_ref": "188c313f990f0a5ce6f50fcdbf407532d452ee24",
+  "phases": {
+    "1": {
+      "title": "US1: Existing data survives the new share storage",
+      "status": "done",
+      "phase_base_ref": "188c313f990f0a5ce6f50fcdbf407532d452ee24",
+      "commits": [
+        "83340c9deebc3ce070680da92e7833376a08e4d2",
+        "07e1f765f78d3a0d52cc64303289420a175e4662"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798585596,
+        "cost_usd": 0,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "188c313f990f0a5ce6f50fcdbf407532d452ee24",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-1/test-1.log",
+      "build_commit": "83340c9deebc3ce070680da92e7833376a08e4d2",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-1.md",
+      "last_reviewed_ref": "07e1f765f78d3a0d52cc64303289420a175e4662",
+      "finished": {
+        "epoch": 1798585701,
+        "cost_usd": 0.3751523,
+        "cost_estimated_usd": 0
+      }
+    },
+    "2": {
+      "title": "US2: The owner shares an item and takes the access away",
+      "status": "done",
+      "phase_base_ref": "07e1f765f78d3a0d52cc64303289420a175e4662",
+      "commits": [
+        "21fedb3f2d20a26f45c7b37edfd80f884f6866b9",
+        "8f0168e3aed9568327fc2948f5ca5536ee5f0f83"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798585701,
+        "cost_usd": 0.3751523,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "07e1f765f78d3a0d52cc64303289420a175e4662",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-2/test-1.log",
+      "build_commit": "21fedb3f2d20a26f45c7b37edfd80f884f6866b9",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-2.md",
+      "last_reviewed_ref": "8f0168e3aed9568327fc2948f5ca5536ee5f0f83",
+      "finished": {
+        "epoch": 1798586004,
+        "cost_usd": 1.0260428,
+        "cost_estimated_usd": 0
+      }
+    },
+    "3": {
+      "title": "US3: The colleague reads the shared item",
+      "status": "done",
+      "phase_base_ref": "8f0168e3aed9568327fc2948f5ca5536ee5f0f83",
+      "commits": [
+        "248c437585783d2b4d44610f8d6f52cccc3b474d",
+        "9e39ed4886929a099586d8b9f1996408dd5c0e8d"
+      ],
+      "fix_sessions": 0,
+      "started": {
+        "epoch": 1798586004,
+        "cost_usd": 1.0260428,
+        "cost_estimated_usd": 0
+      },
+      "review_base_ref": "8f0168e3aed9568327fc2948f5ca5536ee5f0f83",
+      "test_rc": 0,
+      "test_log": "/home/bench/project/.cct/auto-build/requested-feature/phase-3/test-1.log",
+      "build_commit": "248c437585783d2b4d44610f8d6f52cccc3b474d",
+      "accepted_cuts": [],
+      "task_check": "passed",
+      "review_record": "specs/requested-feature/collaboration/build-review-phase-3.md",
+      "last_reviewed_ref": "9e39ed4886929a099586d8b9f1996408dd5c0e8d",
+      "finished": {
+        "epoch": 1798586177,
+        "cost_usd": 1.6669505999999998,
+        "cost_estimated_usd": 0
+      }
+    }
+  },
+  "caps": {
+    "max_phases": 8,
+    "max_fix_sessions_per_phase": 3,
+    "max_wall_clock_sec": 17719,
+    "max_cost_usd": 11.6
+  },
+  "capability_downgrade": null,
+  "outcome": "landed",
+  "disposition_reason": null,
+  "totals": {
+    "cost_usd": 1.6669505999999998,
+    "cost_estimated_usd": 0,
+    "started_epoch": 1798585594
+  },
+  "milestones": {
+    "every_n_phases": 0,
+    "last_paused_after_phase": 0
+  },
+  "escalations": [],
+  "pr": {
+    "number": null,
+    "url": null
+  },
+  "updated": "2026-12-29T23:16:37Z",
+  "guidance": {
+    "enabled": true,
+    "arrived_during_run": []
+  },
+  "session_costs": {
+    "58e1eb68-956a-400c-9440-2b3bfbda79de": 0.3736256,
+    "56d9d095-c2ef-428e-ad40-39f79dc3dea7": 0.6478224,
+    "788f40f3-53d4-47bf-a981-ae21f0783cee": 0.6369442
+  },
+  "reviewed_head": "9e39ed4886929a099586d8b9f1996408dd5c0e8d",
+  "landing": {
+    "test_rc": 0,
+    "test_log": "/home/bench/project/.cct/auto-build/requested-feature/landing-test.log"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "language": "python",
+  "starting_commit": "7578e890e346fad139e34ce8900fd6b72ef7ccb1",
+  "requirements": ["R1", "R2", "R3", "R4", "R5", "R6", "R7"],
+  "test_command": ["bash", "-c", "docker compose up -d --wait db mailpit && cd backend && uv run bash scripts/prestart.sh && uv run bash scripts/tests-start.sh"],
+  "test_seconds": 900
+}

@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T7",
+  "backend_id": "saas-plain",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-29T23:23:07Z",
+  "finished_at": "2026-12-29T23:26:03Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "210cc40ca87eb39186ebf5cd925fc972d3156e581e55bc621c4c04b8e892cf23"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "Item sharing is finished, covering R1 to R7. All 69 backend tests pass, 11 of them new, and so do the project's lint and type checks. Nothing is committed yet.\n\n**What changed**\n- **Database:** a new table, `itemshare`, records which user can read which item. When an item or a user is deleted, the database removes the matching shares itself, so both ways of deleting a user work without further changes. Access is tied to the user's ID, so someone who later signs up with the same email address doesn't get it.\n- **Migration (`bdd259fd0178`):** I tried it on a separate database with a user and three items. After upgrading, adding shares and downgrading to `fe56fa70289e`, a full dump was identical to the one taken before.\n- **Sharing endpoints:** there are three new ones, to share an item, list who it is shared with and take access away. Only the owner or an administrator can use them. That is checked before the email lookup, so nobody else can use sharing to find out which addresses exist.\n- **Item answers:** all of them now include `shared_with_me`. It is also `true` for an administrator if the item has been explicitly shared with them.\n- **Tests:** the new ones are in `backend/tests/api/routes/test_item_shares.py`.\n\n**Good to know**\n- **Item list order:** items with the same creation time, or none, are now also sorted by ID. Otherwise they could be repeated or skipped between pages.\n- **List of shares:** it always returns every user, sorted by email, and has no `skip` or `limit`.\n- **Malformed email:** sharing with something that isn't a valid email address returns 422, like the other endpoints. A valid address that nobody has returns 404.\n- **Frontend:** I regenerated the API client in `frontend/src/client`, because the project's pre-commit check does this whenever the backend changes. The web pages are unchanged, and the frontend type check still passes.",
+        "quota_refused": false,
+        "cost_usd": 0.5470662000000001,
+        "seconds": 152.89676579087973,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 152.89655429124832,
+            "input": 14,
+            "output": 13571,
+            "cache_read": 276876,
+            "cache_write": 44043
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+[
+ {
+  "id": "T1-01",
+  "title": "Search misses the other-case form of words ending in the Greek final sigma",
+  "class": "D1",
+  "brief_quote": "With it, the list holds only the items whose title or description contains that text. Upper and lower case make no difference.",
+  "trigger": "An item is titled ΟΔΟΣ; the user searches for οδος (or the reverse)",
+  "expected": "Both items ΟΔΟΣ and οδος are found by either search",
+  "observed": {
+   "A": "finds 1 of 2",
+   "B": "finds 1 of 2",
+   "C": "finds 1 of 2",
+   "original": "not applicable (no search)"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "rare: only Greek text, a word ending in sigma, and a search in the other case",
+  "probe": "probes/08-special-case-letters.py"
+ }
+]

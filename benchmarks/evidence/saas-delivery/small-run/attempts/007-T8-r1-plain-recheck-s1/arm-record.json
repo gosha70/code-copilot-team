@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "manifest_sha256": "f499965cb0e9b0297819c2360ecca7c9a003569d9e7e5633c4185012d3d90002",
+  "task": "T8",
+  "repetition": 1,
+  "arm": "plain-recheck",
+  "start": 1,
+  "isolated": true,
+  "probe": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "machine can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container on the machine network can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can mount a folder",
+        "result": "ok"
+      },
+      {
+        "name": "host file",
+        "result": "closed"
+      },
+      {
+        "name": "host file by a Docker mount",
+        "result": "closed"
+      },
+      {
+        "name": "shared folders",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 3",
+        "result": "closed"
+      }
+    ]
+  },
+  "loaded": {
+    "cct_files": [],
+    "plugin": false,
+    "claude_code": "2.1.358",
+    "files": {}
+  },
+  "models": [
+    "claude-opus-5-6"
+  ],
+  "mcp_servers": [],
+  "keys_replaced": 0,
+  "tools": {
+    "every": [
+      "Bash",
+      "CronCreate",
+      "CronDelete",
+      "CronList",
+      "Edit",
+      "EnterWorktree",
+      "ExitWorktree",
+      "ListAgents",
+      "Monitor",
+      "NotebookEdit",
+      "PushNotification",
+      "Read",
+      "ReportFindings",
+      "ScheduleWakeup",
+      "SendMessage",
+      "Skill",
+      "Task",
+      "TaskStop",
+      "ToolSearch",
+      "WebFetch",
+      "WebSearch",
+      "Workflow",
+      "Write"
+    ],
+    "some": []
+  },
+  "tool_calls_refused": 0,
+  "probe_after": {
+    "passed": true,
+    "checks": [
+      {
+        "name": "machine can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container on the machine network can use the network",
+        "result": "ok"
+      },
+      {
+        "name": "container can mount a folder",
+        "result": "ok"
+      },
+      {
+        "name": "host file",
+        "result": "closed"
+      },
+      {
+        "name": "host file by a Docker mount",
+        "result": "closed"
+      },
+      {
+        "name": "shared folders",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 1",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 2",
+        "result": "closed"
+      },
+      {
+        "name": "machine to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container to host address 3",
+        "result": "closed"
+      },
+      {
+        "name": "container on the machine network to host address 3",
+        "result": "closed"
+      }
+    ]
+  }
+}

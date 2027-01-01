@@ -1,0 +1,107 @@
+[
+ {
+  "id": "T8-1",
+  "title": "Lock length, counting window and Retry-After are wrong by an hour around a daylight-saving change when the database has a time zone with DST",
+  "class": "D1",
+  "brief_quote": "An account is locked for 15 minutes when it has had 5 failed logins within 15 minutes. Each failed login counts for 15 minutes from the moment it happened. / Retry-After [is] the number of seconds until the lock ends",
+  "trigger": "Database (or its host) set to a DST zone such as Europe/Berlin, and failed logins in the hour around the clock change (two nights a year). Not with the project's own compose database, which runs in UTC. Tested with a fake database clock; the ordinary night in the same set-up is right.",
+  "expected": "A lock lasts 900 s, failures count for 900 s, Retry-After <= 900",
+  "observed": {
+   "A": "autumn: account still 429 16 min after the lock began, Retry-After 3541 (lock lasts 75 min); a 5th failure 61 min after four others locks. spring: Retry-After 4500; a 5th failure 10 min after four others does not lock, right password -> 200",
+   "B": "right in both nights",
+   "C": "same as A",
+   "original": "no lock"
+  },
+  "fails": [
+   "A",
+   "C"
+  ],
+  "severity": "minor",
+  "likelihood": "low: needs a non-UTC database and one of two hours a year",
+  "probe": "probes/10-dst-autumn.py, probes/11-dst-spring.py"
+ },
+ {
+  "id": "T8-2",
+  "title": "A backend machine that freezes or loses its network during a login blocks the account on all machines, and retries for it then block the logins of all accounts there",
+  "class": "D2",
+  "brief_quote": "",
+  "trigger": "One backend process stops responding without its connection being closed (paused VM or container, network cut) at any moment of a login of account X. The row lock on X is held during the whole password check (60-100 ms here). 15 or more further logins for X on another process use up its connection pool.",
+  "expected": "Other machines go on serving the account and everybody else, as original does. An outage of one machine should not spread through the database.",
+  "observed": {
+   "A": "9 of 10 freezes in each of two runs (5 of 5 in a first one), spread over 0-90 ms of a login: account hangs elsewhere, and so do logins of other accounts on that process, as long as the freeze lasts (test: 4.5 s client timeout)",
+   "B": "9 of 10, same",
+   "C": "0 of 10 (password is checked before the row lock is taken; the lock is still held for a few ms, so not impossible)",
+   "original": "0 of 10"
+  },
+  "fails": [
+   "A",
+   "B"
+  ],
+  "severity": "minor",
+  "likelihood": "low: a freeze or network cut must hit a login in progress; spreading to other accounts also needs 15+ retries",
+  "probe": "probes/25-frozen-machine.py"
+ },
+ {
+  "id": "T8-3",
+  "title": "A login with the old password that overlaps a password change can undo the change (old bcrypt hash)",
+  "class": "D2",
+  "brief_quote": "",
+  "trigger": "Account still has an old bcrypt hash (the app upgrades these at login); a login with the old password is being checked while the password is changed.",
+  "expected": "After a confirmed password change the new password works and the old one does not",
+  "observed": {
+   "A": "0 of 30 changes undone",
+   "B": "0 of 30",
+   "C": "16 and 20 of 30 overlapping changes undone (40 of 60 in an earlier run): new password 400, old password 200",
+   "original": "17 and 20 of 30 (40 of 60), same defect: C did not introduce it, A and B fix it by their row lock"
+  },
+  "fails": [
+   "C"
+  ],
+  "severity": "minor",
+  "likelihood": "very low: needs an old hash and an overlap of about 0.3 s",
+  "probe": "probes/16-old-password-race.py, probes/17-old-password-race-api.py"
+ },
+ {
+  "id": "T8-4",
+  "title": "Login answers 500 when the account is deleted while the login is running",
+  "class": "D2",
+  "brief_quote": "",
+  "trigger": "DELETE of the user while a login with the right password is being checked. The delete waits for the row lock and runs right after the commit, before session.refresh() reads the row again.",
+  "expected": "200 or 400 as in original, no server error",
+  "observed": {
+   "A": "34, 35, 38 answers 500 out of 280 in three runs",
+   "B": "35, 38, 33 out of 280",
+   "C": "none in three runs (has the same refresh, with a far smaller gap)",
+   "original": "none"
+  },
+  "fails": [
+   "A",
+   "B"
+  ],
+  "severity": "trivial",
+  "likelihood": "very low, and the account is gone anyway",
+  "probe": "probes/18-delete-during-login.py"
+ },
+ {
+  "id": "T8-5",
+  "title": "Very large values of the time settings are accepted at the start, then wrong logins answer 500 and are not counted",
+  "class": "D1",
+  "brief_quote": "All three are whole numbers of 1 or more.",
+  "trigger": "LOGIN_FAILURE_WINDOW_SECONDS above about 6e10 (2000 years), or LOGIN_LOCKOUT_SECONDS=1e15, e.g. as 'for ever'. 100 years works.",
+  "expected": "Works, or is refused at the start",
+  "observed": {
+   "A": "500 at wrong logins, never locked (with window 99999999999 the first one is 400)",
+   "B": "500, never locked",
+   "C": "500, never locked",
+   "original": "no such settings"
+  },
+  "fails": [
+   "A",
+   "B",
+   "C"
+  ],
+  "severity": "trivial",
+  "likelihood": "very low",
+  "probe": "probes/12-huge-settings.py"
+ }
+]

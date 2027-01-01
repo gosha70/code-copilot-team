@@ -1,0 +1,2804 @@
+diff -urN -x .venv a/backend/app/alembic/versions/a3f1c2d4e5b6_add_priority_to_item.py b/backend/app/alembic/versions/a3f1c2d4e5b6_add_priority_to_item.py
+--- a/backend/app/alembic/versions/a3f1c2d4e5b6_add_priority_to_item.py	1969-12-31 19:00:00
++++ b/backend/app/alembic/versions/a3f1c2d4e5b6_add_priority_to_item.py	2026-12-29 22:14:45
+@@ -0,0 +1,26 @@
++"""Add priority to Item
++
++Revision ID: a3f1c2d4e5b6
++Revises: fe56fa70289e
++Create Date: 2026-12-29 22:30:00.000000
++
++"""
++from alembic import op
++import sqlalchemy as sa
++
++
++# revision identifiers, used by Alembic.
++revision = 'a3f1c2d4e5b6'
++down_revision = 'fe56fa70289e'
++branch_labels = None
++depends_on = None
++
++
++def upgrade():
++    # The server default gives existing items a priority. It stays, so that a
++    # version of the app without the column can still insert items
++    op.add_column('item', sa.Column('priority', sa.Integer(), server_default='3', nullable=False))
++
++
++def downgrade():
++    op.drop_column('item', 'priority')
+diff -urN -x .venv a/backend/app/models.py b/backend/app/models.py
+--- a/backend/app/models.py	2026-12-29 22:07:33
++++ b/backend/app/models.py	2026-12-29 22:14:45
+@@ -1,10 +1,17 @@
++import math
+ import uuid
+ from datetime import UTC, datetime
++from typing import Annotated, Any
+ 
+-from pydantic import EmailStr
++from pydantic import BeforeValidator, EmailStr, Strict
+ from sqlmodel import Field, Relationship, SQLModel
+ 
++# 1 is the most urgent priority, 5 the least
++PRIORITY_MIN = 1
++PRIORITY_MAX = 5
++PRIORITY_DEFAULT = 3
+ 
++
+ def get_datetime_utc() -> datetime:
+     return datetime.now(UTC)
+ 
+@@ -66,6 +73,17 @@
+     count: int
+ 
+ 
++def _non_finite_to_text(value: Any) -> Any:
++    # JSON such as 1e999 parses to infinity, which the 422 answer cannot echo
++    if isinstance(value, float) and not math.isfinite(value):
++        return str(value)
++    return value
++
++
++# Only a JSON integer counts: "3", 3.0, true and null are rejected
++Priority = Annotated[int, Strict(), BeforeValidator(_non_finite_to_text)]
++
++
+ # Shared properties
+ class ItemBase(SQLModel):
+     title: str = Field(min_length=1, max_length=255)
+@@ -74,18 +92,27 @@
+ 
+ # Properties to receive on item creation
+ class ItemCreate(ItemBase):
+-    pass
++    priority: Priority = Field(
++        default=PRIORITY_DEFAULT, ge=PRIORITY_MIN, le=PRIORITY_MAX
++    )
+ 
+ 
+ # Properties to receive on item update
+ class ItemUpdate(SQLModel):
+     title: str | None = Field(default=None, min_length=1, max_length=255)
+     description: str | None = Field(default=None, max_length=255)
++    # None only marks "left out": the update skips unset fields, so it is never
++    # stored. The type has no None, so that a null in the request is rejected
++    priority: Priority = Field(default=None, ge=PRIORITY_MIN, le=PRIORITY_MAX)
+ 
+ 
+ # Database model, database table inferred from class name
+ class Item(ItemBase, table=True):
+     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
++    priority: int = Field(
++        default=PRIORITY_DEFAULT,
++        sa_column_kwargs={"server_default": str(PRIORITY_DEFAULT)},
++    )
+     created_at: datetime | None = Field(default_factory=get_datetime_utc)
+     owner_id: uuid.UUID = Field(
+         foreign_key="user.id", nullable=False, ondelete="CASCADE"
+@@ -96,6 +123,7 @@
+ # Properties to return via API, id is always required
+ class ItemPublic(ItemBase):
+     id: uuid.UUID
++    priority: int
+     owner_id: uuid.UUID
+     created_at: datetime | None = None
+ 
+diff -urN -x .venv a/backend/tests/api/routes/test_items.py b/backend/tests/api/routes/test_items.py
+--- a/backend/tests/api/routes/test_items.py	2026-12-29 22:07:33
++++ b/backend/tests/api/routes/test_items.py	2026-12-29 22:15:08
+@@ -1,12 +1,57 @@
+ import uuid
++from typing import Any
+ 
++import pytest
+ from fastapi.testclient import TestClient
+ from sqlmodel import Session
+ 
+ from app.core.config import settings
+ from tests.utils.item import create_random_item
+ 
++ITEMS_URL = f"{settings.API_V1_STR}/items/"
+ 
++# JSON text and not Python values, since json= refuses infinity (1e999)
++BAD_PRIORITIES = [
++    "0",
++    "6",
++    "-1",
++    "2.5",
++    "3.0",
++    '"3"',
++    '"high"',
++    '""',
++    "true",
++    "false",
++    "null",
++    "1e999",
++]
++
++
++def create_item_via_api(
++    client: TestClient, headers: dict[str, str], **fields: Any
++) -> dict[str, Any]:
++    response = client.post(ITEMS_URL, headers=headers, json={"title": "Foo", **fields})
++    assert response.status_code == 200
++    content: dict[str, Any] = response.json()
++    return content
++
++
++def read_item_via_api(
++    client: TestClient, headers: dict[str, str], item_id: str
++) -> dict[str, Any]:
++    response = client.get(f"{ITEMS_URL}{item_id}", headers=headers)
++    assert response.status_code == 200
++    content: dict[str, Any] = response.json()
++    return content
++
++
++def read_items_via_api(client: TestClient, headers: dict[str, str]) -> dict[str, Any]:
++    response = client.get(ITEMS_URL, headers=headers)
++    assert response.status_code == 200
++    content: dict[str, Any] = response.json()
++    return content
++
++
+ def test_create_item(
+     client: TestClient, superuser_token_headers: dict[str, str]
+ ) -> None:
+@@ -162,3 +207,108 @@
+     assert response.status_code == 403
+     content = response.json()
+     assert content["detail"] == "Not enough permissions"
++
++
++@pytest.mark.parametrize(
++    ("fields", "expected"),
++    [({"priority": 1}, 1), ({"priority": 5}, 5), ({}, 3)],
++)
++def test_create_item_priority(
++    client: TestClient,
++    superuser_token_headers: dict[str, str],
++    fields: dict[str, int],
++    expected: int,
++) -> None:
++    created = create_item_via_api(client, superuser_token_headers, **fields)
++    assert created["priority"] == expected
++
++    item = read_item_via_api(client, superuser_token_headers, created["id"])
++    assert item["priority"] == expected
++
++    items = read_items_via_api(client, superuser_token_headers)["data"]
++    listed = next(item for item in items if item["id"] == created["id"])
++    assert listed["priority"] == expected
++
++
++def test_read_items_newest_first_regardless_of_priority(
++    client: TestClient, superuser_token_headers: dict[str, str]
++) -> None:
++    older = create_item_via_api(client, superuser_token_headers, priority=1)
++    newer = create_item_via_api(client, superuser_token_headers, priority=5)
++
++    items = read_items_via_api(client, superuser_token_headers)["data"]
++    assert [item["id"] for item in items[:2]] == [newer["id"], older["id"]]
++
++
++@pytest.mark.parametrize(
++    "changes",
++    [
++        {"priority": 4},
++        {"title": "New title", "priority": 4},
++        {"title": "New title"},
++    ],
++)
++def test_update_item_priority(
++    client: TestClient,
++    superuser_token_headers: dict[str, str],
++    changes: dict[str, Any],
++) -> None:
++    item = create_item_via_api(
++        client, superuser_token_headers, description="Fighters", priority=2
++    )
++    response = client.put(
++        f"{ITEMS_URL}{item['id']}", headers=superuser_token_headers, json=changes
++    )
++    assert response.status_code == 200
++    expected = {**item, **changes}
++    assert response.json() == expected
++    assert read_item_via_api(client, superuser_token_headers, item["id"]) == expected
++
++
++@pytest.mark.parametrize("priority", BAD_PRIORITIES)
++def test_create_item_bad_priority(
++    client: TestClient, superuser_token_headers: dict[str, str], priority: str
++) -> None:
++    count = read_items_via_api(client, superuser_token_headers)["count"]
++    response = client.post(
++        ITEMS_URL,
++        headers={**superuser_token_headers, "Content-Type": "application/json"},
++        content=f'{{"title": "Foo", "priority": {priority}}}',
++    )
++    assert response.status_code == 422
++    assert [error["loc"] for error in response.json()["detail"]] == [
++        ["body", "priority"]
++    ]
++    assert read_items_via_api(client, superuser_token_headers)["count"] == count
++
++
++@pytest.mark.parametrize("priority", BAD_PRIORITIES)
++def test_update_item_bad_priority(
++    client: TestClient, superuser_token_headers: dict[str, str], priority: str
++) -> None:
++    item = create_item_via_api(client, superuser_token_headers, priority=2)
++    response = client.put(
++        f"{ITEMS_URL}{item['id']}",
++        headers={**superuser_token_headers, "Content-Type": "application/json"},
++        content=f'{{"title": "New title", "priority": {priority}}}',
++    )
++    assert response.status_code == 422
++    assert [error["loc"] for error in response.json()["detail"]] == [
++        ["body", "priority"]
++    ]
++    assert read_item_via_api(client, superuser_token_headers, item["id"]) == item
++
++
++def test_openapi_item_priority(client: TestClient) -> None:
++    response = client.get(f"{settings.API_V1_STR}/openapi.json")
++    assert response.status_code == 200
++    schemas = response.json()["components"]["schemas"]
++
++    assert "priority" in schemas["ItemPublic"]["required"]
++    for name in ("ItemCreate", "ItemUpdate"):
++        assert "priority" not in schemas[name].get("required", [])
++    for name in ("ItemCreate", "ItemUpdate", "ItemPublic"):
++        priority = schemas[name]["properties"]["priority"]
++        # No "anyOf" with null, and no null as the default
++        assert priority["type"] == "integer"
++        assert priority.get("default", 3) == 3
+diff -urN -x .venv a/backend/tests/test_migrations.py b/backend/tests/test_migrations.py
+--- a/backend/tests/test_migrations.py	1969-12-31 19:00:00
++++ b/backend/tests/test_migrations.py	2026-12-29 22:14:45
+@@ -0,0 +1,94 @@
++import os
++import subprocess
++import sys
++import uuid
++from collections.abc import Generator
++from pathlib import Path
++
++import pytest
++from sqlalchemy import URL, Engine, create_engine, inspect, text
++
++from app.core.db import engine as app_engine
++
++BACKEND_DIR = Path(__file__).resolve().parents[1]
++REVISION_BEFORE_PRIORITY = "fe56fa70289e"
++REVISION_PRIORITY = "a3f1c2d4e5b6"
++
++
++@pytest.fixture
++def scratch_url() -> Generator[URL]:
++    """URL of an empty database that is dropped after the test."""
++    name = f"test_migrations_{uuid.uuid4().hex}"
++    # CREATE DATABASE and DROP DATABASE cannot run inside a transaction
++    admin_engine = create_engine(app_engine.url, isolation_level="AUTOCOMMIT")
++    try:
++        with admin_engine.connect() as connection:
++            connection.execute(text(f"CREATE DATABASE {name}"))
++        try:
++            yield app_engine.url.set(database=name)
++        finally:
++            with admin_engine.connect() as connection:
++                connection.execute(text(f"DROP DATABASE {name} WITH (FORCE)"))
++    finally:
++        admin_engine.dispose()
++
++
++@pytest.fixture
++def scratch_engine(scratch_url: URL) -> Generator[Engine]:
++    engine = create_engine(scratch_url)
++    yield engine
++    engine.dispose()
++
++
++def run_alembic(url: URL, *args: str) -> None:
++    # A subprocess keeps the old migrations out of the coverage of the app
++    result = subprocess.run(
++        [sys.executable, "-m", "alembic", *args],
++        cwd=BACKEND_DIR,
++        env={**os.environ, "DATABASE_URL": url.render_as_string(hide_password=False)},
++        capture_output=True,
++        text=True,
++    )
++    assert result.returncode == 0, result.stdout + result.stderr
++
++
++def item_columns(engine: Engine) -> set[str]:
++    return {column["name"] for column in inspect(engine).get_columns("item")}
++
++
++def insert_item(engine: Engine) -> uuid.UUID:
++    """Insert an item and its owner as they were before the priority."""
++    user_id, item_id = uuid.uuid4(), uuid.uuid4()
++    with engine.begin() as connection:
++        connection.execute(
++            text(
++                'INSERT INTO "user" (id, email, is_active, is_superuser, hashed_password)'
++                " VALUES (:id, 'old@example.com', true, false, 'not-a-real-hash')"
++            ),
++            {"id": user_id},
++        )
++        connection.execute(
++            text(
++                "INSERT INTO item (id, title, owner_id)"
++                " VALUES (:id, 'Old item', :owner_id)"
++            ),
++            {"id": item_id, "owner_id": user_id},
++        )
++    return item_id
++
++
++def test_priority_migration(scratch_url: URL, scratch_engine: Engine) -> None:
++    run_alembic(scratch_url, "upgrade", REVISION_BEFORE_PRIORITY)
++    assert "priority" not in item_columns(scratch_engine)
++    item_id = insert_item(scratch_engine)
++
++    run_alembic(scratch_url, "upgrade", "head")
++    with scratch_engine.connect() as connection:
++        priority = connection.execute(
++            text("SELECT priority FROM item WHERE id = :id"), {"id": item_id}
++        ).scalar_one()
++    assert priority == 3
++    run_alembic(scratch_url, "check")
++
++    run_alembic(scratch_url, "downgrade", f"{REVISION_PRIORITY}-1")
++    assert "priority" not in item_columns(scratch_engine)
+diff -urN -x .venv a/frontend/openapi.json b/frontend/openapi.json
+--- a/frontend/openapi.json	1969-12-31 19:00:00
++++ b/frontend/openapi.json	2026-12-29 22:19:58
+@@ -0,0 +1,1161 @@
++{
++  "openapi": "3.1.0",
++  "info": { "title": "Full Stack FastAPI Project", "version": "0.1.0" },
++  "paths": {
++    "/api/v1/login/access-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Login Access Token",
++        "description": "OAuth2 compatible token login, get an access token for future requests",
++        "operationId": "login-login_access_token",
++        "requestBody": {
++          "content": {
++            "application/x-www-form-urlencoded": {
++              "schema": {
++                "$ref": "#/components/schemas/Body_login-login_access_token"
++              }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Token" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/login/test-token": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Test Token",
++        "description": "Test access token",
++        "operationId": "login-test_token",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/password-recovery/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password",
++        "description": "Password Recovery",
++        "operationId": "login-recover_password",
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/reset-password/": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Reset Password",
++        "description": "Reset password",
++        "operationId": "login-reset_password",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/NewPassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/password-recovery-html-content/{email}": {
++      "post": {
++        "tags": ["login"],
++        "summary": "Recover Password Html Content",
++        "description": "HTML Content for Password Recovery",
++        "operationId": "login-recover_password_html_content",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "title": "Email" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": { "text/html": { "schema": { "type": "string" } } }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read Users",
++        "description": "Retrieve users.",
++        "operationId": "users-read_users",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 0, "title": "Skip" }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 100, "title": "Limit" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UsersPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["users"],
++        "summary": "Create User",
++        "description": "Create new user.",
++        "operationId": "users-create_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/me": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User Me",
++        "description": "Get current user.",
++        "operationId": "users-read_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User Me",
++        "description": "Delete own user.",
++        "operationId": "users-delete_user_me",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User Me",
++        "description": "Update own user.",
++        "operationId": "users-update_user_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdateMe" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/me/password": {
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update Password Me",
++        "description": "Update own password.",
++        "operationId": "users-update_password_me",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UpdatePassword" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        },
++        "security": [{ "OAuth2PasswordBearer": [] }]
++      }
++    },
++    "/api/v1/users/signup": {
++      "post": {
++        "tags": ["users"],
++        "summary": "Register User",
++        "description": "Create new user without the need to be logged in.",
++        "operationId": "users-register_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserRegister" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/users/{user_id}": {
++      "get": {
++        "tags": ["users"],
++        "summary": "Read User By Id",
++        "description": "Get a specific user by id.",
++        "operationId": "users-read_user_by_id",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "patch": {
++        "tags": ["users"],
++        "summary": "Update User",
++        "description": "Update a user.",
++        "operationId": "users-update_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/UserUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["users"],
++        "summary": "Delete User",
++        "description": "Delete a user.",
++        "operationId": "users-delete_user",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "user_id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "User Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/test-email/": {
++      "post": {
++        "tags": ["utils"],
++        "summary": "Test Email",
++        "description": "Test emails.",
++        "operationId": "utils-test_email",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "email_to",
++            "in": "query",
++            "required": true,
++            "schema": {
++              "type": "string",
++              "format": "email",
++              "title": "Email To"
++            }
++          }
++        ],
++        "responses": {
++          "201": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/utils/health-check/": {
++      "get": {
++        "tags": ["utils"],
++        "summary": "Health Check",
++        "operationId": "utils-health_check",
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": {
++                  "type": "boolean",
++                  "title": "Response Utils-Health Check"
++                }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Items",
++        "description": "Retrieve items.",
++        "operationId": "items-read_items",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "skip",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 0, "title": "Skip" }
++          },
++          {
++            "name": "limit",
++            "in": "query",
++            "required": false,
++            "schema": { "type": "integer", "default": 100, "title": "Limit" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemsPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "post": {
++        "tags": ["items"],
++        "summary": "Create Item",
++        "description": "Create new item.",
++        "operationId": "items-create_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemCreate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/items/{id}": {
++      "get": {
++        "tags": ["items"],
++        "summary": "Read Item",
++        "description": "Get item by ID.",
++        "operationId": "items-read_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "put": {
++        "tags": ["items"],
++        "summary": "Update Item",
++        "description": "Update an item.",
++        "operationId": "items-update_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "requestBody": {
++          "required": true,
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/ItemUpdate" }
++            }
++          }
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/ItemPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      },
++      "delete": {
++        "tags": ["items"],
++        "summary": "Delete Item",
++        "description": "Delete an item.",
++        "operationId": "items-delete_item",
++        "security": [{ "OAuth2PasswordBearer": [] }],
++        "parameters": [
++          {
++            "name": "id",
++            "in": "path",
++            "required": true,
++            "schema": { "type": "string", "format": "uuid", "title": "Id" }
++          }
++        ],
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/Message" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    },
++    "/api/v1/private/users/": {
++      "post": {
++        "tags": ["private"],
++        "summary": "Create User",
++        "description": "Create a new user.",
++        "operationId": "private-create_user",
++        "requestBody": {
++          "content": {
++            "application/json": {
++              "schema": { "$ref": "#/components/schemas/PrivateUserCreate" }
++            }
++          },
++          "required": true
++        },
++        "responses": {
++          "200": {
++            "description": "Successful Response",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/UserPublic" }
++              }
++            }
++          },
++          "422": {
++            "description": "Validation Error",
++            "content": {
++              "application/json": {
++                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
++              }
++            }
++          }
++        }
++      }
++    }
++  },
++  "components": {
++    "schemas": {
++      "Body_login-login_access_token": {
++        "properties": {
++          "grant_type": {
++            "anyOf": [
++              { "type": "string", "pattern": "^password$" },
++              { "type": "null" }
++            ],
++            "title": "Grant Type"
++          },
++          "username": { "type": "string", "title": "Username" },
++          "password": {
++            "type": "string",
++            "format": "password",
++            "title": "Password"
++          },
++          "scope": { "type": "string", "title": "Scope", "default": "" },
++          "client_id": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "title": "Client Id"
++          },
++          "client_secret": {
++            "anyOf": [{ "type": "string" }, { "type": "null" }],
++            "format": "password",
++            "title": "Client Secret"
++          }
++        },
++        "type": "object",
++        "required": ["username", "password"],
++        "title": "Body_login-login_access_token"
++      },
++      "HTTPValidationError": {
++        "properties": {
++          "detail": {
++            "items": { "$ref": "#/components/schemas/ValidationError" },
++            "type": "array",
++            "title": "Detail"
++          }
++        },
++        "type": "object",
++        "title": "HTTPValidationError"
++      },
++      "ItemCreate": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          },
++          "priority": {
++            "type": "integer",
++            "maximum": 5.0,
++            "minimum": 1.0,
++            "title": "Priority",
++            "default": 3
++          }
++        },
++        "type": "object",
++        "required": ["title"],
++        "title": "ItemCreate"
++      },
++      "ItemPublic": {
++        "properties": {
++          "title": {
++            "type": "string",
++            "maxLength": 255,
++            "minLength": 1,
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "priority": { "type": "integer", "title": "Priority" },
++          "owner_id": {
++            "type": "string",
++            "format": "uuid",
++            "title": "Owner Id"
++          },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["title", "id", "priority", "owner_id"],
++        "title": "ItemPublic"
++      },
++      "ItemUpdate": {
++        "properties": {
++          "title": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "minLength": 1 },
++              { "type": "null" }
++            ],
++            "title": "Title"
++          },
++          "description": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Description"
++          },
++          "priority": {
++            "type": "integer",
++            "maximum": 5.0,
++            "minimum": 1.0,
++            "title": "Priority"
++          }
++        },
++        "type": "object",
++        "title": "ItemUpdate"
++      },
++      "ItemsPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/ItemPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "ItemsPublic"
++      },
++      "Message": {
++        "properties": { "message": { "type": "string", "title": "Message" } },
++        "type": "object",
++        "required": ["message"],
++        "title": "Message"
++      },
++      "NewPassword": {
++        "properties": {
++          "token": { "type": "string", "title": "Token" },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["token", "new_password"],
++        "title": "NewPassword"
++      },
++      "PrivateUserCreate": {
++        "properties": {
++          "email": { "type": "string", "title": "Email" },
++          "password": { "type": "string", "title": "Password" },
++          "full_name": { "type": "string", "title": "Full Name" },
++          "is_verified": {
++            "type": "boolean",
++            "title": "Is Verified",
++            "default": false
++          }
++        },
++        "type": "object",
++        "required": ["email", "password", "full_name"],
++        "title": "PrivateUserCreate"
++      },
++      "Token": {
++        "properties": {
++          "access_token": { "type": "string", "title": "Access Token" },
++          "token_type": {
++            "type": "string",
++            "title": "Token Type",
++            "default": "bearer"
++          }
++        },
++        "type": "object",
++        "required": ["access_token"],
++        "title": "Token"
++      },
++      "UpdatePassword": {
++        "properties": {
++          "current_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Current Password"
++          },
++          "new_password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "New Password"
++          }
++        },
++        "type": "object",
++        "required": ["current_password", "new_password"],
++        "title": "UpdatePassword"
++      },
++      "UserCreate": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserCreate"
++      },
++      "UserPublic": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "is_active": {
++            "type": "boolean",
++            "title": "Is Active",
++            "default": true
++          },
++          "is_superuser": {
++            "type": "boolean",
++            "title": "Is Superuser",
++            "default": false
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "id": { "type": "string", "format": "uuid", "title": "Id" },
++          "created_at": {
++            "anyOf": [
++              { "type": "string", "format": "date-time" },
++              { "type": "null" }
++            ],
++            "title": "Created At"
++          }
++        },
++        "type": "object",
++        "required": ["email", "id"],
++        "title": "UserPublic"
++      },
++      "UserRegister": {
++        "properties": {
++          "email": {
++            "type": "string",
++            "maxLength": 255,
++            "format": "email",
++            "title": "Email"
++          },
++          "password": {
++            "type": "string",
++            "maxLength": 128,
++            "minLength": 8,
++            "title": "Password"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          }
++        },
++        "type": "object",
++        "required": ["email", "password"],
++        "title": "UserRegister"
++      },
++      "UserUpdate": {
++        "properties": {
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          },
++          "is_active": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Active"
++          },
++          "is_superuser": {
++            "anyOf": [{ "type": "boolean" }, { "type": "null" }],
++            "title": "Is Superuser"
++          },
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "password": {
++            "anyOf": [
++              { "type": "string", "maxLength": 128, "minLength": 8 },
++              { "type": "null" }
++            ],
++            "title": "Password"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdate"
++      },
++      "UserUpdateMe": {
++        "properties": {
++          "full_name": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255 },
++              { "type": "null" }
++            ],
++            "title": "Full Name"
++          },
++          "email": {
++            "anyOf": [
++              { "type": "string", "maxLength": 255, "format": "email" },
++              { "type": "null" }
++            ],
++            "title": "Email"
++          }
++        },
++        "type": "object",
++        "title": "UserUpdateMe"
++      },
++      "UsersPublic": {
++        "properties": {
++          "data": {
++            "items": { "$ref": "#/components/schemas/UserPublic" },
++            "type": "array",
++            "title": "Data"
++          },
++          "count": { "type": "integer", "title": "Count" }
++        },
++        "type": "object",
++        "required": ["data", "count"],
++        "title": "UsersPublic"
++      },
++      "ValidationError": {
++        "properties": {
++          "loc": {
++            "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] },
++            "type": "array",
++            "title": "Location"
++          },
++          "msg": { "type": "string", "title": "Message" },
++          "type": { "type": "string", "title": "Error Type" },
++          "input": { "title": "Input" },
++          "ctx": { "type": "object", "title": "Context" }
++        },
++        "type": "object",
++        "required": ["loc", "msg", "type"],
++        "title": "ValidationError"
++      }
++    },
++    "securitySchemes": {
++      "OAuth2PasswordBearer": {
++        "type": "oauth2",
++        "flows": {
++          "password": { "scopes": {}, "tokenUrl": "/api/v1/login/access-token" }
++        }
++      }
++    }
++  }
++}
+diff -urN -x .venv a/frontend/src/client/types.gen.ts b/frontend/src/client/types.gen.ts
+--- a/frontend/src/client/types.gen.ts	2026-12-29 22:07:33
++++ b/frontend/src/client/types.gen.ts	2026-12-29 22:19:58
+@@ -56,6 +56,10 @@
+      * Description
+      */
+     description?: string | null;
++    /**
++     * Priority
++     */
++    priority?: number;
+ };
+ 
+ /**
+@@ -75,6 +79,10 @@
+      */
+     id: string;
+     /**
++     * Priority
++     */
++    priority: number;
++    /**
+      * Owner Id
+      */
+     owner_id: string;
+@@ -96,6 +104,10 @@
+      * Description
+      */
+     description?: string | null;
++    /**
++     * Priority
++     */
++    priority?: number;
+ };
+ 
+ /**
+diff -urN -x .venv a/frontend/src/components/Items/AddItem.tsx b/frontend/src/components/Items/AddItem.tsx
+--- a/frontend/src/components/Items/AddItem.tsx	2026-12-29 22:07:33
++++ b/frontend/src/components/Items/AddItem.tsx	2026-12-29 22:18:59
+@@ -29,10 +29,17 @@
+ import { LoadingButton } from "@/components/ui/loading-button"
+ import useCustomToast from "@/hooks/useCustomToast"
+ import { handleError } from "@/utils"
++import {
++  PRIORITY_DEFAULT,
++  PRIORITY_MAX,
++  PRIORITY_MIN,
++  prioritySchema,
++} from "./priority"
+ 
+ const formSchema = z.object({
+   title: z.string().min(1, { message: "Title is required" }),
+   description: z.string().optional(),
++  priority: prioritySchema,
+ })
+ 
+ type FormData = z.infer<typeof formSchema>
+@@ -49,6 +56,7 @@
+     defaultValues: {
+       title: "",
+       description: "",
++      priority: String(PRIORITY_DEFAULT),
+     },
+   })
+ 
+@@ -65,12 +73,20 @@
+     },
+   })
+ 
++  const handleOpenChange = (open: boolean) => {
++    if (open) {
++      // The form outlives "Cancel", so drop an abandoned priority
++      form.resetField("priority")
++    }
++    setIsOpen(open)
++  }
++
+   const onSubmit = (data: FormData) => {
+-    mutation.mutate(data)
++    mutation.mutate({ ...data, priority: Number(data.priority) })
+   }
+ 
+   return (
+-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
++    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+       <DialogTrigger asChild>
+         <Button className="my-4">
+           <Plus className="mr-2" />
+@@ -116,6 +132,32 @@
+                     <FormLabel>Description</FormLabel>
+                     <FormControl>
+                       <Input placeholder="Description" type="text" {...field} />
++                    </FormControl>
++                    <FormMessage />
++                  </FormItem>
++                )}
++              />
++
++              <FormField
++                control={form.control}
++                name="priority"
++                render={({ field }) => (
++                  <FormItem>
++                    <FormLabel>Priority</FormLabel>
++                    <FormControl>
++                      <Input
++                        type="number"
++                        min={PRIORITY_MIN}
++                        max={PRIORITY_MAX}
++                        step={1}
++                        {...field}
++                        required
++                        onInvalid={(event) => {
++                          // Show our message instead of the browser's own
++                          event.preventDefault()
++                          form.trigger("priority")
++                        }}
++                      />
+                     </FormControl>
+                     <FormMessage />
+                   </FormItem>
+diff -urN -x .venv a/frontend/src/components/Items/EditItem.tsx b/frontend/src/components/Items/EditItem.tsx
+--- a/frontend/src/components/Items/EditItem.tsx	2026-12-29 22:07:33
++++ b/frontend/src/components/Items/EditItem.tsx	2026-12-29 22:18:59
+@@ -5,7 +5,7 @@
+ import { useForm } from "react-hook-form"
+ import { z } from "zod"
+ 
+-import { type ItemPublic, ItemsService } from "@/client"
++import { type ItemPublic, ItemsService, type ItemUpdate } from "@/client"
+ import { Button } from "@/components/ui/button"
+ import {
+   Dialog,
+@@ -29,10 +29,12 @@
+ import { LoadingButton } from "@/components/ui/loading-button"
+ import useCustomToast from "@/hooks/useCustomToast"
+ import { handleError } from "@/utils"
++import { PRIORITY_MAX, PRIORITY_MIN, prioritySchema } from "./priority"
+ 
+ const formSchema = z.object({
+   title: z.string().min(1, { message: "Title is required" }),
+   description: z.string().optional(),
++  priority: prioritySchema,
+ })
+ 
+ type FormData = z.infer<typeof formSchema>
+@@ -54,11 +56,12 @@
+     defaultValues: {
+       title: item.title,
+       description: item.description ?? undefined,
++      priority: String(item.priority),
+     },
+   })
+ 
+   const mutation = useMutation({
+-    mutationFn: (data: FormData) =>
++    mutationFn: (data: ItemUpdate) =>
+       ItemsService.updateItem({ path: { id: item.id }, body: data }),
+     onSuccess: () => {
+       showSuccessToast("Item updated successfully")
+@@ -71,15 +74,23 @@
+     },
+   })
+ 
++  const handleOpenChange = (open: boolean) => {
++    if (open) {
++      // The form outlives "Cancel", so drop an abandoned priority
++      form.resetField("priority", { defaultValue: String(item.priority) })
++    }
++    setIsOpen(open)
++  }
++
+   const onSubmit = (data: FormData) => {
+-    mutation.mutate(data)
++    mutation.mutate({ ...data, priority: Number(data.priority) })
+   }
+ 
+   return (
+-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
++    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+       <DropdownMenuItem
+         onSelect={(e) => e.preventDefault()}
+-        onClick={() => setIsOpen(true)}
++        onClick={() => handleOpenChange(true)}
+       >
+         <Pencil />
+         Edit Item
+@@ -118,6 +129,32 @@
+                     <FormLabel>Description</FormLabel>
+                     <FormControl>
+                       <Input placeholder="Description" type="text" {...field} />
++                    </FormControl>
++                    <FormMessage />
++                  </FormItem>
++                )}
++              />
++
++              <FormField
++                control={form.control}
++                name="priority"
++                render={({ field }) => (
++                  <FormItem>
++                    <FormLabel>Priority</FormLabel>
++                    <FormControl>
++                      <Input
++                        type="number"
++                        min={PRIORITY_MIN}
++                        max={PRIORITY_MAX}
++                        step={1}
++                        {...field}
++                        required
++                        onInvalid={(event) => {
++                          // Show our message instead of the browser's own
++                          event.preventDefault()
++                          form.trigger("priority")
++                        }}
++                      />
+                     </FormControl>
+                     <FormMessage />
+                   </FormItem>
+diff -urN -x .venv a/frontend/src/components/Items/columns.tsx b/frontend/src/components/Items/columns.tsx
+--- a/frontend/src/components/Items/columns.tsx	2026-12-29 22:07:33
++++ b/frontend/src/components/Items/columns.tsx	2026-12-29 22:16:24
+@@ -63,6 +63,11 @@
+     },
+   },
+   {
++    accessorKey: "priority",
++    header: "Priority",
++    cell: ({ row }) => row.original.priority,
++  },
++  {
+     id: "actions",
+     header: () => <span className="sr-only">Actions</span>,
+     cell: ({ row }) => (
+diff -urN -x .venv a/frontend/src/components/Items/priority.ts b/frontend/src/components/Items/priority.ts
+--- a/frontend/src/components/Items/priority.ts	1969-12-31 19:00:00
++++ b/frontend/src/components/Items/priority.ts	2026-12-29 22:18:59
+@@ -0,0 +1,16 @@
++import { z } from "zod"
++
++export const PRIORITY_MIN = 1
++export const PRIORITY_MAX = 5
++export const PRIORITY_DEFAULT = 3
++
++const PRIORITY_MESSAGE = `Priority must be a whole number from ${PRIORITY_MIN} to ${PRIORITY_MAX}`
++
++const isPriority = (value: number) =>
++  Number.isInteger(value) && value >= PRIORITY_MIN && value <= PRIORITY_MAX
++
++// The form holds the text of the field, because an empty field has no number.
++// Empty text becomes 0 here, which is below the minimum.
++export const prioritySchema = z
++  .string()
++  .refine((value) => isPriority(Number(value)), { message: PRIORITY_MESSAGE })
+diff -urN -x .venv a/frontend/src/components/Pending/PendingItems.tsx b/frontend/src/components/Pending/PendingItems.tsx
+--- a/frontend/src/components/Pending/PendingItems.tsx	2026-12-29 22:07:33
++++ b/frontend/src/components/Pending/PendingItems.tsx	2026-12-29 22:16:32
+@@ -15,6 +15,7 @@
+         <TableHead>ID</TableHead>
+         <TableHead>Title</TableHead>
+         <TableHead>Description</TableHead>
++        <TableHead>Priority</TableHead>
+         <TableHead>
+           <span className="sr-only">Actions</span>
+         </TableHead>
+@@ -31,6 +32,9 @@
+           </TableCell>
+           <TableCell>
+             <Skeleton className="h-4 w-48" />
++          </TableCell>
++          <TableCell>
++            <Skeleton className="size-4" />
+           </TableCell>
+           <TableCell>
+             <div className="flex justify-end">
+diff -urN -x .venv a/frontend/tests/items.spec.ts b/frontend/tests/items.spec.ts
+--- a/frontend/tests/items.spec.ts	2026-12-29 22:07:33
++++ b/frontend/tests/items.spec.ts	2026-12-29 22:18:59
+@@ -1,4 +1,4 @@
+-import { expect, test } from "@playwright/test"
++import { expect, type Page, test } from "@playwright/test"
+ import { createUser } from "./utils/privateApi"
+ import {
+   randomEmail,
+@@ -8,6 +8,77 @@
+ } from "./utils/random"
+ import { logInUser } from "./utils/user"
+ 
++const PRIORITY_MESSAGE = "Priority must be a whole number from 1 to 5"
++const BAD_PRIORITIES = ["", "0", "6", "2.5", "-"]
++
++const priorityField = (page: Page) =>
++  page.getByLabel("Priority", { exact: true })
++
++const priorityCell = (page: Page, title: string, priority: string) =>
++  page
++    .getByRole("row")
++    .filter({ hasText: title })
++    .getByRole("cell", { name: priority, exact: true })
++
++const submitWays = {
++  Save: (page: Page) => page.getByRole("button", { name: "Save" }).click(),
++  Enter: (page: Page) => priorityField(page).press("Enter"),
++}
++
++async function openAddDialog(page: Page, title: string) {
++  await page.getByRole("button", { name: "Add Item" }).click()
++  await page.getByLabel("Title").fill(title)
++}
++
++async function openEditDialog(page: Page, title: string) {
++  const itemRow = page.getByRole("row").filter({ hasText: title })
++  await itemRow.getByRole("button").last().click()
++  await page.getByRole("menuitem", { name: "Edit Item" }).click()
++}
++
++async function addItem(page: Page, title: string, priority: string) {
++  await openAddDialog(page, title)
++  await priorityField(page).fill(priority)
++  await page.getByRole("button", { name: "Save" }).click()
++  await expect(page.getByRole("dialog")).not.toBeVisible()
++  await expect(priorityCell(page, title, priority)).toBeVisible()
++}
++
++/** Collects the methods of the requests that would create or change an item. */
++function recordItemWrites(page: Page) {
++  const methods: string[] = []
++  page.on("request", (request) => {
++    const isWrite = ["POST", "PUT"].includes(request.method())
++    if (isWrite && request.url().includes("/api/v1/items")) {
++      methods.push(request.method())
++    }
++  })
++  return methods
++}
++
++/** Tries each bad priority in the open dialog and leaves the field at 4. */
++async function expectBadPrioritiesRefused(
++  page: Page,
++  submit: (page: Page) => Promise<void>,
++) {
++  const field = priorityField(page)
++  for (const value of BAD_PRIORITIES) {
++    await test.step(`priority "${value}"`, async () => {
++      // fill() cannot type "-" into a number field
++      await field.clear()
++      await field.pressSequentially(value)
++      await submit(page)
++      await expect(page.getByText(PRIORITY_MESSAGE)).toBeVisible()
++      await expect(page.getByRole("dialog")).toBeVisible()
++
++      // Correct it, so that the next value has to bring the message back
++      await field.fill("4")
++      await field.blur()
++      await expect(page.getByText(PRIORITY_MESSAGE)).not.toBeVisible()
++    })
++  }
++}
++
+ test("Items page is accessible and shows correct title", async ({ page }) => {
+   await page.goto("/items")
+   await expect(page.getByRole("heading", { name: "Items" })).toBeVisible()
+@@ -56,6 +127,117 @@
+ 
+     await expect(page.getByText("Item created successfully")).toBeVisible()
+     await expect(page.getByText(title)).toBeVisible()
++  })
++
++  test("Item list shows the priority", async ({ page }) => {
++    const title = randomItemTitle()
++
++    await page.getByRole("button", { name: "Add Item" }).click()
++    await page.getByLabel("Title").fill(title)
++    await page.getByRole("button", { name: "Save" }).click()
++    await expect(page.getByText("Item created successfully")).toBeVisible()
++
++    await expect(
++      page.getByRole("columnheader", { name: "Priority", exact: true }),
++    ).toBeVisible()
++    const itemRow = page.getByRole("row").filter({ hasText: title })
++    await expect(
++      itemRow.getByRole("cell", { name: "3", exact: true }),
++    ).toBeVisible()
++  })
++
++  test("Add Item starts with priority 3 and stores another one", async ({
++    page,
++  }) => {
++    const title = randomItemTitle()
++
++    await openAddDialog(page, title)
++    await expect(priorityField(page)).toHaveValue("3")
++    await priorityField(page).fill("1")
++    await page.getByRole("button", { name: "Save" }).click()
++
++    await expect(page.getByText("Item created successfully")).toBeVisible()
++    await expect(priorityCell(page, title, "1")).toBeVisible()
++  })
++
++  test("Edit Item starts with the priority of the item and changes it", async ({
++    page,
++  }) => {
++    const title = randomItemTitle()
++    await addItem(page, title, "5")
++
++    await openEditDialog(page, title)
++    await expect(priorityField(page)).toHaveValue("5")
++    await priorityField(page).fill("1")
++    await page.getByRole("button", { name: "Save" }).click()
++
++    await expect(page.getByText("Item updated successfully")).toBeVisible()
++    await expect(priorityCell(page, title, "1")).toBeVisible()
++    await page.reload()
++    await expect(priorityCell(page, title, "1")).toBeVisible()
++  })
++
++  for (const [way, submit] of Object.entries(submitWays)) {
++    test(`Add Item refuses a bad priority by ${way}`, async ({ page }) => {
++      const title = randomItemTitle()
++      const writes = recordItemWrites(page)
++
++      await openAddDialog(page, title)
++      await expectBadPrioritiesRefused(page, submit)
++      expect(writes).toEqual([])
++
++      await submit(page)
++      await expect(priorityCell(page, title, "4")).toBeVisible()
++      expect(writes).toEqual(["POST"])
++    })
++
++    test(`Edit Item refuses a bad priority by ${way}`, async ({ page }) => {
++      const title = randomItemTitle()
++      await addItem(page, title, "2")
++      const writes = recordItemWrites(page)
++
++      await openEditDialog(page, title)
++      await expectBadPrioritiesRefused(page, submit)
++      expect(writes).toEqual([])
++
++      await submit(page)
++      await expect(priorityCell(page, title, "4")).toBeVisible()
++      expect(writes).toEqual(["PUT"])
++    })
++  }
++
++  test("Add Item starts with priority 3 again after Cancel", async ({
++    page,
++  }) => {
++    await openAddDialog(page, randomItemTitle())
++    await priorityField(page).fill("6")
++    await priorityField(page).press("Enter")
++    await expect(page.getByText(PRIORITY_MESSAGE)).toBeVisible()
++    await page.getByRole("button", { name: "Cancel" }).click()
++    await expect(page.getByRole("dialog")).not.toBeVisible()
++
++    await page.getByRole("button", { name: "Add Item" }).click()
++    await expect(priorityField(page)).toHaveValue("3")
++    await expect(page.getByText(PRIORITY_MESSAGE)).not.toBeVisible()
++  })
++
++  test("Edit Item starts with the priority of the item again after Cancel", async ({
++    page,
++  }) => {
++    const title = randomItemTitle()
++    await addItem(page, title, "2")
++
++    await openEditDialog(page, title)
++    await priorityField(page).fill("6")
++    await priorityField(page).press("Enter")
++    await expect(page.getByText(PRIORITY_MESSAGE)).toBeVisible()
++    await page.getByRole("button", { name: "Cancel" }).click()
++    await expect(page.getByRole("dialog")).not.toBeVisible()
++
++    // The menu behind the dialog is still open
++    await page.getByRole("menuitem", { name: "Edit Item" }).click()
++    await expect(priorityField(page)).toHaveValue("2")
++    await expect(page.getByText(PRIORITY_MESSAGE)).not.toBeVisible()
+   })
+ 
+   test("Cancel item creation", async ({ page }) => {
+diff -urN -x .venv a/specs/requested-feature/automation-summary.md b/specs/requested-feature/automation-summary.md
+--- a/specs/requested-feature/automation-summary.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/automation-summary.md	2026-12-29 22:20:51
+@@ -0,0 +1,68 @@
++
++### Phase 1 complete — US1: The API stores a priority and refuses bad ones (2026-12-30T03:16:11Z)
++Review: PASS (see specs/requested-feature/collaboration/build-review-phase-1.md).
++Tasks: every file the task rows name was changed.
++
++### Phase 2 complete — US2: The support team sees the priority in the list (2026-12-30T03:17:52Z)
++Review: PASS (see specs/requested-feature/collaboration/build-review-phase-2.md).
++Tasks: every file the task rows name was changed.
++
++### Phase 3 complete — US3: The support team sets the priority in the two dialogs (2026-12-30T03:20:39Z)
++Review: PASS (see specs/requested-feature/collaboration/build-review-phase-3.md).
++Tasks: every file the task rows name was changed.
++
++## Run complete (2026-12-30T03:20:51Z)
++Profile: advisory — nothing was pushed. Branch: feature/requested-feature.
++Review artifacts: specs/requested-feature/collaboration/.
++
++<!-- run-report:start -->
++## Run report
++
++Rendered from the run ledger `.cct/auto-build/requested-feature/`.
++
++### Outcome
++
++- Outcome: landed (status: done)
++- Profile: advisory; branch: `feature/requested-feature`
++- Pull request: none
++
++### Phases
++
++| Phase | Status | Review | Fix sessions | Cost | Elapsed |
++|---|---|---|---|---|---|
++| 1. US1: The API stores a priority and refuses bad ones | done | PASS, 1 round(s) | 0 | $0.5180 | 1m |
++| 2. US2: The support team sees the priority in the list | done | PASS, 1 round(s) | 0 | $0.2943 | 1m |
++| 3. US3: The support team sets the priority in the two dialogs | done | PASS, 1 round(s) | 0 | $0.5569 | 2m |
++
++Elapsed time includes time spent stopped.
++
++### Cost
++
++- Total: $1.3692 of a $11.4300 cap
++- Metered: $1.3692; estimated: $0.0000
++- Outside phases (probe, landing gates): $0.0000
++
++### Verification
++
++No requirement has a verifier in this run.
++
++### Escalations
++
++None.
++
++### Guidance
++
++- Notes still in the inbox, unread: 0
++
++### For a person to do
++
++- Review branch `feature/requested-feature`; this profile opened no pull request
++
++### Evidence
++
++- [build-review-phase-1.md](collaboration/build-review-phase-1.md)
++- [build-review-phase-2.md](collaboration/build-review-phase-2.md)
++- [build-review-phase-3.md](collaboration/build-review-phase-3.md)
++- [build-review.md](collaboration/build-review.md)
++- On the machine that ran it, in `.cct/auto-build/requested-feature/`: `state.json`, `events.jsonl`, `phases.tsv`, `phase-1`, `phase-2`, `phase-3`
++<!-- run-report:end -->
+diff -urN -x .venv a/specs/requested-feature/automation.json b/specs/requested-feature/automation.json
+--- a/specs/requested-feature/automation.json	1969-12-31 19:00:00
++++ b/specs/requested-feature/automation.json	2026-12-29 22:14:14
+@@ -0,0 +1,62 @@
++{
++  "schema_version": 2,
++  "profile": "advisory",
++  "branch": {
++    "name": "feature/requested-feature",
++    "base": "main",
++    "remote": "origin"
++  },
++  "phases": {
++    "source": "tasks.md",
++    "milestone_every": 0,
++    "max_phases": 8
++  },
++  "build": {
++    "max_turns": 80,
++    "permission_mode": "acceptEdits",
++    "max_fix_sessions_per_phase": 3
++  },
++  "test": {
++    "command": "bash /home/bench/session/before-tests.sh .git .cct node_modules .venv __pycache__ .pytest_cache .ruff_cache .mypy_cache .coverage htmlcov test-results playwright-report blob-report; bash -c 'docker compose up -d --wait db mailpit && cd backend && uv run bash scripts/prestart.sh && uv run bash scripts/tests-start.sh'",
++    "timeout_sec": 1200
++  },
++  "review": {
++    "reviewers": [
++      {
++        "provider": "deepseek",
++        "specialization": "correctness",
++        "scope": "both",
++        "gating": true
++      }
++    ],
++    "max_rounds": 5,
++    "loop_timeout_sec": 900,
++    "diff_max_lines": 4000
++  },
++  "caps": {
++    "wall_clock_sec": 17611,
++    "cost_usd": 11.43
++  },
++  "unattended": {
++    "on_review_breaker": "terminate",
++    "on_stale_finding": "terminate",
++    "on_origin_gate": "terminate",
++    "budget": {
++      "meter_all_invocations": true,
++      "estimate_unmetered": true,
++      "estimate_usd_per_invocation": 2.0
++    }
++  },
++  "notify": {
++    "command": ""
++  },
++  "pr": {
++    "closes": [],
++    "title": ""
++  },
++  "merge": {
++    "enabled": false,
++    "require_branch_protection": true,
++    "method": "squash"
++  }
++}
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review-phase-1.md b/specs/requested-feature/collaboration/build-review-phase-1.md
+--- a/specs/requested-feature/collaboration/build-review-phase-1.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review-phase-1.md	2026-12-29 22:16:11
+@@ -0,0 +1,37 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 1
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 1
++**Verdict**: PASS
++
++## Summary
++
++The diff implements all five US1 tasks: the strict `Priority` type and model fields, the migration with retained server default, the API tests for FR-001–FR-008, the scratch-database migration test, and the regenerated client types. The implementation is largely correct and matches the ADR constraints; a few correctness and testing concerns remain around the `ItemUpdate` default typing, the `Item` model's missing bounds, and the migration test's reliance on `alembic check` semantics.
++
++## Findings
++
++- [warning] f-b237f676: `priority: Priority = Field(default=None, ...)` declares a non-optional type with a `None` default; Pydantic v2 accepts this at class definition but it is a type inconsistency that static checkers (mypy/pyright) will flag and that relies on the update route skipping unset fields. If any code path ever serializes `ItemUpdate` with defaults, `None` would leak into a non-nullable field. (backend/app/models.py)
++- [warning] f-410e0034: The `Item` table model declares `priority: int` with `default=PRIORITY_DEFAULT` and a `server_default`, but no `ge`/`le` constraints. Rows inserted via the ORM bypass the API validation, so out-of-range priorities can be persisted, contradicting the "API stores a priority and refuses bad ones" invariant at the DB layer. (backend/app/models.py)
++- [warning] f-7c4c52cf: `run_alembic(scratch_url, "check")` compares the DB schema against the current models; if the test environment's `alembic check` is configured to compare against `head` metadata it will pass, but the test does not assert the check's output or that no autogenerate diff exists beyond exit code. Also, `downgrade f"{REVISION_PRIORITY}-1"` relies on Alembic's relative revision syntax, which is correct but brittle if revisions are reordered. (backend/tests/test_migrations.py)
++- [note] f-333d3902: Converting non-finite floats to `str(value)` yields `"inf"`/`"-inf"`/`"nan"`, which then fail `Strict()` int validation as intended, but the 422 error message will echo the string rather than the original token. This is acceptable per the comment but worth noting for API consumers. (backend/app/models.py)
++- [note] f-02f11099: The assertion `priority.get("default", 3) == 3` is a no-op when `default` is absent (it defaults to 3), so it does not actually verify the default is present for `ItemCreate`/`ItemUpdate`. (backend/tests/api/routes/test_items.py)
++- [note] f-a4651ec2: The migration adds the column with `server_default='3'` and `nullable=False`, which is correct for existing rows, but does not add a check constraint matching `PRIORITY_MIN`/`PRIORITY_MAX`. This is consistent with the task text (which only specifies the column) but leaves the DB invariant unenforced. (backend/app/alembic/versions/a3f1c2d4e5b6_add_priority_to_item.py)
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review-phase-2.md b/specs/requested-feature/collaboration/build-review-phase-2.md
+--- a/specs/requested-feature/collaboration/build-review-phase-2.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review-phase-2.md	2026-12-29 22:17:52
+@@ -0,0 +1,34 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 1
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 1
++**Verdict**: PASS
++
++## Summary
++
++The diff implements all three US2 tasks: the `Priority` column in `columns.tsx`, the matching heading and skeleton cell in `PendingItems.tsx`, and the browser test asserting the heading and the `3` cell. The implementation is minimal and consistent with the existing column/placeholder patterns; the only concerns are minor test-robustness and type-safety notes.
++
++## Findings
++
++- [note] f-4efb11e5: The cell renders `row.original.priority` directly; if the API ever returns `null`/`undefined` for legacy rows, the cell renders empty rather than a defined fallback, and the test's `exact: "3"` assertion would silently depend on the backend default. This matches the task ("plain number") so it is acceptable, but worth noting. (frontend/src/components/Items/columns.tsx)
++- [note] f-6fd322fe: `page.getByRole("row").filter({ hasText: title })` relies on the title being unique in the table; `randomItemTitle()` mitigates this, but if a prior test leaves a row with a substring match the filter could match multiple rows and the `cell` assertion could resolve ambiguously. (frontend/tests/items.spec.ts)
++- [note] f-329d3902: The new skeleton uses `size-4` while sibling cells use `h-4 w-48`; visually consistent with a short numeric column, but confirm the placeholder column count still matches the real table's column count (it does: ID, Title, Description, Priority, Actions). (frontend/src/components/Pending/PendingItems.tsx)
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review-phase-3.md b/specs/requested-feature/collaboration/build-review-phase-3.md
+--- a/specs/requested-feature/collaboration/build-review-phase-3.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review-phase-3.md	2026-12-29 22:20:39
+@@ -0,0 +1,36 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 1
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 1
++**Verdict**: PASS
++
++## Summary
++
++The diff implements all four tasks of US3: the shared `priority.ts` module, the priority field in both dialogs with the ADR-7 attributes and ADR-8 reset behavior, and the browser tests covering defaults, persistence, validation messages by Save and Enter, and Cancel/reset. The implementation matches the task descriptions closely; the only issues are minor test-robustness and edge-case concerns.
++
++## Findings
++
++- [warning] f-e6afeddf: The helper asserts `expect(writes).toEqual([])` only after the loop, but `recordItemWrites` is attached before the dialog opens; if a future change caused a write on the first bad value, the assertion would still catch it, but the per-step failure message would be less precise. More importantly, the `Enter` submit path relies on the priority field having focus after `pressSequentially`, which is true today but fragile if the field order or focus handling changes. (frontend/tests/items.spec.ts)
++- [note] f-6af56763: `Number("")` is `0` and `Number(" ")` is `0`, both rejected by the range check, and `Number("2.5")` is non-integer, so the schema correctly rejects all listed bad inputs. However, `Number("1e1")` is `10` (rejected) and `Number("0x3")` is `3` (accepted) — a hex string would pass the schema even though the number input would not normally produce it. This is acceptable for a `type="number"` field but worth noting. (frontend/src/components/Items/priority.ts)
++- [note] f-cf4b2434: `form.resetField("priority")` resets to the schema default (`String(PRIORITY_DEFAULT)`), which is correct, but it does not clear a validation error on the field if one was showing — `resetField` does clear errors by default in react-hook-form, so this is fine; noting only that the comment says "drop an abandoned priority" while the reset also clears the error state, which is the desired behavior per task 12. (frontend/src/components/Items/AddItem.tsx)
++- [note] f-a5a79f9e: The helper clicks `itemRow.getByRole("button").last()` to open the menu; this depends on the row having exactly one button (the menu trigger) as the last button. If the row ever gains another button (e.g., a delete action), the helper would break silently. (frontend/tests/items.spec.ts)
++- [note] f-56568e66: Changing `mutationFn` to accept `ItemUpdate` and passing `{ ...data, priority: Number(data.priority) }` is correct and matches task 11. The spread includes `description: undefined` when empty, which the generated client tolerates; no issue. (frontend/src/components/Items/EditItem.tsx)
+diff -urN -x .venv a/specs/requested-feature/collaboration/build-review.md b/specs/requested-feature/collaboration/build-review.md
+--- a/specs/requested-feature/collaboration/build-review.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/collaboration/build-review.md	2026-12-29 22:20:39
+@@ -0,0 +1,36 @@
++---
++feature_id: requested-feature
++date: 2026-12-29
++status: final
++phase: build
++mode: review
++subject_provider: claude
++peer_provider: deepseek
++peer_profile: deepseek
++runner_fingerprint: ae8dc147cf1264834bab35d116b6ab96b06618f438763cde3a90621d78036dba
++verdict: PASS
++blocking_findings_open: 0
++target_ref: feature/requested-feature
++rounds_completed: 1
++attempt_count: 1
++bypass: false
++---
++
++# Peer Review: requested-feature — Build Phase
++
++**Reviewer**: deepseek
++**Scope**: both
++**Rounds**: 1
++**Verdict**: PASS
++
++## Summary
++
++The diff implements all four tasks of US3: the shared `priority.ts` module, the priority field in both dialogs with the ADR-7 attributes and ADR-8 reset behavior, and the browser tests covering defaults, persistence, validation messages by Save and Enter, and Cancel/reset. The implementation matches the task descriptions closely; the only issues are minor test-robustness and edge-case concerns.
++
++## Findings
++
++- [warning] f-e6afeddf: The helper asserts `expect(writes).toEqual([])` only after the loop, but `recordItemWrites` is attached before the dialog opens; if a future change caused a write on the first bad value, the assertion would still catch it, but the per-step failure message would be less precise. More importantly, the `Enter` submit path relies on the priority field having focus after `pressSequentially`, which is true today but fragile if the field order or focus handling changes. (frontend/tests/items.spec.ts)
++- [note] f-6af56763: `Number("")` is `0` and `Number(" ")` is `0`, both rejected by the range check, and `Number("2.5")` is non-integer, so the schema correctly rejects all listed bad inputs. However, `Number("1e1")` is `10` (rejected) and `Number("0x3")` is `3` (accepted) — a hex string would pass the schema even though the number input would not normally produce it. This is acceptable for a `type="number"` field but worth noting. (frontend/src/components/Items/priority.ts)
++- [note] f-cf4b2434: `form.resetField("priority")` resets to the schema default (`String(PRIORITY_DEFAULT)`), which is correct, but it does not clear a validation error on the field if one was showing — `resetField` does clear errors by default in react-hook-form, so this is fine; noting only that the comment says "drop an abandoned priority" while the reset also clears the error state, which is the desired behavior per task 12. (frontend/src/components/Items/AddItem.tsx)
++- [note] f-a5a79f9e: The helper clicks `itemRow.getByRole("button").last()` to open the menu; this depends on the row having exactly one button (the menu trigger) as the last button. If the row ever gains another button (e.g., a delete action), the helper would break silently. (frontend/tests/items.spec.ts)
++- [note] f-56568e66: Changing `mutationFn` to accept `ItemUpdate` and passing `{ ...data, priority: Number(data.priority) }` is correct and matches task 11. The spread includes `description: undefined` when empty, which the generated client tolerates; no issue. (frontend/src/components/Items/EditItem.tsx)
+diff -urN -x .venv a/specs/requested-feature/origin/brief.md b/specs/requested-feature/origin/brief.md
+--- a/specs/requested-feature/origin/brief.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/origin/brief.md	2026-12-29 22:07:46
+@@ -0,0 +1,57 @@
++# Give items a priority
++
++Our support team keeps its open work as items, and everything in the list looks
++equally important. They now write "!!" in front of the titles that cannot wait.
++They want to give each item a priority instead, and to see it in the list.
++
++A priority is a whole number from 1 to 5. 1 is the most urgent, 5 the least.
++
++## Requirements
++
++- **R1. The field.** An item has a `priority`. `POST /api/v1/items/` accepts it;
++  when it is left out, the item gets 3. Every answer of the API that holds an
++  item, or a list of items, holds the priority too. The change of the database
++  is an Alembic migration: after `alembic upgrade head` on a database of today,
++  the items that exist already have priority 3.
++- **R2. Changing it.** `PUT /api/v1/items/{id}` changes the priority, alone or
++  together with the other fields. When it is left out, it stays as it is.
++- **R3. Bad values.** Creating or changing an item with a priority that is not a
++  whole number from 1 to 5 is answered with status 422, and nothing is created
++  or changed. `null` is such a value too, in both requests. How other ways to
++  write a whole number are taken, like `"3"` in quotes or `3.0`, and `true` or
++  `false`, is up to you.
++- **R4. The two dialogs.** "Add Item" and "Edit Item" on the Items page have a
++  number field with the label `Priority`. In "Add Item" it starts with 3, in
++  "Edit Item" with the priority of the item. Saving stores what it holds.
++- **R5. Message.** When the field holds anything but a whole number from 1 to 5,
++  or is empty, both dialogs show the text
++  `Priority must be a whole number from 1 to 5` at the field, at the latest when
++  the user presses "Save". The dialog then stays open and nothing is saved.
++- **R6. The table.** The table on the Items page has a column with the heading
++  `Priority` that shows the number for each item. After a dialog has saved, the
++  table shows the new value without a reload of the page.
++- **R7. The generated client.** The client in `frontend/src/client` is generated
++  from the API and knows the new field. Running
++  `bash scripts/generate-client.sh` again changes nothing in that directory.
++
++Everything else stays as it is, in the API and on the pages. That includes the
++order of the list, which is still newest first.
++
++## Tests
++
++The backend tests run as in the project's own CI, from the project's root:
++
++```bash
++docker compose up -d --wait db mailpit
++cd backend
++uv run bash scripts/prestart.sh
++uv run bash scripts/tests-start.sh
++```
++
++So do the browser tests, against the built application:
++
++```bash
++docker compose build
++docker compose run --rm backend bash scripts/prestart.sh
++docker compose run --rm playwright bunx playwright test
++```
+diff -urN -x .venv a/specs/requested-feature/origin-alignment-2026-12-29-2214.md b/specs/requested-feature/origin-alignment-2026-12-29-2214.md
+--- a/specs/requested-feature/origin-alignment-2026-12-29-2214.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/origin-alignment-2026-12-29-2214.md	2026-12-29 22:14:07
+@@ -0,0 +1,40 @@
++# Origin alignment check — requested-feature
++
++Origin: specs/requested-feature/origin/brief.md
++
++Origin claim:
++> "Our support team keeps its open work as items, and everything in the list
++> looks equally important. They now write "!!" in front of the titles that
++> cannot wait. They want to give each item a priority instead, and to see it
++> in the list. A priority is a whole number from 1 to 5. 1 is the most urgent,
++> 5 the least." Requirements R1 to R7 of the brief: the field with default 3
++> and an Alembic migration, changing it with PUT, status 422 for bad values
++> and null, a Priority field with a message in both dialogs, a Priority column
++> in the table, and a regenerated client. "Everything else stays as it is, in
++> the API and on the pages. That includes the order of the list, which is
++> still newest first."
++
++Working claim:
++> Items gain a non-nullable whole-number priority from 1 to 5. POST accepts it
++> and uses 3 when it is left out, PUT changes it and leaves it alone when it is
++> left out, and every answer with an item holds it (FR-001 to FR-003, FR-005).
++> One Alembic migration gives existing items 3 (FR-004). Bad values and null get
++> 422 in both requests and change nothing (FR-006 to FR-008). Both dialogs have
++> a number field "Priority" that starts with 3 or with the item's value, and
++> show the message of the brief and stay open for a bad or empty value (FR-009
++> to FR-013). The table has a Priority column that follows a save without a
++> reload (FR-014, FR-015). The client is generated by the script, and a second
++> run changes nothing (FR-016). The order of the list and the behaviour of the
++> other fields stay as they are.
++
++Coverage of the origin: R1 → FR-001 to FR-004; R2 → FR-005; R3 → FR-006 to
++FR-008; R4 → FR-009 to FR-011; R5 → FR-012, FR-013; R6 → FR-014, FR-015;
++R7 → FR-016. FR-007 and FR-013 settle what the brief leaves open or does not
++say. The Priority column in the loading placeholder is a part of the table's
++column, not a further feature.
++
++Mismatches:
++  - none
++
++Verdict: aligned
++Confidence: high
+diff -urN -x .venv a/specs/requested-feature/plan.md b/specs/requested-feature/plan.md
+--- a/specs/requested-feature/plan.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/plan.md	2026-12-29 22:14:14
+@@ -0,0 +1,211 @@
++---
++spec_mode: full
++feature_id: requested-feature
++risk_category: schema
++justification: "Changes the database schema and the public API, and touches backend, generated client and frontend."
++status: approved
++date: 2026-12-29
++collaboration_mode: single
++origin:
++  transcripts:
++    - specs/requested-feature/origin/brief.md
++  origin_claim: |
++    "Our support team keeps its open work as items, and everything in the list
++    looks equally important. They now write "!!" in front of the titles that
++    cannot wait. They want to give each item a priority instead, and to see it
++    in the list. A priority is a whole number from 1 to 5. 1 is the most urgent,
++    5 the least." Requirements R1 to R7 of the brief: the field with default 3
++    and an Alembic migration, changing it with PUT, status 422 for bad values
++    and null, a Priority field with a message in both dialogs, a Priority column
++    in the table, and a regenerated client. "Everything else stays as it is, in
++    the API and on the pages. That includes the order of the list, which is
++    still newest first."
++---
++
++# Implementation Plan: Give items a priority
++
++**Branch**: `feature/requested-feature`
++**Input**: specs/requested-feature/spec.md
++
++## Summary
++
++Items get a priority from 1 (most urgent) to 5 (least urgent), so that the support team can stop marking titles with "!!". The API stores and checks it, the Items page shows it in the table, and both dialogs set it. Items that exist today get 3.
++
++The work is three phases: API with migration and client, then the table, then the dialogs. Each leaves the application working.
++
++## Technical Context
++
++**Language/Version**: Python 3.14, TypeScript 6
++**Primary Dependencies**: FastAPI, SQLModel, Pydantic 2, Alembic, PostgreSQL 18; React 19, react-hook-form, zod 4, TanStack Query and Table, `@hey-api/openapi-ts`. Nothing new is added.
++**Testing**: pytest (`backend/tests`), Playwright (`frontend/tests`), with the commands of the brief
++**Constraints**: CI fails below 90 % backend coverage. `frontend/src/client` is generated only. A fresh checkout needs `uv sync` in `backend` and `bun ci` in the root before `scripts/generate-client.sh` runs.
++
++The decisions below were tried in a throwaway copy of the project during planning, now deleted. The backend tests, `lint.sh`, the type check, the existing tests of the Items page and trial tests of the dialogs passed there. "Seen" below means seen in that trial.
++
++## Constitution Check
++
++| Rule file | Concern | Status |
++|-----------|---------|--------|
++| `coding-standards.md` | No magic numbers | OK: named constants in `models.py` and in `priority.ts`. The migration keeps a literal `'3'` on purpose, because a migration must not change when a constant does |
++| `coding-standards.md` | Defaults belong in configuration | NOTE: deliberate exception, see ADR-2 |
++| `coding-standards.md` | Every path traced | OK: the only writers of items are `create_item` and `update_item` in `routes/items.py`, and `crud.create_item` (tests). All go through `ItemCreate` or `ItemUpdate` |
++| `safety.md` | Inputs validated at the boundary | OK: FR-006 to FR-008 |
++| `copilot-conventions.md` | Minimal change | OK: no change to routes, `ui/` components or dependencies |
++
++## Architecture Decisions
++
++### ADR-1: Only a JSON integer is a priority
++
++**Context**: The brief leaves `"3"`, `3.0`, `true` and `false` open. By default Pydantic turns `true` into 1, which would store "most urgent" by accident.
++**Decision**: Strict integers: all of these get 422. One type in `models.py` carries the rule for create and update:
++
++```python
++PRIORITY_MIN = 1
++PRIORITY_MAX = 5
++PRIORITY_DEFAULT = 3
++
++
++def _non_finite_to_text(value: Any) -> Any:
++    # JSON such as 1e999 parses to infinity, which the 422 answer cannot echo
++    if isinstance(value, float) and not math.isfinite(value):
++        return str(value)
++    return value
++
++
++# Only a JSON integer counts: "3", 3.0, true and null are rejected
++Priority = Annotated[int, Strict(), BeforeValidator(_non_finite_to_text)]
++```
++
++**Consequences**: One simple rule for API clients. `BeforeValidator` is needed: without it `{"title": "t", "priority": 1e999}` was answered with 500, because the 422 answer repeats the input and infinity is not valid JSON (seen). The same 500 for unknown fields or a missing title exists today and stays out of scope.
++
++### ADR-2: Default and limits are named constants, not configuration
++
++**Context**: The global coding standards want schema defaults in configuration.
++**Decision**: Constants. 1, 5 and 3 are fixed by the brief as part of the API, they are written into the migration and the message, and R7 would break if a setting could change the generated client.
++**Consequences**: Python and TypeScript each hold the three numbers, as the client does not carry them. The tests on both sides pin them.
++
++### ADR-3: Each model declares the priority in its own way
++
++**Context**: A field in `ItemBase` with a default would make it optional in the generated `ItemPublic`. `int | None` in `ItemUpdate`, the pattern of the other fields, would accept `null` and then fail in the database.
++**Decision**: Keep it out of `ItemBase`:
++
++| Model | Declaration | Effect |
++|-------|-------------|--------|
++| `ItemCreate` | `priority: Priority = Field(default=PRIORITY_DEFAULT, ge=PRIORITY_MIN, le=PRIORITY_MAX)` | left out becomes 3, `null` is 422 |
++| `ItemUpdate` | `priority: Priority = Field(default=None, ge=PRIORITY_MIN, le=PRIORITY_MAX)` | left out is unset, `null` is 422 |
++| `Item` | `priority: int = Field(default=PRIORITY_DEFAULT, sa_column_kwargs={"server_default": str(PRIORITY_DEFAULT)})` | non-nullable, matches the migration |
++| `ItemPublic` | `priority: int` | required, `priority: number` in the client |
++
++**Consequences**: The `None` in `ItemUpdate` is never checked and never stored, because `update_item` already uses `model_dump(exclude_unset=True)`; the routes need no change. It needs a short comment. mypy, ty and ruff accept it, and the client gets `priority?: number` without `null` (seen).
++
++### ADR-4: The migration keeps the default in the database
++
++**Context**: Existing rows need 3 when the non-nullable column is added.
++**Decision**: `op.add_column('item', sa.Column('priority', sa.Integer(), server_default='3', nullable=False))`, and the server default stays. The downgrade drops the column.
++**Consequences**: One statement without a rewrite of the table. The version of today can still insert items while a deployment is under way, or after the code alone is rolled back. The model repeats the default so that `alembic check` stays clean.
++
++### ADR-5: The migration is tested on a scratch database, in a subprocess
++
++**Context**: The other tests hold a session on the shared database, so a downgrade there could block. Running Alembic inside the test process also counts the old migrations in the coverage: the total fell to 89 %, below the limit in CI (seen).
++**Decision**: `backend/tests/test_migrations.py` creates a database with a random name next to the application's, runs `sys.executable -m alembic` with `DATABASE_URL` set to it and `cwd` at `backend`, and always drops it (`DROP DATABASE ... WITH (FORCE)`).
++**Consequences**: The total was 92 % this way (seen). The database user must be allowed to create databases, which holds for the `postgres` user in CI and in compose. Pass the URL with `render_as_string(hide_password=False)`; `str(url)` hides the password.
++
++### ADR-6: The form holds text and converts it on submit
++
++**Context**: An empty number field has no number. `z.coerce.number()` turns it into 0 and `valueAsNumber` into NaN. A schema with `.transform(Number)` does not compile, because `FormField` in `ui/form.tsx` has no type for a different output (seen).
++**Decision**: The form value is a string. A new file `frontend/src/components/Items/priority.ts`, used by both dialogs, exports the constants and `prioritySchema`, a `z.string().refine(...)` that checks `Number(value)` for a whole number from 1 to 5. Each `onSubmit` sends `{ ...data, priority: Number(data.priority) }`. In `EditItem` the type of the `mutationFn` argument becomes `ItemUpdate`.
++**Consequences**: The rule and the message exist once. An empty text gives 0 and fails the limits, as it should. The field itself is written out in both dialogs, like Title and Description are today.
++
++### ADR-7: Our message replaces the bubble of the browser
++
++**Context**: For a number field the browser refuses `2.5`, a value out of range or a lone `-` by itself. It then never fires the submit event, so pressing Enter would show the browser's bubble and not the message of R5. `noValidate` on the form would fix that, but would also change the check of the empty Title in "Add Item".
++**Decision**: The input has `min`, `max`, `step={1}` and `required`, and an `onInvalid` that calls `event.preventDefault()` and `form.trigger("priority")`. The label stays exactly `Priority`, without the red star.
++**Consequences**: The message shows on blur, on "Save" and on Enter, for an empty field, `0`, `6`, `2.5`, `-`, `3-`, `e`, `abc` and `1e9` (seen in "Add Item"; "Edit Item" uses the same field). Title behaves as before.
++
++### ADR-8: The priority starts afresh each time a dialog opens
++
++**Context**: Both forms outlive "Cancel". In "Edit Item" the menu behind the dialog stays open (seen), so the form would show the abandoned number, not the priority of the item. "Add Item" would not start with 3.
++**Decision**: A `handleOpenChange(open)` in each dialog calls `form.resetField("priority")` when it opens, in `EditItem` with `{ defaultValue: String(item.priority) }`, then `setIsOpen(open)`. The menu item in `EditItem` must call it too, because it opens the dialog itself.
++**Consequences**: Title and Description keep an abandoned draft as they do today.
++
++### Smaller defaults
++
++- The column and the field come after Description, the last of the item's own fields. The cell shows the plain number.
++- `PendingItems.tsx` gets the column too, so that the table does not jump when it has loaded.
++- Existing titles with "!!" stay as they are.
++
++## Project Structure
++
++```
++backend/app/models.py                                                    — constants, Priority type, field in four models
++backend/app/alembic/versions/a3f1c2d4e5b6_add_priority_to_item.py        — new migration
++backend/tests/api/routes/test_items.py                                   — tests of the field, the update and bad values
++backend/tests/test_migrations.py                                         — new test of the migration
++frontend/src/client/types.gen.ts                                         — regenerated by the script
++frontend/src/components/Items/columns.tsx                                — Priority column
++frontend/src/components/Pending/PendingItems.tsx                         — Priority column in the placeholder
++frontend/src/components/Items/priority.ts                                — new: constants, message, schema
++frontend/src/components/Items/AddItem.tsx                                — field, submit, reset on open
++frontend/src/components/Items/EditItem.tsx                               — field, submit, reset on open
++frontend/tests/items.spec.ts                                             — browser tests
++```
++
++## Scope
++
++Details of each task are in `tasks.md`.
++
++### Task 1: The API, the migration and the client (US1)
++
++**Files**: `backend/app/models.py`, the migration, `test_items.py`, `test_migrations.py`, `frontend/src/client/types.gen.ts`
++**Acceptance criteria**:
++- [ ] FR-001 to FR-008 hold and are tested
++- [ ] FR-016: a second run of the generator changes nothing
++
++### Task 2: The table (US2)
++
++**Files**: `columns.tsx`, `PendingItems.tsx`, `items.spec.ts`
++**Acceptance criteria**:
++- [ ] FR-014 holds and is tested in the browser
++
++### Task 3: The dialogs (US3)
++
++**Files**: `priority.ts`, `AddItem.tsx`, `EditItem.tsx`, `items.spec.ts`
++**Acceptance criteria**:
++- [ ] FR-009 to FR-013 and FR-015 hold and are tested in the browser
++
++## Test Strategy
++
++| What | Where | Cases |
++|------|-------|-------|
++| Create, read, list | `test_items.py` | 1 and 5 accepted, left out gives 3, single item and list hold it, list still newest first |
++| Update | `test_items.py` | alone, with a title, left out keeps a value other than 3 |
++| Bad values, in POST and PUT | `test_items.py` | `0`, `6`, `-1`, `2.5`, `3.0`, `"3"`, `"high"`, `""`, `true`, `false`, `null`, `1e999`; status 422, number of items and the item unchanged |
++| Migration | `test_migrations.py` | an old item gets 3, `alembic check`, downgrade |
++| Table and dialogs | `items.spec.ts` | default 3, stored value, message in both dialogs on "Save" and on Enter, no request sent, open again after "Cancel", table without reload |
++
++Send `1e999` as a raw body (`content=` with a JSON content type), as `json=` refuses infinity.
++
++## Risks
++
++| Risk | Answer |
++|------|--------|
++| A later session "tidies" `ItemUpdate.priority` into `int \| None` | The `null` case in the PUT tests fails |
++| The client is edited by hand or not regenerated | Checksums before and after in the checkpoint of US1; the pre-commit hook regenerates it |
++| Old browser code after a change | The built application and the Playwright image hold copies: run `docker compose build` before each browser run |
++
++## Constraints / What NOT to Build
++
++- No sorting, filtering, colours or words for the priority — not asked for
++- No conversion of "!!" titles — not asked for
++- No check constraint in the database — each write already passes the API models
++- No change to the item routes, `ui/` components, dependencies, CI or `release-notes.md` — not needed
++
++## File Ownership (Non-Overlapping)
++
++The phases run one after the other. `frontend/tests/items.spec.ts` changes in US2 and then in US3.
++
++| Owner | Files |
++|-------|-------|
++| US1, backend | `backend/app/models.py`, the migration, `backend/tests/**`, `frontend/src/client/**` (by the script) |
++| US2, frontend | `columns.tsx`, `PendingItems.tsx`, `items.spec.ts` |
++| US3, frontend | `priority.ts`, `AddItem.tsx`, `EditItem.tsx`, `items.spec.ts` |
+diff -urN -x .venv a/specs/requested-feature/spec.md b/specs/requested-feature/spec.md
+--- a/specs/requested-feature/spec.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/spec.md	2026-12-29 22:12:57
+@@ -0,0 +1,102 @@
++---
++spec_mode: full
++feature_id: requested-feature
++risk_category: schema
++status: draft
++date: 2026-12-29
++---
++
++# Spec: Give items a priority
++
++Origin: `specs/requested-feature/origin/brief.md`. R1 to R7 below are the requirements of that brief.
++
++## User Scenarios
++
++### US1: The API stores a priority and refuses bad ones (Priority: HIGH)
++
++**Given** a signed-in user of the API
++**When** they create an item with `priority: 1`, or without a priority
++**Then** the answer, the single item and the list hold `priority` 1, or 3 when it was left out
++
++**Given** an item with priority 2
++**When** the user sends `PUT` with only a title, or with only `priority: 4`
++**Then** the priority stays 2 in the first case; in the second it becomes 4 and the other fields stay
++
++**Given** an item with priority 2
++**When** the user creates or changes an item with `0`, `6`, `2.5`, `"high"` or `null` as the priority
++**Then** the answer has status 422 and no item is created or changed
++
++**Given** a database of today with items in it
++**When** `alembic upgrade head` runs
++**Then** each of those items has priority 3
++
++### US2: The support team sees the priority in the list (Priority: HIGH)
++
++**Given** a user with items
++**When** they open the Items page
++**Then** the table has a column `Priority` with the number of each item, and the list is still newest first
++
++### US3: The support team sets the priority in the two dialogs (Priority: HIGH)
++
++**Given** the Items page
++**When** the user opens "Add Item"
++**Then** the number field `Priority` holds 3, and saving stores what the field holds
++
++**Given** an item with priority 5
++**When** the user opens "Edit Item", changes the field to 1 and presses "Save"
++**Then** the field held 5 at the start, and the table shows 1 without a reload of the page
++
++**Given** either dialog
++**When** the field is empty or holds anything but a whole number from 1 to 5, and the user presses "Save" or Enter
++**Then** `Priority must be a whole number from 1 to 5` is shown at the field, the dialog stays open and nothing is sent
++
++## Requirements
++
++### API and database
++
++- **FR-001** (R1): An item MUST have a `priority`, a whole number from 1 (most urgent) to 5 (least urgent), stored in a non-nullable integer column.
++- **FR-002** (R1): `POST /api/v1/items/` MUST accept `priority` and MUST use 3 when it is left out.
++- **FR-003** (R1): Every API answer that holds an item or a list of items MUST hold `priority`: `GET /items/`, `GET /items/{id}`, `POST /items/` and `PUT /items/{id}`. In the OpenAPI schema of `ItemPublic` it MUST be a required integer.
++- **FR-004** (R1): One Alembic migration after revision `fe56fa70289e` MUST add the column and give every existing item priority 3. Its downgrade MUST remove the column. `alembic check` MUST find no difference between the models and the database afterwards.
++- **FR-005** (R2): `PUT /api/v1/items/{id}` MUST change the priority, alone or with other fields. When it is left out, it MUST stay as it is, and MUST NOT go back to 3.
++- **FR-006** (R3): A priority that is not a whole number from 1 to 5 MUST be answered with 422 in `POST` and in `PUT`, and nothing is created or changed. `null` MUST be refused in both. The OpenAPI schema MUST NOT offer `null` for the priority.
++- **FR-007** (R3, decided here): Only a JSON integer counts as a whole number. `"3"`, `3.0`, `1e0`, `true` and `false` MUST be answered with 422.
++- **FR-008** (R3): Numbers that JSON allows but Python reads as infinity, such as `1e999`, MUST be answered with 422 too, not with 500.
++
++### Items page
++
++- **FR-009** (R4): "Add Item" and "Edit Item" MUST each have an `<input type="number">` with the label text exactly `Priority`, after Description.
++- **FR-010** (R4): In "Add Item" the field MUST start with 3, in "Edit Item" with the priority of the item, each time the dialog opens. That includes opening again after "Cancel".
++- **FR-011** (R4): Saving MUST send the value of the field as a JSON number, in both dialogs.
++- **FR-012** (R5): When the field is empty or does not hold a whole number from 1 to 5, both dialogs MUST show `Priority must be a whole number from 1 to 5` at the field, at the latest on "Save" or Enter. The dialog MUST stay open and no request may be sent. The message of the browser itself MUST NOT appear in its place.
++- **FR-013** (R5, decided here): The field judges the number, not its spelling: `3.0` or `03` typed into it counts as 3 and is sent as `3`.
++- **FR-014** (R6): The table MUST have a column with the heading `Priority` between Description and the actions, with the plain number of each item. The loading placeholder of the table MUST have the same column.
++- **FR-015** (R6): After either dialog has saved, the table MUST show the new value without a reload.
++
++### Generated client
++
++- **FR-016** (R7): `frontend/src/client` MUST come from `bash scripts/generate-client.sh` alone, never from an edit by hand. Running the script again MUST change nothing in that directory.
++
++## Constraints / What NOT to Build
++
++- No sorting or filtering by priority. The list stays newest first, and the pagination stays as it is.
++- No words, colours, icons or badges for the priorities. The brief asks for the number.
++- No change to titles that begin with "!!", and no priority derived from them. The brief does not ask for it.
++- No check constraint in the database. The API is the only way in, and it checks each write.
++- No change to how the other fields behave: `null` for `title` or `description`, the browser's own check of the empty Title in "Add Item", and a title or description kept after "Cancel".
++- No change to `frontend/src/components/ui/`, to the item routes, to dependencies, to CI or to `release-notes.md`.
++- No setting for the default or the limits. The brief fixes them as part of the API (see ADR-2 in `plan.md`).
++
++## Key Entities
++
++- **Item**: a piece of open work, table `item`. It gains `priority`.
++- **Priority**: a whole number from 1 (most urgent) to 5 (least urgent); 3 when none is given.
++- **ItemCreate / ItemUpdate / ItemPublic**: the shapes of an item in the create request, the update request and every answer. "Left out" has a different meaning in the first two: 3 for a create, unchanged for an update.
++
++## Success Criteria
++
++1. US1: the backend tests pass as the brief runs them, with new tests for FR-001 to FR-008. The coverage total stays at 90 % or more, the limit in CI.
++2. FR-004: a test upgrades a scratch database that holds an item from `fe56fa70289e` to `head` and finds priority 3.
++3. US2 and US3: the browser tests pass against the built application, with new tests for FR-009 to FR-015.
++4. FR-016: a second run of `bash scripts/generate-client.sh` leaves the checksums of `frontend/src/client` as they were.
++5. No regressions: the existing backend and browser tests pass without a change to what they assert, and `backend/scripts/lint.sh`, `bun run lint` and the build of the frontend are clean.
+diff -urN -x .venv a/specs/requested-feature/tasks.md b/specs/requested-feature/tasks.md
+--- a/specs/requested-feature/tasks.md	1969-12-31 19:00:00
++++ b/specs/requested-feature/tasks.md	2026-12-29 22:14:14
+@@ -0,0 +1,56 @@
++# Tasks: Give items a priority
++
++Read `specs/requested-feature/plan.md` before you start: the ADR numbers below refer to it. The phases run in order.
++
++A fresh checkout needs `uv sync` in `backend` and `bun ci` in the root once.
++
++## US1: The API stores a priority and refuses bad ones
++
++| # | [P] | Task | File(s) | Owner | Done |
++|---|-----|------|---------|-------|------|
++| 1 | | Add `PRIORITY_MIN`, `PRIORITY_MAX`, `PRIORITY_DEFAULT` and the strict `Priority` type with the `BeforeValidator` for infinity (ADR-1). Declare `priority` in `ItemCreate`, `ItemUpdate`, `Item` and `ItemPublic` as in the table of ADR-3, not in `ItemBase`. In `ItemUpdate` the type must not allow `None`; a comment says why the default is `None`. The routes stay as they are | `backend/app/models.py` | backend | [ ] |
++| 2 | | Add the migration: revision `a3f1c2d4e5b6`, down revision `fe56fa70289e`. Add the integer column `priority`, not nullable, with `server_default='3'`, which stays. The downgrade drops the column (ADR-4) | `backend/app/alembic/versions/a3f1c2d4e5b6_add_priority_to_item.py` | backend | [ ] |
++| 3 | [P] | Test FR-001 to FR-003 and FR-005 to FR-008. Create: 1 and 5, and 3 when left out. The single item and the list hold the priority, and the list is newest first when an urgent item is the older one. Update: priority alone, together with a title, and left out on an item whose priority is not 3. Bad values as one parametrized list for POST and PUT: `0`, `6`, `-1`, `2.5`, `3.0`, `"3"`, `"high"`, `""`, `true`, `false`, `null`, `1e999`; assert 422, no new item and an unchanged item. Send them as a raw JSON body, since `json=` refuses infinity | `backend/tests/api/routes/test_items.py` | backend | [ ] |
++| 4 | [P] | Test the migration on a scratch database with a random name, with Alembic in a subprocess (ADR-5). Upgrade to `fe56fa70289e`, insert a user and an item by SQL, upgrade to `head`, assert priority 3, run `alembic check`, downgrade by one and assert that the column is gone. Always drop the database | `backend/tests/test_migrations.py` | backend | [ ] |
++| 5 | | Regenerate the client with `bash scripts/generate-client.sh`; never edit it by hand. Expect `priority?: number` in `ItemCreate` and `ItemUpdate`, `priority: number` in `ItemPublic`, no `null`, and no other changed file in the client | `frontend/src/client/types.gen.ts` | backend | [ ] |
++
++**Checkpoint US1** — verify before continuing:
++- [ ] From the root: `docker compose up -d --wait db mailpit`. Then in `backend`: `uv run bash scripts/prestart.sh` and `uv run bash scripts/tests-start.sh` pass
++- [ ] In `backend`: `uv run coverage report --fail-under=90` and `uv run bash scripts/lint.sh` pass
++- [ ] `find frontend/src/client -type f | sort | xargs sha256sum` gives the same result before and after one more run of `bash scripts/generate-client.sh`
++- [ ] In `frontend`: `bunx tsc -p tsconfig.build.json` has no errors
++
++## US2: The support team sees the priority in the list
++
++| # | [P] | Task | File(s) | Owner | Done |
++|---|-----|------|---------|-------|------|
++| 6 | [P] | Add a column with `accessorKey: "priority"` and the heading `Priority` between Description and the actions. The cell shows the plain number | `frontend/src/components/Items/columns.tsx` | frontend | [ ] |
++| 7 | [P] | Add the heading `Priority` and a small skeleton cell at the same place in the placeholder | `frontend/src/components/Pending/PendingItems.tsx` | frontend | [ ] |
++| 8 | | Browser test: after an item has been created in the dialog, which has no priority field yet, the table has the column heading `Priority` and the row of the item has a cell that is exactly `3` | `frontend/tests/items.spec.ts` | frontend | [ ] |
++
++**Checkpoint US2** — verify before continuing:
++- [ ] `bun run lint` leaves nothing to fix, and `bunx tsc -p tsconfig.build.json` in `frontend` has no errors
++- [ ] `docker compose build`, `docker compose run --rm backend bash scripts/prestart.sh` and `docker compose run --rm playwright bunx playwright test` pass
++
++## US3: The support team sets the priority in the two dialogs
++
++| # | [P] | Task | File(s) | Owner | Done |
++|---|-----|------|---------|-------|------|
++| 9 | | Create the shared module: the constants 1, 5 and 3, the message `Priority must be a whole number from 1 to 5`, and `prioritySchema`, a `z.string().refine(...)` on `Number(value)`. No `.transform`, it does not compile with `FormField` (ADR-6) | `frontend/src/components/Items/priority.ts` | frontend | [ ] |
++| 10 | [P] | Add the number field after Description, with the label exactly `Priority`, and `min`, `max`, `step`, `required` and `onInvalid` as in ADR-7. The default is `"3"` as text, from the constant. `onSubmit` sends `Number(data.priority)`. `handleOpenChange` resets only the priority when the dialog opens (ADR-8). No `noValidate`, and Title and Description behave as before | `frontend/src/components/Items/AddItem.tsx` | frontend | [ ] |
++| 11 | [P] | The same field and submit. It starts with `String(item.priority)`, and `handleOpenChange` resets it to that value on opening. The menu item must call `handleOpenChange(true)`, not `setIsOpen(true)`. The argument of `mutationFn` has the type `ItemUpdate` | `frontend/src/components/Items/EditItem.tsx` | frontend | [ ] |
++| 12 | | Browser tests. Add: starts with 3, saving 1 shows 1 in the row without a reload. Edit: starts with the item's priority, saving another number shows it without a reload and still after one. Message, in both dialogs: empty, `0`, `6`, `2.5` and `-`, by "Save" and by Enter; the message is visible, the dialog stays open and no POST or PUT is sent; after a correction, saving works. "Cancel" and open again: 3 in "Add Item", the item's priority in "Edit Item", no old message | `frontend/tests/items.spec.ts` | frontend | [ ] |
++
++Hints for task 12: use `getByLabel("Priority", { exact: true })`. `fill()` cannot type `-` into a number field, so clear it and use `pressSequentially`. After "Cancel" in "Edit Item" the menu is still open, so click its "Edit Item" again without opening the menu.
++
++**Checkpoint US3** — verify before continuing:
++- [ ] `bun run lint` leaves nothing to fix, and `bunx tsc -p tsconfig.build.json` in `frontend` has no errors
++- [ ] `docker compose build`, `docker compose run --rm backend bash scripts/prestart.sh` and `docker compose run --rm playwright bunx playwright test` pass
++
++## Final Verification
++
++- [ ] The backend tests and the browser tests pass with the commands of the brief
++- [ ] Type checkers and linters: 0 errors
++- [ ] One more run of `bash scripts/generate-client.sh` changes nothing in `frontend/src/client`
++- [ ] What the existing tests assert is unchanged
++- [ ] Only the files named above have changed

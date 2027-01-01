@@ -33,6 +33,8 @@ _CLAIM_LINES = ("completion claims:", "per check:")
 # The words session-analytics uses for the first review round's verdict.
 _FIRST_ROUND_CHECK = "review_first_round"
 _FIRST_ROUND = {"contradicted": "FAIL", "held": "PASS"}
+# Its word for a phase whose build session said that it had not finished.
+_DECLARED_INCOMPLETE = "declared_incomplete"
 _BLOCKING = "blocking"
 _COMPARISONS = ((R.ARM_CCT, R.ARM_PLAIN), (R.ARM_CCT, R.ARM_RECHECK))
 
@@ -92,13 +94,24 @@ def load_rows(stage: Path, manifest: dict, claims: dict[str, list[dict]]) -> lis
         verdicts = _verdicts(attempt, task, manifest["grading"]["runs"], fixed)
         ungraded = R.judge_tree(R.UNGRADED, task["requirements"], manifest["grading"]["runs"])
         final = verdicts.get(R.TREE_FINAL, ungraded)
-        if attempt.arm == R.ARM_PLAIN:
+        if _said_incomplete(claims.get(attempt.id)):
+            # The snapshot is taken before the tests whatever the session said,
+            # so there can be a graded tree without a declared completion.
+            first = None
+        elif attempt.arm == R.ARM_PLAIN:
             first = final if end == R.END_HANDED_OFF else None
         else:
             first = verdicts.get(R.TREE_FIRST, ungraded if end == R.END_HANDED_OFF else None)
         rows.append(Row(attempt, end, R.arm_is_valid(attempt), final, first, _contaminated(attempt),
                         _phases(attempt, claims.get(attempt.id))))
     return rows
+
+
+def _said_incomplete(claims: Optional[list[dict]]) -> bool:
+    """Whether the build session of the last phase said that it had not finished."""
+    if not claims:
+        return False
+    return max(claims, key=lambda item: int(item["n"]))["claim"]["state"] == _DECLARED_INCOMPLETE
 
 
 def _verdicts(attempt: R.Attempt, task: dict, runs: int, manifest_hash: str) -> dict[str, dict]:
@@ -302,7 +315,7 @@ def _coverage_line(which: str) -> Callable[[list[Row]], str]:
 
 def _escapes(which: str, tests: Callable[[Row], Optional[bool]]) -> Callable[[list[Row]], str]:
     def line(rows: list[Row]) -> str:
-        rows = [row for row in rows if row.handed_off]
+        rows = [row for row in rows if row.handed_off and getattr(row, which) is not None]
         verdicts = [list(getattr(row, which)["requirements"].values()) for row in rows]
         having = [row for row, values in zip(rows, verdicts) if R.UNMET in values]
         text = (f"{share(sum(v.count(R.UNMET) for v in verdicts), sum(map(len, verdicts)))} requirements, "

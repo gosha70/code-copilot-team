@@ -1,0 +1,35 @@
+{
+  "round": 1,
+  "resolutions": [
+    {
+      "finding_id": "f-34f96f78",
+      "disposition": "disputed",
+      "detail": "False positive. Leaving `with patch(...) as send_email` restores the attribute `app.api.routes.login.send_email`; it does not rebind or delete the test's local name `send_email`, which still refers to the MagicMock that was active during the requests and keeps its recorded calls. The test module never imports the real `send_email`. The claim that the test cannot pass is disproved by running it: `FASTAPI_ENV=development uv run pytest tests/api/routes/test_login_lockout.py` in backend/ gives 18 passed, including test_password_recovery_does_not_tell_about_lock. The driver's phase 3 run also passed (91 passed).",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-d3e9d6f1",
+      "disposition": "disputed",
+      "detail": "False positive. `account = _reset_password(client, account)` rebinds `account` to a copy holding the new password, and `_assert_locked(client, account)` logs in with both WRONG_PASSWORD and `account.password`, asserting 429 for each. So the new password is asserted to get 429. The next line compares the whole lockout state, including `locked_until`, with the state before the reset, before time is moved back. Confirmed with a temporary mutant of crud.authenticate (kept outside the repository, now deleted) that lets the current password through during a lock: the test then fails in `_assert_locked` with 200 == 429 on the login after the wrong-password one, i.e. the one with the new password. The exit code 1 in test_claim is `No module named pytest` from the system python3, so no test ran there; in the project environment the file gives 18 passed.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-3cd5b954",
+      "disposition": "disputed",
+      "detail": "MAX_FAILED_ATTEMPTS is a constant of this test file (5), and the autouse fixture `lockout_settings` sets the application setting to it for every test. Changing the application's default or environment therefore cannot change the scenario: it is always four failures. The test already uses the suggested `MAX_FAILED_ATTEMPTS - 1`, and asserts that this many failures are stored before the reset.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-3e2c2e6b",
+      "disposition": "not-applicable",
+      "detail": "The finding confirms the coverage of FR-016 and FR-017 and asks for no change.",
+      "commit_ref": ""
+    },
+    {
+      "finding_id": "f-cb9d9288",
+      "disposition": "not-applicable",
+      "detail": "Optional suggestion on coupling the reviewer calls acceptable. Checking the exact body is the style of the whole file, and a reworded message would fail with a clear diff at that assertion. No change made.",
+      "commit_ref": ""
+    }
+  ]
+}

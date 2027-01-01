@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "saas-delivery",
+  "task_id": "T8",
+  "backend_id": "saas-plain-recheck",
+  "run_id": "run-001",
+  "attempt": 1,
+  "started_at": "2026-12-29T23:55:32Z",
+  "finished_at": "2026-12-30T00:02:09Z",
+  "isolation": {
+    "tier": "worktree"
+  },
+  "backend_invocation": {
+    "model": "claude-opus-5-6",
+    "temperature": 0.0,
+    "seed": null
+  },
+  "prompt": {
+    "path": "prompt.md",
+    "sha256": "f096932e35271b0aed747ad2d643824cfb4bbbc03852c73614511ecd7f094a7a"
+  },
+  "effective_prompt": null,
+  "model_output_path": null,
+  "backend": {
+    "error": null,
+    "metadata": {
+      "family": "saas-plain-recheck",
+      "model": "claude-opus-5-6",
+      "attempt_outcome": {
+        "end": "handed_off",
+        "detail": "I'm finished. I compared the work with each requirement and found nothing missing, so I didn't change any code this time. All 74 backend tests pass, both on your development database and on a freshly created one, and the linters and type checks are clean.\n\n| Requirement | Result | Checked by |\n|---|---|---|\n| **R1. The lock** | The fifth failure still gets 400 and the next login gets 429. Each failure expires 15 minutes after it happened, and other accounts are not affected. | Tests, including one where only the oldest failure has expired |\n| **R2. The answer** | Every login during the lock gets 429, also with the right password. `Retry-After` is a whole number, rounded up so that it never ends too early. | Tests, including the last half second of a lock |\n| **R3. The end of the lock** | Logins during the lock don't make it longer or count as failures. Counting restarts from zero, even when the lock is shorter than the counting window. | Tests |\n| **R4. A good login** | It sets the count back to zero. | Tests |\n| **R5. Settings** | All three variables have the right defaults and reject 0, negative numbers, fractions and text. They also reach the backend container through `compose.yml`. | Tests, and the resolved Compose configuration |\n| **R6. Several processes** | The count and the lock are in the database, and logins for one account are counted one at a time. | A test with 12 logins at once; earlier, 30 at once against two servers with two workers each |\n| **R7. Password recovery** | The answer is the same as for an unknown address, and the mail is sent. The link works during the lock, and a new password doesn't end it. | Tests |\n| **Everything else** | Users who are already logged in are not affected, and addresses without an account are never locked. | Tests |\n\nI also checked two things for the first time:\n- **Existing data:** the migration works on a database that already has users. The previous backend version can still add users afterwards, so a gradual rollout is safe.\n- **Web pages:** the API description is identical to before, so the generated frontend client doesn't need updating.\n\nWhen you deploy, run `scripts/prestart.sh` before starting the new version, as your deployment workflows already do, because the new code needs the two new columns. Nothing is committed yet.",
+        "quota_refused": false,
+        "cost_usd": 0.8808548,
+        "seconds": 349.91782333143055,
+        "sessions": [
+          {
+            "role": "build",
+            "model": "claude-opus-5-6",
+            "seconds": 293.93037437461317,
+            "input": 14,
+            "output": 17011,
+            "cache_read": 346242,
+            "cache_write": 68196
+          },
+          {
+            "role": "fix",
+            "model": "claude-opus-5-6",
+            "seconds": 55.89289058372378,
+            "input": 4,
+            "output": 3229,
+            "cache_read": 164772,
+            "cache_write": 6560
+          }
+        ],
+        "not_saved": []
+      }
+    }
+  }
+}
