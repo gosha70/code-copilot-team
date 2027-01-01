@@ -210,7 +210,7 @@ class NoBilling(unittest.TestCase):
         (self.tmp / ".claude" / "settings.json").write_text((HERE / "common-settings.json").read_text())
         version = self.tmp / "v"; version.write_text("#!/bin/sh\necho 2.1.358\n"); version.chmod(0o755)
         record = self.tmp / "record.json"
-        subprocess.run(["python3", str(HERE / "run_manifest.py"), "make", "--arm", "cct-robust", "--out", str(record), "--builder-model", "claude-sonnet-5-6",
+        subprocess.run(["python3", str(HERE / "run_manifest.py"), "make", "--arm", "cct-robust", "--out", str(record), "--calls", str(self.tmp / "calls.jsonl"), "--builder-model", "claude-sonnet-5-6",
                         "--builder-effort", "medium", "--reviewer-model", "claude-opus-5-6", "--reviewer-effort", "high", "--stand-in-model", "s",
                         "--cct-commit", "c", "--claude", str(version)], env=self.env, cwd=self.tmp, check=True)
         return record
@@ -230,6 +230,11 @@ class NoBilling(unittest.TestCase):
         self.assertEqual((last["event"], last["effective"]["effort"]), ("refused", "low"))
         (clone / ".claude" / "settings.local.json").unlink()
         self.assertEqual(run("-p", "--permission-mode", "default").returncode, 98)
+        elsewhere = self.tmp / "other-calls.jsonl"                                    # one attempt, one log
+        r = run(*build, "--resume", "550e8400-e29b-41d4-a716-446655440000", BENCH_CALLS=str(elsewhere))
+        self.assertEqual((r.returncode, r.stdout), (98, ""))
+        self.assertIn("BENCH_CALLS is not the log of this attempt", r.stderr)
+        self.assertEqual({c["attempt"] for c in self.calls() if c["event"] == "start"}, {json.loads(record.read_text())["attempt"]["id"]})
         self.assertEqual(run(*build).returncode, 0)
 
     def test_the_guard_starts_no_model_it_cannot_write_down(self):

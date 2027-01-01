@@ -18,7 +18,7 @@ class RunManifest(unittest.TestCase):
 
     def record(self, arm="cct-robust", **env):
         args = argparse.Namespace(arm=arm, builder_model=self.builder, builder_effort="medium", reviewer_model="r", reviewer_effort="high",
-                                  stand_in_model="s", cct_commit="c", project=str(self.project), claude=str(self.claude))
+                                  stand_in_model="s", cct_commit="c", calls=str(self.tmp / "calls.jsonl"), project=str(self.project), claude=str(self.claude))
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
         with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
             return run_manifest.make(args)
@@ -108,7 +108,7 @@ class RunManifest(unittest.TestCase):
         record = dict(record or self.record(arm=arm), arm=arm)
         record["declared"] = dict(record["declared"], builder_model="claude-sonnet-5-6", reviewer_model="claude-opus-5-6")
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
-        with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
+        with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **dict({"BENCH_CALLS": str(self.tmp / "calls.jsonl")}, **env)), clear=True):
             return run_manifest.launch(list(flags), at or self.project, record)
 
     def machine(self):
@@ -179,9 +179,27 @@ class RunManifest(unittest.TestCase):
         record = self.record()
         self.assertEqual(self.launch(*self.DRIVER, record=record)[1], [])
         (self.project / ".claude").mkdir(); own = self.project / ".claude" / "settings.json"
-        for more in ({"sandbox": {"enabled": True}}, {"disableAllHooks": True}, {"hooks": {"Stop": []}}):
-            own.write_text(json.dumps(more))
-            self.assertEqual(self.launch(*self.DRIVER, record=record)[1], [f"{next(iter(more))} (not as recorded)"])
+        for more in (({"sandbox": {"enabled": True}}, "sandbox.enabled"), ({"disableAllHooks": True}, "disableAllHooks (not decided)"), ({"hooks": {"Stop": []}}, "hooks (not as recorded)")):
+            own.write_text(json.dumps(more[0]))
+            self.assertEqual(self.launch(*self.DRIVER, record=record)[1], [more[1]])
+
+    def test_what_a_session_may_do_is_the_same_in_every_arm(self):
+        common = self.machine()
+        reference = self.record(arm="cct-robust")
+        self.assertEqual(self.common(arm="plain-plan"), [])
+        for more, named, key in (({"sandbox": {"enabled": True}}, "sandbox.enabled", "sandbox"),
+                                 ({"sandbox": {"enabled": False, "filesystem": {"denyRead": ["~/x"]}}}, "sandbox.filesystem (not decided)", "sandbox"),
+                                 ({"sandbox": {"enabled": False, "excludedCommands": ["make"]}}, "sandbox.excludedCommands (not decided)", "sandbox"),
+                                 ({"disableAllHooks": True}, "disableAllHooks (not decided)", "disableAllHooks"),
+                                 ({"agent": "x"}, "agent (not decided)", "agent"), ({"enabledPlugins": {"x@y": True}}, "enabledPlugins (not decided)", "enabledPlugins")):
+            (self.config / "settings.json").write_text(json.dumps(dict(common, **more)))
+            self.assertEqual(self.common(arm="plain-plan"), [named])
+            self.assertEqual(self.launch(*self.DRIVER, arm="plain-plan")[1], [named])
+            self.assertEqual(run_manifest.compare(self.record(arm="plain-plan"), reference), ["access." + key])
+        hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "exit 2"}]}]}
+        (self.config / "settings.json").write_text(json.dumps(dict(common, hooks=hooks)))             # only CCT brings hooks
+        self.assertEqual((self.common(arm="plain-plan"), self.common(arm="cct-light", CCT_HOME=str(self.tmp / "none"))), (["hooks (not decided)"], []))
+        self.assertEqual(run_manifest.compare(self.record(arm="cct-light"), reference), [])
 
     def test_a_flag_nobody_decided_is_refused(self):
         self.machine()
@@ -213,42 +231,85 @@ class RunManifest(unittest.TestCase):
         other = self.tmp / "other.toml"; other.write_text(self.PROFILE % 60)
         self.assertEqual(self.launch(*self.REVIEW, record=record, CCT_PROVIDER_PROFILE=str(other))[1], ["the reviewer's profile is not the recorded one"])
 
-    def test_the_launches_of_an_attempt_are_checked_from_the_guards_record(self):
+    def attempt(self):
+        """A finished attempt: its run record, the guard's lines and the session files. Every launch takes one minute, and
+        what a session writes stands in the middle of it. Returns the record, `start`, `wrote` and `check`."""
         self.machine()
-        good, record, calls = self.launch(*self.DRIVER)[0], self.tmp / "r.json", self.tmp / "calls.jsonl"
-        data = self.record(); data["declared"].update(builder_model="claude-sonnet-5-6", reviewer_model="claude-opus-5-6"); record.write_text(json.dumps(data))
-        sessions = self.tmp / "projects"; (sessions / "-work").mkdir(parents=True); (sessions / "-work" / "s1.jsonl").write_text("")
+        data = self.record(); data["declared"].update(builder_model="claude-sonnet-5-6", reviewer_model="claude-opus-5-6")
+        good = self.launch(*self.DRIVER)[0]
+        calls, sessions = self.tmp / "calls.jsonl", self.tmp / "projects"
+        at = lambda minute, second: "2027-01-01T10:%02d:%02d.000000+00:00" % (minute, second)
+        def start(call="c1", minute=1, session="s1", **more):
+            line = {"event": "start", "call": call, "time": at(minute, 0), "model_call": True, "effective": good, "attempt": data["attempt"]["id"], "session": session}
+            return dict(line, **more)
+        def wrote(*minutes, name="-work/s1.jsonl", role="assistant"):
+            path = sessions / name; path.parent.mkdir(parents=True, exist_ok=True)
+            lines = [{"type": "mode", "mode": "x"}] + [{"type": role, "timestamp": "2027-01-01T10:%02d:30.000Z" % m, "message": {"role": role}} for m in minutes]
+            path.write_text("".join(json.dumps(l) + "\n" for l in lines)); return path
         def check(*lines, end=True):
-            """The lines as given; every call that starts gets its end, unless the test says otherwise."""
-            done = [{"event": "end", "call": c, "exit": 0} for c in {s["call"] for s in lines if s["event"] == "start"}] if end else []
-            calls.write_text("".join(json.dumps(s) + "\n" for s in [*lines, *done]))
+            """Every call that starts gets its end, unless the test says otherwise."""
+            done = [{"event": "end", "call": l["call"], "exit": 0, "time": l.get("time", at(0, 0)).replace(":00.", ":59.")} for l in lines if l["event"] == "start"] if end else []
+            calls.write_text("".join(json.dumps(l) + "\n" for l in [*lines, *done]))
             return run_manifest.launches_wrong(data, calls, sessions)
-        start = lambda effective, **more: dict({"event": "start", "call": "c1", "model_call": True, "effective": effective, "checked": True, "session": "s1"}, **more)
-        self.assertEqual(check(start(good)), [])
-        self.assertEqual(check(start(good), start(None, model_call=False, call="c0", session=None)), [])   # claude --version
-        self.assertEqual(check(start(good), start(dict(good, effort="low"), call="c2")), ["c2: effort low and not medium"])
-        self.assertEqual(check(start(good), start(None, call="c3")), ["c3: what it ran on is not on record"])
-        self.assertEqual(check(start(good, checked=False)), ["c1: started without the run record"])
-        self.assertEqual(check(), ["no launch is on record", "s1: a session file without a launch"])
-        self.assertEqual(run_manifest.main(["launches", str(record), str(calls), str(sessions)]), 1)
-        check(start(good)); self.assertEqual(run_manifest.main(["launches", str(record), str(calls), str(sessions)]), 0)
-        # the record itself has to be whole: every start has one end, every session file a launch and the other way round
-        one, end = start(good), {"event": "end", "call": "c1", "exit": 0}
-        self.assertEqual(check(one, end=False), ["c1: no end is on record"])
-        self.assertEqual(check(one, end, end), ["c1: more than one end is on record"])
-        self.assertEqual(check(one, one), ["c1: more than one start is on record"])
-        self.assertEqual(check(one, {"event": "killed", "call": "c1"}, end=False), [])
-        self.assertEqual(check(one, {"event": "end", "call": "c9"}), ["c9: an end without a start"])
+        return data, good, calls, sessions, start, wrote, check
+
+    def test_the_launches_of_an_attempt_are_checked_from_the_guards_record(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        wrote(1, 2)
+        self.assertEqual(check(start(), start("c2", 2)), [])                                       # one session, taken up again
+        self.assertEqual(check(start(), start("c2", 2), start("c0", 3, None, model_call=False, effective=None, attempt=None)), [])   # claude --version
+        self.assertEqual(check(start(), start("c2", 2, effective=dict(good, effort="low"))), ["c2: effort low and not medium"])
+        self.assertEqual(check(start(), start("c2", 2, effective=None)), ["c2: what it ran on is not on record"])
+        for other in (None, "another"):
+            self.assertEqual(check(start(attempt=other), start("c2", 2)), ["c1: not started under this run record"])
+        record = self.tmp / "r.json"; record.write_text(json.dumps(data))
+        for lines, code in (((start(),), 1), ((start(), start("c2", 2)), 0)):
+            check(*lines); self.assertEqual(run_manifest.main(["launches", str(record), str(calls), str(sessions)]), code)
+
+    def test_the_guards_record_has_to_be_whole_in_itself(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        wrote(1)
+        one, end = start(), {"event": "end", "call": "c1", "exit": 0, "time": "2027-01-01T10:01:59+00:00"}
+        self.assertIn("c1: no end is on record", check(one, end=False))
+        self.assertIn("c1: more than one end is on record", check(one, end, end, end=False))
+        self.assertIn("c1: more than one start is on record", check(one, one))
+        self.assertEqual(check(one, dict(end, event="killed"), end=False), [])
+        self.assertEqual(check(one, dict(end, call="c9")), ["c9: an end without a start"])
         self.assertEqual(check(one, {"event": "refused", "call": "c9"}), [])                       # nothing ran
-        self.assertEqual(check(one, start(good, call="c2", session="s2")), ["c2: its session file s2 is missing"])
-        self.assertEqual(check(one, start(good, call="c2", session=None)), ["c2: which session it was is not on record"])
-        (sessions / "-clone" / "s7" / "subagents").mkdir(parents=True); (sessions / "-clone" / "s7" / "subagents" / "agent-1.jsonl").write_text("")
-        (sessions / "-clone" / "s7.jsonl").write_text("")                                          # the unrecorded second session
-        self.assertEqual(check(one), ["s7: a session file without a launch"])
-        self.assertEqual(check(one, start(good, call="c2", session="s7")), [])
+        self.assertEqual(check(one, start("c2", 2, None)), ["c2: which session it was is not on record"])
+        self.assertIn("c1: when it ran is not on record", check(dict(one, time="soon")))
         check(one); calls.write_text(calls.read_text() + '{"event": "sta')
-        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions)[0], "line 3 of the guard's record is unreadable")
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["line 3 of the guard's record is unreadable"])
         self.assertEqual(run_manifest.launches_wrong(data, self.tmp / "none.jsonl", sessions)[0], "the guard's record cannot be read")
+        self.assertIn("no launch is on record", check())
+
+    def test_a_launch_that_the_guards_record_lacks_is_found_in_the_session_files(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        wrote(1, 2)                                                                                # taken up again in minute 2, written down elsewhere
+        self.assertEqual(check(start()), ["s1: its session file has entries from a time without a launch, the first at 2027-01-01T10:02:30.000Z"])
+        wrote(1); wrote(3, name="-work/s1/subagents/agent-1.jsonl")
+        self.assertEqual(check(start()), ["s1: its session file has entries from a time without a launch, the first at 2027-01-01T10:03:30.000Z"])
+        wrote(1, name="-work/s1/subagents/agent-1.jsonl"); wrote(2, name="-clone/s7.jsonl")        # a whole session
+        self.assertEqual(check(start()), ["s7: a session file without a launch"])
+        self.assertEqual(check(start(), start("c2", 2, "s7")), [])
+
+    def test_every_launch_has_to_have_left_something_in_the_main_session_file(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        main = wrote(1); wrote(1, 2, name="-work/s1/subagents/agent-1.jsonl")
+        self.assertEqual(check(start(), start("c2", 2)), ["c2: it left nothing in its session file s1"])
+        main.unlink()                                                                              # the subagent's file is not enough
+        self.assertEqual(check(start()), ["c1: its session file s1 is missing",
+                                          "s1: its session file has entries from a time without a launch, the first at 2027-01-01T10:02:30.000Z"])
+
+    def test_an_attempt_has_one_log(self):
+        self.machine()
+        record = self.record()
+        self.assertEqual(self.launch(*self.DRIVER, record=record)[1], [])
+        self.assertEqual(self.launch(*self.DRIVER, record=record, BENCH_CALLS=str(self.tmp / "other.jsonl"))[1], ["BENCH_CALLS is not the log of this attempt"])
+        self.assertEqual(self.launch(*self.DRIVER, record=dict(record, attempt=None))[1], ["BENCH_CALLS is not the log of this attempt"])
+        again = self.record()
+        self.assertNotEqual(record["attempt"]["id"], again["attempt"]["id"])
+        self.assertEqual(run_manifest.compare(record, again), [])                                  # its name and its log are its own
 
     def test_drop_in_files_of_managed_settings_are_read(self):
         folder = self.tmp / "managed"; (folder / "managed-settings.d").mkdir(parents=True)
@@ -399,7 +460,7 @@ class RunManifest(unittest.TestCase):
         write(common)
         self.assertEqual(self.common(), [])
         write(dict(copy(), hooks={"Stop": []}, env=dict(common["env"], HOOK_STOP_BLOCK="false")))   # CCT's own settings stay
-        self.assertEqual(self.common(), [])
+        self.assertEqual(self.common(arm="cct-light"), [])
         for key in common:
             less = copy(); del less[key]; write(less)
             self.assertTrue(self.common() and all(line.startswith(key) for line in self.common()), key)

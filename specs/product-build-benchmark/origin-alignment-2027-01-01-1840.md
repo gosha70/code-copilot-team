@@ -1,6 +1,6 @@
 # Origin alignment check: product-build-benchmark (after the review in depth)
 
-Date: 2027-01-01 15:57 UTC
+Date: 2027-01-01 18:40 UTC
 
 Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 and `origin/2026-12-31-owner.md`.
 
@@ -16,6 +16,7 @@ Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 an
   The arms are alike and the driver is as shipped. The owner confirmed it on 2027-01-01.
 - Every launch of a model is checked before it starts, in the folder it runs in. A launch that cannot be
   written down is not made, and afterwards the record is held against the session files.
+- The sandbox for shell commands is off in every arm, as Claude Code and CCT ship it. This serves the comparison of arms.
 
 ## Mismatches
 

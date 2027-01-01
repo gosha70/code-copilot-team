@@ -16,9 +16,9 @@
     run_manifest.py same A B        exit 0 if two records have the same inputs, else 1 with the keys that differ
     run_manifest.py observed --into FILE SESSIONS_DIR     after the attempt: the models its sessions really ran on
     run_manifest.py launches RECORD CALLS SESSIONS     after the attempt: the same judgement over every launch the guard
-                                    wrote down, and whether that record is whole: one start and one end for each call, a
-                                    session file under SESSIONS (~/.claude/projects) for each launch, and a launch for
-                                    each session file
+                                    wrote down, and whether that record is whole: one start and one end for each call; for
+                                    each launch a message in the session's main file under SESSIONS (~/.claude/projects)
+                                    from the time it ran; and no message from a time without a launch
     run_manifest.py models A [B]    exit 0 if the models that answered in A are the ones its set-up names (and, with a
                                     second attempt of the same arm, the same ones as in B), else 1 with what is wrong
 
@@ -33,7 +33,8 @@ a copy would say nothing about the machine it was copied to. A record holds
     session (CLAUDE.md, rules, skills, hooks, commands, agents; the user's and the project's), and CCT's own
     configuration: the reviewer's profile it really uses (CCT_PROVIDER_PROFILE goes before the file in its folder)
     and every CCT_ variable, by its value only if it is a known setting of the benchmark and never a credential; the
-    other settings that decide what a session may do (hooks, sandbox). The time CCT was installed at is left out: it differs between two machines that are alike.
+    other settings that decide what a session may do (sandbox, hooks). It gives the attempt an id and names its one log
+    of launches, --calls, which the guard has to write to. The time CCT was installed at is left out: it differs between two machines that are alike.
 Without a version of Claude Code there is no record: two unknown versions would look like the same one.
 The driver's automation file does not exist yet at the start, and the arm decides a part of it (the test command, for
 example). So it is no input: `automation` checks the decided part when the file is there.
@@ -57,7 +58,7 @@ taken out and compared in a normal form:
 A shared input that is missing from either record, or one that could not be read, counts as a difference.
 """
 from __future__ import annotations
-import argparse, hashlib, json, os, pathlib, re, subprocess, sys, time
+import argparse, datetime, hashlib, json, os, pathlib, re, subprocess, sys, time, uuid
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checklist.md", "evaluation-sheet.md",
@@ -65,15 +66,15 @@ FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checkl
 # By pattern and not by a list: a new version of Claude Code brings new names.
 MODEL_VARIABLE = re.compile(r"(ANTHROPIC|CLAUDE_CODE)_\w*(MODEL|EFFORT|THINKING)\w*|MAX_THINKING_TOKENS|CCT_ROUTING_LLM")
 MODEL_KEY = re.compile(r"model|effort|thinking|^ultracode$", re.I)
-NOT_AN_INPUT = {"made_at", "observed_models", "automation"}
+NOT_AN_INPUT = {"made_at", "attempt", "observed_models", "automation"}
 SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions", "model_settings",
-                      "effort_from_settings"}
+                      "effort_from_settings", "access"}
 MANAGED = pathlib.Path("/etc/claude-code")
 INSTRUCTIONS = ("CLAUDE.md", "rules", "skills", "hooks", "commands", "agents")  # files and folders of ~/.claude
 DECIDED_AUTOMATION = json.loads((HERE / "tools" / "automation-decided.json").read_text())
-# Settings beside the permissions that decide what a session may do. CCT brings hooks of its own, so they are held
-# against the attempt's own record and not against the common settings.
-ACCESS = ("hooks", "disableAllHooks", "sandbox", "autoMode", "agent", "enabledPlugins", "allowManagedPermissionRulesOnly",
+# Settings beside the permissions that decide what a session may do: the same in every arm, as the common settings say.
+# Hooks are the one exception. CCT brings its own, so they are held against the attempt's own record.
+ACCESS = ("disableAllHooks", "sandbox", "autoMode", "agent", "enabledPlugins", "allowManagedPermissionRulesOnly",
           "allowManagedHooksOnly")
 # The CCT_ variables whose value goes on record. Of any other one only the name does: it can hold a key.
 CCT_SETTINGS = ("CCT_REVIEW_TIMEOUT_SEC", "CCT_REVIEW_MAX_ROUNDS", "CCT_REVIEW_DIFF_MAX_LINES", "CCT_REVIEW_ADVISORY",
@@ -303,7 +304,12 @@ def cct_variables() -> dict:
 
 def access_in_effect(files: list) -> dict:
     found, _ = merged(files)
-    return {key: sha(json.dumps(found[key], sort_keys=True).encode()) for key in ACCESS if key in found}
+    return {key: sha(json.dumps(found[key], sort_keys=True).encode()) for key in ACCESS if found.get(key) not in (None, {}, [])}
+
+
+def hooks_in_effect(files: list):
+    hooks = merged(files)[0].get("hooks")
+    return sha(json.dumps(hooks, sort_keys=True).encode()) if hooks else None
 
 
 def make(args) -> dict:
@@ -313,6 +319,8 @@ def make(args) -> dict:
     files = settings_files(config, pathlib.Path(args.project))
     return {
         "made_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        # One attempt has one log of its launches, and every line in it carries the attempt's id.
+        "attempt": {"id": str(uuid.uuid4()), "calls": str(pathlib.Path(args.calls).resolve())},
         "frozen": frozen_files(),
         "claude_code": version,
         "declared": {"builder_model": args.builder_model, "builder_effort": args.builder_effort,
@@ -323,6 +331,7 @@ def make(args) -> dict:
         "settings": settings_in_effect(files),
         "permissions": permissions_in_effect(files),
         "access": access_in_effect(files),
+        "hooks": hooks_in_effect(files),
         "model_settings": model_settings_in_effect(files),
         "effort_from_settings": {args.builder_model: effort_from_settings(files, args.builder_model)},
         "agents": agents_in_effect(config),
@@ -454,6 +463,8 @@ def common_wrong(project: pathlib.Path, arm: str = "", flags=()) -> list[str]:
     block = {key: value for key, value in (found.get("permissions") or {}).items() if value != []}
     wrong = (unlike(want, found)
              + [f"{key} (not decided)" for key in not_decided(block, want["permissions"], "permissions.")]
+             + [f"{key} (not decided)" for key in not_decided({key: found[key] for key in ACCESS if found.get(key) != [] and key in found}, want)]
+             + (["hooks (not decided)"] if found.get("hooks") and arm.startswith("plain") else [])   # only CCT brings any
              + [f"{key} (not decided)" for key in not_decided(model_settings_in_effect(files), want)]
              + [f"{name} (set in the shell)" for name in sorted(os.environ) if MODEL_VARIABLE.fullmatch(name) and os.environ[name]])
     # Is the decided effort one the builder follows? Read as if common-settings.json were the user's file, which it becomes.
@@ -537,20 +548,50 @@ def launch(argv: list, project: pathlib.Path, record: dict | None) -> tuple[dict
     wrong = common_wrong(project, flags=given) + loose + role_wrong(got, record)
     if record.get("arm") == "cct-robust" and hashed(reviewer_profile()) != (record.get("cct") or {}).get("providers.toml"):
         wrong.append("the reviewer's profile is not the recorded one")
-    access, recorded = access_in_effect(files), record.get("access") or {}
-    wrong += [f"{key} (not as recorded)" for key in ACCESS if access.get(key) != recorded.get(key)]
+    if hooks_in_effect(files) != record.get("hooks"):
+        wrong.append("hooks (not as recorded)")
+    log = (record.get("attempt") or {}).get("calls")
+    if not log or str(pathlib.Path(os.environ.get("BENCH_CALLS") or ".").resolve()) != log:
+        wrong.append("BENCH_CALLS is not the log of this attempt")
     return got, wrong
 
 
-def session_ids(folder: pathlib.Path) -> set:
-    """The sessions that left a file: <project>/<session>.jsonl, or for a subagent <project>/<session>/subagents/..."""
-    places = [path.relative_to(folder).parts for path in folder.rglob("*.jsonl")]
-    return {parts[min(1, len(parts) - 1)].removesuffix(".jsonl") for parts in places}
+def moment(text):
+    """A time as both the guard and Claude Code write it, or None."""
+    try:
+        when = datetime.datetime.fromisoformat(re.sub(r"Z$", "+00:00", text))
+        return when if when.tzinfo else None
+    except (TypeError, ValueError):
+        return None
+
+
+def session_entries(folder: pathlib.Path) -> tuple[dict, dict]:
+    """When each session wrote a message: in its main file, <project>/<session>.jsonl, and in the files of its subagents,
+    <project>/<session>/subagents/... A session is named in the first only if its main file is there."""
+    main: dict = {}
+    below: dict = {}
+    for path in sorted(folder.rglob("*.jsonl")):
+        parts = path.relative_to(folder).parts
+        into = main if len(parts) <= 2 else below
+        times = into.setdefault(parts[min(1, len(parts) - 1)].removesuffix(".jsonl"), [])
+        for text in path.read_text(errors="replace").splitlines():
+            try:
+                entry = json.loads(text)
+                if entry.get("type") in ("user", "assistant") and moment(entry.get("timestamp")):
+                    times.append((moment(entry["timestamp"]), entry["timestamp"]))
+            except (ValueError, AttributeError):
+                continue
+    return main, below
+
+
+SLACK = datetime.timedelta(seconds=1)   # both clocks are the same machine's; this only covers rounding and a small correction
 
 
 def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) -> list[str]:
     """Did every launch get what was decided, and is the guard's record whole? It is held against itself and against the
-    session files, which Claude Code writes on its own: a launch that is missing here would be missing in the usage."""
+    session files, which Claude Code writes on its own: a launch that is missing here would be missing in the usage.
+    Each launch is judged by its own time, because a session that is taken up again goes on in the same file: every launch
+    must have left a message in the main file between its start and its end, and no message may be from another time."""
     out, starts, ends = [], {}, {}
     try:
         lines = calls.read_text().splitlines()
@@ -569,20 +610,39 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
             for call in starts if len(ends.get(call, [])) != 1]
     out += [f"{call}: an end without a start" for call in ends if call not in starts]
     launched = {call: lines[0] for call, lines in starts.items() if lines[0].get("model_call") is not False}
-    there, known = session_ids(sessions), {line.get("session") for line in launched.values()}
+    main, below = session_entries(sessions)
+    spans: dict = {}   # session -> the times in which one of its launches ran
     if not launched:
         out.append("no launch is on record")
     for call, line in launched.items():
         if not line.get("effective"):
             wrong = ["what it ran on is not on record"]
         else:
-            wrong = ([] if line.get("checked") else ["started without the run record"]) + role_wrong(line["effective"], record)
-        if not line.get("session"):
+            wrong = ([] if line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id") else ["not started under this run record"]) + role_wrong(line["effective"], record)
+        session, begin = line.get("session"), moment(line.get("time"))
+        end = moment((ends.get(call) or [{}])[0].get("time"))
+        if not begin or (call in ends and not end):
+            wrong.append("when it ran is not on record")
+        if not session:
             wrong.append("which session it was is not on record")
-        elif line["session"] not in there:
-            wrong.append(f"its session file {line['session']} is missing")
+        elif session not in main:
+            wrong.append(f"its session file {session} is missing")
+        if session:
+            spans.setdefault(session, [])
+            if begin and end:
+                spans[session].append((begin - SLACK, end + SLACK))
+                if session in main and not any(begin - SLACK <= when <= end + SLACK for when, _ in main[session]):
+                    wrong.append(f"it left nothing in its session file {session}")
         out += [f"{call}: {text}" for text in wrong]
-    return out + [f"{session}: a session file without a launch" for session in sorted(there - known)]
+    for session in sorted(set(main) | set(below)):
+        if session not in spans:
+            out.append(f"{session}: a session file without a launch")
+            continue
+        stray = [(when, text) for when, text in main.get(session, []) + below.get(session, [])
+                 if not any(begin <= when <= end for begin, end in spans[session])]
+        if stray:
+            out.append(f"{session}: its session file has entries from a time without a launch, the first at {min(stray)[1]}")
+    return out
 
 
 def pinned(record: dict) -> dict:
@@ -649,7 +709,7 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="what", required=True)
     m = sub.add_parser("make")
     for flag in ("--arm", "--out", "--builder-model", "--builder-effort", "--reviewer-model", "--reviewer-effort",
-                 "--stand-in-model", "--cct-commit"):
+                 "--stand-in-model", "--cct-commit", "--calls"):
         m.add_argument(flag, required=True)
     m.add_argument("--project", default=".")
     m.add_argument("--claude", default=os.environ.get("BENCH_CLAUDE", "claude"))

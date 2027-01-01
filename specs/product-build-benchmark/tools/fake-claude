@@ -20,7 +20,7 @@ block of a settings file count as environment. THAT THE REAL ONE HONOURS THESE K
 The build orders follow a fixed play, so that every kind of session of the driver is called once: the first review
 finds a fault, and the build of phase 2 leaves a test failing.
 """
-import hashlib, json, os, pathlib, re, stat, sys, time, uuid
+import datetime, hashlib, json, os, pathlib, re, stat, sys, uuid
 
 HOME = pathlib.Path(os.path.expanduser("~"))
 CONFIG = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", HOME / ".claude"))
@@ -130,7 +130,7 @@ def session_file(session, model, prompt, text):
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
     folder = CONFIG / "projects" / slug
     folder.mkdir(parents=True, exist_ok=True)
-    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     lines = [{"type": "user", "timestamp": now, "sessionId": session, "message": {"role": "user", "content": prompt}},
              {"type": "assistant", "timestamp": now, "sessionId": session,
               "message": {"role": "assistant", "id": "msg_" + uuid.uuid4().hex, "model": model,

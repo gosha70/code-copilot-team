@@ -305,6 +305,8 @@ reminders. No figure is promised before a person has marked one real product. At
      [`arms.md`](arms.md)).
    - Done: a second review of PR 694, in the same file. No launch without a record of it, the whole permission block
      compared at every launch, no credential in a run record.
+   - Done: a third review of PR 694, in the same file. One log for each attempt, every launch held against the session
+     files by its own time, and the sandbox pinned to off in every arm.
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20
@@ -329,8 +331,8 @@ reminders. No figure is promised before a person has marked one real product. At
 5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its own record matches
    theirs and the reference, which the tool checks: every input within an arm, the shared part across arms, the
    permissions and the model and effort of the settings files among it. The models that answered must be the ones the set-up names, and every launch must have got the decided
-   model, effort and permission mode. The guard's record must be whole: no launch without an end or a session file, and
-   no session file without a launch. If the
+   model, effort and permission mode. The guard's record must be whole: no launch without an end or without a message
+   of its own in the session file, and no message from a time without a launch. If the
    pilot showed that something must change, it is changed, a new reference is made, and the pilot's attempts are kept
    in the report as a separate group and are not pooled.
 6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.

@@ -8,6 +8,7 @@
   },
   "disableClaudeAiConnectors": true,
   "enableArtifact": false,
+  "sandbox": {"enabled": false},
   "permissions": {
     "defaultMode": "acceptEdits",
     "disableAutoMode": "disable",

@@ -8,10 +8,11 @@
 # permission mode that flags, environment and every settings file there add up to. $BENCH_RECORD names the attempt's run
 # record; a launch that is not as declared is refused (exit 98) and written down as refused. Without a run record no
 # model is started. Where no attempt runs, on the stand-in's machine, BENCH_RECORD is the word none.
+# The run record also names the attempt's one log: $BENCH_CALLS must be that file.
 #
 # It writes two lines per call to $BENCH_CALLS: one BEFORE the launch (a call id, the start, the directory, the
 # command that called it, the flags without the prompt, the model, effort and permission mode it was given by flag or
-# by environment, what it gets in effect, the session id) and one after (the same call id, the end,
+# by environment, what it gets in effect, the attempt's id, the session id) and one after (the same call id, the end,
 # the exit status). A call that is killed gets its second line from a trap; if even that is lost, the first line
 # still shows that the call was made and never ended. If the first line cannot be written, no model is started (exit 98).
 # A call that names no session gets a session id from the guard, so that `run_manifest.py launches` can hold the calls
@@ -66,8 +67,12 @@ import datetime, json, os, re, sys
 e = os.environ
 out = {"call": e["G_CALL"], "event": e["G_EVENT"], "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 if e["G_EVENT"] in ("start", "refused"):
+    try:   # which attempt this launch belongs to
+        attempt = json.load(open(e["BENCH_RECORD"]))["attempt"]["id"]
+    except (OSError, KeyError, TypeError, ValueError):
+        attempt = None
     out.update(cwd=os.getcwd(), called_by=re.sub(r"([\w-]+)=\S+", r"\1=...", e["G_PARENT"]), session=e["G_SESSION"] or None,
-               model_call=e["G_MODEL_CALL"] == "1", checked=e.get("BENCH_RECORD", "none") != "none", effective=json.loads(e["G_EFFECTIVE"] or "null"),
+               model_call=e["G_MODEL_CALL"] == "1", attempt=attempt, effective=json.loads(e["G_EFFECTIVE"] or "null"),
                flags=[a.split("=", 1)[0] for a in sys.argv[1:] if re.match(r"--?[A-Za-z]", a) and not re.search(r"\s", a.split("=", 1)[0])])
     argv = sys.argv[1:]
     for name in ("model", "effort", "permission-mode"):  # the values that decide what ran, never the prompt

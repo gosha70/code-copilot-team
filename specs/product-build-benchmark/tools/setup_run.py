@@ -119,7 +119,7 @@ class Machine:
         out = self.root / name
         r = self.run("python3", TOOLS / "run_manifest.py", "make", "--arm", self.arm, "--out", out, "--builder-model", BUILDER,
                      "--builder-effort", EFFORT, "--reviewer-model", REVIEWER, "--reviewer-effort", REVIEWER_EFFORT,
-                     "--stand-in-model", STAND_IN, "--cct-commit", commit, "--project", self.product)
+                     "--stand-in-model", STAND_IN, "--cct-commit", commit, "--calls", self.calls, "--project", self.product)
         if r.returncode:
             raise RuntimeError(r.stderr)
         return out
@@ -338,6 +338,8 @@ def rehearse(args) -> int:
         say.check("and one with a flag nobody decided", r.returncode == 98 and len(robust.fake_calls("build")) == before, r.stderr)
         r = robust.run(*driver, cwd=clones[0], BENCH_CALLS=str(robust.root / "not-there" / "calls.jsonl"))
         say.check("and one whose start cannot be written down", r.returncode == 98 and len(robust.fake_calls("build")) == before, r.stderr)
+        r = robust.run(*driver, cwd=clones[0], BENCH_CALLS=str(robust.root / "other-calls.jsonl"))
+        say.check("and one that would be written down in another log", r.returncode == 98 and "not the log of this attempt" in r.stderr and len(robust.fake_calls("build")) == before, r.stderr)
         robust.run("git", "commit", "-q", "-am", "the hill chart as the parked driver left it", cwd=clones[0])   # CCT asks for a clean tree
         r = robust.run("cct", "build", PITCH, "--resume", cwd=robust.product)
         (robust.root / "driver-2.log").write_text(r.stdout + r.stderr)
@@ -387,6 +389,20 @@ def rehearse(args) -> int:
                   r.returncode == 1 and "%s: a session file without a launch" % last["session"] in r.stdout, r.stdout + r.stderr)
         say.check("%s: the model and effort the guard wrote down are the ones that arrived" % m.arm, bool(flagged) and all(a == b for a, b in flagged), flagged)
 
+    copy = plain.root / "copy-of-claude"   # what happens here must not touch the attempt's own files
+    shutil.copytree(plain.home / ".claude", copy)
+    (plain.root / "fake-2").mkdir()
+    session = plain.fake_calls("terminal")[0]["session"]
+    plain.run(TOOLS / "fake-claude", "-p", "--resume", session, "and one more thing", cwd=plain.product, CLAUDE_CONFIG_DIR=str(copy), FAKE_DIR=str(plain.root / "fake-2"))
+    r = plain.manifest("launches", records[plain], plain.calls, copy / "projects")
+    say.check("a session that was taken up again past the guard is found by the time of its messages",
+              r.returncode == 1 and r.stdout.startswith(session + ": its session file has entries from a time without a launch"), r.stdout + r.stderr)
+    main = next((copy / "projects").glob("*/%s.jsonl" % session))
+    (main.with_suffix("") / "subagents").mkdir(parents=True)
+    main.rename(main.with_suffix("") / "subagents" / "agent-1.jsonl")
+    r = plain.manifest("launches", records[plain], plain.calls, copy / "projects")
+    say.check("so is a session of which only a subagent's file is left", r.returncode == 1 and "its session file %s is missing" % session in r.stdout, r.stdout + r.stderr)
+
     say.title("The run records, after the attempt")
     for m in (plain, robust):
         r = m.manifest("observed", "--into", records[m], m.home / ".claude" / "projects")
@@ -396,6 +412,11 @@ def rehearse(args) -> int:
         say.check("%s: the models on record are the ones the set-up names" % m.arm, r.returncode == 0, r.stdout)
     path = plain.home / ".claude" / "settings.json"
     changed = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(changed, sandbox={"enabled": True})))
+    r = plain.manifest("same", plain.record("other-sandbox.json", commit), reference)
+    both = plain.manifest("common", "--arm", "plain", "--project", plain.product)
+    say.check("an arm with its sandbox switched on is told apart, and refused before the attempt",
+              (r.returncode, r.stdout.split(), both.returncode, both.stdout.split()) == (1, ["access.sandbox"], 1, ["sandbox.enabled"]), r.stdout + both.stdout)
     changed["permissions"]["deny"] = []
     path.write_text(json.dumps(changed))
     r = plain.manifest("same", plain.record("other-permissions.json", commit), reference)
