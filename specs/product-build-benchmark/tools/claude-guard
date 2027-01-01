@@ -4,9 +4,14 @@
 # Before every call it runs `no-billing-check.sh --launch` with the call's own arguments, in the call's own
 # directory, and refuses the call if a key, a gateway or a key helper is in reach of that launch.
 #
+# Then it asks `run_manifest.py launch` what this launch gets, in the same place: the model, the effort and the
+# permission mode that flags, environment and every settings file there add up to. $BENCH_RECORD names the attempt's run
+# record; a launch that is not as declared is refused (exit 98) and written down as refused. Without a run record no
+# model is started. Where no attempt runs, on the stand-in's machine, BENCH_RECORD is the word none.
+#
 # It writes two lines per call to $BENCH_CALLS: one BEFORE the launch (a call id, the start, the directory, the
 # command that called it, the flags without the prompt, the model, effort and permission mode it was given by flag or
-# by environment, the session id) and one after (the same call id, the end,
+# by environment, what it gets in effect, the session id) and one after (the same call id, the end,
 # the exit status). A call that is killed gets its second line from a trap; if even that is lost, the first line
 # still shows that the call was made and never ended. A headless call (-p) that names no session gets a session id
 # from the guard, so that the call can be matched to its session file. Nothing else is changed: standard input goes to
@@ -23,6 +28,14 @@ fi
 if ! "$here/no-billing-check.sh" --launch "$@" < /dev/null; then
   echo "claude-guard: call refused, see above" >&2
   exit 97
+fi
+# Questions about Claude Code itself start no model.
+model_call=1
+case "${1:-}" in auth|--version|-v|--help|-h) model_call=0 ;; esac
+effective= refused=0
+if [ "$model_call" = 1 ]; then
+  effective=$(python3 "$here/run_manifest.py" launch "${BENCH_RECORD:-}" "$@" < /dev/null) || refused=1
+  [ -n "$effective" ] || refused=1
 fi
 call=$(python3 -c 'import uuid; print(uuid.uuid4())')
 session=
@@ -44,12 +57,13 @@ if [ "$headless" = 1 ] && [ "$named" = 0 ]; then
 fi
 line() {  # $1 event, $2 exit status or empty
   [ -n "${BENCH_CALLS:-}" ] || return 0
-  G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
+  G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent G_MODEL_CALL=$model_call G_EFFECTIVE=$effective python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
 import datetime, json, os, sys
 e = os.environ
 out = {"call": e["G_CALL"], "event": e["G_EVENT"], "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
-if e["G_EVENT"] == "start":
+if e["G_EVENT"] in ("start", "refused"):
     out.update(cwd=os.getcwd(), called_by=e["G_PARENT"], session=e["G_SESSION"] or None,
+               model_call=e["G_MODEL_CALL"] == "1", checked=e.get("BENCH_RECORD", "none") != "none", effective=json.loads(e["G_EFFECTIVE"] or "null"),
                flags=[a for a in sys.argv[1:] if a.startswith("-")])
     argv = sys.argv[1:]
     for name in ("model", "effort", "permission-mode"):  # the values that decide what ran, never the prompt
@@ -69,6 +83,11 @@ PY
 }
 args=("$@")
 parent=$(ps -o args= -p "$PPID" 2>/dev/null | cut -c1-300)
+if [ "$refused" = 1 ]; then
+  line refused ""
+  echo "claude-guard: launch refused, see above" >&2
+  exit 98
+fi
 line start ""
 done_=0
 finish() { [ "$done_" = 1 ] && return; done_=1; line "$1" "$2"; }

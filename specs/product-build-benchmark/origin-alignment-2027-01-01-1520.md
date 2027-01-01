@@ -1,6 +1,6 @@
 # Origin alignment check: product-build-benchmark (after the review in depth)
 
-Date: 2027-01-01 07:12 UTC
+Date: 2027-01-01 15:20 UTC
 
 Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 and `origin/2026-12-31-owner.md`.
 
@@ -11,8 +11,10 @@ Supersedes the record of 2027-01-01 04:17. The same origin sources: issue 658 an
 - The tools find more: overrides of the decided settings, other instruction files, a driver's file that is not as
   decided, and more ways to a billed call. This serves the owner's rule that nothing is billed.
 - The owner chose Sonnet 5.6 as the builder in every arm. It is what CCT's build agent runs on as shipped, so the two
-  earlier decisions, one builder everywhere and CCT as shipped, fit together again. The owner also accepted the
-  permission mode of all arms with the merge of PR 693.
+  earlier decisions, one builder everywhere and CCT as shipped, fit together again.
+- Every arm builds in the permission mode CCT's driver starts its sessions in, `acceptEdits`, and no longer in `default`.
+  The arms are alike and the driver is as shipped. The owner is asked to confirm it.
+- Every launch of a model is checked before it starts, in the folder it runs in.
 
 ## Mismatches
 

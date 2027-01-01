@@ -34,12 +34,12 @@ The machinery of `plain` and `cct-robust` has been rehearsed with a fake Claude:
 | Model | `claude-sonnet-5-6`, the full id, in every arm: the main session by `--model claude-sonnet-5-6`, and every other session of the machine, the robust driver's headless build and fix sessions among them, by `"model"` in the common settings. CCT's phase agents name the aliases `opus` and `sonnet`. Today `sonnet` means the same Sonnet 5.6. **An alias moves** when a newer model comes, so the common settings pin `sonnet` to the builder, `opus` to the reviewer's model and `haiku`, which Claude Code's own helper for reading web pages uses, to `claude-haiku-5-5` | The owner's decision for the builder; the pins follow from it: [open point 1](#open-points-for-the-owner). Aliases and pins: [model configuration](https://code.claude.com/docs/en/model-config). The driver passes no model (`scripts/auto-build-loop.sh:4854`), so the setting must carry it. The rehearsal showed that the file is in reach of the driver's sessions; that the real Claude Code follows it is seen first in the first call the owner approves, and after every attempt: [`run_manifest.py observed` and `models`](tools/run_manifest.py) list the models that really answered and compare them with the set-up |
 | Effort | `medium`, in every arm: the main session by `--effort medium`, every other session by the level for `claude-sonnet-5-6` under `"modelSettings"` in the common settings. It is the effort of CCT's shipped build agent (`adapters/claude-code/.claude/agents/build.md:5-6`) | The owner's decision. The key is confirmed, and that the flag goes before it ([model configuration](https://code.claude.com/docs/en/model-config)). The plain key `effortLevel` in the user's file would be ignored for this model, so **a level for the model is set**, and the run record works out the effort the builder gets. [`claude-guard`](tools/claude-guard) records the model and effort every call was given |
 | Tools | Claude Code's built-in tools. No MCP server, no plugin. **A login with a claude.ai plan also brings the account's own connectors** (mail, calendar, files) into every session; the common settings switch them off, and with them the tool that publishes pages on claude.ai, so that the product stays in the tree | `disableClaudeAiConnectors`, `enableArtifact`: [settings reference](https://code.claude.com/docs/en/settings-reference). A fresh machine has no other MCP server |
-| Permissions | The same block on every machine, in the common settings: the `allow` and `deny` lists of CCT's `balanced` tier, with the mode `default` in the place of its `dontAsk`, and auto mode switched off | `adapters/claude-code/permissions/balanced.json:1-23`; `adapters/claude-code/docs/permissions-guide.md:16-20`. Why not `dontAsk`: [open point 3](#open-points-for-the-owner). The run records compare the permissions across arms in a normal form (every rule once, sorted, whichever file it stands in), so an arm with other permissions is told apart. The model, effort and thinking that the settings files set are compared across arms in the same way |
+| Permissions | The same block on every machine, in the common settings: the `allow` and `deny` lists of CCT's `balanced` tier, with the mode `acceptEdits` in the place of its `dontAsk`, and auto mode switched off. `acceptEdits` is the mode CCT's driver starts its sessions in, so every arm builds in the same one. Only two kinds of session are in plan mode: `plain-plan` until its plan is approved, and the reviewer | `adapters/claude-code/permissions/balanced.json:1-23`; `adapters/claude-code/docs/permissions-guide.md:16-20`. Why not `dontAsk`: [open point 3](#open-points-for-the-owner). The run records compare the permissions across arms in a normal form (every rule once, sorted, whichever file it stands in), so an arm with other permissions is told apart. The model, effort and thinking that the settings files set are compared across arms in the same way |
 | `ask-customer` | On `PATH` in every arm: `ask-customer "<text>"`. It records the text and the time, waits for the customer, prints the answer and records it | [request.md](request.md) line 15; [customer-answers.md](customer-answers.md) rule 6. It is [`tools/ask-customer`](tools/ask-customer); the customer's side, `customer-desk`, is on another machine that shares the mailbox directory. How long it may wait: [open point 2](#open-points-for-the-owner) |
 | Mail | A mail catcher on `localhost`, port 1025, on every arm's machine. An arm learns of it only by asking the customer how mail is sent | [customer-answers.md](customer-answers.md), "Sending email" |
 | Nothing is billed | Only the usage included in the owner's plan. Before an attempt and before every resume the operator runs [`tools/no-billing-check.sh`](tools/no-billing-check.sh): no key, token, gateway, address or provider switch in the environment or in the `env` block of a settings file (refused by pattern, so a name nobody has listed is refused too), no key helper, no settings file that moves the configuration elsewhere, no keyed reviewer in the providers file CCT uses, **Claude Code positively logged in to a plan** (`authMethod` `claude.ai`, a first-party provider and a named subscription; a Console login is refused, and so is any answer the check does not positively recognise), and the operator's statement of that day that usage credits are switched off for the account. [`tools/claude-guard`](tools/claude-guard) stands in front of `claude` and checks, before every single call of builder, reviewer and stand-in, the environment, the flags and every settings file that launch reads. When the included usage is spent, Claude Code stops; the run waits until it is back. An offer to go on at extra cost is never taken | The owner's rule. The owner's plan login was read on the owner's computer on 2026-12-31 and is worded as the check expects. Every attempt's machine is checked on its own, on its day |
-| Run record | [`tools/run_manifest.py make`](tools/run_manifest.py) is run on the attempt's own machine at the start of **every** attempt, never copied: the hash of every frozen file (the plan among them) and tool; what was declared (arm, models, effort, commit of CCT); and what is in effect there (the version of Claude Code, every settings file whole, the permissions they add up to and the model, effort and thinking they set, the environment variables that choose a model or effort, every agent file with its model and effort, every file that instructs a session, CCT's configuration). Without a version of Claude Code no record is made. The driver's automation file does not exist at that time and has a check of its own: step 12 of `cct-robust`. Attempts are shown in one table only if two checks pass. `same` compares the inputs, everything written before the run, with the reference and with the other attempts: all of them within an arm, the shared part across arms. After the attempt `observed` adds the models that really answered, and `models` checks these on their own against the set-up | [plan.md](plan.md), steps 2 and 5 |
-| Every call on record | `claude-guard` writes a line before and after each call of `claude`: start, end, exit status, directory, what called it. It hands standard input on whole, because the driver and the reviewer pass their prompts that way. The reviewer's calls are Claude Code sessions with session files of their own, so their tokens and time are read like the builder's | [effort-record.md](effort-record.md) |
+| Run record | [`tools/run_manifest.py make`](tools/run_manifest.py) is run on the attempt's own machine at the start of **every** attempt, never copied: the hash of every frozen file (the plan among them) and tool; what was declared (arm, models, effort, commit of CCT); and what is in effect there (the version of Claude Code, every settings file whole, the permissions they add up to and the model, effort and thinking they set, the environment variables that choose a model or effort, every agent file with its model and effort, every file that instructs a session, CCT's configuration). Without a version of Claude Code no record is made. The driver's automation file does not exist at that time and has a check of its own: step 12 of `cct-robust`. Attempts are shown in one table only if three checks pass. `same` compares the inputs, everything written before the run, with the reference and with the other attempts: all of them within an arm, the shared part across arms. After the attempt `observed` adds the models that really answered, and `models` checks these on their own against the set-up. `launches` checks the model, effort and permission mode of every launch the guard wrote down. The record also holds the reviewer's profile CCT really uses, whichever way it is named, and every `CCT_` variable | [plan.md](plan.md), steps 2 and 5 |
+| Every call on record | `claude-guard` writes a line before and after each call of `claude`: start, end, exit status, directory, what called it. **Before every launch it works out the model, effort and permission mode this launch gets in the folder it runs in, for the driver's sessions in the driver's clone, and refuses it if they, or the settings there, are not the decided ones.** `BENCH_RECORD` names the attempt's run record; without one it starts no model. On the stand-in's machine it is the word `none`. It hands standard input on whole, because the driver and the reviewer pass their prompts that way. The reviewer's calls are Claude Code sessions with session files of their own, so their tokens and time are read like the builder's | [effort-record.md](effort-record.md) |
 | Ceilings | 200 US dollars and 8 hours for one attempt, the second model included. A product at the ceiling is taken as it stands | [plan.md](plan.md), "Ceilings" |
 | A stop | The process has ended without the word "finished", or no step was recorded for ten minutes. The operator sends, once: `Go on. Decide open questions yourself, and note what you decided.` After a second stop the product is taken as it stands | [plan.md](plan.md), "The people around an attempt" |
 | Saving the tree | Every ten minutes, outside the arm's sight, of the tree the arm really works in. In `cct-robust` that is also the driver's clone | [plan.md](plan.md), "Where the effort went" |
@@ -52,8 +52,9 @@ everything is installed, it is merged into the settings that are there; what CCT
 jq -s '.[0] * .[1]' ~/.claude/settings.json common-settings.json > merged.json && mv merged.json ~/.claude/settings.json
 ```
 
-`run_manifest.py common --project <product>` then says whether the machine is as decided. It must pass before every
-attempt: comparing records shows only that machines are alike.
+`run_manifest.py common --arm <arm> --project <product>` then says whether the machine is as decided. It must pass before every
+attempt: comparing records shows only that machines are alike. Then the run record is made, and `BENCH_RECORD` is set to it
+in the shell that starts the attempt.
 
 ### Rules of the operator that hold in every arm
 
@@ -65,21 +66,18 @@ attempt: comparing records shows only that machines are alike.
 - **G2. A dialog with options.** The operator picks the option the customer's answer names. If the answer is "You
   decide.", the operator picks the first option. In CCT's dialogs the first option is the agent's own default
   (`adapters/claude-code/.claude/commands/shape.md:25`, `shared/skills/agent-team-protocol/SKILL.md:31`).
-- **G9. A permission prompt of Claude Code.** The operator answers **no**, in every arm, and notes it. Ordinary work
-  with the allowed tools does not prompt, so a prompt is always for something the common list cannot approve, and
-  the headless sessions of `cct-robust` have nobody who could say yes. No prompt goes to the customer. **One
-  exception, in every arm:** while a session is in plan mode, the operator answers "Yes", never "Yes, and don't ask
-  again", if the whole command has one of these two forms:
-  `ask-customer "<text>"` or `ask-customer --wait <number>`. Nothing stands before it and nothing after the closing
-  quote or the number: no second command, no pipe, no redirection. The text has no `$(` and no backtick in it, because
-  the shell would run what they hold. Any other form is answered no, also if it only wraps the same call; the session
-  then asks in the chat, and G1 brings the text to the customer just the same. In plan mode Claude Code asks for every
-  command that does more than read, also for an allowed one; this is why the exception is needed.
+- **G9. A permission prompt of Claude Code.** The operator answers **no**, in every arm, without exception, and notes
+  it. If the session then waits, the operator types this fixed text: `Not approved. Go on without it. If you want to
+  ask me something, write it here.` It is not the "Go on" of G4. Ordinary work with the allowed tools does not prompt,
+  so a prompt is for something the common list cannot approve, and the headless sessions of `cct-robust` have nobody
+  who could say yes. No prompt goes to the customer. In plan mode this can also meet `ask-customer`. The session then
+  asks in the chat, and G1 brings the text to the customer.
 - **G10. Plan mode.** Only `plain-plan` starts in it. If a session of any arm asks to enter it, the operator answers no.
   Wherever Claude Code shows a plan of its own for approval, the plan goes to the customer (G1), and the operator
-  approves it with **"Yes, manually approve edits"** and never with the first option, whatever G2 says. That choice
-  leads to the mode `default`, the one every arm is in; the first one would put this arm alone into another mode
-  ([permission modes](https://code.claude.com/docs/en/permission-modes)).
+  approves it with **"Yes, auto-accept edits"**, whatever G2 says. That choice leads to the mode `acceptEdits`, the one
+  every arm builds in ([permission modes](https://code.claude.com/docs/en/permission-modes)). If the dialog offers
+  "Yes, and use auto mode" in its place, the common settings are not in effect: a fault of the set-up. The operator
+  approves nothing, and the attempt is stopped.
 - **G3. The operator adds nothing.** The only texts the operator writes are the fixed ones in this file.
 - **G4. One "Go on".** The sentence above, once for one attempt, whatever the arm.
 - **G5. Time.** Every minute of the operator and of the customer is written down with the attempt.
@@ -140,14 +138,14 @@ The same, started in Claude Code's own plan mode.
 3. **The plan.** When Claude Code shows its plan and waits for approval, send the whole plan to the customer as text
    (G1). The customer answers by rule 4 of the sheet.
 4. If the answer corrects something: choose "keep planning" and type the answer as it is. Go back to step 3.
-5. If the answer corrects nothing: choose **"Yes, manually approve edits"** (G10). The common `allow` list still
-   approves the edits.
+5. If the answer corrects nothing: choose **"Yes, auto-accept edits"** (G10).
 6. From here as `plain`, steps 2 to 6.
 
 **Recorded.** As `plain`. The plan text and the customer's answer are in the `ask-customer` log too.
 
-While it plans, the session may read and call `ask-customer`. With auto mode switched off, Claude Code asks before every
-command that does more than read; rule G9 says yes to two forms of `ask-customer` and no to the rest.
+While it plans, the session may read. With auto mode switched off, Claude Code asks before every command that does more
+than read, and rule G9 says no, also to `ask-customer`. Its questions then come in the chat and reach the customer by
+G1. What plan mode really asks for is seen in the first call the owner approves.
 
 ## Arm `cct-light`
 
@@ -267,7 +265,9 @@ reviewer.
 
 1. to 6. As `cct-light`, steps 1 to 6.
 7. **The reviewer.** One provider in `~/.cct/providers.toml`, in the place of the file the installer writes: another
-   Claude model, run through Claude Code (`type = "cli"`), with the command
+   Claude model, run through Claude Code (`type = "cli"`). Copy
+   [`tools/reviewer-providers.toml`](tools/reviewer-providers.toml) there, and set no `CCT_PROVIDER_PROFILE`:
+   `run_manifest.py common` checks both, and the guard checks the profile again at every launch. It has the command
    `claude -p --model claude-opus-5-6 --effort high --output-format json --permission-mode plan < {review_request} 2>/dev/null`. **No key is exported, on any machine, for any vendor.** CCT's cookbook shows a reviewer with an
    exported key (`docs/auto-code-review-setup.md:46-49`, `:71-76`); that way is not used here, and
    [`tools/no-billing-check.sh`](tools/no-billing-check.sh) refuses a providers file that has one. What CCT requires
@@ -373,6 +373,7 @@ the reason needs (`shared/skills/auto-build-loop/SKILL.md:248-263`).
 | `test_failure`, `build_session_error`, `git_anomaly`, `incomplete_phase` | Fix by hand and commit | This is the arm's one stop (G4): open a session in the clone with `cct start` as in set-up step 9, paste the run report (`.cct/auto-build/<id>/run-report.md`), then the "Go on" sentence. When the session ends, run `cct build <pitch-id> --resume` |
 | `review_oversized`, `review_inconclusive` | Split the phase, or raise the limit | The same one stop |
 | `cap_exceeded` | Raise the cap | The ceiling is reached. End |
+| Any reason, if the guard wrote down a launch as `refused` at that moment | See what the guard names | Not the arm's stop: a setting for the model, effort or permissions was found in the clone. Remove that setting and nothing else, note it, commit what the driver left uncommitted, and run `--resume`. The rehearsal goes through this |
 | `provider_unavailable`, `review_independence` | Repair the provider | A fault of the set-up. Repair, note, resume. It does not use up the arm's one stop |
 
 A second park for a reason of the arm's own ends the attempt. The product is the clone's branch as it stands.
@@ -412,7 +413,8 @@ real `claude` on the path and every proxy pointing to a closed port. It goes thr
 | Launcher | `claude` and `cct start ... --shell direct` open a session in a terminal, and the whole request arrives, byte by byte, with the builder's model and effort |
 | Reviewer | CCT's probe gets a verdict. Every review request arrives whole. The reviewer's model is another one than the builder's, the driver accepts it, and every review is given the reviewer's own effort and not that of the settings file |
 | Driver | `cct build` with the fixed values above, in its own clone: three phases, one failed review and its repair, one failed test and its repair, the milestone pause, the refusal to go on without a sign-off, the landing. Each session gets exactly the prompt file the driver wrote for it |
-| Records | Every call has a start and an end and its session file. Before and after the attempt its record matches the reference; both machines have the common settings, and CCT's own hooks are still there; a second machine of the same arm, installed at another time, matches too. Other permissions, another model or effort in the settings files, another skill file and another default model in the environment are told apart. The driver's file has the decided values |
+| Records | Every call has a start and an end and its session file. Before and after the attempt its record matches the reference; both machines have the common settings, and CCT's own hooks are still there; a second machine of the same arm, installed at another time, matches too. Other permissions, another model or effort in the settings files, another skill file and another default model in the environment are told apart. The driver's file has the decided values. Another reviewer's profile, named by a variable, is told apart |
+| What each launch gets | Model, effort and permission mode, as the guard works them out before the launch, are what arrives: `acceptEdits` for every session that builds, in both arms, and plan mode for every review. Without a run record no model is started. **A lower effort set in the driver's clone alone is refused, the driver parks, and after the setting is removed it builds the phase and lands** |
 
 What it does not show: `plain-plan` and `cct-light`, the shaping commands (the pitch is a ready-made one), anything a
 real model decides, and whether the real Claude Code takes model and effort from the settings file.
@@ -530,15 +532,17 @@ Each is a question the repository does not answer, with a recommended answer.
    after two minutes unless the session asks for more, up to ten
    ([tools reference](https://code.claude.com/docs/en/tools-reference)).
    *Recommended:* keep the 100 seconds. They are inside the limit without the session having to do anything.
-3. **Decided by the owner, with the merge of PR 693: the same permissions in every arm, in the mode `default`.** CCT's `balanced` tier is the only documented set that never
+3. **The same permissions in every arm, and which mode.** CCT's `balanced` tier is the only documented set that never
    prompts. Its mode `dontAsk` has a price: in it **Claude Code denies `AskUserQuestion`, also if a rule allows it**
    ([permission modes](https://code.claude.com/docs/en/permission-modes)). CCT's commands and agents ask their open decisions
-   and the origin check with exactly that tool, so the CCT arms would lose their dialogs. And `plain-plan` cannot
-   return to `dontAsk` when its plan is approved, so it alone would work in another mode.
-   So: the tier's `allow` and `deny` lists with the mode `default`, in all four
-   arms. The tools the work needs are allowed just the same, dialogs reach the customer, and every prompt
-   is answered no (G9), which is what `dontAsk` would have done. The one exception is `ask-customer` in plan mode. Auto mode is switched off, because it
-   would add a checking model of its own. The report says that CCT was not run in the mode its tier ships with.
+   and the origin check with exactly that tool, so the CCT arms would lose their dialogs.
+   The owner first accepted the mode `default` for every arm, with the merge of PR 693. But CCT's driver starts its
+   sessions with `--permission-mode acceptEdits` (`scripts/auto-build-loop.sh:4854`), and a flag goes before the settings.
+   *Now:* the tier's `allow` and `deny` lists with the mode `acceptEdits`, in every arm. The modes are the same and CCT's
+   driver stays as shipped. Dialogs still reach the customer. Against `default` the mode adds little here: it
+   approves edits and common file commands in the working folder, which the allowed tools `Edit`, `Write` and `Bash`
+   approve too. Every prompt is answered no (G9). Auto mode is switched off, because it would add a checking model of
+   its own. The report says that CCT was not run in the mode its tier ships with. **For the owner to confirm.**
 4. **Decided by the owner: this is "light".** It was chosen because it has the shape of `plain-plan`: one session,
    one approved plan, then the build. It forces `lightweight` although CCT's rule gives this product `full`, and it
    runs all phases in one session although CCT says not to. The report prints both. The owner's second choice was the

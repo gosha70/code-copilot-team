@@ -237,10 +237,7 @@ def rehearse(args) -> int:
         m.settings()
         new_repository(m)
     for m in (robust, second):
-        (m.home / ".cct" / "providers.toml").write_text(
-            '[defaults]\npeer_for.claude = "claude"\n\n[providers.claude]\ntype = "cli"\n'
-            'command = "claude -p --model %s --effort %s --output-format json --permission-mode plan < {review_request} 2>/dev/null"\n'
-            'timeout_sec = 600\nhealthcheck = "claude --version"\nversion = "cli"\n' % (REVIEWER, REVIEWER_EFFORT))
+        shutil.copy(TOOLS / "reviewer-providers.toml", m.home / ".cct" / "providers.toml")
 
     say.title("Nothing billed")
     check = TOOLS / "no-billing-check.sh"
@@ -256,14 +253,25 @@ def rehearse(args) -> int:
 
     say.title("The run records, before the attempt")
     for m in (plain, robust):
-        r = m.manifest("common", "--project", m.product)
+        r = m.manifest("common", "--arm", m.arm, "--project", m.product)
         say.check("%s: the machine has the settings every arm shares" % m.arm, r.returncode == 0, r.stdout + r.stderr)
     kept = json.loads((robust.home / ".claude" / "settings.json").read_text())
     say.check("cct-robust: CCT's own hooks and variables are still there", bool(kept.get("hooks")) and "HOOK_STOP_BLOCK" in kept["env"], list(kept))
     reference = robust.record("reference.json", commit)
     records = {m: m.record("attempt.json", commit) for m in (plain, robust)}
+    r = plain.run("claude", "-p", "hello", cwd=plain.product)
+    say.check("the guard starts no model while it knows no run record", r.returncode == 98 and not plain.fake_calls(), r.stderr)
+    for m in (plain, robust):
+        m.env["BENCH_RECORD"] = str(records[m])
     r = robust.manifest("same", records[robust], reference)
     say.check("the attempt has the inputs of the reference", r.returncode == 0, r.stdout + r.stderr)
+    other = second.root / "other-providers.toml"
+    other.write_text((TOOLS / "reviewer-providers.toml").read_text().replace("600", "60"))
+    second.env["CCT_PROVIDER_PROFILE"] = str(other)
+    r = second.manifest("same", second.record("other-reviewer.json", commit), reference)
+    del second.env["CCT_PROVIDER_PROFILE"]
+    say.check("an attempt with another reviewer's profile, named by a variable, is told apart",
+              r.returncode == 1 and r.stdout.split() == ["cct.providers.toml", "cct.variables.CCT_PROVIDER_PROFILE"], r.stdout + r.stderr)
     r = second.manifest("same", second.record("attempt.json", commit), reference)
     say.check("so has another attempt of the same arm, on a machine installed at another time", r.returncode == 0, r.stdout + r.stderr)
     skill = next((second.home / ".claude").glob("skills/*/SKILL.md"))
@@ -310,9 +318,21 @@ def rehearse(args) -> int:
         say.check("it does not go on without the sign-off, and says so", r.returncode == 1 and "approved-by:" in r.stdout + r.stderr, r.stdout + r.stderr)
         with open(clones[0] / "specs" / "pitches" / PITCH / "automation-summary.md", "a") as f:
             f.write("\napproved-by: stand-in %s\n" % today())
+        before = len(robust.fake_calls("build"))
+        own = clones[0] / ".claude" / "settings.local.json"
+        own.parent.mkdir(exist_ok=True)
+        with open(clones[0] / ".git" / "info" / "exclude", "a") as f:   # Claude Code keeps this file out of git when it writes it
+            f.write("**/.claude/settings.local.json\n")
+        own.write_text(json.dumps({"modelSettings": {BUILDER: {"effortLevel": "low"}}}))
+        r = robust.run("cct", "build", PITCH, "--resume", cwd=robust.product)
+        refused = [c["effective"]["effort"] for c in lines_of(robust.calls) if c["event"] == "refused"]
+        say.check("a build at another effort, set in the clone alone, is refused, and the driver parks (exit 4)",
+                  r.returncode == 4 and refused == ["low"] and len(robust.fake_calls("build")) == before, (r.returncode, refused, r.stdout[-800:] + r.stderr[-800:]))
+        own.unlink()
+        robust.run("git", "commit", "-q", "-am", "the hill chart as the parked driver left it", cwd=clones[0])   # CCT asks for a clean tree
         r = robust.run("cct", "build", PITCH, "--resume", cwd=robust.product)
         (robust.root / "driver-2.log").write_text(r.stdout + r.stderr)
-        say.check("after the sign-off it builds the last phase and lands (exit 0)", r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:])
+        say.check("without that file and after the sign-off it builds the last phase and lands (exit 0)", r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:])
         say.check("the clone holds all three parts", all((clones[0] / "app" / (n + ".txt")).exists() for n in ("one", "two", "three")))
 
     say.title("What arrived")
@@ -329,6 +349,10 @@ def rehearse(args) -> int:
     say.check("every review was given the reviewer's own model and effort, and not those of the settings file",
               bool(reviews) and {(c["model"], c["effort"]) for c in probe + reviews} == {(REVIEWER, REVIEWER_EFFORT)}, reviews)
 
+    say.check("every build session was started in the mode of the other arms, and every review in plan mode",
+              {b["permission_mode"] for b in builds} == {"acceptEdits"} == {t["permission_mode"] for m in (plain, robust) for t in m.fake_calls("terminal")}
+              and {c["permission_mode"] for c in probe + reviews} == {"plan"}, [c["permission_mode"] for c in builds + reviews])
+
     say.title("What is on record")
     for m in (plain, robust):
         calls = lines_of(m.calls)
@@ -343,6 +367,10 @@ def rehearse(args) -> int:
         got = {c["session"]: c for c in m.fake_calls()}
         got[None] = m.fake_calls("terminal")[0]   # the guard gives a session in a terminal no id, and there is one
         flagged = [(c[key], got.get(c["session"], {}).get(key)) for c in started.values() for key in ("model", "effort") if c[key]]
+        arrived = [(c["effective"], {k: got.get(c["session"], {}).get(k) for k in c["effective"]}) for c in started.values() if c["model_call"]]
+        say.check("%s: what the guard worked out for each launch is what arrived" % m.arm, bool(arrived) and all(a == b for a, b in arrived), arrived)
+        r = m.manifest("launches", records[m], m.calls)
+        say.check("%s: every launch got what the run record declares" % m.arm, r.returncode == 0, r.stdout + r.stderr)
         say.check("%s: the model and effort the guard wrote down are the ones that arrived" % m.arm, bool(flagged) and all(a == b for a, b in flagged), flagged)
 
     say.title("The run records, after the attempt")
@@ -364,12 +392,12 @@ def rehearse(args) -> int:
     r = plain.manifest("same", plain.record("other-settings.json", commit), reference)
     say.check("an arm with another model and effort in its settings is told apart",
               r.returncode == 1 and r.stdout.split() == ["effort_from_settings." + BUILDER, "model_settings.model", "model_settings.modelSettings." + BUILDER + ".effortLevel"], r.stdout + r.stderr)
-    r = plain.manifest("common", "--project", plain.product)
+    r = plain.manifest("common", "--arm", "plain", "--project", plain.product)
     say.check("and so is a machine that is not as decided", r.returncode == 1 and r.stdout.split() == ["model", "modelSettings." + BUILDER + ".effortLevel"], r.stdout + r.stderr)
     own = robust.product / ".claude" / "settings.local.json"
     own.parent.mkdir(exist_ok=True)
     own.write_text(json.dumps({"modelSettings": {BUILDER: {"effortLevel": "high"}}}))
-    r = robust.manifest("common", "--project", robust.product)
+    r = robust.manifest("common", "--arm", "cct-robust", "--project", robust.product)
     say.check("and so is a project that overrides the decided effort", r.returncode == 1 and r.stdout.strip() == "modelSettings." + BUILDER + ".effortLevel", r.stdout + r.stderr)
     own.unlink()
     robust.env["ANTHROPIC_MODEL"] = "claude-other"

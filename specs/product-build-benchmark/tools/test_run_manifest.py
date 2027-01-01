@@ -77,6 +77,114 @@ class RunManifest(unittest.TestCase):
         (self.config / "agents" / "team").mkdir(); (self.config / "agents" / "team" / "x.md").write_text("---\nmodel: claude-other\n---\n")
         self.assertEqual(self.record()["agents"]["team/x.md"]["model"], "claude-other")
 
+    PROFILE = '[providers.claude]\ntype = "cli"\ntimeout_sec = %d\n'
+
+    def test_the_reviewer_profile_that_is_used_is_on_record(self):
+        (self.tmp / "cct").mkdir(); (self.tmp / "cct" / "providers.toml").write_text(self.PROFILE % 600)
+        one, two = self.tmp / "one.toml", self.tmp / "two.toml"
+        one.write_text(self.PROFILE % 600); two.write_text(self.PROFILE % 60)
+        reference = self.record()
+        first, second = self.record(CCT_PROVIDER_PROFILE=str(one)), self.record(CCT_PROVIDER_PROFILE=str(two))
+        self.assertEqual(run_manifest.compare(first, second), ["cct.providers.toml"])
+        self.assertEqual(run_manifest.compare(first, reference), ["cct.variables.CCT_PROVIDER_PROFILE"])   # the same text, by another way
+        self.assertEqual(run_manifest.compare(self.record(CCT_REVIEW_TIMEOUT_SEC="60"), reference), ["cct.variables.CCT_REVIEW_TIMEOUT_SEC"])
+
+    def test_the_reviewer_profile_is_checked_against_the_decided_one(self):
+        common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())
+        decided = (run_manifest.HERE / "tools" / "reviewer-providers.toml").read_text()
+        (self.config / "settings.json").write_text(json.dumps(common))
+        home = self.tmp / "cct"; home.mkdir(); file = home / "providers.toml"
+        file.write_text(decided)
+        self.assertEqual(self.common(arm="cct-robust", CCT_HOME=str(home)), [])
+        other = self.tmp / "other.toml"; other.write_text(decided.replace("600", "60"))
+        self.assertEqual(self.common(arm="cct-robust", CCT_HOME=str(home), CCT_PROVIDER_PROFILE=str(other)),
+                         ["the reviewer's profile is not reviewer-providers.toml", "CCT_PROVIDER_PROFILE (set in the shell)"])
+        file.unlink()
+        self.assertEqual(self.common(arm="cct-robust", CCT_HOME=str(home)), ["the reviewer's profile is not reviewer-providers.toml"])
+        self.assertEqual(self.common(arm="cct-light", CCT_HOME=str(home)), [])       # no second model there
+
+    def launch(self, *flags, arm="cct-robust", at=None, record=None, **env):
+        """What one launch gets and what is wrong with it, on a machine with the common settings."""
+        record = dict(record or self.record(arm=arm), arm=arm)
+        record["declared"] = dict(record["declared"], builder_model="claude-sonnet-5-6", reviewer_model="claude-opus-5-6")
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
+        with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), CCT_HOME=str(self.tmp / "cct"), **env), clear=True):
+            return run_manifest.launch(list(flags), at or self.project, record)
+
+    def machine(self):
+        common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())
+        (self.config / "settings.json").write_text(json.dumps(common))
+        return common
+
+    DRIVER = ("-p", "--output-format", "json", "--verbose", "--permission-mode", "acceptEdits", "--max-turns", "80")
+    REVIEW = ("-p", "--model", "claude-opus-5-6", "--effort", "high", "--output-format", "json", "--permission-mode", "plan")
+
+    def test_every_kind_of_launch_gets_what_was_decided(self):
+        self.machine()
+        builds = {"model": "claude-sonnet-5-6", "effort": "medium", "permission_mode": "acceptEdits"}
+        self.assertEqual(self.launch(*self.DRIVER), (builds, []))
+        for arm in ("plain", "cct-light", "cct-robust"):
+            self.assertEqual(self.launch("--model=claude-sonnet-5-6", "--effort=medium", arm=arm), (builds, []), arm)   # the mode of the settings
+        self.assertEqual(self.launch(*self.REVIEW), ({"model": "claude-opus-5-6", "effort": "high", "permission_mode": "plan"}, []))
+        self.assertEqual(self.launch("--model", "sonnet"), (builds, []))                        # the alias is pinned
+        planning = ("--model", "claude-sonnet-5-6", "--effort", "medium", "--permission-mode", "plan")
+        self.assertEqual(self.launch(*planning, arm="plain-plan")[1], [])
+        self.assertEqual(self.launch(*planning, arm="plain")[1], ["permission mode plan and not acceptEdits"])
+
+    def test_a_launch_that_gets_something_else_is_found(self):
+        self.machine()
+        wrong = lambda *flags, **more: self.launch(*flags, **more)[1]
+        self.assertEqual(wrong(*self.DRIVER, "--effort", "low"), ["effort low and not medium"])
+        self.assertEqual(wrong(*self.DRIVER, "--permission-mode", "default"), ["permission mode default and not acceptEdits"])
+        self.assertEqual(wrong(*self.DRIVER, "--dangerously-skip-permissions"), ["--dangerously-skip-permissions (not decided)", "permission mode bypassPermissions and not acceptEdits"])
+        self.assertEqual(wrong(*self.DRIVER, "--model", "claude-haiku-5-5"), ["model claude-haiku-5-5, which is neither the builder nor the reviewer"])
+        self.assertEqual(wrong(*self.REVIEW, arm="plain"), ["model claude-opus-5-6, which is neither the builder nor the reviewer"])
+        self.assertEqual(wrong(*self.REVIEW[:4], "low", *self.REVIEW[5:]), ["effort low and not high"])
+        self.assertIn("effort low and not medium", wrong(*self.DRIVER, CLAUDE_CODE_EFFORT_LEVEL="low"))
+        self.assertIn("effort low and not medium", wrong(*self.DRIVER, "--settings", '{"env": {"CLAUDE_CODE_EFFORT_LEVEL": "low"}}'))
+        other = self.tmp / "s.json"; other.write_text('{"modelSettings": {"claude-sonnet-5-6": {"effortLevel": "low"}}}')
+        self.assertIn("effort low and not medium", wrong(*self.DRIVER, "--settings=" + str(other)))
+
+    def test_the_settings_of_the_folder_the_launch_runs_in_count(self):
+        import subprocess
+        self.machine()
+        clone = self.tmp / "clone"; deep = clone / "app"; deep.mkdir(parents=True); subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        self.assertEqual(self.launch(*self.DRIVER, at=clone)[1], [])
+        (clone / ".claude").mkdir(); own = clone / ".claude" / "settings.local.json"
+        own.write_text('{"modelSettings": {"claude-sonnet-5-6": {"effortLevel": "low"}}}')
+        for at in (clone, deep):                                                     # the product's folder is clean
+            effective, wrong = self.launch(*self.DRIVER, at=at)
+            self.assertEqual(effective["effort"], "low")
+            self.assertEqual(wrong, ["modelSettings.claude-sonnet-5-6.effortLevel", "effort low and not medium"])
+        self.assertEqual(self.launch(*self.DRIVER)[1], [])
+        own.write_text('{"permissions": {"allow": ["mcp__x"]}}')
+        self.assertEqual(self.launch(*self.DRIVER, at=clone)[1], ["permissions.allow"])
+
+    def test_another_reviewer_profile_than_the_recorded_one_is_found_at_the_launch(self):
+        self.machine()
+        (self.tmp / "cct").mkdir(); (self.tmp / "cct" / "providers.toml").write_text(self.PROFILE % 600)
+        record = self.record()
+        self.assertEqual(self.launch(*self.REVIEW, record=record)[1], [])
+        other = self.tmp / "other.toml"; other.write_text(self.PROFILE % 60)
+        self.assertEqual(self.launch(*self.REVIEW, record=record, CCT_PROVIDER_PROFILE=str(other))[1], ["the reviewer's profile is not the recorded one"])
+
+    def test_the_launches_of_an_attempt_are_checked_from_the_guards_record(self):
+        self.machine()
+        good, record, calls = self.launch(*self.DRIVER)[0], self.tmp / "r.json", self.tmp / "calls.jsonl"
+        data = self.record(); data["declared"].update(builder_model="claude-sonnet-5-6", reviewer_model="claude-opus-5-6"); record.write_text(json.dumps(data))
+        def check(*starts):
+            calls.write_text("".join(json.dumps(s) + "\n" for s in starts))
+            return run_manifest.launches_wrong(data, calls)
+        start = lambda effective, **more: dict({"event": "start", "call": "c1", "model_call": True, "effective": effective, "checked": True}, **more)
+        self.assertEqual(check(start(good)), [])
+        self.assertEqual(check(start(good), start(None, model_call=False), {"event": "end", "call": "c1"}), [])   # claude --version
+        self.assertEqual(check(start(good), start(dict(good, effort="low"), call="c2")), ["c2: effort low and not medium"])
+        self.assertEqual(check(start(good), {"event": "start", "call": "c3"}), ["c3: what it ran on is not on record"])
+        self.assertEqual(check(start(good, checked=False)), ["c1: started without the run record"])
+        self.assertEqual(check(), ["no launch is on record"])
+        self.assertEqual(run_manifest.main(["launches", str(record), str(calls)]), 1)
+        check(start(good)); self.assertEqual(run_manifest.main(["launches", str(record), str(calls)]), 0)
+
     def test_drop_in_files_of_managed_settings_are_read(self):
         folder = self.tmp / "managed"; (folder / "managed-settings.d").mkdir(parents=True)
         (folder / "managed-settings.d" / "10-x.json").write_text('{"effortLevel": "high"}')
@@ -102,6 +210,10 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(wrong(review={"allow_same_model": {"reason": "x"}}), ["review.allow_same_model (not decided)"])
         two = run_manifest.DECIDED_AUTOMATION["review"]["reviewers"] * 2
         self.assertEqual(wrong(review={"reviewers": two}), ["review.reviewers"])
+        one = run_manifest.DECIDED_AUTOMATION["review"]["reviewers"][0]
+        self.assertEqual(wrong(review={"reviewers": [dict(reversed(one.items()))]}), [])               # the order of keys says nothing
+        self.assertEqual(wrong(review={"reviewers": [dict(one, gating=False)]}), ["review.reviewers"])
+        self.assertEqual(wrong(review={"reviewers": [dict(one, gating=1)]}), ["review.reviewers"])
         (self.tmp / "automation.json").write_text("[]")
         self.assertEqual(run_manifest.automation_wrong(self.tmp / "automation.json"), ["automation.json (unreadable)"])
         self.assertEqual(run_manifest.automation_wrong(self.tmp / "none.json"), ["none.json (unreadable)"])
@@ -210,10 +322,10 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(len(wrong(self.answered("claude-sonnet-5", "claude-haiku-4-5"))), 1)
         self.assertEqual(len(wrong(self.answered("claude-sonnet-5", "claude-opus-5-6"))), 1)   # plain has no use for it
 
-    def common(self, **env):
+    def common(self, arm="plain", **env):
         clean = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_", "MAX_THINKING", "CCT_"))}
         with mock.patch.dict(os.environ, dict(clean, CLAUDE_CONFIG_DIR=str(self.config), **env), clear=True):
-            return run_manifest.common_wrong(self.project)
+            return run_manifest.common_wrong(self.project, arm)
 
     def test_a_machine_is_checked_against_the_common_settings(self):
         common = json.loads((run_manifest.HERE / "tools" / "common-settings.json").read_text())

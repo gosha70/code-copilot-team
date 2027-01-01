@@ -9,7 +9,7 @@
   "disableClaudeAiConnectors": true,
   "enableArtifact": false,
   "permissions": {
-    "defaultMode": "default",
+    "defaultMode": "acceptEdits",
     "disableAutoMode": "disable",
     "allow": ["Read", "Glob", "Grep", "Edit", "Write", "Bash", "WebSearch", "WebFetch"],
     "deny": ["Read(./.env)", "Read(./.env.local)", "Read(./.env.production)", "Bash(rm -rf:*)", "Bash(sudo:*)",

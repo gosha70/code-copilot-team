@@ -16,7 +16,7 @@ class NoBilling(unittest.TestCase):
         self.note.write_text(datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d") + " operator: checked in the account's settings\n")
         clean = {k: v for k, v in os.environ.items() if not k.endswith(("_API_KEY", "_API_TOKEN")) and not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_"))}
         self.env = dict(clean, HOME=str(self.tmp), BENCH_CLAUDE=str(self.fake), FAKE_STATUS=str(self.status),
-                        BENCH_CREDITS_OFF=str(self.note), BENCH_CALLS=str(self.tmp / "calls.jsonl"))
+                        BENCH_CREDITS_OFF=str(self.note), BENCH_RECORD="none", BENCH_CALLS=str(self.tmp / "calls.jsonl"))
         self.env.pop("CLAUDE_CONFIG_DIR", None); self.env.pop("CCT_HOME", None)
 
     def login(self, **fields):
@@ -203,6 +203,42 @@ class NoBilling(unittest.TestCase):
         self.assertEqual(start["flags"], ["-p", "--model"])
         self.assertEqual((start["model"], start["effort"]), ("m", None))
         self.assertLessEqual(start["time"], end["time"])
+
+    def with_a_record(self):
+        """A machine with the common settings, and its run record."""
+        (self.tmp / ".claude").mkdir(exist_ok=True)
+        (self.tmp / ".claude" / "settings.json").write_text((HERE / "common-settings.json").read_text())
+        version = self.tmp / "v"; version.write_text("#!/bin/sh\necho 2.1.358\n"); version.chmod(0o755)
+        record = self.tmp / "record.json"
+        subprocess.run(["python3", str(HERE / "run_manifest.py"), "make", "--arm", "cct-robust", "--out", str(record), "--builder-model", "claude-sonnet-5-6",
+                        "--builder-effort", "medium", "--reviewer-model", "claude-opus-5-6", "--reviewer-effort", "high", "--stand-in-model", "s",
+                        "--cct-commit", "c", "--claude", str(version)], env=self.env, cwd=self.tmp, check=True)
+        return record
+
+    def test_the_guard_refuses_a_launch_at_another_effort_or_mode_and_records_what_each_one_got(self):
+        record = self.with_a_record()
+        clone = self.tmp / "clone"; (clone / ".claude").mkdir(parents=True)
+        run = lambda *a, **more: subprocess.run(["bash", GUARD, *a], env=dict(self.env, BENCH_RECORD=str(record), **more), capture_output=True, text=True, cwd=clone)
+        build = ("-p", "--permission-mode", "acceptEdits")
+        self.assertEqual(run(*build).returncode, 0)
+        self.assertEqual(self.calls()[0]["effective"], {"model": "claude-sonnet-5-6", "effort": "medium", "permission_mode": "acceptEdits"})
+        (clone / ".claude" / "settings.local.json").write_text('{"effortLevel": "low"}')
+        r = run(*build)
+        self.assertEqual((r.returncode, r.stdout), (98, ""))
+        self.assertIn("effort low and not medium", r.stderr)
+        last = self.calls()[-1]
+        self.assertEqual((last["event"], last["effective"]["effort"]), ("refused", "low"))
+        (clone / ".claude" / "settings.local.json").unlink()
+        self.assertEqual(run("-p", "--permission-mode", "default").returncode, 98)
+        self.assertEqual(run(*build).returncode, 0)
+
+    def test_the_guard_starts_no_model_without_a_record_but_answers_questions_about_itself(self):
+        for value in ("", str(self.tmp / "not-there.json")):
+            run = lambda *a: subprocess.run(["bash", GUARD, *a], env=dict(self.env, BENCH_RECORD=value), capture_output=True, text=True, cwd=self.tmp)
+            self.assertEqual(run("-p", "hello").returncode, 98, value)
+            self.assertEqual(run("--version").returncode, 0)
+            self.assertEqual(run("auth", "status").returncode, 0)
+            self.assertFalse(self.calls()[-2]["model_call"])
 
     def test_the_guard_keeps_a_session_that_the_call_names(self):
         r = subprocess.run(["bash", GUARD, "-p", "--resume", "abc", "go"], env=self.env, capture_output=True, text=True)

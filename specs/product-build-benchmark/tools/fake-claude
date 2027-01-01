@@ -160,7 +160,8 @@ def main(argv):
     chosen = flags.get("--model") or variable("ANTHROPIC_MODEL") or setting("model")
     given = {"model": chosen,
              "effort": variable("CLAUDE_CODE_EFFORT_LEVEL") or flags.get("--effort") or effort_setting(chosen),
-             "permission_mode": flags.get("--permission-mode"),
+             "permission_mode": flags.get("--permission-mode")
+             or next((d["permissions"]["defaultMode"] for d, _ in settings() if (d.get("permissions") or {}).get("defaultMode")), "default"),
              "session": flags.get("--session-id") or flags.get("--resume") or str(uuid.uuid4())}
     model = given["model"] or "no-model-was-set"
 

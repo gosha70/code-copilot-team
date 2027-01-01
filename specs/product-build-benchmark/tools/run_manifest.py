@@ -3,13 +3,20 @@
 
     run_manifest.py make --arm ARM --out FILE --builder-model M --builder-effort E --reviewer-model M
                          --reviewer-effort E --stand-in-model M --cct-commit SHA
-    run_manifest.py common [--project DIR]     exit 0 if this machine has the settings every arm shares
-                                    (common-settings.json), else 1 with the keys that differ
+    run_manifest.py common --arm ARM [--project DIR]     exit 0 if this machine has the settings every arm shares
+                                    (common-settings.json) and, in cct-robust, the decided reviewer
+                                    (reviewer-providers.toml), else 1 with what differs
+    run_manifest.py launch RECORD ARGS...     claude-guard runs this before every launch, in the launch's own folder:
+                                    prints the model, effort and permission mode a launch of `claude` with ARGS gets;
+                                    exit 1 if they are not what RECORD declares or the settings there are not the
+                                    decided ones. RECORD is the word none where no attempt runs (the stand-in)
     run_manifest.py automation FILE [--into RECORD]       cct-robust, before the driver starts: exit 0 if the driver's
                                     file has the decided values (automation-decided.json), else 1 with the keys that
                                     differ. --into puts the whole file on record
     run_manifest.py same A B        exit 0 if two records have the same inputs, else 1 with the keys that differ
     run_manifest.py observed --into FILE SESSIONS_DIR     after the attempt: the models its sessions really ran on
+    run_manifest.py launches RECORD CALLS     after the attempt: the same judgement over every launch the guard wrote
+                                    down; exit 1 if one got something else or is not on record
     run_manifest.py models A [B]    exit 0 if the models that answered in A are the ones its set-up names (and, with a
                                     second attempt of the same arm, the same ones as in B), else 1 with what is wrong
 
@@ -22,7 +29,8 @@ a copy would say nothing about the machine it was copied to. A record holds
     permissions these files add up to and the model, effort and thinking they set, the environment variables that
     choose a model or an effort, every agent file with the model and effort it names, every file that instructs a
     session (CLAUDE.md, rules, skills, hooks, commands, agents; the user's and the project's), and CCT's own
-    configuration. The time CCT was installed at is left out: it differs between two machines that are alike.
+    configuration: the reviewer's profile it really uses (CCT_PROVIDER_PROFILE goes before the file in its folder)
+    and every CCT_ variable. The time CCT was installed at is left out: it differs between two machines that are alike.
 Without a version of Claude Code there is no record: two unknown versions would look like the same one.
 The driver's automation file does not exist yet at the start, and the arm decides a part of it (the test command, for
 example). So it is no input: `automation` checks the decided part when the file is there.
@@ -30,8 +38,9 @@ example). So it is no input: `automation` checks the decided part when the file 
 `observed` adds what the session files show: every model that answered, with the number of answers.
 
 INPUTS AND RESULTS ARE CHECKED APART. `same` looks at the inputs only, everything `make` wrote, so a finished attempt
-can be compared with the reference made at the freeze, which has no answers in it. `models` looks at the answers only.
-An attempt is pooled only if both pass.
+can be compared with the reference made at the freeze, which has no answers in it. `models` looks at the answers only, and
+`launches` at how each session was started. A record describes the machine at the start; the driver works in a clone
+of its own later, so what a launch gets is judged there and then. An attempt is pooled only if all three pass.
 
 `same` compares every input for two attempts of one arm. For two different arms it compares what all arms share: the
 frozen files, the version of Claude Code, the declared models and effort, the model variables of the environment, and
@@ -72,13 +81,45 @@ def frozen_files(root: pathlib.Path = HERE) -> dict:
     return {str(p.relative_to(root)): sha(p.read_bytes()) for p in files}
 
 
-def settings_files(config: pathlib.Path, project: pathlib.Path) -> list:
+def roots_above(project: pathlib.Path) -> list:
+    """Where else the local settings file can stand: at the repository's root, and in a worktree at the main checkout's."""
+    def ask(what: str):
+        try:
+            r = subprocess.run(["git", "-C", str(project), "rev-parse", what], capture_output=True, text=True)
+        except OSError:
+            return None
+        return (project / r.stdout.strip()).resolve() if r.returncode == 0 and r.stdout.strip() else None
+    root, common = ask("--show-toplevel"), ask("--git-common-dir")
+    found = [("root", root), ("main-checkout", common.parent if common and common.name == ".git" else None)]
+    seen, out = {project.resolve()}, []
+    for name, place in found:
+        if place and place not in seen:
+            seen.add(place)
+            out.append((name, place))
+    return out
+
+
+class Given:
+    """Settings given as text in the --settings flag, read like a file."""
+    def __init__(self, text: str):
+        self.text = text
+
+    def read_bytes(self) -> bytes:
+        return self.text.encode()
+
+    def is_file(self) -> bool:
+        return True
+
+
+def settings_files(config: pathlib.Path, project: pathlib.Path, flags=()) -> list:
     """Every settings file Claude Code reads, weakest first, by a name that does not depend on the machine's paths."""
     files = [
         ("user/settings.json", config / "settings.json"),
         ("user/settings.local.json", config / "settings.local.json"),
         ("project/settings.json", project / ".claude" / "settings.json"),
         ("project/settings.local.json", project / ".claude" / "settings.local.json"),
+        *[(f"{name}/settings.local.json", root / ".claude" / "settings.local.json") for name, root in roots_above(project)],
+        *[(f"flag-{i}/settings", given) for i, given in enumerate(flags)],
         ("managed-settings.json", MANAGED / "managed-settings.json")]
     files += [(f"managed-settings.d/{path.name}", path) for path in sorted((MANAGED / "managed-settings.d").glob("*.json"))]
     return [(name, path) for name, path in files if path.is_file()]
@@ -232,9 +273,25 @@ def hashed(path: pathlib.Path):
     return sha(path.read_bytes()) if path.is_file() else None
 
 
+def config_folder() -> pathlib.Path:
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
+
+
+def reviewer_profile() -> pathlib.Path:
+    """The file CCT's runner takes the reviewer from (scripts/review-round-runner.sh:117)."""
+    home = pathlib.Path(os.environ.get("CCT_HOME") or "~/.cct").expanduser()
+    return pathlib.Path(os.environ.get("CCT_PROVIDER_PROFILE") or home / "providers.toml")
+
+
+def cct_variables() -> dict:
+    """Every CCT_ variable that is set. Two of them hold a path, which says nothing about the set-up."""
+    return {name: "(set)" if name == "CCT_PROVIDER_PROFILE" else value for name, value in os.environ.items()
+            if name.startswith("CCT_") and name != "CCT_HOME" and value}
+
+
 def make(args) -> dict:
     version = version_of(args.claude)
-    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
+    config = config_folder()
     cct = pathlib.Path(os.environ.get("CCT_HOME", "~/.cct")).expanduser()
     files = settings_files(config, pathlib.Path(args.project))
     return {
@@ -252,7 +309,8 @@ def make(args) -> dict:
         "effort_from_settings": {args.builder_model: effort_from_settings(files, args.builder_model)},
         "agents": agents_in_effect(config),
         "instructions": instructions_in_effect(config, pathlib.Path(args.project)),
-        "cct": {"harness.json": installed_cct(cct / "harness.json"), "providers.toml": hashed(cct / "providers.toml")},
+        "cct": {"harness.json": installed_cct(cct / "harness.json"), "providers.toml": hashed(reviewer_profile()),
+                "variables": cct_variables()},
     }
 
 
@@ -340,7 +398,8 @@ def unlike(want: dict, have, at: str = "") -> list[str]:
         if isinstance(value, dict):
             out += unlike(value, there, f"{at}{key}.")
         elif isinstance(value, list):
-            if not isinstance(there, list) or sorted(map(str, there)) != sorted(map(str, value)):
+            text = lambda item: json.dumps(item, sort_keys=True)   # the order of keys says nothing either
+            if not isinstance(there, list) or sorted(map(text, there)) != sorted(map(text, value)):
                 out.append(f"{at}{key}")
         elif there != value or type(there) is not type(value):
             out.append(f"{at}{key}")
@@ -362,28 +421,98 @@ def automation_wrong(path: pathlib.Path) -> list[str]:
                for key in not_decided(data[section], DECIDED_AUTOMATION[section], f"{section}.")])
 
 
-def common_wrong(project: pathlib.Path) -> list[str]:
+def common_wrong(project: pathlib.Path, arm: str = "", flags=()) -> list[str]:
     """Where this machine is not as common-settings.json says. What a machine has beyond it, CCT's hooks for example,
     is no fault, with two exceptions: the permission lists are exactly these, and nothing else may say anything about a
     model, an effort or thinking, because it could override what was decided (a level for one model, for example)."""
-    config = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser()
-    found, unreadable = merged(settings_files(config, project))
+    files = settings_files(config_folder(), project, flags)
+    found, unreadable = merged(files)
 
     if unreadable:
         return [f"{name} (unreadable)" for name in unreadable]
     want = json.loads((HERE / "tools" / "common-settings.json").read_text())
     wrong = (unlike(want, found)
-             + [f"{key} (not decided)" for key in not_decided(model_settings_in_effect(settings_files(config, project)), want)]
+             + [f"{key} (not decided)" for key in not_decided(model_settings_in_effect(files), want)]
              + [f"{name} (set in the shell)" for name in sorted(os.environ) if MODEL_VARIABLE.fullmatch(name) and os.environ[name]])
     # Is the decided effort one the builder follows? Read as if common-settings.json were the user's file, which it becomes.
     model = want["model"]
     decided = effort_from_settings([("user/common", HERE / "tools" / "common-settings.json")], model)
-    effort = effort_from_settings(settings_files(config, project), model)
+    effort = effort_from_settings(files, model)
     if not decided:
         wrong.append(f"{model} gets no effort from these settings")
     elif effort != decided and not wrong:  # else the line above already names the cause
         wrong.append(f"{model} gets the effort {effort} and not {decided}")
+    if arm == "cct-robust" and hashed(reviewer_profile()) != hashed(HERE / "tools" / "reviewer-providers.toml"):
+        wrong.append("the reviewer's profile is not reviewer-providers.toml")
+    if arm.startswith("cct-"):
+        wrong += [f"{name} (set in the shell)" for name in sorted(cct_variables()) if not MODEL_VARIABLE.fullmatch(name)]
     return wrong
+
+
+# Flags that change what a session may do or which model steps in. Nobody decided one of them.
+LOOSE_FLAGS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools",
+               "--fallback-model", "--restricted")
+
+
+def effective(flags: dict, files: list) -> dict:
+    """The model, effort and permission mode a launch gets, in the order the documentation gives (model-config and
+    settings-reference, read on 2027-01-01)."""
+    found, _ = merged(files)
+    variables = dict(os.environ, **{k: str(v) for k, v in (found.get("env") or {}).items() if v not in ("", None)})
+    model = flags.get("--model") or variables.get("ANTHROPIC_MODEL") or found.get("model")
+    if model in ("opus", "sonnet", "haiku", "fable"):
+        model = variables.get(f"ANTHROPIC_DEFAULT_{model.upper()}_MODEL") or model
+    mode = "bypassPermissions" if "--dangerously-skip-permissions" in flags else (
+        flags.get("--permission-mode") or (found.get("permissions") or {}).get("defaultMode") or "default")
+    return {"model": model, "permission_mode": "default" if mode == "manual" else mode,
+            "effort": variables.get("CLAUDE_CODE_EFFORT_LEVEL") or flags.get("--effort") or effort_from_settings(files, model or "")}
+
+
+def role_wrong(got: dict, record: dict) -> list[str]:
+    """Is this what the builder or the reviewer of this arm runs on?"""
+    declared, arm = record.get("declared") or {}, record.get("arm")
+    building = json.loads((HERE / "tools" / "common-settings.json").read_text())["permissions"]["defaultMode"]
+    model = got.get("model") or ""
+    if names_model(declared.get("builder_model") or "", model):
+        effort, modes = declared.get("builder_effort"), [building] + (["plan"] if arm == "plain-plan" else [])
+    elif arm == "cct-robust" and names_model(declared.get("reviewer_model") or "", model):
+        effort, modes = declared.get("reviewer_effort"), ["plan"]
+    else:
+        return [f"model {model or '(none)'}, which is neither the builder nor the reviewer"]
+    return ([] if got.get("effort") == effort else [f"effort {got.get('effort')} and not {effort}"]) + (
+        [] if got.get("permission_mode") in modes else [f"permission mode {got.get('permission_mode')} and not {' or '.join(modes)}"])
+
+
+def launch(argv: list, project: pathlib.Path, record: dict | None) -> tuple[dict, list[str]]:
+    """What one launch of `claude` with these arguments gets in this folder, and what is wrong with it."""
+    flags, given, loose = {}, [], []
+    for i, word in enumerate(argv):
+        name, _, value = word.partition("=")
+        if name in ("--model", "--effort", "--permission-mode", "--settings"):
+            value = value if "=" in word else (argv[i + 1] if i + 1 < len(argv) else "")
+            if name == "--settings":
+                given.append(pathlib.Path(value) if (project / value).is_file() else Given(value))
+            else:
+                flags[name] = value
+        elif name in LOOSE_FLAGS:
+            flags[name] = True
+            loose.append(f"{name} (not decided)")
+    given = [project / g if isinstance(g, pathlib.Path) else g for g in given]
+    got = effective(flags, settings_files(config_folder(), project, given))
+    if record is None:
+        return got, []
+    wrong = common_wrong(project, flags=given) + loose + role_wrong(got, record)
+    if record.get("arm") == "cct-robust" and hashed(reviewer_profile()) != (record.get("cct") or {}).get("providers.toml"):
+        wrong.append("the reviewer's profile is not the recorded one")
+    return got, wrong
+
+
+def launches_wrong(record: dict, calls: pathlib.Path) -> list[str]:
+    starts = [c for c in map(json.loads, calls.read_text().splitlines()) if c.get("event") == "start" and c.get("model_call") is not False]
+    out = [f"{c.get('call')}: {line}" for c in starts
+           for line in (["what it ran on is not on record"] if not c.get("effective") else
+                        ([] if c.get("checked") else ["started without the run record"]) + role_wrong(c["effective"], record))]
+    return out if starts else ["no launch is on record"]
 
 
 def pinned(record: dict) -> dict:
@@ -431,6 +560,21 @@ def models_wrong(record: dict, other: dict | None = None) -> list[str]:
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["launch"]:  # the rest is the command line of `claude` and not ours to parse
+        if len(argv) < 2:
+            raise SystemExit("run_manifest: launch wants a run record, or the word none")
+        try:
+            record = None if argv[1] == "none" else json.loads(pathlib.Path(argv[1]).read_text())
+            if record is not None and not record.get("declared"):
+                raise ValueError("it declares nothing")
+        except (OSError, ValueError, AttributeError) as error:
+            raise SystemExit(f"run_manifest: the run record cannot be read: {error}")
+        got, wrong = launch(argv[2:], pathlib.Path.cwd(), record)
+        print(json.dumps(got))
+        for line in wrong:
+            print(f"run_manifest: {line}", file=sys.stderr)
+        return 1 if wrong else 0
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="what", required=True)
     m = sub.add_parser("make")
@@ -440,7 +584,10 @@ def main(argv=None) -> int:
     m.add_argument("--project", default=".")
     m.add_argument("--claude", default=os.environ.get("BENCH_CLAUDE", "claude"))
     c = sub.add_parser("common")
+    c.add_argument("--arm", required=True, choices=("plain", "plain-plan", "cct-light", "cct-robust"))
     c.add_argument("--project", default=".")
+    n = sub.add_parser("launches")
+    n.add_argument("record"); n.add_argument("calls")
     d = sub.add_parser("automation")
     d.add_argument("file"); d.add_argument("--into")
     o = sub.add_parser("observed")
@@ -462,7 +609,9 @@ def main(argv=None) -> int:
             print(f"{count:6d}  {model}")
         return 0
     if args.what == "common":
-        wrong = common_wrong(pathlib.Path(args.project))
+        wrong = common_wrong(pathlib.Path(args.project), args.arm)
+    elif args.what == "launches":
+        wrong = launches_wrong(json.loads(pathlib.Path(args.record).read_text()), pathlib.Path(args.calls))
     elif args.what == "automation":
         file = pathlib.Path(args.file)
         wrong = automation_wrong(file)

@@ -103,7 +103,7 @@ class Account(unittest.TestCase):
 
 class FakeClaude(unittest.TestCase):
     """The stand-in takes model and effort in the order the documentation of Claude Code gives."""
-    def given(self, *flags, user=None, project=None, **env):
+    def given(self, *flags, user=None, project=None, key=None, **env):
         home = pathlib.Path(tempfile.mkdtemp()); product = home / "product"
         for folder, data in ((home, user), (product, project)):
             (folder / ".claude").mkdir(parents=True)
@@ -111,7 +111,7 @@ class FakeClaude(unittest.TestCase):
         subprocess.run([sys.executable, FAKE, "-p", *flags], cwd=product, input="build", text=True, capture_output=True, check=True,
                        env=dict({"HOME": str(home), "PATH": os.environ["PATH"], "FAKE_DIR": str(home)}, **env))
         call = json.loads((home / "calls.jsonl").read_text())
-        return call["model"], call["effort"]
+        return call[key] if key else (call["model"], call["effort"])
 
     def test_the_order_for_the_effort(self):
         old = {"model": "claude-sonnet-5", "effortLevel": "medium"}
@@ -129,6 +129,12 @@ class FakeClaude(unittest.TestCase):
             self.assertEqual(self.given(user=dict(new, modelSettings={model: {"effortLevel": "medium"}}))[1], "medium")
             self.assertEqual(self.given(user=new, project={"effortLevel": "low"})[1], "low")
         self.assertEqual(self.given(user={"model": "claude-fable-5-1", "effortLevel": "medium"})[1], "medium")
+
+    def test_the_mode_of_the_settings_counts_if_no_flag_names_one(self):
+        user = {"model": "a", "permissions": {"defaultMode": "acceptEdits"}}
+        self.assertEqual(self.given(user=user, key="permission_mode"), "acceptEdits")
+        self.assertEqual(self.given("--permission-mode", "plan", user=user, key="permission_mode"), "plan")
+        self.assertEqual(self.given(user={"model": "a"}, key="permission_mode"), "default")
 
     def test_the_order_for_the_model(self):
         user = {"model": "a", "env": {"ANTHROPIC_MODEL": "b"}}

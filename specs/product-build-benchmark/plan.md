@@ -239,7 +239,8 @@ plan with usage credits switched on goes on at pay-as-you-go prices when its inc
   token or gateway of any vendor, no key helper, no reviewer that needs a key, Claude Code positively logged in to a plan (a Console login is refused), and the
   operator's statement of that day that usage credits are switched off for the account;
 - [`tools/claude-guard`](tools/claude-guard) stands in front of every call of `claude`, by builder, reviewer and
-  stand-in, refuses a call with a key in reach, and records the call;
+  stand-in, refuses a call with a key in reach, and records the call. In an attempt it also refuses a launch that would
+  get another model, effort or permission mode than was decided, in the folder the launch runs in;
 - when the included usage is spent the run waits. Nobody accepts an offer to go on at extra cost.
 
 No command can be trusted to say whether usage credits are on: Claude Code keeps a copy of that switch, and the copy can
@@ -296,9 +297,12 @@ reminders. No figure is promised before a person has marked one real product. At
      comparison: the alias `sonnet` in CCT's build agent meant a newer model than the builder first chosen; the mode `dontAsk` denies
      the dialogs CCT asks its questions with; the account's own connectors come along with the login; an approved plan
      leaves its arm in another mode. [One file of common settings](tools/common-settings.json) for every machine and a
-     check of it answer all four. The owner decided both points it raised (1 and 3 of [`arms.md`](arms.md)).
+     check of it answer all four. The owner decided the builder (point 1 of [`arms.md`](arms.md)).
    - Done: a review of all tools in depth, with its findings [worked in](reviews/2026-12-31-pr-692.md). Two rules of
      the operator changed: every permission prompt is answered no, and plan mode is treated alike in every arm.
+   - Done: a review of PR 694, worked in in the same file. Every launch is checked in the folder it runs in, the driver's
+     clone among them. Every arm builds in the permission mode CCT's driver uses. **The owner confirms that mode (point 3
+     of [`arms.md`](arms.md)).**
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20
@@ -322,7 +326,8 @@ reminders. No figure is promised before a person has marked one real product. At
 4. **Decide the size of the full run** from the pilot's hours: two or three products per arm.
 5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its own record matches
    theirs and the reference, which the tool checks: every input within an arm, the shared part across arms, the
-   permissions and the model and effort of the settings files among it. The models that answered must be the ones the set-up names. If the
+   permissions and the model and effort of the settings files among it. The models that answered must be the ones the set-up names, and every launch must have got the decided
+   model, effort and permission mode. If the
    pilot showed that something must change, it is changed, a new reference is made, and the pilot's attempts are kept
    in the report as a separate group and are not pooled.
 6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.
