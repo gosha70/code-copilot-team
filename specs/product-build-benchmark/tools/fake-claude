@@ -8,9 +8,9 @@ It answers the way Claude Code's command line does, as far as CCT's launcher, dr
                           as the real one does. A review request gets a review, anything else is taken as a build
                           order: it changes files. The answer is the JSON result, as an array with --verbose
   (no -p)                 a session in a terminal: prints "READY", takes lines until "/exit". In plan mode the line
-                          "/approve-plan" stands for the operator's choice "Yes, auto-accept edits" in the plan dialog:
-                          the session goes on in acceptEdits. A session in plan mode writes a plan file into
-                          ~/.claude/plans, as Claude Code does
+                          "/show-plan" writes a plan file into ~/.claude/plans and names it in the session file, as
+                          Claude Code does, and prints "PLAN SHOWN"; the line "/approve-plan" stands for the operator's
+                          choice "Yes, auto-accept edits" in the plan dialog: the session goes on in acceptEdits
 
 Every session leaves a session file under ~/.claude/projects, with the permission mode in it as Claude Code writes it, and one line in $FAKE_DIR/calls.jsonl: what it was given
 (model, effort, permission mode), how many bytes of prompt arrived, their hash, and, when standard input was a file,
@@ -138,7 +138,7 @@ def ended_in(session):
     return mode
 
 
-def session_file(session, model, prompt, text, mode):
+def session_file(session, model, prompt, text, mode, plan=None):
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
     folder = CONFIG / "projects" / slug
     folder.mkdir(parents=True, exist_ok=True)
@@ -148,6 +148,9 @@ def session_file(session, model, prompt, text, mode):
              {"type": "assistant", "timestamp": now, "sessionId": session,
               "message": {"role": "assistant", "id": "msg_" + uuid.uuid4().hex, "model": model,
                           "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 1, "output_tokens": 1}}}]
+    if plan:   # as Claude Code 2.1.358 names the plan file of a session in plan mode
+        lines.append({"type": "attachment", "attachment": {"type": "plan_mode", "reminderType": "full", "isSubAgent": False,
+                                                           "planFilePath": str(plan), "planExists": True}})
     with open(folder / (session + ".jsonl"), "a") as f:
         f.write("".join(json.dumps(line) + "\n" for line in lines))
 
@@ -181,23 +184,26 @@ def main(argv):
 
     if not flags.get("--print"):
         print("READY", flush=True)
-        lines = []
+        lines, typed, mode = [], [], given["permission_mode"]
         for line in sys.stdin:
-            if line.rstrip("\r\n") == "/exit":
+            word = line.rstrip("\r\n")
+            if word == "/exit":
                 break
+            if word == "/show-plan" and mode == "plan":   # plan mode keeps its plan in ~/.claude/plans and names it in the session file
+                plan = CONFIG / "plans" / ("fake-%s.md" % given["session"][:8])
+                plan.parent.mkdir(parents=True, exist_ok=True)
+                plan.exists() or plan.write_text("Here is my plan: three clinics, one calendar each.\n")
+                session_file(given["session"], model, "".join(lines), "Here is my plan.", mode, plan=plan)
+                lines = []
+                print("PLAN SHOWN", flush=True)
+                continue
+            if word == "/approve-plan" and mode == "plan":   # the operator's choice "Yes, auto-accept edits"
+                mode = "acceptEdits"
+                continue
             lines.append(line)
-        prompt = "".join(lines)
-        record(kind="terminal", prompt=prompt.encode(), terminal=os.isatty(0) and os.isatty(1), **given)
-        if given["permission_mode"] == "plan":   # plan mode keeps its plan in a file of ~/.claude/plans, which the dialog shows
-            plan = CONFIG / "plans" / ("fake-%s.md" % given["session"][:8])
-            plan.parent.mkdir(parents=True, exist_ok=True)
-            plan.exists() or plan.write_text("Here is my plan: three clinics, one calendar each.\n")
-        planned, approved, after = prompt.partition("/approve-plan\n")
-        if approved and given["permission_mode"] == "plan":
-            session_file(given["session"], model, planned, "Here is my plan.", "plan")
-            session_file(given["session"], model, after, "finished", "acceptEdits")
-        else:
-            session_file(given["session"], model, prompt, "finished", given["permission_mode"])
+            typed.append(line)
+        record(kind="terminal", prompt="".join(typed).encode(), terminal=os.isatty(0) and os.isatty(1), **given)
+        session_file(given["session"], model, "".join(lines), "finished", mode)
         print("finished")
         return 0
 

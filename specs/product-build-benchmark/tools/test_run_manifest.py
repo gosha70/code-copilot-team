@@ -270,7 +270,9 @@ class RunManifest(unittest.TestCase):
             filled = [dict(l, transcript=stood(sessions_of.get(l["call"]), l["time"], l["event"] != "start"))
                       if l["event"] in ("start", "end", "killed") and "transcript" not in l and run_manifest.moment(l.get("time")) else l
                       for l in [*lines, *done]]
-            for l in filled:   # at the end the guard also hashes the lines it counted
+            for l in filled:   # at the end the guard also hashes the lines it counted, and says what it left running
+                if l["event"] in ("end", "killed"):
+                    l.setdefault("left", 0)
                 if l["event"] in ("end", "killed") and isinstance(l.get("transcript"), dict) and "transcript_sha256" not in l:
                     l["transcript_sha256"] = {p: hashlib.sha256(b"".join(x + b"\n" for x in (sessions / p).read_bytes().split(b"\n")[:n])).hexdigest()
                                               for p, n in l["transcript"].items()}
@@ -378,6 +380,28 @@ class RunManifest(unittest.TestCase):
         meta.write_text('{"agentType": "review"}')
         self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["c1: where its session file stood is not on record"])
 
+    def test_every_entry_belongs_to_one_launch_by_its_time_and_its_line(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        wrote(1)
+        self.assertEqual(check(start()), [])
+        late = sessions / "-work" / "s1" / "subagents" / "agent-9.jsonl"; late.parent.mkdir(parents=True)
+        late.write_text(json.dumps({"type": "assistant", "timestamp": "2027-01-01T10:01:59.500Z", "message": {"model": "claude-opus-5-6"}}) + "\n")
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions),                       # within the second, but after the guard counted
+                         ["s1: its session file has lines written outside every launch, the first at 2027-01-01T10:01:59.500Z"])
+        late.unlink(); path = wrote(1, 3)                                                           # line 3 from the time of c2, in c1's lines
+        c1, c2 = start(transcript={}), start("c2", 3, transcript={"-work/s1.jsonl": 3})
+        ends = [{"event": "end", "call": "c1", "exit": 0, "time": "2027-01-01T10:01:59+00:00", "transcript": {"-work/s1.jsonl": 3}},
+                {"event": "end", "call": "c2", "exit": 0, "time": "2027-01-01T10:03:59+00:00", "transcript": {"-work/s1.jsonl": 3}}]
+        self.assertIn("s1: its session file has lines written outside every launch, the first at 2027-01-01T10:03:30.000Z", check(c1, ends[0], c2, ends[1], end=False))
+
+    def test_an_end_says_that_nothing_of_the_launch_is_still_running(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        wrote(1)
+        end = {"event": "end", "call": "c1", "exit": 0, "time": "2027-01-01T10:01:59+00:00"}
+        self.assertEqual(check(start(), dict(end, left=2), end=False), ["c1: 2 of its processes were still running after it ended"])
+        self.assertEqual(check(start(), dict(end, event="killed", left=None), end=False), ["c1: whether it left processes running is not on record"])
+        self.assertEqual(check(start(), dict(end, event="killed", left=0), end=False), [])
+
     def test_each_launch_is_answered_by_its_own_model(self):
         data, good, calls, sessions, start, wrote, check = self.attempt()
         review = {"model": "claude-opus-5-6", "effort": "high", "permission_mode": "plan"}
@@ -424,27 +448,49 @@ class RunManifest(unittest.TestCase):
         unapproved = "s1: its session went to acceptEdits at line 3 of -work/s1.jsonl without an approval of its plan on record"
         self.assertEqual(check(start(effective=good)), ["c1: a new session of plain-plan starts in plan", unapproved])
         self.assertEqual(check(start(effective=planning)), [unapproved])                           # a mode line alone proves nothing
-        approval = {"event": "approval", "time": "2027-01-01T10:01:40+00:00", "attempt": data["attempt"]["id"], "session": "s1", "transcript": {"-work/s1.jsonl": 2}}
-        self.assertEqual(check(start(effective=planning), approval), [])
+        sent = {"event": "plan-sent", "time": "2027-01-01T10:01:30+00:00", "attempt": data["attempt"]["id"], "session": "s1", "call": "c1",
+                "question": 1, "plan_sha256": "ab", "transcript": {"-work/s1.jsonl": 2}}
+        approval = {"event": "approval", "time": "2027-01-01T10:01:40+00:00", "attempt": data["attempt"]["id"], "session": "s1",
+                    "question": 1, "plan_sha256": "ab", "transcript": {"-work/s1.jsonl": 2}}
+        self.assertEqual(check(start(effective=planning), sent, approval), [])
         for other in (dict(approval, transcript={"-work/s1.jsonl": 3}), dict(approval, session="s2"), dict(approval, attempt="another"), dict(approval, transcript=None)):
-            self.assertEqual(check(start(effective=planning), other), [unapproved], other)        # recorded after the switch, for another session ...
+            self.assertEqual(check(start(effective=planning), sent, other), [unapproved], other)  # recorded after the switch, for another session ...
+        for plan in (None, dict(sent, question=2), dict(sent, plan_sha256="cd"), dict(sent, call="c9"), dict(sent, transcript={"-work/s1.jsonl": 3})):
+            lines = [start(effective=planning), *([plan] if plan else []), approval]
+            self.assertEqual(check(*lines), [unapproved], plan)                                    # no plan sent, or another one
         data["arm"] = "plain"                                                                      # only plain-plan plans
         self.assertEqual(check(start(), approval)[0], "s1: its session file shows the permission mode plan, which its launches were not given")
 
-    def approve(self, record, session, answer="That sounds right. Go ahead.", n=1, text="the plan\n", plan=None):
+    def showing(self, record, session, text, name, running=True):
+        """A session of plain-plan that shows its plan, as Claude Code 2.1.358 writes it: its file names its plan file in
+        ~/.claude/plans. With running, a launch of it runs: a start in the attempt's log and no end."""
+        plan = self.config / "plans" / name; plan.parent.mkdir(exist_ok=True); plan.write_text(text)
+        path = self.config / "projects" / "-work" / (session + ".jsonl"); path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as f:
+            f.write(json.dumps({"type": "permission-mode", "permissionMode": "plan", "sessionId": session}) + "\n")
+            f.write(json.dumps({"type": "attachment", "attachment": {"type": "plan_mode", "planFilePath": str(plan), "planExists": True, "isSubAgent": False, "reminderType": "full"}}) + "\n")
+            f.write(json.dumps({"type": "attachment", "attachment": {"type": "plan_mode", "planFilePath": str(plan.with_name("sub.md")), "isSubAgent": True}}) + "\n")
+        if running:
+            self.log({"event": "start", "call": "c-" + name, "session": session, "attempt": record["attempt"]["id"], "model_call": True})
+        return plan
+
+    def log(self, line):
+        with open(self.tmp / "calls.jsonl", "a") as f:
+            f.write(json.dumps(line) + "\n")
+
+    def mailbox(self, record, *argv, answer=None):
+        """Run a command of the run record tool with the attempt's mailbox; answer, if given, answers text `answer[0]`."""
         box = self.tmp / "box"; box.mkdir(exist_ok=True)
-        (box / ("%04d.question" % n)).write_text(text)
-        if answer is not None:
-            (box / ("%04d.answer" % n)).write_text(answer + "\n")
-        if plan is None:                                                                           # the plan Claude Code shows, in its folder
-            plan = self.config / "plans" / "quiet-plan.md"; plan.parent.mkdir(exist_ok=True); plan.write_text("the plan\n")
+        if answer:
+            (box / ("%04d.answer" % answer[0])).write_text(answer[1] + "\n")
         path = self.tmp / "record.json"; path.write_text(json.dumps(record))
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.config), "ASK_CUSTOMER_DIR": str(box)}):
-            return run_manifest.main(["approve", str(path), session, str(n), str(plan)])
+            return run_manifest.main([argv[0], str(path), *argv[1:]])
 
     def test_a_new_plain_plan_session_starts_in_plan_and_is_resumed_to_build_only_after_the_approval(self):
         self.machine()
-        self.assertIn(run_manifest.APPROVAL, (run_manifest.HERE / "customer-answers.md").read_text())   # rule 4 of the sheet
+        approval = run_manifest.APPROVAL
+        self.assertIn(approval, (run_manifest.HERE / "customer-answers.md").read_text())          # rule 4 of the sheet
         record = dict(self.record(arm="plain-plan"), arm="plain-plan")
         record["declared"] = dict(record["declared"], builder_model="claude-sonnet-5-6")
         self.assertEqual(self.launch("--model", "claude-sonnet-5-6", "--effort", "medium", arm="plain-plan", record=record)[1], ["a new session of plain-plan starts in plan"])
@@ -453,20 +499,40 @@ class RunManifest(unittest.TestCase):
         named = ("--resume", id_, "--model", "claude-sonnet-5-6", "--effort", "medium", "--permission-mode", "acceptEdits")
         self.transcript(id_, "plan", "acceptEdits")                                                # the mode line alone proves nothing
         self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], ["no approval of its plan is on record for this session"])
-        for answer in (None, "Please change the roles.", "That sounds right. Go ahead, and add text messages."):
-            self.assertEqual(self.approve(record, id_, answer), 1, answer)
-        self.assertEqual(self.approve(record, "a name", n=2), 1)
-        self.assertEqual(self.approve(record, "660e8400-e29b-41d4-a716-446655440000", n=3), 0)    # another session's
-        self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], ["no approval of its plan is on record for this session"])
-        self.assertEqual(self.approve(record, id_, n=4, text="I will keep the data in PostgreSQL.\n"), 1)   # an approval of another text
-        self.assertEqual(self.approve(record, id_, n=5, plan=self.tmp / "box" / "0005.question"), 1)   # a plan file that is not Claude Code's
-        self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], ["no approval of its plan is on record for this session"])
-        self.assertEqual(self.approve(record, id_, n=6, text="the plan\n\n"), 0)                  # the same text, as it went through the mailbox
-        approval = [json.loads(l) for l in (self.tmp / "calls.jsonl").read_text().splitlines()][-1]
-        self.assertEqual((approval["event"], approval["session"], approval["question"], approval["attempt"], approval["transcript"], approval["plan_sha256"]),
-                         ("approval", id_, 6, record["attempt"]["id"], {"-work/%s.jsonl" % id_: 2}, hashlib.sha256(b"the plan\n").hexdigest()))
+        self.assertEqual(self.mailbox(record, "send-plan", "a name"), 1)
+        self.assertEqual(self.mailbox(record, "send-plan", id_), 1)                                # no launch runs, and its file names no plan
+        first = self.showing(record, id_, "the first plan\n", "first.md")
+        self.assertEqual(self.mailbox(record, "send-plan", id_), 0)                                # text 1
+        self.assertEqual((self.tmp / "box" / "0001.question").read_text(), "the first plan\n")
+        second = self.showing(record, id_, "the second plan\n", "second.md", running=False)      # the plan is revised in another file
+        self.assertEqual(self.mailbox(record, "approve", id_, "1", answer=(1, approval)), 1)      # the old plan and its reply
+        self.assertEqual(self.mailbox(record, "send-plan", id_), 0)                                # text 2
+        self.assertEqual(self.mailbox(record, "approve", id_, "2", answer=(2, "Please change the roles.")), 1)   # the customer corrects it
+        self.assertEqual(self.mailbox(record, "approve", id_, "1"), 1)                             # and the old approval is still no use
+        self.assertEqual(self.mailbox(record, "send-plan", id_), 0)                                # text 3, the plan as it stands again
+        second.write_text("the second plan, changed\n")                                           # revised after it was sent
+        self.assertEqual(self.mailbox(record, "approve", id_, "3", answer=(3, approval)), 1)
+        second.write_text("the second plan\n")
+        transcript = self.config / "projects" / "-work" / (id_ + ".jsonl"); kept = transcript.read_text()
+        transcript.write_text("".join(kept.splitlines(True)[-3:]))                                 # shorter than when the plan was sent
+        self.assertEqual(self.mailbox(record, "approve", id_, "3"), 1)
+        transcript.write_text(kept)
+        self.log({"event": "end", "call": "c-first.md", "exit": 0})                                 # the launch that showed the plan has ended
+        self.assertEqual(self.mailbox(record, "approve", id_, "3"), 1)
+        self.log({"event": "start", "call": "c-again", "session": id_, "attempt": record["attempt"]["id"], "model_call": True})
+        self.assertEqual(self.mailbox(record, "approve", id_, "3"), 1)                             # sent in a launch that has ended
+        self.assertIn("no approval of its plan is on record for this session", self.launch(*named, arm="plain-plan", record=record)[1])
+        self.assertEqual(self.mailbox(record, "send-plan", id_), 0)                                # text 4, in the launch that runs
+        self.assertEqual(self.mailbox(record, "approve", id_, "4", answer=(4, approval)), 0)
+        line = [json.loads(l) for l in (self.tmp / "calls.jsonl").read_text().splitlines()][-1]
+        self.assertEqual((line["event"], line["session"], line["question"], line["plan"], line["plan_sha256"], line["attempt"]),
+                         ("approval", id_, 4, "second.md", hashlib.sha256(b"the second plan\n").hexdigest(), record["attempt"]["id"]))
+        with open(transcript, "a") as f:                                                           # the operator's choice in the dialog
+            f.write(json.dumps({"type": "permission-mode", "permissionMode": "acceptEdits", "sessionId": id_}) + "\n")
         self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], [])
         self.assertEqual(self.launch(*named, arm="plain", record=dict(record, arm="plain"))[1], [])   # no plan, no approval
+        other = dict(record, attempt=dict(record["attempt"], id="another"))                        # another attempt's log lines count for nothing
+        self.assertEqual(self.launch(*named, arm="plain-plan", record=other)[1], ["no approval of its plan is on record for this session"])
 
     def transcript(self, session, *modes, folder="-work"):
         path = self.config / "projects" / folder / (session + ".jsonl"); path.parent.mkdir(parents=True, exist_ok=True)

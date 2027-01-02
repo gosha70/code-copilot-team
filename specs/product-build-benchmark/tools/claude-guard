@@ -15,7 +15,8 @@
 # by environment, what it gets in effect, the attempt's id, the session id) and one after (the same call id, the end,
 # the exit status). Both lines also say how many lines the session's main file and its subagents' files had, and
 # the second one their hashes and those of the subagents' .meta.json files, so that afterwards every launch is held to
-# the lines it added itself and a file that lost or changed one is found. A call that is killed gets its second line from a trap; if even that is lost, the first line
+# the lines it added itself and a file that lost or changed one is found. Before the second line every process of the
+# launch is stopped (see sweep), so that nothing of it changes the product after its recorded end. A call that is killed gets its second line from a trap; if even that is lost, the first line
 # still shows that the call was made and never ended. If the first line cannot be written, no model is started (exit 98).
 # A call that names no session gets a session id from the guard, so that `run_manifest.py launches` can hold the calls
 # against the session files afterwards. Nothing else is changed: standard input goes to
@@ -36,7 +37,7 @@ fi
 # Questions about Claude Code itself start no model.
 model_call=1
 case "${1:-}" in auth|--version|-v|--help|-h) model_call=0 ;; esac
-effective= refused=0
+effective= refused=0 swept=
 if [ "$model_call" = 1 ]; then
   effective=$(python3 "$here/run_manifest.py" launch "${BENCH_RECORD:-}" "$@" < /dev/null) || refused=1
   [ -n "$effective" ] || refused=1
@@ -64,7 +65,7 @@ if [ "$named" = 0 ] && { [ "$takes_id" = 1 ] || [ "$headless" = 1 ]; }; then
 fi
 line() {  # $1 event, $2 exit status or empty
   [ -n "${BENCH_CALLS:-}" ] || return 0
-  G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent G_MODEL_CALL=$model_call G_EFFECTIVE=$effective python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
+  G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent G_MODEL_CALL=$model_call G_EFFECTIVE=$effective G_SWEPT=$swept python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
 import datetime, hashlib, json, os, pathlib, re, sys
 e = os.environ
 out = {"call": e["G_CALL"], "event": e["G_EVENT"], "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
@@ -99,6 +100,10 @@ if e["G_EVENT"] in ("start", "refused"):
         out[name] = e.get(name)
 else:
     out["exit"] = int(e["G_CODE"]) if e["G_CODE"] else None
+    try:   # how many processes of the launch were stopped, and how many were still there after it: none, or the end is no end
+        out.update({k: v for k, v in json.loads(e.get("G_SWEPT") or "{}").items() if k in ("stopped", "left")})
+    except ValueError:
+        pass
 print(json.dumps(out))
 PY
 }
@@ -115,6 +120,69 @@ written() {
   if [ -e "$BENCH_CALLS" ] && [ ! -f "$BENCH_CALLS" ]; then return 1; fi
   line start "" && grep -qF "$call" "$BENCH_CALLS"
 }
+# Stop every process of the launch: the child's whole tree, taken before anything is stopped, and on Linux every process
+# that still carries the launch's mark in its environment (BENCH_LAUNCH), also one that has left the tree. TERM first,
+# KILL after five seconds, and then look again. Prints {"stopped": n, "left": m}; m must be 0.
+sweep() {  # $1: the child's pid, or empty when it has ended
+  G_CHILD=$1 G_CALL=$call python3 - <<'PY'
+import json, os, signal, subprocess, time
+call, child, me = os.environ["G_CALL"], int(os.environ.get("G_CHILD") or 0), {os.getpid(), os.getppid()}
+def table():
+    try:
+        text = subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,stat="], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = {}
+    for row in text.splitlines():
+        parts = row.split()
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows[int(parts[0])] = (int(parts[1]), parts[2])
+    return rows
+def marked():
+    found, token = set(), ("BENCH_LAUNCH=" + call).encode()
+    for name in os.listdir("/proc") if os.path.isdir("/proc/self") else []:
+        if name.isdigit():
+            try:
+                with open("/proc/%s/environ" % name, "rb") as f:
+                    if token in f.read().split(b"\0"):
+                        found.add(int(name))
+            except OSError:
+                pass
+    return found
+def there(rows, roots):
+    kids = {}
+    for pid, (ppid, _) in rows.items():
+        kids.setdefault(ppid, []).append(pid)
+    out, todo = set(), list(roots)
+    while todo:
+        pid = todo.pop()
+        if pid not in out:
+            out.add(pid)
+            todo += kids.get(pid, [])
+    return {pid for pid in (out | marked()) - me if pid in rows and not rows[pid][1].startswith("Z")}
+rows = table()
+if rows is None:
+    print(json.dumps({"stopped": None, "left": None}))
+    raise SystemExit
+found = there(rows, [child] if child else [])
+stopped = len(found)
+for sig, grace in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 3.0)):
+    end = time.time() + grace
+    while found:
+        for pid in found:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        if time.time() >= end:
+            break
+        time.sleep(0.1)
+        found = there(table() or {}, found)
+    if not found:
+        break
+print(json.dumps({"stopped": stopped, "left": len(found)}))
+PY
+}
 done_=0 child=
 finish() {
   [ "$done_" = 1 ] && return; done_=1
@@ -122,7 +190,7 @@ finish() {
 }
 # Set before the start is written, so that a call killed at any moment after it gets its end; and an end only if the
 # start is there, so that none stands alone.
-trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi
+trap 'swept=$(sweep "$child"); if [ -n "$child" ]; then wait "$child" 2>/dev/null; fi
       if [ -f "${BENCH_CALLS:-/nonexistent}" ] && grep -qF "$call" "$BENCH_CALLS" 2>/dev/null; then finish killed ""; fi
       exit 143' TERM INT HUP
 if ! written 2>/dev/null && [ "$model_call" = 1 ]; then
@@ -130,9 +198,10 @@ if ! written 2>/dev/null && [ "$model_call" = 1 ]; then
   exit 98
 fi
 # "<&0" is needed: a background command of a script reads /dev/null unless its input is redirected explicitly.
-"$real" ${extra[@]+"${extra[@]}"} "$@" <&0 &
+BENCH_LAUNCH=$call "$real" ${extra[@]+"${extra[@]}"} "$@" <&0 &
 child=$!
 wait "$child"
 code=$?
+swept=$(sweep "")   # what it left behind when it ended on its own
 finish end "$code"
 exit $code

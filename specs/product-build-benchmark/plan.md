@@ -316,6 +316,9 @@ reminders. No figure is promised before a person has marked one real product. At
    - Done: a sixth review of PR 694, in the same file. The approval is bound to the plan's exact text; the reviewer
      must answer in a session of its own, not only through a subagent on the same model; and the subagents' files,
      which the effort record reads, are held to what the guard found.
+   - Done: a seventh review of PR 694, in the same file. A plan is sent from the running session and its plan file,
+     and only an answer to that sending approves it; every entry of a session file belongs to one launch by its time
+     and its line; and the guard stops every process of a launch before it writes its end.
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20

@@ -1,4 +1,4 @@
-import datetime, hashlib, json, os, pathlib, stat, subprocess, tempfile, unittest
+import datetime, hashlib, json, os, pathlib, stat, subprocess, tempfile, time, unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 CHECK, GUARD = str(HERE / "no-billing-check.sh"), str(HERE / "claude-guard")
@@ -328,6 +328,36 @@ class NoBilling(unittest.TestCase):
         self.assertEqual(p.wait(timeout=10), 143)
         start, end = self.calls()
         self.assertEqual((end["event"], end["call"]), ("killed", start["call"]))
+
+    def test_a_stopped_launch_leaves_nothing_running(self):
+        late = self.tmp / "late"
+        self.fake.write_text('#!/bin/sh\n(sleep 1; echo late >> "%s") &\nsleep 30\n' % late)
+        p = subprocess.Popen(["bash", GUARD, "-p", "long"], env=self.env)
+        import time, signal
+        for _ in range(200):
+            if (self.tmp / "calls.jsonl").exists() and (self.tmp / "calls.jsonl").read_text().strip():
+                break
+            time.sleep(0.05)
+        time.sleep(0.3)                                                                           # the fake has started its child
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(timeout=20), 143)
+        time.sleep(2)
+        self.assertFalse(late.exists(), "a process of the stopped launch went on writing")
+        end = self.calls()[-1]
+        self.assertEqual((end["event"], end["left"]), ("killed", 0))
+        self.assertGreaterEqual(end["stopped"], 2)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "processes that left the tree are found by their environment in /proc, which Linux has")
+    def test_what_a_launch_left_running_is_stopped_before_its_end_is_written(self):
+        late = self.tmp / "late"
+        self.fake.write_text('#!/bin/sh\n(sleep 1; echo late >> "%s") &\nexit 0\n' % late)
+        r = subprocess.run(["bash", GUARD, "-p", "short"], env=self.env, capture_output=True, text=True, timeout=30)
+        time.sleep(2)
+        self.assertEqual(r.returncode, 0)
+        self.assertFalse(late.exists())
+        end = self.calls()[-1]
+        self.assertEqual((end["event"], end["left"], end["stopped"]), ("end", 0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,10 +10,13 @@
                                     prints the model, effort and permission mode a launch of `claude` with ARGS gets;
                                     exit 1 if they are not what RECORD declares or the settings there are not the
                                     decided ones. RECORD is the word none where no attempt runs (the stand-in)
-    run_manifest.py approve RECORD SESSION N PLAN     plain-plan, when the customer answered its plan (text N of
-                                    ask-customer's mailbox, word for word the plan file PLAN in ~/.claude/plans) with the
-                                    approval of rule 4, before the operator approves it in the session: puts the approval
-                                    on the attempt's log, with the plan's hash and how far the session file went
+    run_manifest.py send-plan RECORD SESSION     plain-plan, while the session shows its plan for approval: sends the plan
+                                    file the session names, word for word, as the next text of ask-customer's mailbox,
+                                    and puts on the attempt's log which launch sent which plan, and how far the session
+                                    file went
+    run_manifest.py approve RECORD SESSION N     then, when the customer answered text N with the approval of rule 4: puts
+                                    the approval on the log, if N is the last plan sent, by the launch that runs, and
+                                    the session still shows it unchanged
     run_manifest.py automation FILE [--into RECORD]       cct-robust, before the driver starts: exit 0 if the driver's
                                     file has the decided values (automation-decided.json), else 1 with the keys that
                                     differ. --into puts the whole file on record
@@ -64,7 +67,7 @@ taken out and compared in a normal form:
 A shared input that is missing from either record, or one that could not be read, counts as a difference.
 """
 from __future__ import annotations
-import argparse, datetime, hashlib, json, os, pathlib, re, subprocess, sys, time, uuid
+import argparse, datetime, hashlib, importlib.machinery, importlib.util, json, os, pathlib, re, subprocess, sys, time, uuid
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checklist.md", "evaluation-sheet.md",
@@ -640,8 +643,8 @@ def counted_part(path: pathlib.Path, n: int):
     return data[:at]
 
 
-def approvals(record: dict, session: str) -> list[dict]:
-    """The approvals of a session's plan in the attempt's log, as `approve` writes them."""
+def log_lines(record: dict) -> list[dict]:
+    """The lines of the attempt's log that can be read, in order."""
     try:
         texts = lines_of(pathlib.Path((record.get("attempt") or {}).get("calls") or "/nonexistent"))
     except OSError:
@@ -652,43 +655,137 @@ def approvals(record: dict, session: str) -> list[dict]:
             line = json.loads(text)
         except ValueError:
             continue
-        if (isinstance(line, dict) and line.get("event") == "approval" and line.get("session") == session
-                and line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id")):
+        if isinstance(line, dict):
             out.append(line)
     return out
 
 
-def approve(record: dict, session: str, n: int, plan: pathlib.Path) -> list[str]:
-    """Put the customer's approval of plain-plan's plan on record, before the operator approves it in the session. `plan`
-    is the plan file Claude Code shows for approval, in its folder of plans; text n of ask-customer's mailbox must be
-    that plan, word for word, and have the answer of rule 4. So an answer to another text, an earlier plan among them,
-    approves nothing. The line says how far the session file went at that moment, so that afterwards every switch to
-    the build's mode is found after it, and it holds the hash of the plan."""
+def ours(line: dict, record: dict) -> bool:
+    return bool(line.get("attempt")) and line["attempt"] == (record.get("attempt") or {}).get("id")
+
+
+def running_launch(lines: list, record: dict, session: str):
+    """The call id of the one launch of the session that runs now: a start in this attempt's log, and no end yet."""
+    ended = {line.get("call") for line in lines if line.get("event") in ("end", "killed")}
+    open_ = [line["call"] for line in lines if line.get("event") == "start" and ours(line, record)
+             and line.get("session") == session and line.get("call") not in ended]
+    return open_[0] if len(open_) == 1 else None
+
+
+def plan_file_of(session: str):
+    """The plan file the session's main file names last, as Claude Code 2.1.358 writes it: an attachment of the type
+    plan_mode with planFilePath. A subagent's plan does not count. None if there is none, or two main files disagree."""
+    found = set()
+    for path in (config_folder() / "projects").glob(f"*/{session}.jsonl"):
+        last = None
+        for text in lines_of(path):
+            try:
+                attached = (json.loads(text).get("attachment") or {})
+            except (ValueError, AttributeError):
+                continue
+            if (isinstance(attached, dict) and attached.get("type") == "plan_mode" and not attached.get("isSubAgent")
+                    and isinstance(attached.get("planFilePath"), str)):
+                last = attached["planFilePath"]
+        found.add(last)
+    return pathlib.Path(found.pop()) if len(found) == 1 and None not in found else None
+
+
+def approvals_in(lines: list, record: dict) -> dict:
+    """{session: [how far its files went at each approval]}, for the approvals that count: each must follow the sending
+    of that very plan, as text n, by a launch of that session in this attempt, and come no earlier in the session file."""
+    starts = {line.get("call"): line for line in lines if line.get("event") == "start" and ours(line, record)}
+    sent, out = [], {}
+    counts = lambda value: stretch(value, {}) is not None
+    for line in lines:
+        if not ours(line, record) or not counts(line.get("transcript")):
+            continue
+        if line.get("event") == "plan-sent" and (starts.get(line.get("call")) or {}).get("session") == line.get("session"):
+            sent.append(line)
+        elif line.get("event") == "approval" and any(
+                s["session"] == line.get("session") and s.get("question") == line.get("question") and s.get("plan_sha256") == line.get("plan_sha256")
+                and all(line["transcript"].get(path, 0) >= n for path, n in s["transcript"].items()) for s in sent):
+            out.setdefault(line["session"], []).append(line["transcript"])
+    return out
+
+
+def approvals(record: dict, session: str) -> list[dict]:
+    """The approvals of a session's plan that count, from the attempt's log."""
+    return approvals_in(log_lines(record), record).get(session, [])
+
+
+def mailbox():
+    """tools/ask-customer as a module: the same mailbox, numbering and log for a plan the operator sends."""
+    loader = importlib.machinery.SourceFileLoader("ask_customer", str(HERE / "tools" / "ask-customer"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("ask_customer", loader))
+    loader.exec_module(module)
+    return module
+
+
+def write_log(record: dict, line: dict):
+    with open(record["attempt"]["calls"], "a") as f:
+        f.write(json.dumps(dict(line, time=datetime.datetime.now(datetime.timezone.utc).isoformat(), attempt=record["attempt"]["id"])) + "\n")
+
+
+def shown_plan(record: dict, session: str):
+    """The plan file the running session shows, and the launch that runs, or what is wrong."""
     if not SESSION_ID.fullmatch(session):
-        return ["name the session by its id, as the guard's record has it"]
+        return None, None, ["name the session by its id, as the guard's record has it"]
+    if not (record.get("attempt") or {}).get("calls"):
+        return None, None, ["the run record names no log"]
+    call = running_launch(log_lines(record), record, session)
+    if not call:
+        return None, None, [f"no launch of session {session} runs now: a plan is sent and approved while its session shows it"]
+    plan = plan_file_of(session)
     plans = (config_folder() / "plans").resolve()
-    plan = plan.expanduser().resolve()
-    if plans not in plan.parents or not plan.is_file():
-        return [f"{plan} is not a plan file of Claude Code's, in {plans}"]
+    if plan is None or plans not in plan.expanduser().resolve().parents or not plan.is_file():
+        return None, None, [f"the session file names no plan file of its own in {plans}"]
+    return plan, call, []
+
+
+def send_plan(record: dict, session: str) -> list[str]:
+    """plain-plan, step 3: send the plan the running session shows, word for word from its plan file, to the customer as
+    the next text of ask-customer's mailbox, and put on the attempt's log which launch sent which plan as which text and
+    how far the session file went then."""
+    plan, call, wrong = shown_plan(record, session)
+    if wrong:
+        return wrong
+    text = plan.read_text(errors="replace")
+    n = mailbox().send(text)
+    write_log(record, {"event": "plan-sent", "session": session, "call": call, "question": n, "plan": plan.name,
+                       "plan_sha256": sha(text.encode()), "transcript": transcript_counts(session)})
+    print(f"the plan went to the customer as text {n}; wait for the answer with: ask-customer --wait {n}")
+    return []
+
+
+def approve(record: dict, session: str, n: int) -> list[str]:
+    """plain-plan, step 5: put the customer's approval of the plan on record, before the operator approves it in the
+    session. Text n must be the last plan sent for this session, by the launch that runs now, and the session must still
+    show that plan, unchanged, with its file no shorter than when it was sent; the answer must be rule 4's. The line says
+    how far the session file went, so that afterwards every switch to the build's mode is found after it."""
+    plan, call, wrong = shown_plan(record, session)
+    if wrong:
+        return wrong
+    sent = [line for line in log_lines(record) if line.get("event") == "plan-sent" and ours(line, record) and line.get("session") == session]
+    if not sent or sent[-1].get("question") != n:
+        return [f"text {n} is not the last plan sent for this session" + (f" (that is text {sent[-1].get('question')})" if sent else "")]
+    last = sent[-1]
+    if last.get("call") != call:
+        return [f"text {n} was sent by a launch that has ended: send the plan again now that the session shows it"]
+    if plan.name != last.get("plan") or sha(plan.read_text(errors="replace").encode()) != last.get("plan_sha256"):
+        return [f"the session's plan is not the one sent as text {n}: send the plan again"]
+    now = transcript_counts(session)
+    if any(now.get(path, 0) < count for path, count in (last.get("transcript") or {}).items()):
+        return ["the session file is shorter than when the plan was sent"]
     box = pathlib.Path(os.environ.get("ASK_CUSTOMER_DIR") or ASK_CUSTOMER_DIR).expanduser()
     question, answer = box / f"{n:04d}.question", box / f"{n:04d}.answer"
-    if not question.is_file():
-        return [f"text {n} was never sent to the customer"]
+    if not question.is_file() or sha(question.read_text(errors="replace").encode()) != last.get("plan_sha256"):
+        return [f"text {n} in the mailbox is not the plan that was sent"]
     if not answer.is_file():
         return [f"the customer has not answered text {n}"]
-    if question.read_text(errors="replace").rstrip() != plan.read_text(errors="replace").rstrip():
-        return [f"text {n} is not this plan, word for word: send the plan as it stands and wait for its answer"]
     if answer.read_text(errors="replace").strip() != APPROVAL:
         return [f"the customer's answer to text {n} is not the approval of rule 4: keep planning"]
-    log = (record.get("attempt") or {}).get("calls")
-    if not log:
-        return ["the run record names no log"]
-    line = {"event": "approval", "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "attempt": record["attempt"].get("id"), "session": session, "question": n,
-            "question_sha256": sha(question.read_bytes()), "plan": plan.name, "plan_sha256": sha(plan.read_bytes()),
-            "answer": APPROVAL, "transcript": transcript_counts(session)}
-    with open(log, "a") as f:
-        f.write(json.dumps(line) + "\n")
+    write_log(record, {"event": "approval", "session": session, "call": call, "question": n, "plan": plan.name,
+                       "plan_sha256": last["plan_sha256"], "answer": APPROVAL, "transcript": now})
     return []
 
 
@@ -765,7 +862,7 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
     hold those lines as they were; every answer among them is by the model of that launch; no message may be from another
     time or outside those lines; the file may name no permission mode that the roles of its launches do not have; and
     plain-plan's session goes to the build's mode only after an approval of its plan is on record."""
-    out, starts, ends, approved = [], {}, {}, {}
+    out, starts, ends, parsed = [], {}, {}, []
     try:
         lines = lines_of(calls)
     except (OSError, ValueError):
@@ -774,10 +871,8 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
     for n, text in enumerate(lines, 1):
         try:
             line = json.loads(text)
-            if line["event"] == "approval":
-                if (line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id")
-                        and stretch(line.get("transcript"), {}) is not None):   # a count for each file, or it counts for nothing
-                    approved.setdefault(line["session"], []).append(line["transcript"])
+            parsed.append(line)
+            if line["event"] in ("approval", "plan-sent"):
                 continue
             into = {"start": starts, "end": ends, "killed": ends, "refused": {}}[line["event"]]
             into.setdefault(line["call"], []).append(line)
@@ -788,7 +883,9 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
             for call in starts if len(ends.get(call, [])) != 1]
     out += [f"{call}: an end without a start" for call in ends if call not in starts]
     launched = {call: lines[0] for call, lines in starts.items() if lines[0].get("model_call") is not False}
+    approved = approvals_in([line for line in parsed if isinstance(line, dict)], record)
     main, below, modes = session_entries(sessions)
+    windows: dict = {}    # call -> the time in which it ran
     spans: dict = {}      # session -> the times in which one of its launches ran
     stretches: dict = {}  # session -> the lines of its main files its launches added; None if one launch's are not known
     given: dict = {}      # session -> the permission modes the roles of its launches may run in
@@ -811,6 +908,11 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
         added = stretch(line.get("transcript"), end_line.get("transcript")) if call in ends else {}
         if not begin or (call in ends and not end):
             wrong.append("when it ran is not on record")
+        left = end_line.get("left")
+        if call in ends and (not isinstance(left, int) or isinstance(left, bool)):
+            wrong.append("whether it left processes running is not on record")
+        elif call in ends and left:
+            wrong.append(f"{left} of its processes were still running after it ended")
         if added is None or (call in ends and not isinstance(end_line.get("sidecars_sha256"), dict)):
             wrong.append("where its session file stood is not on record")
             added = None
@@ -831,6 +933,7 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
                     and any(file == entry[2] and first <= entry[3] < past for file, (first, past) in added.items())]
             if begin and end:
                 spans[session].append((begin - SLACK, end + SLACK))
+                windows[call] = (begin - SLACK, end + SLACK)
                 # Fresh evidence: a message of its own time, in the lines this launch added, never one an earlier launch left.
                 if session in main and added is not None and not any(begin - SLACK <= entry[0] <= end + SLACK for entry in ours):
                     wrong.append(f"it left nothing in its session file {session}")
@@ -849,8 +952,10 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
         stray = [entry[:2] for entry in main.get(session, []) + below.get(session, [])
                  if not any(begin <= entry[0] <= end for begin, end in spans[session])]
         claimed = stretches.get(session)
-        outside = [entry[:2] for entry in main.get(session, []) if claimed is not None
-                   and not any(entry[2] == file and first <= entry[3] < past for file, first, past, _ in claimed)]
+        # Every entry, a subagent's too, belongs to one launch: among the lines it added, and from the time it ran.
+        outside = [entry[:2] for entry in main.get(session, []) + below.get(session, []) if claimed is not None
+                   and not any(entry[2] == file and first <= entry[3] < past and call in windows
+                               and windows[call][0] <= entry[0] <= windows[call][1] for file, first, past, call in claimed)]
         if stray:
             out.append(f"{session}: its session file has entries from a time without a launch, the first at {min(stray)[1]}")
         elif outside:
@@ -949,7 +1054,9 @@ def main(argv=None) -> int:
     n = sub.add_parser("launches")
     n.add_argument("record"); n.add_argument("calls"); n.add_argument("sessions")
     a = sub.add_parser("approve")
-    a.add_argument("record"); a.add_argument("session"); a.add_argument("text", type=int); a.add_argument("plan")
+    a.add_argument("record"); a.add_argument("session"); a.add_argument("text", type=int)
+    sp = sub.add_parser("send-plan")
+    sp.add_argument("record"); sp.add_argument("session")
     d = sub.add_parser("automation")
     d.add_argument("file"); d.add_argument("--into")
     o = sub.add_parser("observed")
@@ -977,9 +1084,11 @@ def main(argv=None) -> int:
         wrong = launches_wrong(json.loads(pathlib.Path(args.record).read_text()), pathlib.Path(args.calls),
                                pathlib.Path(args.sessions))
     elif args.what == "approve":
-        wrong = approve(json.loads(pathlib.Path(args.record).read_text()), args.session, args.text, pathlib.Path(args.plan))
+        wrong = approve(json.loads(pathlib.Path(args.record).read_text()), args.session, args.text)
         if not wrong:
             print(f"the approval of session {args.session}'s plan is on record; now approve the plan in the session")
+    elif args.what == "send-plan":
+        wrong = send_plan(json.loads(pathlib.Path(args.record).read_text()), args.session)
     elif args.what == "automation":
         file = pathlib.Path(args.file)
         wrong = automation_wrong(file)

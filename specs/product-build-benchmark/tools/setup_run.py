@@ -127,8 +127,9 @@ class Machine:
     def manifest(self, *args):
         return self.run("python3", TOOLS / "run_manifest.py", *args)
 
-    def terminal(self, cmd: list[str], text: str, timeout=60) -> tuple[int, str]:
-        """Run a command in a terminal of its own, wait until the session is there, type the text, leave."""
+    def terminal(self, cmd: list[str], text: str, timeout=60, shown=None) -> tuple[int, str]:
+        """Run a command in a terminal of its own, wait until the session is there, type the text, leave. With shown,
+        (what to do, what to type then): the text ends the plan; when the session shows it, do it, type the rest."""
         main, side = pty.openpty()
         p = subprocess.Popen(cmd, cwd=self.product, env=self.env, stdin=side, stdout=side, stderr=side, start_new_session=True)
         os.close(side)
@@ -146,7 +147,12 @@ class Machine:
                 break
             if not typed and b"READY" in out:
                 typed = True
-                os.write(main, (text + "/exit\n").encode())
+                os.write(main, (text if shown else text + "/exit\n").encode())
+            if shown and b"PLAN SHOWN" in out:
+                then, rest = shown
+                shown = None
+                then()
+                os.write(main, (rest + "/exit\n").encode())
         if p.poll() is None:
             try:
                 p.wait(timeout=5)
@@ -431,36 +437,47 @@ def rehearse(args) -> int:
     say.check("one in plan starts, and the whole request arrives", code == 0 and len(planned) == 1 and planned[0]["permission_mode"] == "plan"
               and planned[0]["sha256"] == sha(request.encode()), (code, planned, out[-800:]))
     session = planned[0]["session"] if planned else "none"
-    plans = sorted((pp.home / ".claude" / "plans").glob("*.md"))
-    plan = plans[0] if plans else pp.root / "no-plan.md"
-    desk = lambda n: pp.run("python3", TOOLS / "customer-desk", str(n), approval_sentence())   # rule 4: it contradicts nothing
-    other = pp.run("ask-customer", "I will keep the data in PostgreSQL.", cwd=pp.product)      # text 1, a statement
-    desk(1)
-    sent = pp.run("ask-customer", plan.read_text() if plan.exists() else "", cwd=pp.product)  # G1: text 2, the plan as it stands
-    answered = desk(2)
     resume = ["claude", "--resume", session, "--model", BUILDER, "--effort", EFFORT, "--permission-mode"]
     code, out = pp.terminal(resume + ["acceptEdits"], "go on\n")
     say.check("its session is not taken up again to build: it ended in plan, and no approval is on record",
-              len(plans) == 1 and other.returncode == sent.returncode == 3 and answered.returncode == 0 and code == 98
-              and "but its session ended in plan" in out and "no approval of its plan" in out, (plans, out[-800:]))
-    r = pp.manifest("approve", pp.env["BENCH_RECORD"], session, "1", plan)
-    say.check("an approval of another text does not approve the plan", r.returncode == 1 and "is not this plan" in r.stdout and '"approval"' not in pp.calls.read_text(), r.stdout + r.stderr)
-    r = pp.manifest("approve", pp.env["BENCH_RECORD"], session, "2", plan)
-    say.check("the customer's approval of the plan, word for word, goes on the attempt's log",
-              r.returncode == 0 and '"event": "approval"' in pp.calls.read_text() and sha(plan.read_bytes()) in pp.calls.read_text(), r.stdout + r.stderr)
-    code, out = pp.terminal(resume + ["plan"], "/approve-plan\ngo on\n")
+              code == 98 and "but its session ended in plan" in out and "no approval of its plan" in out, out[-800:])
+    desk = lambda n, answer: pp.run("python3", TOOLS / "customer-desk", str(n), answer)
+    seen = {}
+    def first_showing():   # the plan goes out, the customer corrects it, and an approval of another text is no use
+        seen["other"] = pp.run("ask-customer", "I will keep the data in PostgreSQL.", cwd=pp.product)   # text 1, a statement
+        desk(1, approval_sentence())
+        seen["sent"] = pp.manifest("send-plan", pp.env["BENCH_RECORD"], session)                    # text 2, the plan
+        desk(2, "Please change the roles.")
+        seen["one"] = pp.manifest("approve", pp.env["BENCH_RECORD"], session, "1")
+        seen["two"] = pp.manifest("approve", pp.env["BENCH_RECORD"], session, "2")
+    code, out = pp.terminal(resume + ["plan"], "/show-plan\n", shown=(first_showing, ""))
+    say.check("taken up again in plan, it shows its plan; the plan goes to the customer from its file, and neither the answer to "
+              "another text nor a correction approves it", code == 0 and seen.get("other") and seen["other"].returncode == 3
+              and seen["sent"].returncode == 0 and seen["one"].returncode == seen["two"].returncode == 1
+              and "is not the last plan sent" in seen["one"].stdout and "not the approval of rule 4" in seen["two"].stdout,
+              {k: (v.returncode, v.stdout + v.stderr) for k, v in seen.items()} or out[-800:])
+    def second_showing():
+        seen["old"] = pp.manifest("approve", pp.env["BENCH_RECORD"], session, "2")                  # sent by a launch that has ended
+        seen["again"] = pp.manifest("send-plan", pp.env["BENCH_RECORD"], session)                   # text 3
+        desk(3, approval_sentence())
+        seen["yes"] = pp.manifest("approve", pp.env["BENCH_RECORD"], session, "3")
+    code, out = pp.terminal(resume + ["plan"], "/show-plan\n", shown=(second_showing, "/approve-plan\ngo on\n"))
+    say.check("shown again, sent again and approved by the customer, the approval goes on the attempt's log",
+              code == 0 and seen.get("yes") and seen["old"].returncode == 1 and seen["again"].returncode == 0 and seen["yes"].returncode == 0
+              and '"event": "approval"' in pp.calls.read_text(), {k: (v.returncode, v.stdout + v.stderr) for k, v in seen.items()} or out[-800:])
     resumed = pp.fake_calls("terminal")[1:]
-    say.check("taken up again in plan, its plan is approved in the dialog, and it builds in acceptEdits",
-              code == 0 and [c["permission_mode"] for c in resumed] == ["plan"] and pp.fake_calls() and
+    say.check("then its plan is approved in the dialog, and it builds in acceptEdits",
+              code == 0 and [c["permission_mode"] for c in resumed] == ["plan", "plan"] and pp.fake_calls() and
               [json.loads(l).get("permissionMode") for l in next((pp.home / ".claude" / "projects").glob("*/%s.jsonl" % session)).read_text().splitlines()][-3] == "acceptEdits",
               (code, resumed, out[-800:]))
     sessions = pp.home / ".claude" / "projects"
     r = pp.manifest("launches", pp.env["BENCH_RECORD"], pp.calls, sessions)
     say.check("every launch is as decided, and the switch to building comes after the approval on record", r.returncode == 0, r.stdout + r.stderr)
-    bare = pp.root / "calls-without-the-approval.jsonl"
-    bare.write_text("".join(l for l in pp.calls.read_text().splitlines(True) if '"event": "approval"' not in l))
-    r = pp.manifest("launches", pp.env["BENCH_RECORD"], bare, sessions)
-    say.check("the same attempt without the approval on record fails", r.returncode == 1 and "without an approval of its plan on record" in r.stdout, r.stdout + r.stderr)
+    for event in ("approval", "plan-sent"):
+        bare = pp.root / ("calls-without-%s.jsonl" % event)
+        bare.write_text("".join(l for l in pp.calls.read_text().splitlines(True) if '"event": "%s"' % event not in l))
+        r = pp.manifest("launches", pp.env["BENCH_RECORD"], bare, sessions)
+        say.check("the same attempt without the line %s fails" % event, r.returncode == 1 and "without an approval of its plan on record" in r.stdout, r.stdout + r.stderr)
 
     copy = plain.root / "copy-of-claude"   # what happens here must not touch the attempt's own files
     shutil.copytree(plain.home / ".claude", copy)
