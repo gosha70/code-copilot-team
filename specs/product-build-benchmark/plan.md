@@ -310,6 +310,9 @@ reminders. No figure is promised before a person has marked one real product. At
    - Done: a fourth review of PR 694, in the same file. A session that is taken up again must name its model, effort
      and mode, and keep the mode it ended in, so `plain-plan` cannot build before its plan is approved. Every launch
      is held to the lines it added to its session file, so one message never counts for two launches.
+   - Done: a fifth review of PR 694, in the same file. `plain-plan` starts in plan and builds only after the
+     customer's approval of its plan is on record; every launch's answers are held to the model it was given; a session
+     file must still hold the lines the guard counted, unchanged, and no two launches may claim the same lines.
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20
@@ -335,8 +338,9 @@ reminders. No figure is promised before a person has marked one real product. At
    theirs and the reference, which the tool checks: every input within an arm, the shared part across arms, the
    permissions and the model and effort of the settings files among it. The models that answered must be the ones the set-up names, and every launch must have got the decided
    model, effort and permission mode. The guard's record must be whole: no launch without an end or without a message
-   of its own among the lines it added to the session file, no message from a time without a launch, and no
-   permission mode in a session file that was not decided for it. If the
+   of its own among the lines it added to the session file, answered by the model it was given, no message from a
+   time without a launch, no permission mode in a session file that was not decided for it, and no build in
+   `plain-plan` before the approval of its plan is on record. If the
    pilot showed that something must change, it is changed, a new reference is made, and the pilot's attempts are kept
    in the report as a separate group and are not pooled.
 6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.

@@ -10,6 +10,9 @@
                                     prints the model, effort and permission mode a launch of `claude` with ARGS gets;
                                     exit 1 if they are not what RECORD declares or the settings there are not the
                                     decided ones. RECORD is the word none where no attempt runs (the stand-in)
+    run_manifest.py approve RECORD SESSION N     plain-plan, when the customer answered its plan (text N of ask-customer's
+                                    mailbox) with the approval of rule 4, before the operator approves it in the session:
+                                    puts the approval on the attempt's log, with how far the session file went
     run_manifest.py automation FILE [--into RECORD]       cct-robust, before the driver starts: exit 0 if the driver's
                                     file has the decided values (automation-decided.json), else 1 with the keys that
                                     differ. --into puts the whole file on record
@@ -82,6 +85,8 @@ ACCESS = ("disableAllHooks", "sandbox", "autoMode", "agent", "enabledPlugins", "
 CCT_SETTINGS = ("CCT_REVIEW_TIMEOUT_SEC", "CCT_REVIEW_MAX_ROUNDS", "CCT_REVIEW_DIFF_MAX_LINES", "CCT_REVIEW_ADVISORY",
                 "CCT_REVIEW_CLAIM_TIMEOUT_SEC", "CCT_PEER_REVIEW_ENABLED", "CCT_AUTOBUILD_PROFILE", "CCT_ROUTING_LLM")
 NO_VALUE = "(set, value not recorded)"
+APPROVAL = "That sounds right. Go ahead."   # customer-answers.md, rule 4: the answer to a plan that contradicts nothing
+ASK_CUSTOMER_DIR = "~/.ask-customer"        # the mailbox of tools/ask-customer, unless $ASK_CUSTOMER_DIR names another
 RULE_LISTS = ("allow", "ask", "deny", "additionalDirectories")
 
 
@@ -348,7 +353,7 @@ def observed(folder: pathlib.Path) -> dict:
     counts: dict = {}
     for path in sorted(folder.rglob("*.jsonl")):
         seen = set()
-        for line in path.read_text(errors="replace").splitlines():
+        for line in lines_of(path):
             try:
                 message = (json.loads(line).get("message") or {})
             except ValueError:
@@ -590,6 +595,11 @@ def launch(argv: list, project: pathlib.Path, record: dict | None) -> tuple[dict
             wrong.append("the mode its session ended in is not on record")
         elif got["permission_mode"] != before:   # plan before the customer approved, the build's mode after
             wrong.append(f"permission mode {got['permission_mode']}, but its session ended in {before}")
+    if plans_first(got, record):   # plain-plan builds only after the customer approved its plan
+        if not resumed and got["permission_mode"] != "plan":
+            wrong.append("a new session of plain-plan starts in plan")
+        elif resumed and got["permission_mode"] != "plan" and not approvals(record, resumed):
+            wrong.append("no approval of its plan is on record for this session")
     if record.get("arm") == "cct-robust" and hashed(reviewer_profile()) != (record.get("cct") or {}).get("providers.toml"):
         wrong.append("the reviewer's profile is not the recorded one")
     if hooks_in_effect(files) != record.get("hooks"):
@@ -598,6 +608,75 @@ def launch(argv: list, project: pathlib.Path, record: dict | None) -> tuple[dict
     if not log or str(pathlib.Path(os.environ.get("BENCH_CALLS") or ".").resolve()) != log:
         wrong.append("BENCH_CALLS is not the log of this attempt")
     return got, wrong
+
+
+def plans_first(got: dict, record: dict) -> bool:
+    """Is this the builder of plain-plan, which plans first and builds only after an approval?"""
+    builder = (record.get("declared") or {}).get("builder_model") or ""
+    return record.get("arm") == "plain-plan" and names_model(builder, got.get("model") or "")
+
+
+def transcript_counts(session: str) -> dict:
+    """How many lines each main file of a session has, by its name under ~/.claude/projects, as the guard counts them."""
+    projects = config_folder() / "projects"
+    return {str(p.relative_to(projects)): p.read_bytes().count(b"\n") for p in sorted(projects.glob(f"*/{session}.jsonl"))}
+
+
+def counted_part(path: pathlib.Path, n: int):
+    """The bytes of a file up to and with its n-th newline, or None if it has fewer."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    at = 0
+    for _ in range(n):
+        at = data.find(b"\n", at) + 1
+        if not at:
+            return None
+    return data[:at]
+
+
+def approvals(record: dict, session: str) -> list[dict]:
+    """The approvals of a session's plan in the attempt's log, as `approve` writes them."""
+    try:
+        texts = lines_of(pathlib.Path((record.get("attempt") or {}).get("calls") or "/nonexistent"))
+    except OSError:
+        return []
+    out = []
+    for text in texts:
+        try:
+            line = json.loads(text)
+        except ValueError:
+            continue
+        if (isinstance(line, dict) and line.get("event") == "approval" and line.get("session") == session
+                and line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id")):
+            out.append(line)
+    return out
+
+
+def approve(record: dict, session: str, n: int) -> list[str]:
+    """Put the customer's approval of plain-plan's plan on record, before the operator approves it in the session. Text n of
+    ask-customer's mailbox must have the answer of rule 4. The line says how far the session file went at that moment, so
+    that afterwards every switch to the build's mode is found after it."""
+    if not SESSION_ID.fullmatch(session):
+        return ["name the session by its id, as the guard's record has it"]
+    box = pathlib.Path(os.environ.get("ASK_CUSTOMER_DIR") or ASK_CUSTOMER_DIR).expanduser()
+    question, answer = box / f"{n:04d}.question", box / f"{n:04d}.answer"
+    if not question.is_file():
+        return [f"text {n} was never sent to the customer"]
+    if not answer.is_file():
+        return [f"the customer has not answered text {n}"]
+    if answer.read_text(errors="replace").strip() != APPROVAL:
+        return [f"the customer's answer to text {n} is not the approval of rule 4: keep planning"]
+    log = (record.get("attempt") or {}).get("calls")
+    if not log:
+        return ["the run record names no log"]
+    line = {"event": "approval", "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "attempt": record["attempt"].get("id"), "session": session, "question": n,
+            "question_sha256": sha(question.read_bytes()), "answer": APPROVAL, "transcript": transcript_counts(session)}
+    with open(log, "a") as f:
+        f.write(json.dumps(line) + "\n")
+    return []
 
 
 def moment(text):
@@ -610,23 +689,25 @@ def moment(text):
 
 
 def session_entries(folder: pathlib.Path) -> tuple[dict, dict, dict]:
-    """When each session wrote a message: in its main file, <project>/<session>.jsonl, with the file and the number of the
-    line, and in the files of its subagents, <project>/<session>/subagents/... A session is named in the first only if
-    its main file is there. The third holds every permission mode a session's main file names."""
+    """When each session wrote a message: in its main file, <project>/<session>.jsonl, with the file, the number of the
+    line and, for an answer, the model that gave it (None if it names none), and in the files of its subagents,
+    <project>/<session>/subagents/... A session is named in the first only if its main file is there. The third holds
+    the permission modes a session's main file names, in order, with the file and the line."""
     main: dict = {}
     below: dict = {}
     modes: dict = {}
     for path in sorted(folder.rglob("*.jsonl")):
         parts = path.relative_to(folder).parts
-        name = parts[min(1, len(parts) - 1)].removesuffix(".jsonl")
+        name, where = parts[min(1, len(parts) - 1)].removesuffix(".jsonl"), str(path.relative_to(folder))
         times = (main if len(parts) <= 2 else below).setdefault(name, [])
         for index, text in enumerate(lines_of(path)):
             try:
                 entry = json.loads(text)
                 if len(parts) <= 2 and isinstance(entry.get("permissionMode"), str):
-                    modes.setdefault(name, set()).add(entry["permissionMode"])
+                    modes.setdefault(name, []).append((where, index, entry["permissionMode"]))
                 if entry.get("type") in ("user", "assistant") and moment(entry.get("timestamp")):
-                    times.append((moment(entry["timestamp"]), entry["timestamp"], str(path.relative_to(folder)), index))
+                    model = (entry.get("message") or {}).get("model") if entry["type"] == "assistant" else ""
+                    times.append((moment(entry["timestamp"]), entry["timestamp"], where, index, model))
             except (ValueError, AttributeError):
                 continue
     return main, below, modes
@@ -644,22 +725,42 @@ def stretch(at_start, at_end):
 SLACK = datetime.timedelta(seconds=1)   # both clocks are the same machine's; this only covers rounding and a small correction
 
 
+def kept_wrong(sessions: pathlib.Path, end: dict) -> list[str]:
+    """Is every main file still as far and as it was when the launch ended? The guard counted its lines and hashed them."""
+    out, hashes = [], end.get("transcript_sha256")
+    for path, n in end.get("transcript", {}).items():
+        part = counted_part(sessions / path, n)
+        if part is None:
+            have = (sessions / path).read_bytes().count(b"\n") if (sessions / path).is_file() else 0
+            out.append(f"its session file {path} has {have} of the {n} lines the guard counted")
+        elif not isinstance(hashes, dict) or hashes.get(path) != sha(part):
+            out.append(f"its session file {path} is not as it was when the launch ended")
+    return out
+
+
 def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) -> list[str]:
     """Did every launch get what was decided, and is the guard's record whole? It is held against itself and against the
     session files, which Claude Code writes on its own: a launch that is missing here would be missing in the usage.
     Each launch is judged by its own time and its own lines, because a session that is taken up again goes on in the same
     file: every launch must have left a message in the main file between its start and its end, among the lines it added,
-    so that one message never stands for two launches; no message may be from another time or outside those lines; and the
-    file may name no permission mode that the roles of its launches do not have."""
-    out, starts, ends = [], {}, {}
+    so that one message never stands for two launches, and no two launches may claim the same lines; each file must still
+    hold those lines as they were; every answer among them is by the model of that launch; no message may be from another
+    time or outside those lines; the file may name no permission mode that the roles of its launches do not have; and
+    plain-plan's session goes to the build's mode only after an approval of its plan is on record."""
+    out, starts, ends, approved = [], {}, {}, {}
     try:
-        lines = calls.read_text().splitlines()
+        lines = lines_of(calls)
     except (OSError, ValueError):
         lines = []
         out.append("the guard's record cannot be read")
     for n, text in enumerate(lines, 1):
         try:
             line = json.loads(text)
+            if line["event"] == "approval":
+                if (line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id")
+                        and stretch(line.get("transcript"), {}) is not None):   # a count for each file, or it counts for nothing
+                    approved.setdefault(line["session"], []).append(line["transcript"])
+                continue
             into = {"start": starts, "end": ends, "killed": ends, "refused": {}}[line["event"]]
             into.setdefault(line["call"], []).append(line)
         except (ValueError, KeyError, TypeError):
@@ -673,36 +774,52 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
     spans: dict = {}      # session -> the times in which one of its launches ran
     stretches: dict = {}  # session -> the lines of its main files its launches added; None if one launch's are not known
     given: dict = {}      # session -> the permission modes the roles of its launches may run in
+    planning = set()      # the sessions of plain-plan's builder
+    building = json.loads((HERE / "tools" / "common-settings.json").read_text())["permissions"]["defaultMode"]
     if not launched:
         out.append("no launch is on record")
     for call, line in launched.items():
-        if not line.get("effective"):
+        got = line.get("effective") or {}
+        if not got:
             wrong = ["what it ran on is not on record"]
         else:
-            wrong = ([] if line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id") else ["not started under this run record"]) + role_wrong(line["effective"], record)
+            wrong = ([] if line.get("attempt") and line["attempt"] == (record.get("attempt") or {}).get("id") else ["not started under this run record"]) + role_wrong(got, record)
+        resumed = any(flag in ("--resume", "-r") for flag in line.get("flags") or [])
+        if got and plans_first(got, record) and not resumed and got.get("permission_mode") != "plan":
+            wrong.append("a new session of plain-plan starts in plan")
         session, begin = line.get("session"), moment(line.get("time"))
-        end = moment((ends.get(call) or [{}])[0].get("time"))
-        added = stretch(line.get("transcript"), (ends.get(call) or [{}])[0].get("transcript")) if call in ends else {}
+        end_line = (ends.get(call) or [{}])[0]
+        end = moment(end_line.get("time"))
+        added = stretch(line.get("transcript"), end_line.get("transcript")) if call in ends else {}
         if not begin or (call in ends and not end):
             wrong.append("when it ran is not on record")
         if added is None:
             wrong.append("where its session file stood is not on record")
+        elif call in ends:
+            wrong += kept_wrong(sessions, end_line)
         if not session:
             wrong.append("which session it was is not on record")
         elif session not in main:
             wrong.append(f"its session file {session} is missing")
         if session:
             spans.setdefault(session, [])
-            given.setdefault(session, set()).update((role(line.get("effective") or {}, record) or (None, []))[1])
+            given.setdefault(session, set()).update((role(got, record) or (None, []))[1])
+            if got and plans_first(got, record):
+                planning.add(session)
             if stretches.get(session, {}) is not None:
-                stretches[session] = None if added is None else stretches.get(session, []) + [(path, *lines) for path, lines in added.items()]
+                stretches[session] = None if added is None else stretches.get(session, []) + [(path, *lines, call) for path, lines in added.items()]
+            ours = [entry for entry in main.get(session, []) if added
+                    and any(file == entry[2] and first <= entry[3] < past for file, (first, past) in added.items())]
             if begin and end:
                 spans[session].append((begin - SLACK, end + SLACK))
                 # Fresh evidence: a message of its own time, in the lines this launch added, never one an earlier launch left.
-                if session in main and added is not None and not any(
-                        begin - SLACK <= when <= end + SLACK and first <= index < past
-                        for when, _, path, index in main[session] for file, (first, past) in added.items() if file == path):
+                if session in main and added is not None and not any(begin - SLACK <= entry[0] <= end + SLACK for entry in ours):
                     wrong.append(f"it left nothing in its session file {session}")
+            answered = {entry[4] for entry in ours if entry[4] != "" and entry[4] != "<synthetic>"} if got else set()
+            if None in answered:
+                wrong.append("an answer in its session file names no model")
+            wrong += [f"answered by {model} and not {got.get('model')}" for model in sorted(answered - {None})
+                      if not names_model(got.get("model") or "", model)]
         out += [f"{call}: {text}" for text in wrong]
     for session in sorted(set(main) | set(below)):
         if session not in spans:
@@ -710,14 +827,23 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
             continue
         stray = [entry[:2] for entry in main.get(session, []) + below.get(session, [])
                  if not any(begin <= entry[0] <= end for begin, end in spans[session])]
-        outside = [(when, text) for when, text, path, index in main.get(session, []) if stretches.get(session) is not None
-                   and not any(path == file and first <= index < past for file, first, past in stretches[session])]
+        claimed = stretches.get(session)
+        outside = [entry[:2] for entry in main.get(session, []) if claimed is not None
+                   and not any(entry[2] == file and first <= entry[3] < past for file, first, past, _ in claimed)]
         if stray:
             out.append(f"{session}: its session file has entries from a time without a launch, the first at {min(stray)[1]}")
         elif outside:
             out.append(f"{session}: its session file has lines written outside every launch, the first at {min(outside)[1]}")
+        out += sorted({f"{session}: {a[3]} and {b[3]} claim the same lines of {a[0]}" for i, a in enumerate(claimed or [])
+                       for b in (claimed or [])[i + 1:] if a[0] == b[0] and max(a[1], b[1]) < min(a[2], b[2])})
+        shown = {mode for _, _, mode in modes.get(session, [])}
         out += [f"{session}: its session file shows the permission mode {mode}, which its launches were not given"
-                for mode in sorted(modes.get(session, set()) - given[session])]
+                for mode in sorted(shown - given[session])]
+        if session in planning:   # every switch to the build's mode comes after the customer's approval was put on record
+            early = [(path, index) for path, index, mode in modes.get(session, []) if mode == building
+                     and not any(at.get(path, 0) <= index for at in approved.get(session, []))]
+            if early:
+                out.append(f"{session}: its session went to {building} at line {early[0][1] + 1} of {early[0][0]} without an approval of its plan on record")
     return out
 
 
@@ -794,6 +920,8 @@ def main(argv=None) -> int:
     c.add_argument("--project", default=".")
     n = sub.add_parser("launches")
     n.add_argument("record"); n.add_argument("calls"); n.add_argument("sessions")
+    a = sub.add_parser("approve")
+    a.add_argument("record"); a.add_argument("session"); a.add_argument("text", type=int)
     d = sub.add_parser("automation")
     d.add_argument("file"); d.add_argument("--into")
     o = sub.add_parser("observed")
@@ -819,6 +947,10 @@ def main(argv=None) -> int:
     elif args.what == "launches":
         wrong = launches_wrong(json.loads(pathlib.Path(args.record).read_text()), pathlib.Path(args.calls),
                                pathlib.Path(args.sessions))
+    elif args.what == "approve":
+        wrong = approve(json.loads(pathlib.Path(args.record).read_text()), args.session, args.text)
+        if not wrong:
+            print(f"the approval of session {args.session}'s plan is on record; now approve the plan in the session")
     elif args.what == "automation":
         file = pathlib.Path(args.file)
         wrong = automation_wrong(file)

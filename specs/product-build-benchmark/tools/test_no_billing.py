@@ -1,4 +1,4 @@
-import datetime, json, os, pathlib, stat, subprocess, tempfile, unittest
+import datetime, hashlib, json, os, pathlib, stat, subprocess, tempfile, unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 CHECK, GUARD = str(HERE / "no-billing-check.sh"), str(HERE / "claude-guard")
@@ -275,6 +275,7 @@ class NoBilling(unittest.TestCase):
         subprocess.run(["bash", GUARD, "-p", "--resume", id_, "go"], env=self.env, capture_output=True, text=True, check=True)
         start, end = self.calls()
         self.assertEqual((start["transcript"], end["transcript"]), ({"-work/%s.jsonl" % id_: 2}, {"-work/%s.jsonl" % id_: 3}))
+        self.assertEqual(end["transcript_sha256"], {"-work/%s.jsonl" % id_: hashlib.sha256(file.read_bytes()).hexdigest()})
         subprocess.run(["bash", GUARD, "-p", "go"], env=self.env, capture_output=True, text=True, check=True)
         self.assertEqual(self.calls()[2]["transcript"], {})                                       # a new session has no file yet
 

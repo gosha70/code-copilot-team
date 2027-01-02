@@ -24,7 +24,7 @@ settings file. That needs a real call, and the owner approves the first one.
 Exit 0: every check passed. Exit 1: at least one did not; it is named. Standard library only.
 """
 from __future__ import annotations
-import argparse, datetime, hashlib, json, os, pathlib, pty, select, shutil, subprocess, sys, tempfile, time
+import argparse, datetime, hashlib, importlib.util, json, os, pathlib, pty, select, shutil, subprocess, sys, tempfile, time
 
 TOOLS = pathlib.Path(__file__).resolve().parent
 BENCH = TOOLS.parent
@@ -155,6 +155,14 @@ class Machine:
                 p.wait()
         os.close(main)
         return p.returncode, out.decode(errors="replace")
+
+
+def approval_sentence() -> str:
+    """The customer's answer to a plan that contradicts nothing (customer-answers.md, rule 4), as run_manifest.py knows it."""
+    spec = importlib.util.spec_from_file_location("run_manifest", TOOLS / "run_manifest.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.APPROVAL
 
 
 def today() -> str:
@@ -406,6 +414,44 @@ def rehearse(args) -> int:
               (got[0]["session"], got[0]["model"], got[0]["effort"], got[0]["permission_mode"]) == (session, BUILDER, EFFORT, "acceptEdits"), (code, got, out[-800:]))
     r = plain.manifest("launches", records[plain], plain.calls, plain.home / ".claude" / "projects")
     say.check("the guard's record of both launches of that session is whole, each held to the lines it added", r.returncode == 0, r.stdout + r.stderr)
+
+    say.title("plain-plan: a plan, the customer's approval, the build")
+    pp = Machine(work, "plain-plan")
+    pp.settings()
+    new_repository(pp)
+    pp.env.update(ASK_CUSTOMER_DIR=str(pp.root / "mailbox"), ASK_CUSTOMER_WAIT="0")
+    r = pp.manifest("common", "--arm", "plain-plan", "--project", pp.product)
+    say.check("plain-plan: the machine has the settings every arm shares", r.returncode == 0, r.stdout + r.stderr)
+    pp.env["BENCH_RECORD"] = str(pp.record("attempt.json", commit))
+    fresh = ["claude", "--model", BUILDER, "--effort", EFFORT]
+    code, out = pp.terminal(fresh, request)
+    say.check("a new session in the build's mode is refused: plain-plan starts in plan", code == 98 and "starts in plan" in out and not pp.fake_calls(), out[-800:])
+    code, out = pp.terminal(fresh + ["--permission-mode", "plan"], request)
+    planned = pp.fake_calls("terminal")
+    say.check("one in plan starts, and the whole request arrives", code == 0 and len(planned) == 1 and planned[0]["permission_mode"] == "plan"
+              and planned[0]["sha256"] == sha(request.encode()), (code, planned, out[-800:]))
+    session = planned[0]["session"] if planned else "none"
+    sent = pp.run("ask-customer", "Here is my plan.", cwd=pp.product)                   # G1: the plan goes to the customer
+    answered = pp.run("python3", TOOLS / "customer-desk", "1", approval_sentence())   # rule 4: it contradicts nothing
+    resume = ["claude", "--resume", session, "--model", BUILDER, "--effort", EFFORT, "--permission-mode"]
+    code, out = pp.terminal(resume + ["acceptEdits"], "go on\n")
+    say.check("its session is not taken up again to build: it ended in plan, and no approval is on record",
+              sent.returncode == 3 and answered.returncode == 0 and code == 98 and "but its session ended in plan" in out and "no approval of its plan" in out, out[-800:])
+    r = pp.manifest("approve", pp.env["BENCH_RECORD"], session, "1")
+    say.check("the customer's approval goes on the attempt's log", r.returncode == 0 and '"event": "approval"' in pp.calls.read_text(), r.stdout + r.stderr)
+    code, out = pp.terminal(resume + ["plan"], "/approve-plan\ngo on\n")
+    resumed = pp.fake_calls("terminal")[1:]
+    say.check("taken up again in plan, its plan is approved in the dialog, and it builds in acceptEdits",
+              code == 0 and [c["permission_mode"] for c in resumed] == ["plan"] and pp.fake_calls() and
+              [json.loads(l).get("permissionMode") for l in next((pp.home / ".claude" / "projects").glob("*/%s.jsonl" % session)).read_text().splitlines()][-3] == "acceptEdits",
+              (code, resumed, out[-800:]))
+    sessions = pp.home / ".claude" / "projects"
+    r = pp.manifest("launches", pp.env["BENCH_RECORD"], pp.calls, sessions)
+    say.check("every launch is as decided, and the switch to building comes after the approval on record", r.returncode == 0, r.stdout + r.stderr)
+    bare = pp.root / "calls-without-the-approval.jsonl"
+    bare.write_text("".join(l for l in pp.calls.read_text().splitlines(True) if '"event": "approval"' not in l))
+    r = pp.manifest("launches", pp.env["BENCH_RECORD"], bare, sessions)
+    say.check("the same attempt without the approval on record fails", r.returncode == 1 and "without an approval of its plan on record" in r.stdout, r.stdout + r.stderr)
 
     copy = plain.root / "copy-of-claude"   # what happens here must not touch the attempt's own files
     shutil.copytree(plain.home / ".claude", copy)

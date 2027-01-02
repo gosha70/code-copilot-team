@@ -1,4 +1,4 @@
-import argparse, importlib.util, json, os, pathlib, tempfile, unittest
+import argparse, hashlib, importlib.util, json, os, pathlib, tempfile, unittest
 from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("run_manifest", pathlib.Path(__file__).with_name("run_manifest.py"))
@@ -118,6 +118,7 @@ class RunManifest(unittest.TestCase):
 
     DRIVER = ("-p", "--output-format", "json", "--verbose", "--permission-mode", "acceptEdits", "--max-turns", "80")
     REVIEW = ("-p", "--model", "claude-opus-5-6", "--effort", "high", "--output-format", "json", "--permission-mode", "plan")
+    PLANNING = ("--model", "claude-sonnet-5-6", "--effort", "medium", "--permission-mode", "plan")   # plain-plan's first launch
 
     def test_every_kind_of_launch_gets_what_was_decided(self):
         self.machine()
@@ -194,7 +195,7 @@ class RunManifest(unittest.TestCase):
                                  ({"agent": "x"}, "agent (not decided)", "agent"), ({"enabledPlugins": {"x@y": True}}, "enabledPlugins (not decided)", "enabledPlugins")):
             (self.config / "settings.json").write_text(json.dumps(dict(common, **more)))
             self.assertEqual(self.common(arm="plain-plan"), [named])
-            self.assertEqual(self.launch(*self.DRIVER, arm="plain-plan")[1], [named])
+            self.assertEqual(self.launch(*self.PLANNING, arm="plain-plan")[1], [named])
             self.assertEqual(run_manifest.compare(self.record(arm="plain-plan"), reference), ["access." + key])
         hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "exit 2"}]}]}
         (self.config / "settings.json").write_text(json.dumps(dict(common, hooks=hooks)))             # only CCT brings hooks
@@ -244,9 +245,10 @@ class RunManifest(unittest.TestCase):
         def start(call="c1", minute=1, session="s1", **more):
             line = {"event": "start", "call": call, "time": at(minute, 0), "model_call": True, "effective": good, "attempt": data["attempt"]["id"], "session": session}
             return dict(line, **more)
-        def wrote(*minutes, name="-work/s1.jsonl", role="assistant"):
+        def wrote(*minutes, name="-work/s1.jsonl", role="assistant", model="claude-sonnet-5-6"):
             path = sessions / name; path.parent.mkdir(parents=True, exist_ok=True)
-            lines = [{"type": "mode", "mode": "x"}] + [{"type": role, "timestamp": "2027-01-01T10:%02d:30.000Z" % m, "message": {"role": role}} for m in minutes]
+            said = {"role": role, "model": model} if role == "assistant" else {"role": role}
+            lines = [{"type": "mode", "mode": "x"}] + [{"type": role, "timestamp": "2027-01-01T10:%02d:30.000Z" % m, "message": said} for m in minutes]
             path.write_text("".join(json.dumps(l) + "\n" for l in lines)); return path
         def stood(session, time, after):
             """How many lines each main file of the session had at this time, as the guard counts them: the lines
@@ -267,6 +269,10 @@ class RunManifest(unittest.TestCase):
             filled = [dict(l, transcript=stood(sessions_of.get(l["call"]), l["time"], l["event"] != "start"))
                       if l["event"] in ("start", "end", "killed") and "transcript" not in l and run_manifest.moment(l.get("time")) else l
                       for l in [*lines, *done]]
+            for l in filled:   # at the end the guard also hashes the lines it counted
+                if l["event"] in ("end", "killed") and isinstance(l.get("transcript"), dict) and "transcript_sha256" not in l:
+                    l["transcript_sha256"] = {p: hashlib.sha256(b"".join(x + b"\n" for x in (sessions / p).read_bytes().split(b"\n")[:n])).hexdigest()
+                                              for p, n in l["transcript"].items()}
             calls.write_text("".join(json.dumps(l) + "\n" for l in filled))
             return run_manifest.launches_wrong(data, calls, sessions)
         return data, good, calls, sessions, start, wrote, check
@@ -332,6 +338,47 @@ class RunManifest(unittest.TestCase):
                          ["c1: it left nothing in its session file s1", "s1: its session file has lines written outside every launch, the first at 2027-01-01T10:01:59.500Z"])
         self.assertEqual(check(dict(first, transcript=None), ends[0], end=False), ["c1: where its session file stood is not on record"])
 
+    def test_two_launches_never_claim_the_same_lines(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        wrote(1, 1)                                                                                # two messages, lines 2 and 3
+        end = lambda call, n: {"event": "end", "call": call, "exit": 0, "time": "2027-01-01T10:01:59+00:00", "transcript": {"-work/s1.jsonl": n}}
+        self.assertEqual(check(start(transcript={}), start("c2", transcript={"-work/s1.jsonl": 1}), end("c1", 3), end("c2", 3), end=False),
+                         ["s1: c1 and c2 claim the same lines of -work/s1.jsonl"])                 # both ran at once
+        self.assertEqual(check(start(transcript={}), end("c1", 2), start("c2", transcript={"-work/s1.jsonl": 2}), end("c2", 3), end=False), [])
+
+    def test_the_retained_session_file_is_the_one_the_guard_counted(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        path = wrote(1, 1)
+        self.assertEqual(check(start()), [])
+        original = path.read_text()
+        path.write_text("".join(original.splitlines(True)[:-1]))                                  # the last answer is gone
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["c1: its session file -work/s1.jsonl has 2 of the 3 lines the guard counted"])
+        path.write_text(original.replace('"mode": "x"', '"mode": "y"'))                            # as many lines, one of them changed
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["c1: its session file -work/s1.jsonl is not as it was when the launch ended"])
+        path.write_text(original + json.dumps({"type": "mode"}) + "\n")                             # what comes after is another launch's business
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), [])
+
+    def test_each_launch_is_answered_by_its_own_model(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        review = {"model": "claude-opus-5-6", "effort": "high", "permission_mode": "plan"}
+        wrote(1, model="claude-opus-5-6"); wrote(2, name="-work/s2.jsonl", model="claude-sonnet-5-6")   # the two swapped
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)),
+                         ["c1: answered by claude-opus-5-6 and not claude-sonnet-5-6", "c2: answered by claude-sonnet-5-6 and not claude-opus-5-6"])
+        wrote(1, model="claude-sonnet-5-6-20270101"); wrote(2, name="-work/s2.jsonl", model="claude-opus-5-6")
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), [])
+        wrote(1, 1, name="-work/s1/subagents/agent-1.jsonl", model="claude-opus-5-6")               # a subagent runs on the model its file names
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), [])
+        wrote(1, model="<synthetic>")                                                               # written by Claude Code itself
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), [])
+        wrote(1, model=None)
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), ["c1: an answer in its session file names no model"])
+
+    def test_a_line_break_inside_a_message_does_not_lose_the_answer(self):
+        folder = self.tmp / "p" / "-w"; folder.mkdir(parents=True)
+        line = json.dumps({"type": "assistant", "message": {"role": "assistant", "id": "m1", "model": "claude-sonnet-5-6", "content": "a\u2028b\u0085c"}}, ensure_ascii=False)
+        (folder / "s.jsonl").write_text(line + "\n", encoding="utf-8")
+        self.assertEqual(run_manifest.observed(self.tmp / "p"), {"claude-sonnet-5-6": 1})
+
     def test_a_session_runs_only_in_the_modes_its_role_was_given(self):
         data, good, calls, sessions, start, wrote, check = self.attempt()
         path = wrote(1)
@@ -342,9 +389,55 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(ran_in("acceptEdits"), [])
         for mode in ("plan", "bypassPermissions", "auto"):
             self.assertEqual(ran_in("acceptEdits", mode), ["s1: its session file shows the permission mode %s, which its launches were not given" % mode], mode)
-        data["arm"] = "plain-plan"                                                                 # plan first, then the build
-        self.assertEqual(ran_in("plan", "acceptEdits"), [])
-        self.assertEqual(ran_in("plan", "bypassPermissions"), ["s1: its session file shows the permission mode bypassPermissions, which its launches were not given"])
+
+    def test_a_plain_plan_session_builds_only_after_an_approval_on_record(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        data["arm"] = "plain-plan"
+        planning = dict(good, permission_mode="plan")
+        path = wrote(1)
+        mode = lambda m: json.dumps({"type": "permission-mode", "permissionMode": m, "sessionId": "s1"})
+        path.write_text("\n".join([mode("plan"), path.read_text().splitlines()[-1], mode("acceptEdits")]) + "\n")
+        unapproved = "s1: its session went to acceptEdits at line 3 of -work/s1.jsonl without an approval of its plan on record"
+        self.assertEqual(check(start(effective=good)), ["c1: a new session of plain-plan starts in plan", unapproved])
+        self.assertEqual(check(start(effective=planning)), [unapproved])                           # a mode line alone proves nothing
+        approval = {"event": "approval", "time": "2027-01-01T10:01:40+00:00", "attempt": data["attempt"]["id"], "session": "s1", "transcript": {"-work/s1.jsonl": 2}}
+        self.assertEqual(check(start(effective=planning), approval), [])
+        for other in (dict(approval, transcript={"-work/s1.jsonl": 3}), dict(approval, session="s2"), dict(approval, attempt="another"), dict(approval, transcript=None)):
+            self.assertEqual(check(start(effective=planning), other), [unapproved], other)        # recorded after the switch, for another session ...
+        data["arm"] = "plain"                                                                      # only plain-plan plans
+        self.assertEqual(check(start(), approval)[0], "s1: its session file shows the permission mode plan, which its launches were not given")
+
+    def approve(self, record, session, answer="That sounds right. Go ahead.", n=1):
+        box = self.tmp / "box"; box.mkdir(exist_ok=True)
+        (box / ("%04d.question" % n)).write_text("the plan\n")
+        if answer is not None:
+            (box / ("%04d.answer" % n)).write_text(answer + "\n")
+        path = self.tmp / "record.json"; path.write_text(json.dumps(record))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.config), "ASK_CUSTOMER_DIR": str(box)}):
+            return run_manifest.main(["approve", str(path), session, str(n)])
+
+    def test_a_new_plain_plan_session_starts_in_plan_and_is_resumed_to_build_only_after_the_approval(self):
+        self.machine()
+        self.assertIn(run_manifest.APPROVAL, (run_manifest.HERE / "customer-answers.md").read_text())   # rule 4 of the sheet
+        record = dict(self.record(arm="plain-plan"), arm="plain-plan")
+        record["declared"] = dict(record["declared"], builder_model="claude-sonnet-5-6")
+        self.assertEqual(self.launch("--model", "claude-sonnet-5-6", "--effort", "medium", arm="plain-plan", record=record)[1], ["a new session of plain-plan starts in plan"])
+        self.assertEqual(self.launch(*self.PLANNING, arm="plain-plan", record=record)[1], [])
+        id_ = "550e8400-e29b-41d4-a716-446655440000"
+        named = ("--resume", id_, "--model", "claude-sonnet-5-6", "--effort", "medium", "--permission-mode", "acceptEdits")
+        self.transcript(id_, "plan", "acceptEdits")                                                # the mode line alone proves nothing
+        self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], ["no approval of its plan is on record for this session"])
+        for answer in (None, "Please change the roles.", "That sounds right. Go ahead, and add text messages."):
+            self.assertEqual(self.approve(record, id_, answer), 1, answer)
+        self.assertEqual(self.approve(record, "a name", n=2), 1)
+        self.assertEqual(self.approve(record, "660e8400-e29b-41d4-a716-446655440000", n=3), 0)    # another session's
+        self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], ["no approval of its plan is on record for this session"])
+        self.assertEqual(self.approve(record, id_, n=4), 0)
+        approval = [json.loads(l) for l in (self.tmp / "calls.jsonl").read_text().splitlines()][-1]
+        self.assertEqual((approval["event"], approval["session"], approval["question"], approval["attempt"], approval["transcript"]),
+                         ("approval", id_, 4, record["attempt"]["id"], {"-work/%s.jsonl" % id_: 2}))
+        self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], [])
+        self.assertEqual(self.launch(*named, arm="plain", record=dict(record, arm="plain"))[1], [])   # no plan, no approval
 
     def transcript(self, session, *modes, folder="-work"):
         path = self.config / "projects" / folder / (session + ".jsonl"); path.parent.mkdir(parents=True, exist_ok=True)
@@ -359,11 +452,11 @@ class RunManifest(unittest.TestCase):
         got, wrong = self.launch("--resume", id_, arm="plain-plan")
         self.assertEqual(got["permission_mode"], "plan")                                           # Claude Code brings the session's own mode back
         self.assertIn("a resume names --model, --effort and --permission-mode", wrong)
-        self.assertEqual(self.launch(*named, "acceptEdits", arm="plain-plan")[1], ["permission mode acceptEdits, but its session ended in plan"])
+        self.assertEqual(self.launch(*named, "acceptEdits", arm="plain-plan")[1], ["permission mode acceptEdits, but its session ended in plan",
+                                                                                   "no approval of its plan is on record for this session"])
         self.assertEqual(self.launch(*named, "plan", arm="plain-plan"), ({"model": "claude-sonnet-5-6", "effort": "medium", "permission_mode": "plan"}, []))
         self.transcript(id_, "plan", "acceptEdits")                                                # after the approval
         self.assertEqual(self.launch(*named, "plan", arm="plain-plan")[1], ["permission mode plan, but its session ended in acceptEdits"])
-        self.assertEqual(self.launch(*named, "acceptEdits", arm="plain-plan")[1], [])
         self.assertEqual(self.launch("-p", *named, "acceptEdits", arm="plain")[1], [])
         self.transcript(id_)                                                                       # no mode in it, or no file at all
         self.assertEqual(self.launch(*named, "acceptEdits", arm="plain")[1], ["the mode its session ended in is not on record"])
