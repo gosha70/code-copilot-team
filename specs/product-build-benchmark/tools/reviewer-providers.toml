@@ -1,0 +1,9 @@
+[defaults]
+peer_for.claude = "claude"
+
+[providers.claude]
+type = "cli"
+command = "claude -p --model claude-opus-5-6 --effort high --output-format json --permission-mode plan < {review_request} 2>/dev/null"
+timeout_sec = 600
+healthcheck = "claude --version"
+version = "cli"

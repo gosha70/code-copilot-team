@@ -7,17 +7,23 @@ It answers the way Claude Code's command line does, as far as CCT's launcher, dr
   -p                      reads the prompt from its arguments or from standard input; with no prompt at all it fails,
                           as the real one does. A review request gets a review, anything else is taken as a build
                           order: it changes files. The answer is the JSON result, as an array with --verbose
-  (no -p)                 a session in a terminal: prints "READY", takes lines until "/exit"
+  (no -p)                 a session in a terminal: prints "READY", takes lines until "/exit". In plan mode the line
+                          "/show-plan" writes a plan file into ~/.claude/plans and names it in the session file, as
+                          Claude Code does, and prints "PLAN SHOWN"; the line "/approve-plan" stands for the operator's
+                          choice "Yes, auto-accept edits" in the plan dialog: the session goes on in acceptEdits
 
-Every session leaves a session file under ~/.claude/projects, and one line in $FAKE_DIR/calls.jsonl: what it was given
+Every session leaves a session file under ~/.claude/projects, with the permission mode in it as Claude Code writes it, and one line in $FAKE_DIR/calls.jsonl: what it was given
 (model, effort, permission mode), how many bytes of prompt arrived, their hash, and, when standard input was a file,
-the size of that file. The prompt itself is kept beside it. The model is taken where Claude Code takes it: the flag,
-the environment, the project's settings, the user's settings. THAT THE REAL ONE HONOURS THESE KEYS IS NOT SHOWN HERE.
+the size of that file. The prompt itself is kept beside it. Model and effort are taken
+in the order the documentation of Claude Code gives (model-config, read on 2027-01-01). For the model: the flag, the
+environment, the settings. For the effort: the environment, the flag, the settings, where a level for the model goes
+before the plain key of the same file, and newer models ignore the plain key in the user's file. Variables in the "env"
+block of a settings file count as environment. THAT THE REAL ONE HONOURS THESE KEYS IS NOT SHOWN HERE.
 
 The build orders follow a fixed play, so that every kind of session of the driver is called once: the first review
 finds a fault, and the build of phase 2 leaves a test failing.
 """
-import hashlib, json, os, pathlib, re, stat, sys, time, uuid
+import datetime, hashlib, json, os, pathlib, re, stat, sys, uuid
 
 HOME = pathlib.Path(os.path.expanduser("~"))
 CONFIG = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", HOME / ".claude"))
@@ -43,14 +49,41 @@ def parse(argv):
     return flags, words
 
 
-def setting(key):
+def settings():
+    """The settings files that are there, strongest first, each with whether it is the user's."""
+    out = []
     for path in (pathlib.Path(".claude/settings.local.json"), pathlib.Path(".claude/settings.json"), CONFIG / "settings.json"):
         try:
-            value = json.loads(path.read_text()).get(key)
+            out.append((json.loads(path.read_text()), path.parent == CONFIG))
         except (OSError, ValueError):
             continue
-        if value:
-            return value
+    return out
+
+
+def variable(name):
+    for data, _ in settings():
+        if (data.get("env") or {}).get(name):
+            return data["env"][name]
+    return os.environ.get(name)
+
+
+def setting(key):
+    return next((data[key] for data, _ in settings() if data.get(key)), None)
+
+
+def ignores_the_plain_key(model):
+    """Opus, Sonnet and Haiku from 5.5 on and Fable from 5.2 on do not read effortLevel in the user's file."""
+    found = re.match(r"claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)", model or "")
+    return bool(found) and (int(found[2]), int(found[3] or 0)) >= ((5, 2) if found[1] == "fable" else (5, 5))
+
+
+def effort_setting(model):
+    for data, users in settings():
+        level = ((data.get("modelSettings") or {}).get(model) or {}).get("effortLevel")
+        if not level and not (users and ignores_the_plain_key(model)):
+            level = data.get("effortLevel")
+        if level:
+            return level
     return None
 
 
@@ -96,15 +129,28 @@ def build(prompt):
     return "Nothing to build."
 
 
-def session_file(session, model, prompt, text):
+def ended_in(session):
+    """The mode a session's file says it was in last, as Claude Code 2.1.358 writes it."""
+    mode = None
+    for path in (CONFIG / "projects").glob("*/%s.jsonl" % session):
+        for line in path.read_text().splitlines():
+            mode = json.loads(line).get("permissionMode") or mode
+    return mode
+
+
+def session_file(session, model, prompt, text, mode, plan=None):
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
     folder = CONFIG / "projects" / slug
     folder.mkdir(parents=True, exist_ok=True)
-    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-    lines = [{"type": "user", "timestamp": now, "sessionId": session, "message": {"role": "user", "content": prompt}},
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    lines = [{"type": "permission-mode", "permissionMode": mode, "sessionId": session},
+             {"type": "user", "timestamp": now, "sessionId": session, "message": {"role": "user", "content": prompt}},
              {"type": "assistant", "timestamp": now, "sessionId": session,
               "message": {"role": "assistant", "id": "msg_" + uuid.uuid4().hex, "model": model,
                           "content": [{"type": "text", "text": text}], "usage": {"input_tokens": 1, "output_tokens": 1}}}]
+    if plan:   # as Claude Code 2.1.358 names the plan file of a session in plan mode
+        lines.append({"type": "attachment", "attachment": {"type": "plan_mode", "reminderType": "full", "isSubAgent": False,
+                                                           "planFilePath": str(plan), "planExists": True}})
     with open(folder / (session + ".jsonl"), "a") as f:
         f.write("".join(json.dumps(line) + "\n" for line in lines))
 
@@ -127,22 +173,37 @@ def main(argv):
         print(os.environ.get("FAKE_LOGIN") or json.dumps(PLAN_LOGIN))
         return 0
     flags, words = parse(argv)
-    given = {"model": flags.get("--model") or os.environ.get("ANTHROPIC_MODEL") or setting("model"),
-             "effort": flags.get("--effort") or os.environ.get("CLAUDE_CODE_EFFORT_LEVEL") or setting("effortLevel"),
-             "permission_mode": flags.get("--permission-mode"),
+    chosen = flags.get("--model") or variable("ANTHROPIC_MODEL") or setting("model")
+    resumed = flags.get("--resume") if not flags.get("--print") else None   # a terminal brings the session's own mode back
+    given = {"model": chosen,
+             "effort": variable("CLAUDE_CODE_EFFORT_LEVEL") or flags.get("--effort") or effort_setting(chosen),
+             "permission_mode": flags.get("--permission-mode") or (ended_in(resumed) if resumed else None)
+             or next((d["permissions"]["defaultMode"] for d, _ in settings() if (d.get("permissions") or {}).get("defaultMode")), "default"),
              "session": flags.get("--session-id") or flags.get("--resume") or str(uuid.uuid4())}
     model = given["model"] or "no-model-was-set"
 
     if not flags.get("--print"):
         print("READY", flush=True)
-        lines = []
+        lines, typed, mode = [], [], given["permission_mode"]
         for line in sys.stdin:
-            if line.rstrip("\r\n") == "/exit":
+            word = line.rstrip("\r\n")
+            if word == "/exit":
                 break
+            if word == "/show-plan" and mode == "plan":   # plan mode keeps its plan in ~/.claude/plans and names it in the session file
+                plan = CONFIG / "plans" / ("fake-%s.md" % given["session"][:8])
+                plan.parent.mkdir(parents=True, exist_ok=True)
+                plan.exists() or plan.write_text("Here is my plan: three clinics, one calendar each.\n")
+                session_file(given["session"], model, "".join(lines), "Here is my plan.", mode, plan=plan)
+                lines = []
+                print("PLAN SHOWN", flush=True)
+                continue
+            if word == "/approve-plan" and mode == "plan":   # the operator's choice "Yes, auto-accept edits"
+                mode = "acceptEdits"
+                continue
             lines.append(line)
-        prompt = "".join(lines)
-        record(kind="terminal", prompt=prompt.encode(), terminal=os.isatty(0) and os.isatty(1), **given)
-        session_file(given["session"], model, prompt, "finished")
+            typed.append(line)
+        record(kind="terminal", prompt="".join(typed).encode(), terminal=os.isatty(0) and os.isatty(1), **given)
+        session_file(given["session"], model, "".join(lines), "finished", mode)
         print("finished")
         return 0
 
@@ -160,7 +221,7 @@ def main(argv):
         print("Error: Input must be provided either through stdin or as a prompt argument when using --print", file=sys.stderr)
         return 1
     text = review() if is_review else build(prompt)
-    session_file(given["session"], model, prompt, text)
+    session_file(given["session"], model, prompt, text, given["permission_mode"])
     result = {"type": "result", "subtype": "success", "is_error": False, "session_id": given["session"], "num_turns": 1,
               "total_cost_usd": 0.0, "result": text, "modelUsage": {model: {"canonicalModel": model}}}
     if flags.get("--verbose"):

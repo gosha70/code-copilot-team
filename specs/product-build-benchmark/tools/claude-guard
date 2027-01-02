@@ -4,19 +4,43 @@
 # Before every call it runs `no-billing-check.sh --launch` with the call's own arguments, in the call's own
 # directory, and refuses the call if a key, a gateway or a key helper is in reach of that launch.
 #
+# Then it asks `run_manifest.py launch` what this launch gets, in the same place: the model, the effort and the
+# permission mode that flags, environment and every settings file there add up to. $BENCH_RECORD names the attempt's run
+# record; a launch that is not as declared is refused (exit 98) and written down as refused. Without a run record no
+# model is started. Where no attempt runs, on the stand-in's machine, BENCH_RECORD is the word none.
+# The run record also names the attempt's one log: $BENCH_CALLS must be that file.
+#
 # It writes two lines per call to $BENCH_CALLS: one BEFORE the launch (a call id, the start, the directory, the
 # command that called it, the flags without the prompt, the model, effort and permission mode it was given by flag or
-# by environment, the session id) and one after (the same call id, the end,
-# the exit status). A call that is killed gets its second line from a trap; if even that is lost, the first line
-# still shows that the call was made and never ended. A headless call (-p) that names no session gets a session id
-# from the guard, so that the call can be matched to its session file. Nothing else is changed: standard input goes to
+# by environment, what it gets in effect, the attempt's id, the session id) and one after (the same call id, the end,
+# the exit status). Both lines also say how many lines the session's main file and its subagents' files had, and
+# the second one their hashes and those of the subagents' .meta.json files, so that afterwards every launch is held to
+# the lines it added itself and a file that lost or changed one is found. Before the second line every process of the
+# launch is stopped (see sweep), so that nothing of it changes the product after its recorded end. A call that is killed gets its second line from a trap; if even that is lost, the first line
+# still shows that the call was made and never ended. If the first line cannot be written, no model is started (exit 98).
+# A call that names no session gets a session id from the guard, so that `run_manifest.py launches` can hold the calls
+# against the session files afterwards. Nothing else is changed: standard input goes to
 # claude whole, because CCT's driver and its command-line reviewer pass their prompts that way.
 set -uo pipefail
 here=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
 real=${BENCH_CLAUDE:?BENCH_CLAUDE must name the real claude}
+whole() { readlink -f "$1" 2>/dev/null || echo "$1"; }
+found=$(command -v "$real" 2>/dev/null)
+if [ "$(whole "${found:-$real}")" = "$(whole "$0")" ]; then   # it would start itself again and again
+  echo "claude-guard: BENCH_CLAUDE names the guard itself and not the real claude" >&2
+  exit 97
+fi
 if ! "$here/no-billing-check.sh" --launch "$@" < /dev/null; then
   echo "claude-guard: call refused, see above" >&2
   exit 97
+fi
+# Questions about Claude Code itself start no model.
+model_call=1
+case "${1:-}" in auth|--version|-v|--help|-h) model_call=0 ;; esac
+effective= refused=0 swept=
+if [ "$model_call" = 1 ]; then
+  effective=$(python3 "$here/run_manifest.py" launch "${BENCH_RECORD:-}" "$@" < /dev/null) || refused=1
+  [ -n "$effective" ] || refused=1
 fi
 call=$(python3 -c 'import uuid; print(uuid.uuid4())')
 session=
@@ -32,19 +56,37 @@ for a in "$@"; do
   prev=$a
 done
 extra=()
-if [ "$headless" = 1 ] && [ "$named" = 0 ]; then
+# A session in a terminal gets an id too; a command such as `claude mcp` does not take one.
+takes_id=0
+if [ "$model_call" = 1 ]; then case "${1:--}" in -*) takes_id=1 ;; esac; fi
+if [ "$named" = 0 ] && { [ "$takes_id" = 1 ] || [ "$headless" = 1 ]; }; then
   session=$(python3 -c 'import uuid; print(uuid.uuid4())')
   extra=(--session-id "$session")
 fi
 line() {  # $1 event, $2 exit status or empty
   [ -n "${BENCH_CALLS:-}" ] || return 0
-  G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
-import datetime, json, os, sys
+  G_EVENT=$1 G_CODE=$2 G_CALL=$call G_SESSION=$session G_PARENT=$parent G_MODEL_CALL=$model_call G_EFFECTIVE=$effective G_SWEPT=$swept python3 - "${args[@]+"${args[@]}"}" >> "$BENCH_CALLS" <<'PY'
+import datetime, hashlib, json, os, pathlib, re, sys
 e = os.environ
 out = {"call": e["G_CALL"], "event": e["G_EVENT"], "time": datetime.datetime.now(datetime.timezone.utc).isoformat()}
-if e["G_EVENT"] == "start":
-    out.update(cwd=os.getcwd(), called_by=e["G_PARENT"], session=e["G_SESSION"] or None,
-               flags=[a for a in sys.argv[1:] if a.startswith("-")])
+if e["G_EVENT"] != "refused" and e["G_SESSION"]:   # how far the session's main file went: what the launch adds is its own
+    projects = pathlib.Path(e.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")) / "projects"
+    session = e["G_SESSION"]   # the main file and every subagent's, which the effort record reads too
+    files = {str(p.relative_to(projects)): p.read_bytes()
+             for p in sorted([*projects.glob("*/%s.jsonl" % session), *projects.glob("*/%s/subagents/*.jsonl" % session)])}
+    out["transcript"] = {name: data.count(b"\n") for name, data in files.items()}
+    if e["G_EVENT"] != "start":   # and what those lines were, so that afterwards a file that lost or changed one is found
+        out["transcript_sha256"] = {name: hashlib.sha256(data[:data.rfind(b"\n") + 1]).hexdigest() for name, data in files.items()}
+        out["sidecars_sha256"] = {str(p.relative_to(projects)): hashlib.sha256(p.read_bytes()).hexdigest()
+                                  for p in sorted(projects.glob("*/%s/subagents/*.meta.json" % session))}
+if e["G_EVENT"] in ("start", "refused"):
+    try:   # which attempt this launch belongs to
+        attempt = json.load(open(e["BENCH_RECORD"]))["attempt"]["id"]
+    except (OSError, KeyError, TypeError, ValueError):
+        attempt = None
+    out.update(cwd=os.getcwd(), called_by=re.sub(r"([\w-]+)=\S+", r"\1=...", e["G_PARENT"]), session=e["G_SESSION"] or None,
+               model_call=e["G_MODEL_CALL"] == "1", attempt=attempt, effective=json.loads(e["G_EFFECTIVE"] or "null"),
+               flags=[a.split("=", 1)[0] for a in sys.argv[1:] if re.match(r"--?[A-Za-z]", a) and not re.search(r"\s", a.split("=", 1)[0])])
     argv = sys.argv[1:]
     for name in ("model", "effort", "permission-mode"):  # the values that decide what ran, never the prompt
         value = None
@@ -58,19 +100,108 @@ if e["G_EVENT"] == "start":
         out[name] = e.get(name)
 else:
     out["exit"] = int(e["G_CODE"]) if e["G_CODE"] else None
+    try:   # how many processes of the launch were stopped, and how many were still there after it: none, or the end is no end
+        out.update({k: v for k, v in json.loads(e.get("G_SWEPT") or "{}").items() if k in ("stopped", "left")})
+    except ValueError:
+        pass
 print(json.dumps(out))
 PY
 }
 args=("$@")
 parent=$(ps -o args= -p "$PPID" 2>/dev/null | cut -c1-300)
-line start ""
-done_=0
-finish() { [ "$done_" = 1 ] && return; done_=1; line "$1" "$2"; }
-trap 'kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; finish killed ""; exit 143' TERM INT HUP
+if [ "$refused" = 1 ]; then
+  line refused ""
+  echo "claude-guard: launch refused, see above" >&2
+  exit 98
+fi
+# No model is started that is not on record: the line must have arrived in a file that stays, always the same one.
+written() {
+  case "${BENCH_CALLS:-}" in /*) ;; *) return 1 ;; esac
+  if [ -e "$BENCH_CALLS" ] && [ ! -f "$BENCH_CALLS" ]; then return 1; fi
+  line start "" && grep -qF "$call" "$BENCH_CALLS"
+}
+# Stop every process of the launch: the child's whole tree, taken before anything is stopped, and on Linux every process
+# that still carries the launch's mark in its environment (BENCH_LAUNCH), also one that has left the tree. TERM first,
+# KILL after five seconds, and then look again. Prints {"stopped": n, "left": m}; m must be 0.
+sweep() {  # $1: the child's pid, or empty when it has ended
+  G_CHILD=$1 G_CALL=$call python3 - <<'PY'
+import json, os, signal, subprocess, time
+call, child, me = os.environ["G_CALL"], int(os.environ.get("G_CHILD") or 0), {os.getpid(), os.getppid()}
+def table():
+    try:
+        text = subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,stat="], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = {}
+    for row in text.splitlines():
+        parts = row.split()
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows[int(parts[0])] = (int(parts[1]), parts[2])
+    return rows
+def marked():
+    found, token = set(), ("BENCH_LAUNCH=" + call).encode()
+    for name in os.listdir("/proc") if os.path.isdir("/proc/self") else []:
+        if name.isdigit():
+            try:
+                with open("/proc/%s/environ" % name, "rb") as f:
+                    if token in f.read().split(b"\0"):
+                        found.add(int(name))
+            except OSError:
+                pass
+    return found
+def there(rows, roots):
+    kids = {}
+    for pid, (ppid, _) in rows.items():
+        kids.setdefault(ppid, []).append(pid)
+    out, todo = set(), list(roots)
+    while todo:
+        pid = todo.pop()
+        if pid not in out:
+            out.add(pid)
+            todo += kids.get(pid, [])
+    return {pid for pid in (out | marked()) - me if pid in rows and not rows[pid][1].startswith("Z")}
+rows = table()
+if rows is None:
+    print(json.dumps({"stopped": None, "left": None}))
+    raise SystemExit
+found = there(rows, [child] if child else [])
+stopped = len(found)
+for sig, grace in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 3.0)):
+    end = time.time() + grace
+    while found:
+        for pid in found:
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        if time.time() >= end:
+            break
+        time.sleep(0.1)
+        found = there(table() or {}, found)
+    if not found:
+        break
+print(json.dumps({"stopped": stopped, "left": len(found)}))
+PY
+}
+done_=0 child=
+finish() {
+  [ "$done_" = 1 ] && return; done_=1
+  line "$1" "$2" || echo "claude-guard: THE END OF THIS CALL COULD NOT BE WRITTEN DOWN ($call)" >&2
+}
+# Set before the start is written, so that a call killed at any moment after it gets its end; and an end only if the
+# start is there, so that none stands alone.
+trap 'swept=$(sweep "$child"); if [ -n "$child" ]; then wait "$child" 2>/dev/null; fi
+      if [ -f "${BENCH_CALLS:-/nonexistent}" ] && grep -qF "$call" "$BENCH_CALLS" 2>/dev/null; then finish killed ""; fi
+      exit 143' TERM INT HUP
+if ! written 2>/dev/null && [ "$model_call" = 1 ]; then
+  echo "claude-guard: launch refused: its start could not be written down; BENCH_CALLS must be the full path of a file this can write to" >&2
+  exit 98
+fi
 # "<&0" is needed: a background command of a script reads /dev/null unless its input is redirected explicitly.
-"$real" ${extra[@]+"${extra[@]}"} "$@" <&0 &
+BENCH_LAUNCH=$call "$real" ${extra[@]+"${extra[@]}"} "$@" <&0 &
 child=$!
 wait "$child"
 code=$?
+swept=$(sweep "")   # what it left behind when it ended on its own
 finish end "$code"
 exit $code

@@ -76,8 +76,8 @@ more than one way to build, so at least two of them are tested.
 The same model and effort for the main session, the same tools and permissions, the same ceilings. CCT's own agents
 name their models themselves: research, planning and review run on the larger model and building on a smaller one. So
 "the same model" does not hold inside the CCT arms. The owner decided that CCT is tested as shipped; the report
-shows tokens by model. Its agent files name aliases, and what an alias means is pinned in every arm. Whether the pin for
-building is the older or the newer Sonnet is open: point 1 of [`arms.md`](arms.md#open-points-for-the-owner).
+shows tokens by model. Its agent files name aliases, and what an alias means is pinned in every arm. Every arm builds on
+Sonnet 5.6, which is what CCT's alias for building means today.
 
 **"Light" and "robust" are not names CCT uses today.** The table says what each means here. Before the freeze, the
 exact settings of both (spec form, driver or session, reviewer, limits) are written down from CCT's documentation and
@@ -239,7 +239,8 @@ plan with usage credits switched on goes on at pay-as-you-go prices when its inc
   token or gateway of any vendor, no key helper, no reviewer that needs a key, Claude Code positively logged in to a plan (a Console login is refused), and the
   operator's statement of that day that usage credits are switched off for the account;
 - [`tools/claude-guard`](tools/claude-guard) stands in front of every call of `claude`, by builder, reviewer and
-  stand-in, refuses a call with a key in reach, and records the call;
+  stand-in, refuses a call with a key in reach, and records the call; if it cannot, no model is started. In an attempt it also refuses a launch that would
+  get another model, effort, permission mode or permission rule than was decided, in the folder the launch runs in;
 - when the included usage is spent the run waits. Nobody accepts an offer to go on at extra cost.
 
 No command can be trusted to say whether usage credits are on: Claude Code keeps a copy of that switch, and the copy can
@@ -275,7 +276,8 @@ reminders. No figure is promised before a person has marked one real product. At
      apart from passes, and the operator's script branches on pass, hold and override; the effort tool gives the same result however a session file is written; every attempt is
      kept, and the first and the final hand-over are both saved; the tree saver marks an interval it could not save
      and keeps only source files.
-   - Decided: the builder is `claude-sonnet-5` at `medium`, in every arm and in the driver's sessions.
+   - Decided: the builder is `claude-sonnet-5-6` at `medium`, in every arm and in the driver's sessions. It is the
+     model CCT's build agent runs on as shipped.
    - Done: a third review, with three findings, [worked in](reviews/2026-12-31-pr-692.md): the guard hands the prompt
      on, the billing check passes only on an answer it positively recognises, and the run record compares the inputs
      and the models that answered apart.
@@ -292,21 +294,42 @@ reminders. No figure is promised before a person has marked one real product. At
    - Open, for the first real call, which the owner approves on its own: which model really answers, and that Claude
      Code follows the common settings.
    - Done: the points that waited for the Claude Code documentation are read and settled. Four would have bent the
-     comparison: the alias `sonnet` in CCT's build agent means a newer model than the builder; the mode `dontAsk` denies
+     comparison: the alias `sonnet` in CCT's build agent meant a newer model than the builder first chosen; the mode `dontAsk` denies
      the dialogs CCT asks its questions with; the account's own connectors come along with the login; an approved plan
      leaves its arm in another mode. [One file of common settings](tools/common-settings.json) for every machine and a
-     check of it answer all four. **The owner decides points 1 and 3 of [`arms.md`](arms.md).**
+     check of it answer all four. The owner decided the builder (point 1 of [`arms.md`](arms.md)).
+   - Done: a review of all tools in depth, with its findings [worked in](reviews/2026-12-31-pr-692.md). Two rules of
+     the operator changed: every permission prompt is answered no, and plan mode is treated alike in every arm.
+   - Done: a review of PR 694, worked in in the same file. Every launch is checked in the folder it runs in, the driver's
+     clone among them. Every arm builds in the permission mode CCT's driver uses; the owner confirmed it (point 3 of
+     [`arms.md`](arms.md)).
+   - Done: a second review of PR 694, in the same file. No launch without a record of it, the whole permission block
+     compared at every launch, no credential in a run record.
+   - Done: a third review of PR 694, in the same file. One log for each attempt, every launch held against the session
+     files by its own time, and the sandbox pinned to off in every arm.
+   - Done: a fourth review of PR 694, in the same file. A session that is taken up again must name its model, effort
+     and mode, and keep the mode it ended in, so `plain-plan` cannot build before its plan is approved. Every launch
+     is held to the lines it added to its session file, so one message never counts for two launches.
+   - Done: a fifth review of PR 694, in the same file. `plain-plan` starts in plan and builds only after the
+     customer's approval of its plan is on record; every launch's answers are held to the model it was given; a session
+     file must still hold the lines the guard counted, unchanged, and no two launches may claim the same lines.
+   - Done: a sixth review of PR 694, in the same file. The approval is bound to the plan's exact text; the reviewer
+     must answer in a session of its own, not only through a subagent on the same model; and the subagents' files,
+     which the effort record reads, are held to what the guard found.
+   - Done: a seventh review of PR 694, in the same file. A plan is sent from the running session and its plan file,
+     and only an answer to that sending approves it; every entry of a session file belongs to one launch by its time
+     and its line; and the guard stops every process of a launch before it writes its end.
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
-     `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Open: its 20 points for the
-     owner. The largest: CCT has no documented "light" way, and its own rule gives this product the full one; CCT's
-     build agent runs on a smaller model than the main session; the driver's own limits (25 US dollars, 4 hours, 8
-     phases) must be raised.
+     `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20
+     points are decided by now; the others are open for the owner. The largest: CCT has no documented "light" way, and
+     its own rule gives this product the full one; the driver's own limits (25 US dollars, 4 hours, 8 phases) must be
+     raised.
 2. **Freeze and commit, before the first attempt of the pilot:**
    - the request, the answer sheet, the stand-in's instructions, the checklist, the sheet, the scrub's rules, the
      effort rules, the report's layout, the arms' settings and scripts, and every tool;
    - **one run record** ([`tools/run_manifest.py`](tools/run_manifest.py)) as the reference: the hashes of all of
-     these and of this plan, what is declared (`claude-sonnet-5` at `medium` for the builder, `claude-opus-5-6` at `high`
+     these and of this plan, what is declared (`claude-sonnet-5-6` at `medium` for the builder, `claude-opus-5-6` at `high`
      for the reviewer, the stand-in's model, the commit of CCT), and what is in effect on the machine.
 
    Keep this directory from every arm's machine. **Every attempt makes its own record on its own machine at its
@@ -319,7 +342,11 @@ reminders. No figure is promised before a person has marked one real product. At
 4. **Decide the size of the full run** from the pilot's hours: two or three products per arm.
 5. **Full run.** An attempt of the pilot is shown in one table with later attempts only if its own record matches
    theirs and the reference, which the tool checks: every input within an arm, the shared part across arms, the
-   permissions and the model and effort of the settings files among it. The models that answered must be the ones the set-up names. If the
+   permissions and the model and effort of the settings files among it. The models that answered must be the ones the set-up names, and every launch must have got the decided
+   model, effort and permission mode. The guard's record must be whole: no launch without an end or without a message
+   of its own among the lines it added to the session file, answered by the model it was given, no message from a
+   time without a launch, no permission mode in a session file that was not decided for it, and no build in
+   `plain-plan` before the approval of its plan is on record. If the
    pilot showed that something must change, it is changed, a new reference is made, and the pilot's attempts are kept
    in the report as a separate group and are not pooled.
 6. **Evaluation, tracing, then the report,** in the fixed layout. Both evaluators' pass-1 marks are handed in and frozen first; only then are the letters opened.
@@ -350,4 +377,4 @@ reminders. No figure is promised before a person has marked one real product. At
 | 7 | Models inside CCT | **Decided:** CCT is tested as shipped; its agents keep their own models, and the report shows tokens by model | |
 | 8 | Who answers when an arm waits for a person | **Decided:** a model stands in for the owner, with its tokens and time kept apart ([stand-in.md](stand-in.md)). The owner reads its answers after the pilot | |
 | 9 | A plain arm with CCT's money | Not in the pilot. Decide after it, when the real spend of each arm is known | A fifth arm: `plain`, told after "finished" to go on improving until it has spent what `cct-robust` spent |
-| 10 | The 20 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 1, 3, 4, 7, 13, 14 and 19 | Answer them one by one |
+| 10 | The 20 open points of [`arms.md`](arms.md) | Take its recommendations, after reading points 4, 7, 13, 14 and 19 | Answer them one by one |

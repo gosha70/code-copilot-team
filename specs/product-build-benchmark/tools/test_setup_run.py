@@ -59,6 +59,17 @@ class Account(unittest.TestCase):
                                cwd=self.home, capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stderr)   # the statement is the one the check wants
 
+    def test_with_the_guard_first_on_the_path_the_real_claude_is_asked(self):
+        guard, real = self.home / "g", self.home / "r"; guard.mkdir(); real.mkdir()
+        (guard / "claude").symlink_to(HERE / "claude-guard"); (real / "claude").symlink_to(FAKE)
+        cmd = [sys.executable, SCRIPT, "account"]
+        both = dict(self.env, PATH="%s:%s:%s" % (guard, real, os.environ["PATH"]))
+        r = subprocess.run(cmd, env=both, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertIn("ok    the login is a plan's", r.stdout)
+        r = subprocess.run([*cmd, "--claude", str(guard / "claude")], env=both, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("only the guard", r.stdout)
+
     def test_nothing_personal_is_shown(self):
         out = self.account("off").stdout
         self.assertNotIn("example.invalid", out); self.assertNotIn("A Company", out)
@@ -88,6 +99,48 @@ class Account(unittest.TestCase):
         self.assertIn("ok    the login is a plan's", r.stdout)
         self.assertIn("DEEPSEEK_API_KEY is set", r.stdout)
         self.assertNotIn("made-up", r.stdout)
+
+
+class FakeClaude(unittest.TestCase):
+    """The stand-in takes model and effort in the order the documentation of Claude Code gives."""
+    def given(self, *flags, user=None, project=None, key=None, **env):
+        home = pathlib.Path(tempfile.mkdtemp()); product = home / "product"
+        for folder, data in ((home, user), (product, project)):
+            (folder / ".claude").mkdir(parents=True)
+            (folder / ".claude" / "settings.json").write_text(json.dumps(data or {}))
+        subprocess.run([sys.executable, FAKE, "-p", *flags], cwd=product, input="build", text=True, capture_output=True, check=True,
+                       env=dict({"HOME": str(home), "PATH": os.environ["PATH"], "FAKE_DIR": str(home)}, **env))
+        call = json.loads((home / "calls.jsonl").read_text())
+        return call[key] if key else (call["model"], call["effort"])
+
+    def test_the_order_for_the_effort(self):
+        old = {"model": "claude-sonnet-5", "effortLevel": "medium"}
+        self.assertEqual(self.given(user=old), ("claude-sonnet-5", "medium"))
+        self.assertEqual(self.given("--effort", "high", user=old)[1], "high")
+        self.assertEqual(self.given("--effort", "high", user=old, CLAUDE_CODE_EFFORT_LEVEL="low")[1], "low")
+        self.assertEqual(self.given("--effort", "high", user=dict(old, env={"CLAUDE_CODE_EFFORT_LEVEL": "low"}))[1], "low")
+        self.assertEqual(self.given(user=dict(old, modelSettings={"claude-sonnet-5": {"effortLevel": "high"}}))[1], "high")
+        self.assertEqual(self.given(user=dict(old, modelSettings={"claude-sonnet-5": {"effortLevel": "high"}}), project={"effortLevel": "low"})[1], "low")
+
+    def test_newer_models_ignore_the_plain_key_in_the_users_file(self):
+        for model in ("claude-sonnet-5-6", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"):
+            new = {"model": model, "effortLevel": "medium"}
+            self.assertEqual(self.given(user=new), (model, None))
+            self.assertEqual(self.given(user=dict(new, modelSettings={model: {"effortLevel": "medium"}}))[1], "medium")
+            self.assertEqual(self.given(user=new, project={"effortLevel": "low"})[1], "low")
+        self.assertEqual(self.given(user={"model": "claude-fable-5-1", "effortLevel": "medium"})[1], "medium")
+
+    def test_the_mode_of_the_settings_counts_if_no_flag_names_one(self):
+        user = {"model": "a", "permissions": {"defaultMode": "acceptEdits"}}
+        self.assertEqual(self.given(user=user, key="permission_mode"), "acceptEdits")
+        self.assertEqual(self.given("--permission-mode", "plan", user=user, key="permission_mode"), "plan")
+        self.assertEqual(self.given(user={"model": "a"}, key="permission_mode"), "default")
+
+    def test_the_order_for_the_model(self):
+        user = {"model": "a", "env": {"ANTHROPIC_MODEL": "b"}}
+        self.assertEqual(self.given(user={"model": "a"})[0], "a")
+        self.assertEqual(self.given(user=user)[0], "b")
+        self.assertEqual(self.given("--model", "c", user=user)[0], "c")
 
 
 if __name__ == "__main__":
