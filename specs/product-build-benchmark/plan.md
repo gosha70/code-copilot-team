@@ -313,6 +313,9 @@ reminders. No figure is promised before a person has marked one real product. At
    - Done: a fifth review of PR 694, in the same file. `plain-plan` starts in plan and builds only after the
      customer's approval of its plan is on record; every launch's answers are held to the model it was given; a session
      file must still hold the lines the guard counted, unchanged, and no two launches may claim the same lines.
+   - Done: a sixth review of PR 694, in the same file. The approval is bound to the plan's exact text; the reviewer
+     must answer in a session of its own, not only through a subagent on the same model; and the subagents' files,
+     which the effort record reads, are held to what the guard found.
    - The tools are written for the Linux machines the attempts run on. On macOS only the check of the account was run.
    - Done as a draft: the set-up, first prompt and operator's script of each arm, and the real CCT settings behind
      `cct-light` and `cct-robust`, in [`arms.md`](arms.md), each with file and line. Several of its 20

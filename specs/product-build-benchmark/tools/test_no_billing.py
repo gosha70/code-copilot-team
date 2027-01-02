@@ -276,8 +276,14 @@ class NoBilling(unittest.TestCase):
         start, end = self.calls()
         self.assertEqual((start["transcript"], end["transcript"]), ({"-work/%s.jsonl" % id_: 2}, {"-work/%s.jsonl" % id_: 3}))
         self.assertEqual(end["transcript_sha256"], {"-work/%s.jsonl" % id_: hashlib.sha256(file.read_bytes()).hexdigest()})
+        steps = file.parent / id_ / "subagents" / "agent-1.jsonl"; steps.parent.mkdir(parents=True); steps.write_text('{"d": 4}\n')
+        meta = steps.with_suffix(".meta.json"); meta.write_text('{"agentType": "review"}')
+        subprocess.run(["bash", GUARD, "-p", "--resume", id_, "go"], env=self.env, capture_output=True, text=True, check=True)
+        end = self.calls()[-1]
+        self.assertEqual((end["transcript"]["-work/%s/subagents/agent-1.jsonl" % id_], end["sidecars_sha256"]),
+                         (1, {"-work/%s/subagents/agent-1.meta.json" % id_: hashlib.sha256(meta.read_bytes()).hexdigest()}))
         subprocess.run(["bash", GUARD, "-p", "go"], env=self.env, capture_output=True, text=True, check=True)
-        self.assertEqual(self.calls()[2]["transcript"], {})                                       # a new session has no file yet
+        self.assertEqual(self.calls()[-2]["transcript"], {})                                      # a new session has no file yet
 
     def reads_its_input(self):
         """The fake claude keeps what it was given on standard input."""

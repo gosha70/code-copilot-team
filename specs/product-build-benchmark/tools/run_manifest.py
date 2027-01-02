@@ -10,9 +10,10 @@
                                     prints the model, effort and permission mode a launch of `claude` with ARGS gets;
                                     exit 1 if they are not what RECORD declares or the settings there are not the
                                     decided ones. RECORD is the word none where no attempt runs (the stand-in)
-    run_manifest.py approve RECORD SESSION N     plain-plan, when the customer answered its plan (text N of ask-customer's
-                                    mailbox) with the approval of rule 4, before the operator approves it in the session:
-                                    puts the approval on the attempt's log, with how far the session file went
+    run_manifest.py approve RECORD SESSION N PLAN     plain-plan, when the customer answered its plan (text N of
+                                    ask-customer's mailbox, word for word the plan file PLAN in ~/.claude/plans) with the
+                                    approval of rule 4, before the operator approves it in the session: puts the approval
+                                    on the attempt's log, with the plan's hash and how far the session file went
     run_manifest.py automation FILE [--into RECORD]       cct-robust, before the driver starts: exit 0 if the driver's
                                     file has the decided values (automation-decided.json), else 1 with the keys that
                                     differ. --into puts the whole file on record
@@ -71,7 +72,7 @@ FROZEN = ["plan.md", "request.md", "customer-answers.md", "stand-in.md", "checkl
 # By pattern and not by a list: a new version of Claude Code brings new names.
 MODEL_VARIABLE = re.compile(r"(ANTHROPIC|CLAUDE_CODE)_\w*(MODEL|EFFORT|THINKING)\w*|MAX_THINKING_TOKENS|CCT_ROUTING_LLM")
 MODEL_KEY = re.compile(r"model|effort|thinking|^ultracode$", re.I)
-NOT_AN_INPUT = {"made_at", "attempt", "observed_models", "automation"}
+NOT_AN_INPUT = {"made_at", "attempt", "observed_models", "observed_main_models", "automation"}
 SHARED_BY_ALL_ARMS = {"frozen", "claude_code", "declared", "model_variables", "permissions", "model_settings",
                       "effort_from_settings", "access"}
 MANAGED = pathlib.Path("/etc/claude-code")
@@ -80,7 +81,7 @@ DECIDED_AUTOMATION = json.loads((HERE / "tools" / "automation-decided.json").rea
 # Settings beside the permissions that decide what a session may do: the same in every arm, as the common settings say.
 # Hooks are the one exception. CCT brings its own, so they are held against the attempt's own record.
 ACCESS = ("disableAllHooks", "sandbox", "autoMode", "agent", "enabledPlugins", "allowManagedPermissionRulesOnly",
-          "allowManagedHooksOnly")
+          "allowManagedHooksOnly", "plansDirectory")   # the last keeps plan files where `approve` looks for them
 # The CCT_ variables whose value goes on record. Of any other one only the name does: it can hold a key.
 CCT_SETTINGS = ("CCT_REVIEW_TIMEOUT_SEC", "CCT_REVIEW_MAX_ROUNDS", "CCT_REVIEW_DIFF_MAX_LINES", "CCT_REVIEW_ADVISORY",
                 "CCT_REVIEW_CLAIM_TIMEOUT_SEC", "CCT_PEER_REVIEW_ENABLED", "CCT_AUTOBUILD_PROFILE", "CCT_ROUTING_LLM")
@@ -348,10 +349,13 @@ def make(args) -> dict:
     }
 
 
-def observed(folder: pathlib.Path) -> dict:
-    """Every model that answered in the session files under a folder, with the number of its answers."""
+def observed(folder: pathlib.Path, main_only: bool = False) -> dict:
+    """Every model that answered in the session files under a folder, with the number of its answers. With main_only,
+    in the main files alone, <project>/<session>.jsonl, and not in the files of subagents."""
     counts: dict = {}
     for path in sorted(folder.rglob("*.jsonl")):
+        if main_only and len(path.relative_to(folder).parts) > 2:
+            continue
         seen = set()
         for line in lines_of(path):
             try:
@@ -654,18 +658,26 @@ def approvals(record: dict, session: str) -> list[dict]:
     return out
 
 
-def approve(record: dict, session: str, n: int) -> list[str]:
-    """Put the customer's approval of plain-plan's plan on record, before the operator approves it in the session. Text n of
-    ask-customer's mailbox must have the answer of rule 4. The line says how far the session file went at that moment, so
-    that afterwards every switch to the build's mode is found after it."""
+def approve(record: dict, session: str, n: int, plan: pathlib.Path) -> list[str]:
+    """Put the customer's approval of plain-plan's plan on record, before the operator approves it in the session. `plan`
+    is the plan file Claude Code shows for approval, in its folder of plans; text n of ask-customer's mailbox must be
+    that plan, word for word, and have the answer of rule 4. So an answer to another text, an earlier plan among them,
+    approves nothing. The line says how far the session file went at that moment, so that afterwards every switch to
+    the build's mode is found after it, and it holds the hash of the plan."""
     if not SESSION_ID.fullmatch(session):
         return ["name the session by its id, as the guard's record has it"]
+    plans = (config_folder() / "plans").resolve()
+    plan = plan.expanduser().resolve()
+    if plans not in plan.parents or not plan.is_file():
+        return [f"{plan} is not a plan file of Claude Code's, in {plans}"]
     box = pathlib.Path(os.environ.get("ASK_CUSTOMER_DIR") or ASK_CUSTOMER_DIR).expanduser()
     question, answer = box / f"{n:04d}.question", box / f"{n:04d}.answer"
     if not question.is_file():
         return [f"text {n} was never sent to the customer"]
     if not answer.is_file():
         return [f"the customer has not answered text {n}"]
+    if question.read_text(errors="replace").rstrip() != plan.read_text(errors="replace").rstrip():
+        return [f"text {n} is not this plan, word for word: send the plan as it stands and wait for its answer"]
     if answer.read_text(errors="replace").strip() != APPROVAL:
         return [f"the customer's answer to text {n} is not the approval of rule 4: keep planning"]
     log = (record.get("attempt") or {}).get("calls")
@@ -673,7 +685,8 @@ def approve(record: dict, session: str, n: int) -> list[str]:
         return ["the run record names no log"]
     line = {"event": "approval", "time": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "attempt": record["attempt"].get("id"), "session": session, "question": n,
-            "question_sha256": sha(question.read_bytes()), "answer": APPROVAL, "transcript": transcript_counts(session)}
+            "question_sha256": sha(question.read_bytes()), "plan": plan.name, "plan_sha256": sha(plan.read_bytes()),
+            "answer": APPROVAL, "transcript": transcript_counts(session)}
     with open(log, "a") as f:
         f.write(json.dumps(line) + "\n")
     return []
@@ -726,8 +739,13 @@ SLACK = datetime.timedelta(seconds=1)   # both clocks are the same machine's; th
 
 
 def kept_wrong(sessions: pathlib.Path, end: dict) -> list[str]:
-    """Is every main file still as far and as it was when the launch ended? The guard counted its lines and hashed them."""
+    """Is every file of the session still as far and as it was when the launch ended? The guard counted and hashed the
+    lines of the main file and of every subagent's, and hashed each subagent's .meta.json, which says what kind of agent
+    it was: the effort record reads them all."""
     out, hashes = [], end.get("transcript_sha256")
+    for path, digest in sorted(end.get("sidecars_sha256", {}).items()):
+        if hashed(sessions / path) != digest:
+            out.append(f"its file {path} is not as it was when the launch ended")
     for path, n in end.get("transcript", {}).items():
         part = counted_part(sessions / path, n)
         if part is None:
@@ -793,8 +811,9 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
         added = stretch(line.get("transcript"), end_line.get("transcript")) if call in ends else {}
         if not begin or (call in ends and not end):
             wrong.append("when it ran is not on record")
-        if added is None:
+        if added is None or (call in ends and not isinstance(end_line.get("sidecars_sha256"), dict)):
             wrong.append("where its session file stood is not on record")
+            added = None
         elif call in ends:
             wrong += kept_wrong(sessions, end_line)
         if not session:
@@ -820,6 +839,8 @@ def launches_wrong(record: dict, calls: pathlib.Path, sessions: pathlib.Path) ->
                 wrong.append("an answer in its session file names no model")
             wrong += [f"answered by {model} and not {got.get('model')}" for model in sorted(answered - {None})
                       if not names_model(got.get("model") or "", model)]
+            if got and session in main and added is not None and not answered - {None} and f"it left nothing in its session file {session}" not in wrong:
+                wrong.append(f"no answer of {got.get('model')} among its lines")
         out += [f"{call}: {text}" for text in wrong]
     for session in sorted(set(main) | set(below)):
         if session not in spans:
@@ -873,6 +894,13 @@ def models_wrong(record: dict, other: dict | None = None) -> list[str]:
         expected.append(declared.get("reviewer_model") or "")
     out = [f"{name} is declared and never answered" for name in expected
            if not any(names_model(name, model) for model in answered)]
+    # A declared model answers in a session of its own: an answer of a subagent on the same model is no review.
+    main = record.get("observed_main_models")
+    if not isinstance(main, dict):
+        out.append("no answer in a main session file is on record: run `observed` again")
+    else:
+        out += [f"{name} answered in no main session file, only in a subagent's" for name in expected
+                if any(names_model(name, model) for model in answered) and not any(names_model(name, model) for model in main)]
     pins = pinned(record)
     agents = {entry.get("model") for entry in (record.get("agents") or {}).values()} - {None, "inherit"}
     agents = {pins.get(name, name) for name in agents}
@@ -921,7 +949,7 @@ def main(argv=None) -> int:
     n = sub.add_parser("launches")
     n.add_argument("record"); n.add_argument("calls"); n.add_argument("sessions")
     a = sub.add_parser("approve")
-    a.add_argument("record"); a.add_argument("session"); a.add_argument("text", type=int)
+    a.add_argument("record"); a.add_argument("session"); a.add_argument("text", type=int); a.add_argument("plan")
     d = sub.add_parser("automation")
     d.add_argument("file"); d.add_argument("--into")
     o = sub.add_parser("observed")
@@ -938,6 +966,7 @@ def main(argv=None) -> int:
         path = pathlib.Path(args.into)
         record = json.loads(path.read_text())
         record["observed_models"] = observed(pathlib.Path(args.folder))
+        record["observed_main_models"] = observed(pathlib.Path(args.folder), main_only=True)
         path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
         for model, count in sorted(record["observed_models"].items()):
             print(f"{count:6d}  {model}")
@@ -948,7 +977,7 @@ def main(argv=None) -> int:
         wrong = launches_wrong(json.loads(pathlib.Path(args.record).read_text()), pathlib.Path(args.calls),
                                pathlib.Path(args.sessions))
     elif args.what == "approve":
-        wrong = approve(json.loads(pathlib.Path(args.record).read_text()), args.session, args.text)
+        wrong = approve(json.loads(pathlib.Path(args.record).read_text()), args.session, args.text, pathlib.Path(args.plan))
         if not wrong:
             print(f"the approval of session {args.session}'s plan is on record; now approve the plan in the session")
     elif args.what == "automation":

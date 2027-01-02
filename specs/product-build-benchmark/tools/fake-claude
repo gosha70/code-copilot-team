@@ -9,7 +9,8 @@ It answers the way Claude Code's command line does, as far as CCT's launcher, dr
                           order: it changes files. The answer is the JSON result, as an array with --verbose
   (no -p)                 a session in a terminal: prints "READY", takes lines until "/exit". In plan mode the line
                           "/approve-plan" stands for the operator's choice "Yes, auto-accept edits" in the plan dialog:
-                          the session goes on in acceptEdits
+                          the session goes on in acceptEdits. A session in plan mode writes a plan file into
+                          ~/.claude/plans, as Claude Code does
 
 Every session leaves a session file under ~/.claude/projects, with the permission mode in it as Claude Code writes it, and one line in $FAKE_DIR/calls.jsonl: what it was given
 (model, effort, permission mode), how many bytes of prompt arrived, their hash, and, when standard input was a file,
@@ -187,6 +188,10 @@ def main(argv):
             lines.append(line)
         prompt = "".join(lines)
         record(kind="terminal", prompt=prompt.encode(), terminal=os.isatty(0) and os.isatty(1), **given)
+        if given["permission_mode"] == "plan":   # plan mode keeps its plan in a file of ~/.claude/plans, which the dialog shows
+            plan = CONFIG / "plans" / ("fake-%s.md" % given["session"][:8])
+            plan.parent.mkdir(parents=True, exist_ok=True)
+            plan.exists() or plan.write_text("Here is my plan: three clinics, one calendar each.\n")
         planned, approved, after = prompt.partition("/approve-plan\n")
         if approved and given["permission_mode"] == "plan":
             session_file(given["session"], model, planned, "Here is my plan.", "plan")

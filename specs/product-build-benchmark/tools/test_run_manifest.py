@@ -192,7 +192,8 @@ class RunManifest(unittest.TestCase):
                                  ({"sandbox": {"enabled": False, "filesystem": {"denyRead": ["~/x"]}}}, "sandbox.filesystem (not decided)", "sandbox"),
                                  ({"sandbox": {"enabled": False, "excludedCommands": ["make"]}}, "sandbox.excludedCommands (not decided)", "sandbox"),
                                  ({"disableAllHooks": True}, "disableAllHooks (not decided)", "disableAllHooks"),
-                                 ({"agent": "x"}, "agent (not decided)", "agent"), ({"enabledPlugins": {"x@y": True}}, "enabledPlugins (not decided)", "enabledPlugins")):
+                                 ({"agent": "x"}, "agent (not decided)", "agent"), ({"enabledPlugins": {"x@y": True}}, "enabledPlugins (not decided)", "enabledPlugins"),
+                                 ({"plansDirectory": "./plans"}, "plansDirectory (not decided)", "plansDirectory")):
             (self.config / "settings.json").write_text(json.dumps(dict(common, **more)))
             self.assertEqual(self.common(arm="plain-plan"), [named])
             self.assertEqual(self.launch(*self.PLANNING, arm="plain-plan")[1], [named])
@@ -254,7 +255,7 @@ class RunManifest(unittest.TestCase):
             """How many lines each main file of the session had at this time, as the guard counts them: the lines
             before the first message from a later time (or from this time too, at a start)."""
             out = {}
-            for path in sorted(sessions.glob("*/%s.jsonl" % session)) if session else []:
+            for path in sorted([*sessions.glob("*/%s.jsonl" % session), *sessions.glob("*/%s/subagents/*.jsonl" % session)]) if session else []:
                 texts = path.read_text().splitlines()
                 later = [i for i, t in enumerate(texts) if json.loads(t).get("timestamp")
                          and (run_manifest.moment(json.loads(t)["timestamp"]) > run_manifest.moment(time) if after
@@ -273,6 +274,9 @@ class RunManifest(unittest.TestCase):
                 if l["event"] in ("end", "killed") and isinstance(l.get("transcript"), dict) and "transcript_sha256" not in l:
                     l["transcript_sha256"] = {p: hashlib.sha256(b"".join(x + b"\n" for x in (sessions / p).read_bytes().split(b"\n")[:n])).hexdigest()
                                               for p, n in l["transcript"].items()}
+                    session = sessions_of.get(l["call"])
+                    l.setdefault("sidecars_sha256", {str(m.relative_to(sessions)): hashlib.sha256(m.read_bytes()).hexdigest()
+                                                     for m in sorted(sessions.glob("*/%s/subagents/*.meta.json" % session))} if session else {})
             calls.write_text("".join(json.dumps(l) + "\n" for l in filled))
             return run_manifest.launches_wrong(data, calls, sessions)
         return data, good, calls, sessions, start, wrote, check
@@ -328,7 +332,7 @@ class RunManifest(unittest.TestCase):
     def test_one_message_is_evidence_for_one_launch_only(self):
         data, good, calls, sessions, start, wrote, check = self.attempt()
         path = sessions / "-work" / "s1.jsonl"; path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({"type": "user", "timestamp": "2027-01-01T10:01:59.500Z", "message": {}}) + "\n")
+        path.write_text(json.dumps({"type": "assistant", "timestamp": "2027-01-01T10:01:59.500Z", "message": {"model": "claude-sonnet-5-6"}}) + "\n")
         first, second = start(), start("c2", 2, time="2027-01-01T10:02:00.300000+00:00")   # one after the other, less than a second apart
         ends = [{"event": "end", "call": "c1", "exit": 0, "time": "2027-01-01T10:01:59.700000+00:00"},
                 {"event": "end", "call": "c2", "exit": 0, "time": "2027-01-01T10:02:59.000000+00:00"}]
@@ -358,6 +362,22 @@ class RunManifest(unittest.TestCase):
         path.write_text(original + json.dumps({"type": "mode"}) + "\n")                             # what comes after is another launch's business
         self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), [])
 
+    def test_the_files_of_the_subagents_are_held_to_what_the_guard_found(self):
+        data, good, calls, sessions, start, wrote, check = self.attempt()
+        wrote(1); steps = wrote(1, name="-work/s1/subagents/agent-1.jsonl", model="claude-opus-5-6")
+        meta = sessions / "-work" / "s1" / "subagents" / "agent-1.meta.json"; meta.write_text('{"agentType": "review"}')
+        self.assertEqual(check(start()), [])
+        kept = steps.read_text(); steps.unlink()                                                    # its steps gone, the effort lower
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["c1: its session file -work/s1/subagents/agent-1.jsonl has 0 of the 2 lines the guard counted"])
+        steps.write_text(kept); meta.write_text('{"agentType": "build"}')                          # the kind of its work changed
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["c1: its file -work/s1/subagents/agent-1.meta.json is not as it was when the launch ended"])
+        meta.unlink()
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["c1: its file -work/s1/subagents/agent-1.meta.json is not as it was when the launch ended"])
+        line = [json.loads(l) for l in calls.read_text().splitlines()]
+        calls.write_text("".join(json.dumps({k: v for k, v in l.items() if k != "sidecars_sha256"}) + "\n" for l in line))
+        meta.write_text('{"agentType": "review"}')
+        self.assertEqual(run_manifest.launches_wrong(data, calls, sessions), ["c1: where its session file stood is not on record"])
+
     def test_each_launch_is_answered_by_its_own_model(self):
         data, good, calls, sessions, start, wrote, check = self.attempt()
         review = {"model": "claude-opus-5-6", "effort": "high", "permission_mode": "plan"}
@@ -368,10 +388,14 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), [])
         wrote(1, 1, name="-work/s1/subagents/agent-1.jsonl", model="claude-opus-5-6")               # a subagent runs on the model its file names
         self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), [])
-        wrote(1, model="<synthetic>")                                                               # written by Claude Code itself
-        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), [])
+        wrote(1, model="<synthetic>")                                                               # written by Claude Code itself: no answer
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), ["c1: no answer of claude-sonnet-5-6 among its lines"])
         wrote(1, model=None)
-        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), ["c1: an answer in its session file names no model"])
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), ["c1: an answer in its session file names no model", "c1: no answer of claude-sonnet-5-6 among its lines"])
+        wrote(1); wrote(2, name="-work/s2.jsonl", role="user")                                      # the reviewer was asked and never answered
+        wrote(2, 2, name="-work/s1/subagents/agent-1.jsonl", model="claude-opus-5-6")               # while a subagent of the builder did, on its model
+        self.assertEqual(check(start(), start("c2", 2, "s2", effective=review)), ["c2: no answer of claude-opus-5-6 among its lines",
+                                                                                  "s1: its session file has entries from a time without a launch, the first at 2027-01-01T10:02:30.000Z"])
 
     def test_a_line_break_inside_a_message_does_not_lose_the_answer(self):
         folder = self.tmp / "p" / "-w"; folder.mkdir(parents=True)
@@ -407,14 +431,16 @@ class RunManifest(unittest.TestCase):
         data["arm"] = "plain"                                                                      # only plain-plan plans
         self.assertEqual(check(start(), approval)[0], "s1: its session file shows the permission mode plan, which its launches were not given")
 
-    def approve(self, record, session, answer="That sounds right. Go ahead.", n=1):
+    def approve(self, record, session, answer="That sounds right. Go ahead.", n=1, text="the plan\n", plan=None):
         box = self.tmp / "box"; box.mkdir(exist_ok=True)
-        (box / ("%04d.question" % n)).write_text("the plan\n")
+        (box / ("%04d.question" % n)).write_text(text)
         if answer is not None:
             (box / ("%04d.answer" % n)).write_text(answer + "\n")
+        if plan is None:                                                                           # the plan Claude Code shows, in its folder
+            plan = self.config / "plans" / "quiet-plan.md"; plan.parent.mkdir(exist_ok=True); plan.write_text("the plan\n")
         path = self.tmp / "record.json"; path.write_text(json.dumps(record))
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.config), "ASK_CUSTOMER_DIR": str(box)}):
-            return run_manifest.main(["approve", str(path), session, str(n)])
+            return run_manifest.main(["approve", str(path), session, str(n), str(plan)])
 
     def test_a_new_plain_plan_session_starts_in_plan_and_is_resumed_to_build_only_after_the_approval(self):
         self.machine()
@@ -432,10 +458,13 @@ class RunManifest(unittest.TestCase):
         self.assertEqual(self.approve(record, "a name", n=2), 1)
         self.assertEqual(self.approve(record, "660e8400-e29b-41d4-a716-446655440000", n=3), 0)    # another session's
         self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], ["no approval of its plan is on record for this session"])
-        self.assertEqual(self.approve(record, id_, n=4), 0)
+        self.assertEqual(self.approve(record, id_, n=4, text="I will keep the data in PostgreSQL.\n"), 1)   # an approval of another text
+        self.assertEqual(self.approve(record, id_, n=5, plan=self.tmp / "box" / "0005.question"), 1)   # a plan file that is not Claude Code's
+        self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], ["no approval of its plan is on record for this session"])
+        self.assertEqual(self.approve(record, id_, n=6, text="the plan\n\n"), 0)                  # the same text, as it went through the mailbox
         approval = [json.loads(l) for l in (self.tmp / "calls.jsonl").read_text().splitlines()][-1]
-        self.assertEqual((approval["event"], approval["session"], approval["question"], approval["attempt"], approval["transcript"]),
-                         ("approval", id_, 4, record["attempt"]["id"], {"-work/%s.jsonl" % id_: 2}))
+        self.assertEqual((approval["event"], approval["session"], approval["question"], approval["attempt"], approval["transcript"], approval["plan_sha256"]),
+                         ("approval", id_, 6, record["attempt"]["id"], {"-work/%s.jsonl" % id_: 2}, hashlib.sha256(b"the plan\n").hexdigest()))
         self.assertEqual(self.launch(*named, arm="plain-plan", record=record)[1], [])
         self.assertEqual(self.launch(*named, arm="plain", record=dict(record, arm="plain"))[1], [])   # no plan, no approval
 
@@ -558,9 +587,12 @@ class RunManifest(unittest.TestCase):
             return json.dumps({"type": "assistant", "message": {"role": "assistant", "id": i, "model": model}})
         (sessions / "a.jsonl").write_text("\n".join([answer("1", "claude-sonnet-5"), answer("1", "claude-sonnet-5"), answer("2", "claude-sonnet-5")]))
         self.assertEqual(run_manifest.observed(self.tmp / "sessions"), {"claude-sonnet-5": 2})
+        (sessions / "a" / "subagents").mkdir(parents=True); (sessions / "a" / "subagents" / "agent-1.jsonl").write_text(answer("3", "claude-opus-5-6"))
+        self.assertEqual((run_manifest.observed(self.tmp / "sessions"), run_manifest.observed(self.tmp / "sessions", main_only=True)),
+                         ({"claude-sonnet-5": 2, "claude-opus-5-6": 1}, {"claude-sonnet-5": 2}))
 
-    def answered(self, *models, arm="plain"):
-        return dict(self.record(arm=arm), observed_models={m: 3 for m in models})
+    def answered(self, *models, arm="plain", main=None):
+        return dict(self.record(arm=arm), observed_models={m: 3 for m in models}, observed_main_models={m: 3 for m in (models if main is None else main)})
 
     def test_a_finished_attempt_matches_the_reference_made_before_any_attempt(self):
         reference = self.record()
@@ -570,6 +602,7 @@ class RunManifest(unittest.TestCase):
         (sessions / "a.jsonl").write_text(json.dumps({"message": {"role": "assistant", "id": "1", "model": "claude-sonnet-5"}}))
         self.assertEqual(run_manifest.main(["observed", "--into", str(path), str(sessions)]), 0)
         self.assertEqual(json.loads(path.read_text())["observed_models"], {"claude-sonnet-5": 1})
+        self.assertEqual(json.loads(path.read_text())["observed_main_models"], {"claude-sonnet-5": 1})
         self.assertEqual(run_manifest.main(["same", str(path), str(frozen)]), 0)
         self.assertEqual(run_manifest.main(["same", str(frozen), str(path)]), 0)
         # and a changed input is still seen on a finished attempt
@@ -587,6 +620,9 @@ class RunManifest(unittest.TestCase):
         self.assertIn("claude-sonnet-5 is declared and never answered", wrong(self.answered("claude-sonnet-50")))   # another id
         self.assertEqual(len(wrong(self.answered("claude-sonnet-5", arm="cct-robust"))), 1)   # the reviewer never answered
         self.assertEqual(wrong(self.answered("claude-sonnet-5", "r", arm="cct-robust")), [])
+        self.assertEqual(wrong(self.answered("claude-sonnet-5", "r", arm="cct-robust", main=["claude-sonnet-5"])),   # r only in a subagent
+                         ["r answered in no main session file, only in a subagent's"])
+        self.assertEqual(wrong(dict(self.answered("claude-sonnet-5"), observed_main_models=None)), ["no answer in a main session file is on record: run `observed` again"])
         (self.config / "agents" / "plan.md").write_text("---\nmodel: opus\n---\n")
         self.assertEqual(wrong(self.answered("claude-sonnet-5", "claude-opus-5", arm="cct-light")), [])
 
